@@ -7,7 +7,7 @@ check 分支的根目录放一份 check.json:
                   "reject": false, "cases": ["..."], "assertion": "...", "patch": "..."}],
      "challenges": [{"id": "...", "catches": "登记表原文",
                       "patch": "补丁文件（mutation 必填；也可写 bad）",
-                      "bad": "弄坏产品的补丁文件（mutation 与非 mutation 脚本挑战都必填，只许改产品文件）",
+                      "bad": "弄坏产品的补丁文件（mutation 与非 mutation 脚本挑战都必填，只许改产品文件；测试、夹具、check/ 卡上列了也不算）",
                       "assertion": "失败时必现的断言原文（与 red_says 任写一个）",
                       "red_says": "红时输出里必须出现的话（与 assertion 任写一个）",
                       "new_tests": ["脚本带来的全新测试文件路径列表（脚本里出现 cargo .*\btest\b、nextest、unittest、pytest 或 test_*.py 时必填，复核分支有、PR 头没有）"],
@@ -548,10 +548,57 @@ def key_mutants_errors(manifest, outcomes_by_pkg, changed, head):
     return errors
 
 
-def verify_outcomes(selected, meta, outcomes, expected_head, expected=None):
+def _trial_outcomes_errors(meta, outcomes, expected_head):
+    if not isinstance(outcomes, dict):
+        return ["outcomes 不是对象"]
+    errors = []
+    for field in ("base", "head", "check"):
+        if field in outcomes and outcomes.get(field) != meta.get(field):
+            errors.append(f"outcomes.{field} 不是本轮的")
+    if "head" in outcomes and outcomes.get("head") != expected_head:
+        errors.append("outcomes: 用了别的提交的产物")
+    skip = outcomes.get("skip")
+    if skip is not None and skip != "trial challenges ok":
+        errors.append(f"outcomes.skip 不是 trial challenges ok: {skip}")
+    failed = outcomes.get("trial_challenges")
+    if failed is not None:
+        if not isinstance(failed, list) or not failed:
+            errors.append("trial challenges 没有通过")
+        else:
+            for item in failed:
+                errors.append(f"trial challenge: {item}")
+    results = outcomes.get("results")
+    if results is not None:
+        if not isinstance(results, list):
+            errors.append("outcomes 没有 results")
+        else:
+            for r in results:
+                if not isinstance(r, dict):
+                    errors.append("结果不是对象")
+                    continue
+                rid = r.get("id")
+                if r.get("commit") != expected_head:
+                    errors.append(f"{rid}: 跨提交复用")
+                if r.get("challenge_error"):
+                    errors.append(f"{rid}: {r.get('challenge_error')}")
+                if r.get("restored_green") is False:
+                    errors.append(f"{rid}: 还原后没有变绿")
+                status = r.get("status")
+                if status not in ("ok", "caught"):
+                    errors.append(f"{rid}: {status}")
+                elif r.get("exit") not in (0, None) or r.get("command_exit") not in (0, None):
+                    errors.append(f"{rid}: 退出码不是 0")
+    if skip is None and failed is None and results is None:
+        errors.append("outcomes 没有结果")
+    return errors
+
+
+def verify_outcomes(selected, meta, outcomes, expected_head, expected=None, trial=False):
     errors = []
     if not isinstance(outcomes, dict):
         return ["outcomes 不是对象"]
+    if trial and (not isinstance(selected, list) or not selected):
+        return _trial_outcomes_errors(meta, outcomes, expected_head)
     if not isinstance(selected, list) or not selected:
         return ["没有选中的候选"]
     for field in ("base", "head", "check"):
@@ -776,9 +823,9 @@ class _CmdOutput(str):
         return obj
 
 
-def _run_cmd(cwd, cmd, timeout=1200, env=None):
+def _run_cmd(cwd, cmd, timeout=1200, env=None, strict=False):
     try:
-        argv = ["bash", "-c", cmd]
+        argv = ["bash", "-euo", "pipefail", "-c", cmd] if strict else ["bash", "-c", cmd]
         r = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
         return r.returncode, _CmdOutput(r.stdout + r.stderr, r.stdout), False
     except subprocess.TimeoutExpired as e:
@@ -1016,6 +1063,10 @@ def _trial_challenge_errors(manifest, challenges, pr_body=None, card_id=None):
             if mid in seen_ids:
                 errors.append(f"挑战 {mid}: 重复")
             seen_ids.add(mid)
+    for i, mc in enumerate(manifest_chs):
+        if not mc.get("id") and not _is_result_only_challenge(mc):
+            label = mc.get("catches") or mc.get("script") or i
+            errors.append(f"挑战 {label}: 没有 id")
     trusted_ids = []
     for c in challenges or []:
         if isinstance(c, dict) and c.get("when") == "pr":
@@ -1248,9 +1299,14 @@ def _is_mutation_patch_file(path, card, challenges=None):
     def is_testkit(p):
         return bool(re.match(r"^crates/[^/]+/src/testkit(?:/|$)", p))
 
+    card_kind = card.get("kind") if isinstance(card, dict) else None
+
     def blocked(p):
-        if _is_test_file(p, card) or p.startswith("tests/data/"):
+        if _is_test_file(p, card):
             return True
+        if p.startswith("tests/data/"):
+            if card_kind in ("tests", "outer") or p not in owns_edits:
+                return True
         if is_testkit(p) and p not in owns_edits:
             return True
         if p.startswith("check/"):
@@ -1266,11 +1322,9 @@ def _is_mutation_patch_file(path, card, challenges=None):
     if path in owns_edits:
         return True
     remaining = [p for p in owns_edits if not blocked(p) and not is_testkit(p)]
-    outer_only_fixtures = (
-        isinstance(card, dict) and card.get("kind") == "outer"
-        and bool(remaining) and all(_is_fixture_like_path(p) for p in remaining)
-    )
-    if not remaining or outer_only_fixtures:
+    only_fixtures = bool(remaining) and all(_is_fixture_like_path(p) for p in remaining)
+    no_product_owns = not remaining or (card_kind in ("tests", "outer") and only_fixtures)
+    if no_product_owns:
         return _is_fallback_product_path(path, challenges)
     return False
 
@@ -1280,19 +1334,22 @@ def _is_bad_patch_file(path, card, challenges=None):
         return False
     if _is_test_file(path, card) or _is_fixture_path(path, card) or path.startswith("check/"):
         return False
+    listed = []
+    if isinstance(card, dict):
+        for key in ("owns", "edits", "creates"):
+            vals = card.get(key)
+            if isinstance(vals, list):
+                listed.extend(v for v in vals if isinstance(v, str))
+    if path.startswith(("tools/", "evals/", "docs/", ".github/")):
+        if path in listed:
+            return True
+        return _is_mutation_patch_file(path, card, challenges)
     if _is_mutation_patch_file(path, card, challenges):
         return True
     if re.match(r"^crates/[^/]+/src/testkit(?:/|$)", path):
         return False
     if path.startswith("crates/") or path.startswith(("packs/", "install/", "clients/")):
         return True
-    if path.startswith(("tools/", "evals/", "docs/", ".github/")):
-        if isinstance(card, dict):
-            for key in ("owns", "edits", "creates"):
-                vals = card.get(key)
-                if isinstance(vals, list) and path in [v for v in vals if isinstance(v, str)]:
-                    return True
-        return False
     return False
 
 
@@ -1860,22 +1917,23 @@ def _verify_trial_card(manifest_path, manifest, head):
     card_id = manifest.get("card") if isinstance(manifest, dict) else None
     if not isinstance(card_id, str) or not card_id:
         return None
+    base_sha = manifest.get("base") if isinstance(manifest, dict) else None
+    if not isinstance(base_sha, str) or not base_sha or not head:
+        return None
     bases = []
     if manifest_path:
         bases.append(pathlib.Path(manifest_path).resolve().parent)
     bases.append(pathlib.Path.cwd())
-    revs = []
-    if isinstance(manifest, dict) and manifest.get("head"):
-        revs.append(manifest.get("head"))
-    if head and head not in revs:
-        revs.append(head)
     for base in bases:
         if not (base / ".git").exists():
             continue
-        for rev in revs:
-            card = _trusted_card(str(base), rev, card_id)
-            if card:
-                return card
+        mb = _git(str(base), "merge-base", base_sha, head)
+        merge_base = mb.stdout.strip() if mb.returncode == 0 else ""
+        if not merge_base:
+            continue
+        card = _trusted_card(str(base), merge_base, card_id)
+        if card:
+            return card
     return None
 
 
@@ -1927,12 +1985,14 @@ def main(argv=None):
                 cid = ch.get("id") if isinstance(ch, dict) else None
                 errors.append(f"挑战 {cid}: 缺少 script 或 cases")
             cid = ch.get("id") if isinstance(ch, dict) else None
+            if not cid and not _is_result_only_challenge(ch):
+                label = ch.get("catches") if isinstance(ch, dict) and ch.get("catches") else "?"
+                errors.append(f"挑战 {label}: 没有 id")
             if cid and cid not in expected:
                 selected.append(cid)
                 expected[cid] = {"cases": ch.get("cases") or [], "assertion": ch.get("assertion") or "", "mode": "challenge"}
         errors += verify_checkout(manifest, meta["base"], a.head, outcomes.get("check"))
-        if not (trial and not selected):
-            errors += verify_outcomes(selected, meta, outcomes, a.head, expected)
+        errors += verify_outcomes(selected, meta, outcomes, a.head, expected, trial=trial)
     else:
         errors = run_round(a.repo, a.card, a.base, a.head, a.check, a.outcomes, pr_body_text)
     for e in errors:
