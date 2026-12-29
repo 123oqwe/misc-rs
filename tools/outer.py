@@ -82,33 +82,26 @@ def branch_card(root):
     return m.group(1) if m else None
 def _history_titles(root, sha):
     merged = set()
+    def collect(text):
+        for line in text.splitlines():
+            m = TITLE_RE.match(line)
+            if m:
+                merged.add(m.group(1))
     has_origin = git(root, "rev-parse", "--verify", "origin/main")[0] == 0
-    has_main = git(root, "rev-parse", "--verify", "main")[0] == 0
-    base_ref = "origin/main" if has_origin else ("main" if has_main else None)
-    if base_ref:
-        rc_b, bout, _ = git(root, "rev-list", "--first-parent", base_ref)
-        base_shas = set(bout.split()) if rc_b == 0 else set()
-        rc, out, _ = git(root, "log", "--first-parent", "--format=%H%x00%s", sha)
-        if rc == 0:
-            for line in out.splitlines():
-                if "\x00" not in line:
-                    continue
-                h, subj = line.split("\x00", 1)
-                if h in base_shas:
-                    m = TITLE_RE.match(subj)
-                    if m:
-                        merged.add(m.group(1))
+    if has_origin:
+        rc_mb, mb, _ = git(root, "merge-base", sha, "origin/main")
+        if rc_mb == 0 and mb.strip():
+            rc, out, _ = git(root, "log", "--first-parent", "--format=%s", mb.strip())
+            if rc == 0:
+                collect(out)
+        else:
+            rc_rem, remotes, _ = git(root, "remote")
+            if rc_rem == 0 and "origin" in remotes.split():
+                return set(), "取不到 origin/main"
     else:
         rc, out, _ = git(root, "log", "--first-parent", "--format=%s", sha)
         if rc == 0:
-            for line in out.splitlines():
-                m = TITLE_RE.match(line)
-                if m:
-                    merged.add(m.group(1))
-    if has_origin and not base_shas:
-        rc_rem, remotes, _ = git(root, "remote")
-        if rc_rem == 0 and "origin" in remotes.split():
-            return set(), "取不到 origin/main"
+            collect(out)
     return merged, None
 def history_state(root, main_only=False):
     """返回 (merged_ids, error)。只认第一父链上真正编进去的卡；浅历史拒绝。"""

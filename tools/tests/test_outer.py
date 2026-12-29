@@ -2296,16 +2296,17 @@ class X49LateGateTests(unittest.TestCase):
             files = {
                 "crates/a/src/ok.rs": 'fn a() { stub! ( "P15-R12" ); }\n',
                 "crates/a/src/raw.rs": 'fn b() { stub!( r"P15-R13" ); }\n',
-                "crates/a/src/comment.rs": '// stub!("P15-R14")\nfn c() {}\n',
-                "crates/a/src/string.rs": 'fn d() { let _ = "stub!(\"P15-R15\")"; }\n',
+                "crates/a/src/comment.rs": '// stub!("P15-R14")\n/* /* */ stub!("P15-R15") */\nfn c() {}\n',
+                "crates/a/src/string.rs": 'fn d() { let _ = "stub!(\"P15-R16\")"; }\n',
+                "crates/a/src/url.rs": 'fn e() { let _ = "http://x"; stub!("P15-R17"); }\n',
             }
             for rel, text in files.items():
                 (root / rel).parent.mkdir(parents=True, exist_ok=True)
                 (root / rel).write_text(text, encoding="utf-8")
             subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "add", "."], cwd=root, capture_output=True, check=True)
             subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "x"], cwd=root, capture_output=True, check=True)
-            got = cp["_rust_stub_cards"](root, "HEAD", {"P15-R12", "P15-R13", "P15-R14", "P15-R15"})
-            self.assertEqual(got, {"P15-R12", "P15-R13"})
+            got = cp["_rust_stub_cards"](root, "HEAD", {"P15-R12", "P15-R13", "P15-R14", "P15-R15", "P15-R16", "P15-R17"})
+            self.assertEqual(got, {"P15-R12", "P15-R13", "P15-R17"})
 
 
 
@@ -2319,6 +2320,7 @@ class X49Round3Checks(unittest.TestCase):
             _git(root, "init", "-b", "main")
             _git(root, "add", ".")
             _git(root, "commit", "-m", "[P15-K01] main")
+            _git(root, "update-ref", "refs/remotes/origin/main", "main")
             _git(root, "checkout", "-b", "task/P15-K07")
             _git(root, "commit", "--allow-empty", "-m", "[P15-K07] work")
             _git(root, "commit", "--allow-empty", "-m", "[P15-K06] fake")
@@ -2341,6 +2343,57 @@ class X49Round3Checks(unittest.TestCase):
             out = r.stdout + r.stderr
             self.assertEqual(r.returncode, 1, out)
             self.assertIn("results-linux.json has no", out)
+
+
+    def test_branch_that_merged_main_counts_the_new_cards(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "r"
+            root.mkdir()
+            _write(root, "docs/tasks/blocks.json", json.dumps({"outer": []}))
+            _git(root, "init", "-b", "main")
+            _git(root, "add", ".")
+            _git(root, "commit", "-m", "[P15-K01] main")
+            _git(root, "checkout", "-b", "task/P15-K07")
+            _git(root, "commit", "--allow-empty", "-m", "[P15-K07] work")
+            _git(root, "checkout", "main")
+            _git(root, "commit", "--allow-empty", "-m", "[P15-K02] main")
+            _git(root, "commit", "--allow-empty", "-m", "[P15-K03] main")
+            _git(root, "update-ref", "refs/remotes/origin/main", "main")
+            _git(root, "checkout", "task/P15-K07")
+            _git(root, "merge", "--no-ff", "main", "-m", "[P15-K07] merge main")
+            mod = _load(OUTER)
+            merged, err = mod["history_state"](root)
+            self.assertIsNone(err)
+            self.assertEqual(merged, {"P15-K01", "P15-K02", "P15-K03", "P15-K07"})
+
+    def test_run_judged_cases_are_not_in_the_filter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cards = outer_cards()
+            for c in cards:
+                if c["id"] == "P15-L03":
+                    c["cases"] = [{"name": "a", "where": "run:cargo test x"}]
+            es = [entry("a", card="P15-L03")]
+            root = outer_repo(tmp, es, cards, merged=["P15-L03"], branch="task/P15-L07")
+            r = run_outer(root, "filter", "--on", "linux")
+            self.assertNotIn("a", r.stdout)
+
+    def test_declared_test_target_name_wins(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write(root, "Cargo.toml", '[workspace]\n')
+            _write(root, "crates/a/Cargo.toml", '[package]\nname = "a"\n[[test]]\nname = "renamed"\npath = "tests/file.rs"\n')
+            _write(root, "crates/a/tests/file.rs", "")
+            _write(root, "crates/b/Cargo.toml", '[package]\nname = "b"\n')
+            _write(root, "crates/b/tests/plain.rs", "")
+            mod = _load(OUTER)
+            self.assertIn("a::renamed", mod["_binary_candidates"](root, "crates/a/tests/file.rs"))
+            self.assertIn("b::plain", mod["_binary_candidates"](root, "crates/b/tests/plain.rs"))
+
+    def test_nightly_not_due_step_comes_before_the_gate(self):
+        text = NIGHTLY.read_text(encoding="utf-8")
+        self.assertLess(text.index("outer.py not-due checks"), text.index("outer.py gate (nightly)"))
+        self.assertLess(text.index("keep full-suite junit"), text.index("outer.py not-due checks"))
+        self.assertIn('--results "$RUNNER_TEMP/junit-nightly.xml"', text)
 
 if __name__ == "__main__":
     unittest.main()
