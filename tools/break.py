@@ -1237,35 +1237,63 @@ def _is_fixture_like_path(path):
     return False
 
 
-def _card_product_files(card):
-    listed = []
+def _is_mutation_patch_file(path, card, challenges=None):
+    owns_edits = []
     if isinstance(card, dict):
         for key in ("owns", "edits", "creates"):
             vals = card.get(key)
             if isinstance(vals, list):
-                listed.extend(v for v in vals if isinstance(v, str))
-    products = [p for p in listed
-                if not _is_test_file(p, card) and not _is_fixture_path(p, card)]
-    if isinstance(card, dict) and card.get("kind") == "outer":
-        products = [p for p in products if not _is_fixture_like_path(p)]
-    return products
+                owns_edits.extend(v for v in vals if isinstance(v, str))
+
+    def is_testkit(p):
+        return bool(re.match(r"^crates/[^/]+/src/testkit(?:/|$)", p))
+
+    def blocked(p):
+        if _is_test_file(p, card) or p.startswith("tests/data/"):
+            return True
+        if is_testkit(p) and p not in owns_edits:
+            return True
+        if p.startswith("check/"):
+            return True
+        if p.startswith(".github/") and p not in owns_edits:
+            return True
+        return False
+
+    if is_testkit(path) and path not in owns_edits:
+        return False
+    if blocked(path):
+        return False
+    if path in owns_edits:
+        return True
+    remaining = [p for p in owns_edits if not blocked(p) and not is_testkit(p)]
+    outer_only_fixtures = (
+        isinstance(card, dict) and card.get("kind") == "outer"
+        and bool(remaining) and all(_is_fixture_like_path(p) for p in remaining)
+    )
+    if not remaining or outer_only_fixtures:
+        return _is_fallback_product_path(path, challenges)
+    return False
 
 
 def _is_bad_patch_file(path, card, challenges=None):
     if not isinstance(path, str) or not path:
         return False
-    if _is_test_file(path, card) or _is_fixture_path(path, card):
+    if _is_test_file(path, card) or _is_fixture_path(path, card) or path.startswith("check/"):
         return False
-    if path.startswith("check/"):
+    if _is_mutation_patch_file(path, card, challenges):
+        return True
+    if re.match(r"^crates/[^/]+/src/testkit(?:/|$)", path):
         return False
-    if isinstance(card, dict):
-        for key in ("owns", "edits", "creates"):
-            vals = card.get(key)
-            if isinstance(vals, list) and path in [v for v in vals if isinstance(v, str)]:
-                return True
-    if _card_product_files(card):
+    if path.startswith("crates/") or path.startswith(("packs/", "install/", "clients/")):
+        return True
+    if path.startswith(("tools/", "evals/", "docs/", ".github/")):
+        if isinstance(card, dict):
+            for key in ("owns", "edits", "creates"):
+                vals = card.get(key)
+                if isinstance(vals, list) and path in [v for v in vals if isinstance(v, str)]:
+                    return True
         return False
-    return _is_fallback_product_path(path, challenges)
+    return False
 
 
 def _git_patch_files(tree, patch_text):
@@ -1620,7 +1648,7 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
     contents = {}
     kind_by_catches = {c.get("catches"): c.get("kind") for c in challenges
                        if isinstance(c, dict) and isinstance(c.get("catches"), str)}
-    for p in list(manifest.get("patches", [])) + list(manifest.get("challenges", [])):
+    for p in list([] if run_only else manifest.get("patches", [])) + list(manifest.get("challenges", [])):
         if isinstance(p, dict):
             rels = []
             for attr in ("patch", "script"):
@@ -1668,7 +1696,7 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
             rc, out, timed = _run_cmd(tree, cmd, env=run_env)
             outcomes["baseline"] = {"status": "ok" if rc == 0 and not timed else "fail", "exit": rc,
                                      "commit": head_sha, "command_exit": rc}
-            def replay(pid, patch_path, cases, assertion):
+            def replay(pid, patch_path, cases, assertion, challenge=False):
                 patch_text = _show(repo, check_sha, patch_path or "")
                 rec = {"id": pid, "commit": head_sha, "command": cmd, "patch_applied": False,
                        "compiled": False, "exit": None, "command_exit": None, "status": "patch_failed",
@@ -1681,7 +1709,8 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
                     rec["message"] = "补丁改了测试文件或看不出改了哪个文件"
                     outcomes["results"].append(rec)
                     return
-                if any(not _is_bad_patch_file(f, card, challenges) for f in files):
+                checker = _is_bad_patch_file if challenge else _is_mutation_patch_file
+                if any(not checker(f, card, challenges) for f in files):
                     rec["message"] = "补丁改了测试、夹具或不属于本卡的文件"
                     outcomes["results"].append(rec)
                     return
@@ -1770,7 +1799,7 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
                             if patch_ref and not str(assertion).strip():
                                 errors.append(f"挑战 {cid}: 没有断言原文")
                             if patch_ref:
-                                replay(cid, patch_ref, cases, assertion)
+                                replay(cid, patch_ref, cases, assertion, challenge=True)
                             else:
                                 outcomes["results"].append({
                                     "id": cid, "commit": head_sha, "command": "challenge", "patch_applied": False,
@@ -1897,13 +1926,13 @@ def main(argv=None):
                     continue
                 cid = ch.get("id") if isinstance(ch, dict) else None
                 errors.append(f"挑战 {cid}: 缺少 script 或 cases")
-                continue
             cid = ch.get("id") if isinstance(ch, dict) else None
             if cid and cid not in expected:
                 selected.append(cid)
                 expected[cid] = {"cases": ch.get("cases") or [], "assertion": ch.get("assertion") or "", "mode": "challenge"}
         errors += verify_checkout(manifest, meta["base"], a.head, outcomes.get("check"))
-        errors += verify_outcomes(selected, meta, outcomes, a.head, expected)
+        if not (trial and not selected):
+            errors += verify_outcomes(selected, meta, outcomes, a.head, expected)
     else:
         errors = run_round(a.repo, a.card, a.base, a.head, a.check, a.outcomes, pr_body_text)
     for e in errors:
