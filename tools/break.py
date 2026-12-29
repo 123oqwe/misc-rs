@@ -1040,7 +1040,7 @@ def _result_line_ok(line, token):
     for _ in range(3):
         text = re.sub(r"^>\s*", "", text)
         text = re.sub(r"^#+\s*", "", text)
-        text = re.sub(r"^[-*]\s*\[[ xX]\]\s*", "", text)
+        text = re.sub(r"^[-*]\s*\[[xX]\]\s*", "", text)
         text = re.sub(r"^\d+\.\s*", "", text)
         if text.startswith(("- ", "* ")):
             text = text[2:].strip()
@@ -1536,7 +1536,7 @@ def _script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
             else:
                 rec["status"] = "timeout" if timed1 else "before_failed"
                 rec["message"] = out1[-1800:] or "good tree script failed"
-                rec["challenge_error"] = "never went red"
+                rec["challenge_error"] = "timed out on the good tree" if timed1 else "failed on the good tree"
             return rec
         got = _script_did(out1)
         if got is None:
