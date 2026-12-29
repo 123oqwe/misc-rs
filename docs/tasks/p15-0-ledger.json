@@ -1,0 +1,178 @@
+{
+  "area": "ledger",
+  "tasks": [
+    {
+      "id": "P15-L92",
+      "title": "修 #407：五条测试的等法与 store_put 证据",
+      "stage": "0",
+      "kind": "fix",
+      "tier": "light",
+      "size": "S",
+      "what": "修 #407：按 #407 最后一张表改五条测试（含 cancel_kills）的等法，并把要看 OA_PERF 的 store_put_blob_vs_count 证据附上；断言和期望值一个字不动。",
+      "owns": [],
+      "edits": [
+        "crates/agent-std/tests/env_local.rs",
+        "crates/agent-std/tests/mutation_gap_310.rs",
+        "crates/agent-std/tests/perf.rs",
+        "crates/agent-cli/tests/box/os_box_trial.rs"
+      ],
+      "tests": [],
+      "os": ["linux", "macos", "windows"],
+      "read": ["06-5"],
+      "after": [],
+      "covers": [],
+      "contract": {
+        "accept": "五条测试按 #407 最后一张表改完，好产品绿，弄坏对应产品处红在原断言上，断言和期望值一个字不动；store_put_blob_vs_count 的证据满足三系统 20 遍",
+        "reject": "删断言、放宽期望值、滤掉错误输出、照 17e9d513 带进滤行比法或靠反复重跑遮住偶发红",
+        "groups": [[1, 2, 3, 4, 5]],
+        "bad_samples": []
+      },
+      "cases": [
+        {
+          "name": "boundary_exit_keeps_code",
+          "kind": "ok",
+          "expect": "pass",
+          "rule": ["06-5"],
+          "where": "test:crates/agent-std/tests/env_local.rs",
+          "given": "按 #407 最后一张表：boundary_exit_keeps_code 的 timeout_ms 4000→10000、sleep 4500→10500；另弄坏产品处：删掉截止以后那次 `try_wait_leader`",
+          "when": "先跑好产品，再跑弄坏后的产品",
+          "then": "好产品绿，弄坏的红在原来的断言上，断言和期望值一个字没动"
+        },
+        {
+          "name": "cancel_drains_queued_chunks_into_capture",
+          "kind": "ok",
+          "expect": "pass",
+          "rule": ["06-5"],
+          "where": "test:crates/agent-std/tests/mutation_gap_310.rs",
+          "given": "按 #407 最后一张表：接收端照旧一块都不收；命令改 yes | head -c 20000; echo x > ready.txt; sleep 5，等 ready.txt 最多 10 秒再取消（等 owner 点头）；另弄坏产品处：`drain_after_stop` 里不做 `capture.push`",
+          "when": "先跑好产品，再跑弄坏后的产品",
+          "then": "好产品绿，弄坏的红在原来的断言上，断言和期望值一个字没动"
+        },
+        {
+          "name": "background_killed",
+          "kind": "ok",
+          "expect": "pass",
+          "rule": ["06-5"],
+          "where": "test:crates/agent-std/tests/env_local.rs",
+          "given": "按 #407 最后一张表：等 2 秒那句不动；命令改 (sleep 1 & echo up > up.txt; wait; echo late > late.txt) & while [ ! -f up.txt ]; do :; done; echo started（等 owner 点头）；另弄坏产品处：领头进程退出以后不杀整棵进程树",
+          "when": "先跑好产品，再跑弄坏后的产品",
+          "then": "好产品绿，弄坏的红在原来的断言上，断言和期望值一个字没动"
+        },
+        {
+          "name": "cancel_kills",
+          "kind": "ok",
+          "expect": "pass",
+          "rule": ["06-5"],
+          "where": "test:crates/agent-std/tests/env_local.rs",
+          "given": "owner 已点头：命令只换 sleep 5 & echo start; wait；另弄坏产品处：取消以后不杀整棵进程树",
+          "when": "先跑好产品，再跑弄坏后的产品",
+          "then": "好产品绿，弄坏的红在原来的断言上，断言和期望值一个字没动"
+        },
+        {
+          "name": "reap_waits_for_stdin_eof",
+          "kind": "ok",
+          "expect": "pass",
+          "rule": ["06-5"],
+          "where": "test:crates/agent-cli/tests/box/os_box_trial.rs",
+          "given": "按 #407 原文：先写进去 1 MiB 再断言；另弄坏产品处：读一点就提前退出",
+          "when": "先跑好产品，再跑弄坏后的产品",
+          "then": "好产品绿，弄坏的红在原来的断言上，断言和期望值一个字没动"
+        }
+      ],
+      "red_cmd": "cargo nextest run --workspace --locked",
+      "green_cmd": "cargo nextest run --workspace --locked",
+      "how": {
+        "say": "按 #407 最后一张表改五条测试的等法，并附上要 OA_PERF 的 store_put 证据。",
+        "use": [],
+        "change": [
+          {"file": "crates/agent-std/tests/env_local.rs", "at": "boundary_exit_keeps_code", "to": "按 #407 最后一张表把 timeout_ms 4000→10000、std::thread::sleep 4500→10500，保留固定上限的放大；断言和期望值不动"},
+          {"file": "crates/agent-std/tests/mutation_gap_310.rs", "at": "cancel_drains_queued_chunks_into_capture", "to": "接收端照旧一块都不收；命令改 yes | head -c 20000; echo x > ready.txt; sleep 5，等 ready.txt 最多 10 秒再取消（等 owner 点头）"},
+          {"file": "crates/agent-std/tests/env_local.rs", "at": "background_killed", "to": "等 2 秒那句不动；命令改 (sleep 1 & echo up > up.txt; wait; echo late > late.txt) & while [ ! -f up.txt ]; do :; done; echo started（等 owner 点头）"},
+          {"file": "crates/agent-std/tests/perf.rs", "at": "store_put_blob_vs_count", "to": "同样 500 次量三轮、每轮新开会话，取三个比值里中间那个比 2.0（等 owner 点头）"},
+          {"file": "crates/agent-cli/tests/box/os_box_trial.rs", "at": "reap_waits_for_stdin_eof", "to": "先写满管道再断言进程没退；只加等待，不改原断言"},
+          {"file": "crates/agent-std/tests/env_local.rs", "at": "cancel_kills", "to": "只把命令改为 sleep 5 & echo start; wait，让 sleep 先起好再报 start；断言一个字不动（owner 已点头）"}
+        ],
+        "write": [],
+        "steps": [
+          {"do": "按 `crates/agent-std/tests/env_local.rs`、`crates/agent-std/tests/mutation_gap_310.rs`、`crates/agent-cli/tests/box/os_box_trial.rs` 改五条测试的等法；`store_put_blob_vs_count` 的证据另附。", "green": ["boundary_exit_keeps_code", "cancel_drains_queued_chunks_into_capture", "background_killed", "cancel_kills", "reap_waits_for_stdin_eof"]}
+        ],
+        "red": "先看它红的是 `boundary_exit_keeps_code`：删掉截止以后那次 `try_wait_leader`，它要红在原来的断言上。"
+      },
+      "evidence": ["五条各条的好产品绿、弄坏对应产品处变红的运行链接", "`store_put_blob_vs_count` 要设 `OA_PERF` 才真跑，进不了这套红绿：弄坏那一遍变红的运行链接、好的 20 遍的链接", "三个系统各连跑 20 遍的运行链接"],
+      "notes": "照 #407 最后一条评论（12-29 15:21Z）那张表登记：`17e9d513` 和原“修法”第 1 条都作废，不带滤行比法。没有产品代码要改，但要分两次提交，例如先改 `agent-std` 那三个文件，再改 `os_box_trial.rs`。只准改点名的五条测试，断言和期望值一个字不动；cancel_drains_queued_chunks_into_capture、background_killed、store_put_blob_vs_count 三条标着等 owner 点头，owner 点头以后才许动；cancel_kills 命令换 sleep 5 & echo start; wait 是 owner 12-29 已点头的；boundary_exit_keeps_code 按表保留放大固定上限。"
+    },
+    {
+      "id": "P15-L93",
+      "title": "修 #435：同一刻多个拨钟等待者取消一个不丢 .next",
+      "stage": "0",
+      "kind": "fix",
+      "tier": "light",
+      "size": "S",
+      "what": "修 #435：wait_until_impl 的到期时刻改为按等待者计数，取消一个等待者不把同一刻的另一个等待者的 .next 抹掉。",
+      "owns": [],
+      "edits": [
+        "crates/agent-runtime/src/seam.rs",
+        "crates/agent-runtime/tests/testkit/seam.rs"
+      ],
+      "tests": [],
+      "read": ["06-5"],
+      "after": [],
+      "covers": [],
+      "benign": ["different_deadlines_cancel_early_keeps_late"],
+      "contract": {
+        "accept": "两个等待者等同一刻，取消一个时 .next 仍是那一刻，另一个到点能醒；两个都取消才删 .next；不同刻取消早的留下晚的",
+        "reject": "取消一个等待者把同一刻另一个还在等的 .next 抹掉，或集合仍只存有没有不记次数",
+        "groups": [[1, 2, 3]],
+        "bad_samples": []
+      },
+      "cases": [
+        {
+          "name": "same_deadline_cancel_one_keeps_next",
+          "kind": "ok",
+          "rule": ["06-5"],
+          "where": "test:crates/agent-runtime/tests/testkit/seam.rs",
+          "given": "两个等待者都等到同一刻 08:00，取消其中一个",
+          "when": "看拨钟文件 .next 的内容，再把钟拨到那一刻",
+          "then": ".next 仍是那一刻，另一个等待者醒"
+        },
+        {
+          "name": "cancelling_both_removes_next",
+          "kind": "ok",
+          "expect": "pass",
+          "rule": ["06-5"],
+          "where": "test:crates/agent-runtime/tests/testkit/seam.rs",
+          "given": "两个等待者都等到同一刻，两个都取消",
+          "when": "看拨钟文件 .next 是否存在",
+          "then": "好产品绿；弄坏处：走的时候不删 .next，它必须红"
+        },
+        {
+          "name": "different_deadlines_cancel_early_keeps_late",
+          "kind": "benign",
+          "expect": "pass",
+          "rule": ["06-5"],
+          "where": "test:crates/agent-runtime/tests/testkit/seam.rs",
+          "given": "两个等待者等到不同的时刻，取消早的那个",
+          "when": "看拨钟文件 .next 的内容",
+          "then": "好产品绿；弄坏处：取消一个就把整份 .next 删掉，它必须红"
+        }
+      ],
+      "red_cmd": "cargo nextest run -p agent-runtime --features testkit --test testkit seam::",
+      "green_cmd": "cargo nextest run -p agent-runtime --features testkit --test testkit seam::",
+      "how": {
+        "say": "修掉同一刻两个等待者取消一个就丢 .next 的问题，补上三条用例（不同刻一条为 benign 回归）。",
+        "use": [],
+        "change": [
+          {"file": "crates/agent-runtime/src/seam.rs", "at": "wait_until_impl", "to": "到期时刻按 BTreeMap<u64, usize> 记次数，放进去加一，走的时候减一，减到 0 才删"},
+          {"file": "crates/agent-runtime/tests/testkit/seam.rs", "at": "clock_file_moves_a_real_process", "to": "在现有 seam 测试旁补同一刻取消一个、两个都取消、不同刻取消早的三条用例（不同刻一条为 benign 回归）"}
+        ],
+        "write": [],
+        "steps": [
+          {"do": "把 `crates/agent-runtime/src/seam.rs` 的 `wait_until_impl` 的到期集合改为计数（`DeadlineGuard` 解锁按次数），并在 `crates/agent-runtime/tests/testkit/seam.rs` 的 `clock_file_moves_a_real_process` 旁补三条测试（不同刻一条为 benign 回归）。", "green": ["same_deadline_cancel_one_keeps_next", "cancelling_both_removes_next", "different_deadlines_cancel_early_keeps_late"]}
+        ],
+        "red": "先使 `same_deadline_cancel_one_keeps_next` 红：集合只存有没有，取消一个后 .next 被删；改成计数后三条都绿。"
+      },
+      "evidence": ["三条用例的红绿结果；真拨钟测试件的运行链接"],
+      "notes": "改 crates/agent-runtime/src/seam.rs 的 wait_until_impl；测试写在现有 seam 测试旁。别把集合改回只存有没有；先写用例看它红。"
+    }
+  ]
+}
