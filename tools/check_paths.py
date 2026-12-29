@@ -809,6 +809,7 @@ def _outer_registry_errors(root, mb, head, tid, card):
         return ["blocks.json: 顶层不是对象"], False
     touched_outer = False
     added = []
+    added_cards = set()
     for c in gout(root, "rev-list", "--reverse", f"{mb}..{head}").splitlines():
         ps = gout(root, "rev-list", "--parents", "-n1", c).split()
         files = gout(root, "diff-tree", "--no-commit-id", "--name-only", "-r", f"{c}^", c).splitlines()
@@ -855,8 +856,19 @@ def _outer_registry_errors(root, mb, head, tid, card):
         for x in nb:
             if x not in ob:
                 added.append(x)
+                added_cards.add(x)
     if not touched_outer and added:
         errors.append("the registry is changed by the outer author, not the writer")
+    if added_cards:
+        outdir = root / "target" / "outer"
+        files = [f for f in outdir.rglob("*") if f.is_file()] if outdir.is_dir() else []
+        if not files:
+            print("stubs are checked by outer.py gate")
+        else:
+            txt = "\n".join(f.read_text(encoding="utf-8", errors="replace") for f in files)
+            for z in sorted(added_cards):
+                if f"not built yet: {z}" not in txt and not re.search(rf"\bstub\s+{z}\b", txt):
+                    errors.append(f"no stub {z} in this run")
     for k in set(old) | set(new):
         if k == "outer":
             continue
