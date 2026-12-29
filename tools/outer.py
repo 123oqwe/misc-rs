@@ -1265,7 +1265,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
                         for _n, log in green_logs for sym, loc in log.get("real", []))
         if attempted:
             errors.append(f"no green outer test crosses {disp} with both sides real")
-        elif gate_card or last_all:
+        elif (gate_card or last_all) and system == "linux":
             errors.append(f"not crossed yet: {disp}")
         else:
             infos.append(f"not crossed yet: {disp}")

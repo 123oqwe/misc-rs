@@ -381,7 +381,7 @@ jobs:
           sys.exit(0 if want else 1)
           INLINE
               then
-                echo "::notice::this card has checks on macos; they run before merge"
+                echo "::notice::this card needs macos, windows: they start when os-matrix is added after linux is green; merging needs both"
               fi
               ;;
           esac
