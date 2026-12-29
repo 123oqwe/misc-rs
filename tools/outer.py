@@ -955,7 +955,6 @@ def scan_errors(root, reg, cards, merged):
                 rp = p.relative_to(root).as_posix()
                 errors.append(f"{rp}:1: empty script exits 0 without saying not built yet")
                 stub_errors += 1
-    # SQL writes on somebody else's table
     tables = reg.get("tables") or {}
     for rel, p in src_files(root):
         if "/src/" not in rel:
@@ -1172,7 +1171,6 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
         if missing:
             waiting_by_piece.setdefault(pid, []).append((name, missing))
             continue
-        # due now
         res = result_now(root, tests, e, system)
         if res is None:
             errors.append(f'no results yet: "{name}" did not run' if data is None else f'no test named "{name}"')
@@ -1202,12 +1200,10 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
             else:
                 errors.append(f'"{name}" is red again in block {e.get("block")} ({pid})')
             continue
-        # not passed: missing/ignored/skip output
         if res.get("status") in ("ignored", "skipped") or SKIP_LINE_RE.search(res.get("output") or ""):
             errors.append(f'"{name}" did not run (skipped)')
         else:
             errors.append(f'"{name}" did not run')
-    # early green detection on waiting entries with passed results
     for e in entries:
         if not isinstance(e, dict) or entry_lane(e) != "ci":
             continue
@@ -1216,7 +1212,6 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
         missing = [b for b in by if b not in merged]
         if missing and judged_here(root, cards, e, system, runner_os) and passed(tests.get(name)):
             early.append(f'green before its cards: "{name}" (waits for {", ".join(missing)}). Is the check too loose?')
-    # seam/cut/fake checks for green entries
     for e, res in green_entries:
         name = e.get("name")
         text = _read_seam_log(seam_dir, name)
@@ -1235,7 +1230,6 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
             for f in bad_fakes:
                 errors.append(f'the crossing in "{name}" replaced {f} with a fake')
         res["_seam"] = log
-    # cross & uncalled marked
     uncovered, ambiguous_calls, ambiguous_areas, nobody, marked = compute_cross(root, reg, cards, merged)
     for msg in ambiguous_calls:
         infos.append(f"ambiguous cross-block call: {msg}")
@@ -1298,7 +1292,6 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
         elif gate_card:
             for sym in sorted(nobody):
                 infos.append(f"nobody calls yet: {sym}")
-    # summary lines per piece
     pids = []
     for pid in piece_order:
         if pid not in pids and pid in status["total"]:
@@ -1508,7 +1501,6 @@ def _proof_assertion_reason(out, root=None, first_sha=None):
         if token in ("unwrap", "expect", "unwrap_err", "expect_err"):
             return "", f"{token} at {rel}:{line_no}:{col_no}"
     else:
-        # without repo text, still reject obvious method names at column if provided? keep message check
         pass
     for pref in ("index out of bounds", "attempt to ", "already borrowed", "already mutably borrowed",
                  "called `Result::unwrap()`", "called `Option::unwrap()`", "called `Result::expect()`", "called `Option::expect()`"):
@@ -1965,7 +1957,6 @@ def cmd_scan(a, root):
     cards = load_cards(root)
     merged, err = history_state(root)
     if err:
-        # scan can still inspect source without history
         merged = set()
     errors, stub_errors = scan_errors(root, reg, cards, merged)
     for line in errors:
