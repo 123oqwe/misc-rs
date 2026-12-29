@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """CI 用：检查一张任务卡的分支先红后绿、交过的测试只许增加。退出码：0 通过，1 违反规则，2 用法错或 git 出错。"""
 import argparse
+import ast
+import builtins
 import difflib
 import fnmatch
 import json
@@ -66,6 +68,109 @@ def single_ok(card, changes):
         for files in changes for p in files)
 
 
+
+HOOK = re.compile(r"^(?:setUp|tearDown|setUpClass|tearDownClass|setUpModule|tearDownModule|setUpTestData|setup_module|teardown_module|setup_class|teardown_class|setup_method|teardown_method|setup_function|teardown_function|pytest_(?:configure|sessionstart|sessionfinish|collection_modifyitems|addoption|cmdline_main|runtest_[a-z_]+)|load_tests|run)$")  # 测试框架自己会去叫的名字
+def _py_names(src):  # {(哪个类里, 名字): [(哪一类, 内容)…]}，没名字的语句记在 None 下；只看意思，不看空格、注释
+    out = {}
+    put = lambda scope, name, kind, what: out.setdefault((scope, name), []).append((kind, what))
+    def walk(body, scope):
+        for n in body:
+            targets = n.targets if isinstance(n, ast.Assign) else [n.target] if isinstance(n, ast.AnnAssign) else []
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                put(scope, n.name, "def", ast.dump(n))
+            elif isinstance(n, ast.ClassDef):
+                put(scope, n.name, "class", " ".join(map(ast.dump, n.bases + n.keywords + n.decorator_list)))
+                walk(n.body, f"{scope}{n.name}.")
+            elif isinstance(n, (ast.Import, ast.ImportFrom)):
+                for a in n.names:
+                    put(scope, a.asname or a.name, "import", f"{getattr(n, 'level', 0)} {getattr(n, 'module', '')} {a.name}")
+            elif targets and all(isinstance(t, ast.Name) for t in targets):
+                for t in targets:
+                    put(scope, t.id, "value", ast.dump(n))
+            elif not isinstance(n, ast.Pass) and not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant)):
+                put(scope, None, "other", ast.dump(n))
+    walk(ast.parse(src).body, "")
+    return out
+def _late_py(before, after, mine, scaffold, add):  # 开始写实现以后，这次改动里不许的名字
+    try:
+        old, new = _py_names(before), _py_names(after)
+    except (SyntaxError, ValueError):
+        return ["解析不了"]
+    bad = []
+    for key in sorted(set(old) | set(new), key=str):
+        (scope, name), was, now = key, old.get(key, []), new.get(key, [])
+        if was == now:
+            continue
+        kinds, root = {k for k, _ in was + now}, (name or "").split(".")[0]
+        hook, home = HOOK.match(name or ""), scope and scope in {s for s, _ in mine}  # home：自己交的测试就在这个类里
+        if scope and ("", scope.split(".")[0]) not in old:  # 整个新加的类
+            ok = add and name is not None
+        elif was or name is None or len(now) != 1:  # 改了、删了、重名了、没名字的语句
+            ok = scaffold and kinds == {"def"} and len(was) == len(now) and key not in mine and not (hook and (home or not scope))
+        elif hook or (not scope and hasattr(builtins, root)):  # 新名字盖住框架的、Python 自带的
+            ok = False
+        elif kinds == {"class"} or (kinds == {"def"} and name.startswith("test_")):
+            ok = add and (kinds == {"def"} or not scope)
+        elif kinds == {"import"} and add:
+            same = [x for (s, n), v in old.items() if not s and n and n.split(".")[0] == root for x in v]
+            if same:
+                old_ok = all(k == "import" and w.startswith("0  ") and w[3:].split()[0].startswith(root) for k, w in same)
+                nw = now[0][1]
+                new_ok = nw.startswith("0  ") and nw[3:].split()[0].startswith(root)
+                ok = not scope and old_ok and new_ok
+            else:
+                ok = not scope and bool(name) and name not in ("*", "load_tests")
+        else:
+            ok = scaffold and not home
+        if not ok:
+            bad.append(f"{scope}{name or '顶层语句' if not scope else name or '类里的语句'}")
+    return bad
+def _merged_ok(root, c, parents, p, text):  # 合并主干：和 git 自己合出来的一样；这个文件真有冲突，就每条都得来自一边、两边新加的都在
+    r = subprocess.run(["git", "-c", "core.quotePath=false", "merge-tree", "--write-tree", "--name-only", *parents[:2]],
+                       cwd=root, capture_output=True, text=True)
+    if r.returncode not in (0, 1):
+        raise RuntimeError(f"git merge-tree: {r.stderr.strip()}")
+    lines = r.stdout.split("\n\n")[0].splitlines()
+    if p not in lines[1:]:
+        return text(c, p) == text(lines[0], p)
+    if not p.endswith(".py"):
+        return False
+    base = gout(root, "merge-base", *parents[:2]).split()[0]
+    try:
+        o, a, b, m = (_py_names(text(rev, p)) for rev in (base, *parents[:2], c))
+    except (SyntaxError, ValueError):
+        return False
+    most = lambda k: max(len(a.get(k, [])), len(b.get(k, []))) if k[1] else len(a.get(k, [])) + len(b.get(k, [])) - len(o.get(k, []))
+    return all(len(v) <= most(k) and all(x in a.get(k, []) + b.get(k, []) for x in v)
+               for k, v in m.items()) and \
+        all(x in m.get(k, []) for side in (a, b) for k, v in side.items() for x in v if x not in o.get(k, []))
+def late_changes(root, commits, changes, guarded, scaffold, is_impl, text):  # 开始写实现以后，交过的 Python、shell 测试不许动
+    bad, mine, started = [], {}, False
+    for idx, (c, files) in enumerate(zip(commits, changes), 1):
+        parents = gout(root, "rev-list", "--parents", "-n1", c).split()[1:]
+        say = lambda p, what="": bad.append(f"第 {idx} 个提交 {c[:10]}: submitted test changed after the first implementation commit: {p} {what}".rstrip())
+        impl = idx > 1 and any(is_impl(p) for p in files)  # 头一个提交归上面那条管
+        started = started or impl
+        if len(parents) > 1:
+            for p in sorted(guarded) if started else []:
+                if not _merged_ok(root, c, parents, p, text):
+                    say(p, "（合并时另改了；真要改，请 owner 贴 test-change-ok）")
+            continue
+        for p in sorted(guarded & set(files)):
+            before, after = text(c + "^", p), text(c, p)
+            if started and (impl or before):
+                if not p.endswith(".py") or (impl and (p not in scaffold or not before)):
+                    say(p)
+                else:
+                    for name in _late_py(before, after, mine.get(p, set()), p in scaffold, not impl):
+                        say(p, name)
+            if not impl and p.endswith(".py"):
+                try:
+                    old, new = _py_names(before), _py_names(after)
+                    mine.setdefault(p, set()).update(k for k in new if old.get(k) != new[k])
+                except (SyntaxError, ValueError):
+                    pass
+    return bad
 def check_proof(card, proof):
     if not isinstance(proof, dict) or not isinstance(proof.get("cases"), dict):
         return ["proof is not a JSON object with cases"]
@@ -246,8 +351,21 @@ def main() -> int:
                 return gbytes(root, "show", f"{rev}:{p}")
             except (RuntimeError, ValueError):
                 return b""
+        def has_file(rev, p):
+            try:
+                gbytes(root, "cat-file", "-e", f"{rev}:{p}")
+                return True
+            except (RuntimeError, ValueError):
+                return False
         def content(rev, p):
             return raw(rev, p).decode("utf-8", "replace")
+        guarded = {p for p in allowed if p.endswith((".py", ".sh")) and not (p in base_files and "test-change-ok" in labels)}
+        scaffold = {p for k in ("edits", "owns") for p in card.get(k) or [] if isinstance(p, str) and p in base_files}
+        is_impl = lambda p: not (test_like(p) or first_ok(p, raw_tests, fixtures) or
+                                 (kind == "gate" and p.startswith(("docs/gates/", "tests/data/", "evals/evidence/"))) or
+                                 ("fix-main" in labels and p.startswith("docs/tasks/")))
+        if kind not in ("tests", "docs") and not gate_only:  # 这几种没有“写实现”这一步，一个提交交完也行
+            bad += late_changes(root, commits, changes, guarded, scaffold, is_impl, content)
         first_frozen, first_lines = {}, {}  # test-change-ok gates the checks below
         submitted_tests, submitted_samples = {}, {}
         if commits:
@@ -350,7 +468,10 @@ def main() -> int:
                 if not any([l.strip() for l in s[1]] == list(lines) for s in segs):
                     bad.append(f"head {head[:10]}: submitted test changed or removed: {p} {name}")
         for p in sorted(submitted_samples):
-            if p.startswith("tests/data/keys/"):
+            head_has = has_file(head, p)
+            if not head_has:
+                bad.append(f"head {head[:10]}: submitted sample changed or removed: {p}")
+            elif p.startswith("tests/data/keys/"):
                 before_lines = submitted_samples[p].decode("utf-8", "replace").splitlines()
                 after_lines = raw(head, p).decode("utf-8", "replace").splitlines()
                 from collections import Counter
