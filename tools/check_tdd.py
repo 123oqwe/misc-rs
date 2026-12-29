@@ -422,7 +422,8 @@ def main() -> int:
                 for issue in growth_issues(content(prev, p), content(c, p), allow,
                                            p == "crates/agent-std/tests/provider_live.rs",
                                            p.endswith((".py", ".sh")), p not in base_files, path=p,
-                                           skeleton=str(card.get("id", "")).startswith("P15-G")):
+                                           skeleton=str(card.get("id", "")).startswith("P15-G"),
+                                           scaffold=CP["scaffold_for"](card, p) if idx > 1 or p in base_files else ()):
                     bad.append(f"第 {idx} 个提交 {c[:10]}: {p}: {issue}")
         if first_frozen or first_lines:
             for p in sorted(set(first_frozen) | set(first_lines)):
