@@ -914,9 +914,9 @@ def scan_errors(root, reg, cards, merged):
     stub_errors = 0
     for rel, p in src_files(root):
         text = p.read_text(encoding="utf-8", errors="replace")
-        for lineno, line in enumerate(text.splitlines(), 1):
-            raw = line.split("//", 1)[0]
-            for m in re.finditer(r'stub!\s*\(\s*"([^"]+)"', raw):
+        code_all = _strip_code(text, keep_strings=True)
+        for lineno, line in enumerate(code_all.splitlines(), 1):
+            for m in re.finditer(r'stub!\s*\(\s*"([^"]+)"', line):
                 cid = m.group(1)
                 if not ID_RE.fullmatch(cid) or cid not in cards:
                     errors.append(f"{rel}:{lineno}: no such card {cid}")
@@ -930,14 +930,14 @@ def scan_errors(root, reg, cards, merged):
                 if cid in merged:
                     errors.append(f"{rel}:{lineno}: {cid} is merged but its stub is still there")
                     stub_errors += 1
-        for m in re.finditer(r"\bfn\s+[A-Za-z_][A-Za-z0-9_]*\s*(?:<[^{}]*?>)?\s*\([^)]*\)[^{]*\{([^{}]*)\}", text, re.S):
+        for m in re.finditer(r"\bfn\s+[A-Za-z_][A-Za-z0-9_]*\s*(?:<[^{}]*?>)?\s*\([^)]*\)[^{]*\{([^{}]*)\}", code_all, re.S):
             body = m.group(1).strip()
             if re.fullmatch(r"todo!\s*\([^)]*\)\s*;?", body):
-                ln = text[:m.start()].count("\n") + 1
+                ln = code_all[:m.start()].count("\n") + 1
                 errors.append(f"{rel}:{ln}: empty function uses todo!()")
                 stub_errors += 1
             elif re.fullmatch(r"panic!\s*\(.*\)\s*;?", body, re.S):
-                ln = text[:m.start()].count("\n") + 1
+                ln = code_all[:m.start()].count("\n") + 1
                 errors.append(f"{rel}:{ln}: empty function panics instead of saying not built yet")
                 stub_errors += 1
     for rel in ("tools", "scripts"):
