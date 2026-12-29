@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """外环登记与实跑核对：gate scan mine due report filter。
-
 只读登记（docs/tasks/blocks.json，缺时退到提案）和源码/记录，不改业务代码。
 """
 import argparse
@@ -15,7 +14,6 @@ import runpy
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
-
 DEFAULT_ROOT = pathlib.Path(__file__).resolve().parent.parent
 ID_RE = re.compile(r"^(?:P[0-3]-[A-Z]\d\d|P15-[A-Z]\d\d)$")
 TITLE_RE = re.compile(r"^\[((?:P[0-3]-[A-Z]\d\d|P15-[A-Z]\d\d))\]")
