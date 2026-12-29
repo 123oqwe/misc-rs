@@ -51,7 +51,10 @@ fn live_jobs_gated() {
         );
     }
     let explore = job("explore");
-    assert!(!explore.lines().any(|l| l.starts_with("    if:")), "explore 不该有作业级 if:");
+    assert!(
+        !explore.lines().any(|l| l.starts_with("    if:")),
+        "explore 不该有作业级 if:"
+    );
 }
 
 #[test]
