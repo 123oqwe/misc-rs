@@ -597,8 +597,9 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
         out = {o: collections.defaultdict(list) for o in (*OSES, "")}
         for name, segs in blocks.items():
             for n, ls, tested in segs:
+                vals = _values(ls)
                 for o in () if tested else (*_on(where[n][1]), ""):
-                    out[o][(where[n][0], name)] += _values(ls)
+                    out[o][(where[n][0], name)] += vals
         return out
     given_old, given_new = helpers(ob, mods_old), helpers(nb, mods_new)
     inside = {n for a, z, _ in ranges_old for n in range(a, z)}
@@ -622,7 +623,9 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
             place = (mods_old[n][0], name); used = users[place]
             if near_old and not (name in outer and (kind(place[0]) or name) in outer) and not used and not re.match(r"\s*pub\b", ls[0]):  # `pub` 的，别的文件会叫
                 continue
-            if tested or not _gives_value(ls) or name in scaffold and not any(re.search(r"\bassert|\bpanic!", l) for l in ls):
+            blocked_named = name in scaffold and (any(re.search(r"\bassert|\bpanic!", l) for l in ls)
+                                                 or any(re.search(r"\bassert|\bpanic!", l) for _, nl, _ in nb.get(name, []) for l in nl))
+            if tested or not _gives_value(ls) or name in scaffold and not blocked_named:
                 continue
             names = set(re.findall(r"\blet\s+(?:mut\s+)?(\w+)", "\n".join(ls)))
             old_body = "\n".join(ls)
@@ -656,7 +659,10 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
                     if not any(_holds(said_new[f], want, names) if f not in near_old[t] else _same(said_new[f], want) for f in now) and collections.Counter(v for v, _ in want) - (now_own - was):
                         got = []
                 if not any(_holds(v, want, names) for v in got):
-                    issues.append(f"line {n + 1}: helper value changed or removed in {name}（卡的 how.change 点了名的才许改）")
+                    if blocked_named:
+                        issues.append(f"line {n + 1}: 点了名也不行：这个帮手里有断言或 `panic!`，改它走 owner 准许")
+                    else:
+                        issues.append(f"line {n + 1}: helper value changed or removed in {name}（卡的 how.change 点了名的才许改）")
                     break
     return issues
 

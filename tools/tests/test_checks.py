@@ -5621,8 +5621,17 @@ class FreezeChecks(unittest.TestCase):
             issues = self.g(old, new, path="crates/x/tests/a.rs", **kw)
             self.assertEqual(bool(issues), bool(red), (name, issues))
             if red:
-                self.assertTrue(any("helper value changed or removed in " in i or "let literal changed or removed" in i for i in issues), (name, issues))
+                self.assertTrue(any("helper value changed or removed in " in i or "let literal changed or removed" in i or "点了名也不行：" in i for i in issues), (name, issues))
             self.assertTrue(not any("Traceback" in i for i in issues))
+
+    def test_named_scaffold_with_assert_or_panic_message(self):
+        old = '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n'
+        new = '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nassert!(true);\n43\n}\n'
+        issues = self.g(old, new, path="crates/x/tests/a.rs", scaffold={"want"})
+        self.assertTrue(any("点了名也不行：这个帮手里有断言或 `panic!`，改它走 owner 准许" in i for i in issues), issues)
+        new2 = '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nif x { panic!("x"); }\n43\n}\n'
+        issues2 = self.g(old, new2, path="crates/x/tests/a.rs", scaffold={"want"})
+        self.assertTrue(any("点了名也不行：这个帮手里有断言或 `panic!`，改它走 owner 准许" in i for i in issues2), issues2)
 
     def test_existing_test_files_unchanged_report_zero(self):
         root = TOOLS.parent
