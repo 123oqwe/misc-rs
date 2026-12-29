@@ -407,16 +407,18 @@ fn run_case(mode: &str) -> Result<String, String> {
             std::thread::sleep(Duration::from_millis(300));
         }
         "wide" | "wide_bad" => {
-            let wait_col = |prev: u16| { let mut col = prev; let mut same = 0; let mut changed = false; let start = Instant::now(); loop { std::thread::sleep(Duration::from_millis(10)); let c = parser.lock().unwrap().screen().cursor_position().1; if c != col { col = c; same = 0; changed = true; } else if changed { same += 1; if same >= 10 { return col; } } if start.elapsed() > Duration::from_secs(2) { return col; } } };
+            let wait_stable = |prev: u16| { let mut col = prev; let mut same = 0; let start = Instant::now(); loop { std::thread::sleep(Duration::from_millis(10)); let c = parser.lock().unwrap().screen().cursor_position().1; if c == col { same += 1; if same >= 20 { return col; } } else { col = c; same = 0; } if start.elapsed() > Duration::from_secs(10) { return col; } } };
+            let wait_for = |need: &str, leave: Option<u16>| { let start = Instant::now(); loop { let (c, s) = { let g = parser.lock().unwrap(); (g.screen().cursor_position().1, g.screen().contents()) }; if (need.is_empty() || s.contains(need)) && leave.map(|b| c != b).unwrap_or(true) { return c; } if start.elapsed() > Duration::from_secs(10) { return c; } std::thread::sleep(Duration::from_millis(10)); } };
             send("你好 world".as_bytes());
-            let base = wait_col(0);
+            let base = wait_stable(wait_for("你好 world", None));
             LAST_BASE.store(base as i32, Ordering::Relaxed);
             let mut chunk = Vec::new();
             for _ in 0..6 { chunk.extend_from_slice(b"\x1b[D"); }
             if mode == "wide" { chunk.extend_from_slice("们".as_bytes()); }
             send(&chunk);
-            let col = wait_col(base);
+            let col = if mode == "wide" { wait_stable(wait_for("你好们 world", None)) } else { wait_stable(wait_for("", Some(base))) };
             LAST_COL.store(col as i32, Ordering::Relaxed);
+            std::thread::sleep(Duration::from_millis(200)); // 学真人按回车，躲开 50ms 粘贴窗口
             send(b"\r");
         }
         "mixed" | "mixed_bad" => {
