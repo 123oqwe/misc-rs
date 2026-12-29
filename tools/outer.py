@@ -1460,7 +1460,7 @@ def _proof_assertion_reason(out, root=None, first_sha=None):
         return "", "python error is not an assertion"
     ms = list(re.finditer(r"panicked at (.+):(\d+):(\d+):", out))
     if not ms:
-        if "AssertionError" in out:
+        if "AssertionError" in out or "assertion failed" in out.lower():
             return out[:2000], ""
         return "", "no panic location"
     m = ms[-1]
