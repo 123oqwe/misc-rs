@@ -5633,6 +5633,17 @@ class FreezeChecks(unittest.TestCase):
         issues2 = self.g(old, new2, path="crates/x/tests/a.rs", scaffold={"want"})
         self.assertTrue(any("点了名也不行：这个帮手里有断言或 `panic!`，改它走 owner 准许" in i for i in issues2), issues2)
 
+    def test_type_annotation_and_comment_assert_not_false_positive(self):
+        old = 'fn want() -> Vec<i32> {\nlet x = vec![1];\nx\n}\n#[test]\nfn t() {\nassert_eq!(f(), want());\n}\n'
+        new = 'fn want() -> Vec<i32> {\nlet x: Vec<i32> = vec![1];\nx\n}\n#[test]\nfn t() {\nassert_eq!(f(), want());\n}\n'
+        self.assertEqual(self.g(old, new, path='crates/x/tests/a.rs'), [])
+        old2 = '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n// assert nothing\n42\n}\n'
+        new2 = '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n// assert nothing\n43\n}\n'
+        self.assertEqual(self.g(old2, new2, path='crates/x/tests/a.rs', scaffold={'want'}), [])
+        cp = runpy.run_path(str(TOOLS / "check_paths.py"))
+        c = {"how": {"change": [{"file": "crates/a/tests/a.rs", "at": "W::want", "to": "x"}]}}
+        self.assertEqual(cp["scaffold_for"](c, "crates/a/tests/a.rs"), {"want"})
+
     def test_existing_test_files_unchanged_report_zero(self):
         root = TOOLS.parent
         files = sorted(set(root.glob("crates/*/tests/**/*.rs")) | set(root.glob("tests/*/tests/**/*.rs")))

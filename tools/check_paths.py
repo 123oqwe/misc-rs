@@ -63,7 +63,7 @@ def _plain(text):  # 原始字符串、跨行的字符串都换成一行写完�
         i = j
     return re.sub(r'(?m)^([ \t]*(?:let|const|static|pub)\b[^\n;{"]*=)[ \t]*\n[ \t]*(b?"(?:\\.|[^"\\\n])*"[ \t]*;[^\n]*)', r"\1 \2\n", "".join(out))  # 值折到下一行的，接回来
 
-TOKEN_RE = re.compile(r"""(?P<skip>//[^\n]*|/\*.*?\*/|\.\s*expect(?:_err)?\s*\(\s*"(?:\\.|[^"\\])*"\s*\)|(?<![.])\.\d+)"""
+TOKEN_RE = re.compile(r"""(?P<skip>//[^\n]*|/\*.*?\*/|\.\s*expect(?:_err)?\s*\(\s*"(?:\\.|[^"\\])*"\s*\)|(?<![.])\.\d+|\blet\s+(?:mut\s+)?\w+\s*:\s*(?:&(?:'\w+\s+)?)?(?:mut\s+)?[A-Z]\w*(?:\s*<[^>{};]*>)?)"""
                       r"""|(?P<val>b?"(?:\\.|[^"\\])*"|b?'(?:\\[^']{1,8}|[^'\\])'|!?\b(?:true|false)\b|\bnull\b|\b(?:[A-Z]\w*::)*[A-Z]\w*\b(?!\s*::)"""
                       r"""|\.\.=|(?:[-+*/%]\s*)?(?<!\w)\d\w*(?:\.\d\w*)?)"""
                       r"""|(?P<field>(?<![:\w])[a-z_]\w*\s*:(?!:))|\b(?:match|if|while|return)\b|=>|\|+|[(){}\[\],;]""", re.S)
@@ -551,7 +551,7 @@ def scaffold_for(card, path):  # 卡的 `how.change` 在这个文件里点了名
         f, at = (x.get("file"), x.get("at")) if isinstance(x, dict) else (None, None)
         if isinstance(f, str) and isinstance(at, str) and fnmatch.fnmatchcase(path, f):
             for part in re.split(r"[、，,](?![^(]*\))", at):
-                m = re.match(r"\s*`?(?:pub(?:\([^)]*\))?\s+|async\s+|const\s+|fn\s+)*([A-Za-z_]\w*)", part)
+                m = re.match(r"\s*`?(?:(?:pub(?:\([^)]*\))?|async|const|fn)\s+)*(?:[A-Za-z_]\w*::)*([A-Za-z_]\w*)", part)
                 if m and not at.strip().startswith("+"):
                     out.add(m[1])
     return out
@@ -623,8 +623,9 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
             place = (mods_old[n][0], name); used = users[place]
             if near_old and not (name in outer and (kind(place[0]) or name) in outer) and not used and not re.match(r"\s*pub\b", ls[0]):  # `pub` 的，别的文件会叫
                 continue
-            blocked_named = name in scaffold and (any(re.search(r"\bassert|\bpanic!", l) for l in ls)
-                                                 or any(re.search(r"\bassert|\bpanic!", l) for _, nl, _ in nb.get(name, []) for l in nl))
+            clean = lambda lines: noise.sub(" ", "\n".join(lines))
+            blocked_named = name in scaffold and (bool(re.search(r"\bassert|\bpanic!", clean(ls)))
+                                                 or any(re.search(r"\bassert|\bpanic!", clean(nl)) for _, nl, _ in nb.get(name, [])))
             if tested or not _gives_value(ls) or name in scaffold and not blocked_named:
                 continue
             names = set(re.findall(r"\blet\s+(?:mut\s+)?(\w+)", "\n".join(ls)))

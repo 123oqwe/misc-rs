@@ -24,7 +24,7 @@
    反例：卡的 `owns` 里某个文件实现了一个函数，同一个文件里另一个函数还是 `todo!()`。
 7. 只改这张卡的文件：任务卡的 PR 只许改这张卡 `owns`、`tests` 里的文件（`python3 -I tools/plan.py card <id>`，或 `docs/tasks/*.json`），不许改冻结文件（例如 `Cargo.toml`、`Cargo.lock`、各包的 `lib.rs` 和 `mod.rs`、`register()`、`deps.allow`、CI 配置、`tests/data/` 下的数据），也不许改别的卡的文件。
    反例：标题以 `[P1-K05]` 开头的 PR 改了 `crates/agent-kernel/src/lib.rs`。
-8. 实现不改测试：PR 的第一个提交（`[<id>] test:`）之后的提交不许改 `crates/*/tests/` 下的任何文件；测试错了只能交给强模型重做两次提交。；老测试里的帮手函数，要改它的返回值，卡的 `how.change` 得点名；点了名、里面没有断言和 `panic!` 的才行；写在 `let` 里的数字和文字照旧不许改。
+8. 实现不改测试：PR 的第一个提交（`[<id>] test:`）之后的提交不许改 `crates/*/tests/` 下的任何文件；测试错了只能交给强模型重做两次提交。；老测试里的帮手函数，要改它的返回值，卡的 `how.change` 得点名；点了名、里面没有断言和 `panic!` 的才行；写在 `let` 里的数字和文字照旧不许改；1.5 卡按《06》和权威卡及卡的 `edits`/`how.change` 例外（含点名的帮手返回值）执行。
    反例：提交 `[P1-K05] impl: <标题>` 改了 `crates/agent-kernel/tests/codec_roundtrip.rs` 里的期望值。
 9. 工具和扩展不直接碰文件系统、不直接起进程：`crates/*/src/tools/` 和 `crates/*/src/ext/` 里不许用 `std::fs`、`tokio::fs`、`std::process`、`tokio::process`，一律经 `ToolCtx` 的 `env` 字段（`Env` trait，在 `crates/agent-runtime/src/traits.rs`）。
    反例：`let text = std::fs::read_to_string(&path)?;`
