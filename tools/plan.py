@@ -1558,6 +1558,15 @@ def render_p15_card(P, i):
     for k in ("tier", "size", "read", "after", "covers", "scenes", "reqs", "owns", "edits", "tests", "creates", "fixtures", "replaces", "os", "evidence", "benign", "by", "because", "locks", "runs", "freezes", "optional", "network", "needs_real"):
         out.append(f"## {k}")
         v = c.get(k)
+        if k == "os":
+            vals = list(v or ["linux", "windows"])
+            for o in (load_blocks(P.root).get("outer") or []):
+                if isinstance(o, dict) and i in (o.get("by") or []):
+                    on = o.get("on") or []
+                    for x in (on or ["linux", "windows"]):
+                        if x in ("linux", "macos", "windows") and x not in vals:
+                            vals.append(x)
+            v = vals
         if isinstance(v, list):
             out += [f"- {x}" for x in v] or ["（无）"]
         elif isinstance(v, dict):
