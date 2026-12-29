@@ -2843,18 +2843,22 @@ class X56BatchGateChecks(unittest.TestCase):
         bindir.mkdir(parents=True, exist_ok=True)
         script = bindir / "gh"
         script.write_text(textwrap.dedent(r'''
-            #!/usr/bin/env python3
-            import json, os, pathlib, subprocess, sys
-            cfg = pathlib.Path(__file__).resolve().parent.parent
+            #!@PYTHON@ -IS
+            import json, os, sys  # 一次批门要叫它二十多次，只带用得着的，起得快
+            cfg = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+
+            def at(name):
+                return os.path.join(cfg, name)
             args = sys.argv[1:]
 
             def load(name, default):
-                p = cfg / name
-                if not p.is_file():
+                if not os.path.isfile(at(name)):
                     return default
-                return json.loads(p.read_text(encoding="utf-8"))
+                with open(at(name), encoding="utf-8") as f:
+                    return json.load(f)
 
             def git_contains(branch, sha):
+                import subprocess
                 for ref in (f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"):
                     p = subprocess.run(["git", "rev-parse", "--verify", ref], capture_output=True, text=True)
                     if p.returncode != 0:
@@ -2916,7 +2920,7 @@ class X56BatchGateChecks(unittest.TestCase):
             if args[:1] == ["api"]:
                 ep = args[1]
                 if "/issues" in ep:
-                    if (cfg / "issues_fail").exists():
+                    if os.path.exists(at("issues_fail")):
                         print("issues API failed", file=sys.stderr)
                         sys.exit(1)
                     issues = load("issues.json", [])
@@ -2930,7 +2934,7 @@ class X56BatchGateChecks(unittest.TestCase):
                     print(json.dumps(load("nightly.json", {"workflow_runs": []})))
                     sys.exit(0)
                 if "/actions/runs/" in ep and "/artifacts" not in ep:
-                    if (cfg / "actions_run_fail").exists():
+                    if os.path.exists(at("actions_run_fail")):
                         print("run lookup failed", file=sys.stderr)
                         sys.exit(1)
                     rid = ep.split("/actions/runs/", 1)[1].split("/", 1)[0]
@@ -2941,16 +2945,17 @@ class X56BatchGateChecks(unittest.TestCase):
                     print("run not found", file=sys.stderr)
                     sys.exit(1)
                 if "/actions/artifacts/" in ep:
-                    if (cfg / "artifact_fail").exists():
+                    if os.path.exists(at("artifact_fail")):
                         print("artifact API failed", file=sys.stderr)
                         sys.exit(1)
                     if ep.endswith("/zip"):
                         aid = ep.split("/actions/artifacts/", 1)[1].split("/", 1)[0]
                         zname = load("artifact_zips.json", {}).get(str(aid))
-                        if not zname or not (cfg / zname).is_file():
+                        if not zname or not os.path.isfile(at(zname)):
                             print("artifact zip missing", file=sys.stderr)
                             sys.exit(1)
-                        sys.stdout.buffer.write((cfg / zname).read_bytes())
+                        with open(at(zname), "rb") as f:
+                            sys.stdout.buffer.write(f.read())
                         sys.exit(0)
                     aid = ep.rsplit("/", 1)[1]
                     print(json.dumps(load("artifacts.json", {}).get(str(aid), {})))
@@ -2974,7 +2979,7 @@ class X56BatchGateChecks(unittest.TestCase):
                 print("{}")
                 sys.exit(0)
             print("[]")
-        ''').lstrip(), encoding="utf-8")
+        ''').lstrip().replace("@PYTHON@", os.path.realpath(sys.executable)), encoding="utf-8")
         script.chmod(0o755)
         for name, default in (("issues.json", []), ("nightly.json", {"workflow_runs": []}),
                               ("artifacts.json", {}), ("runs.json", []), ("releases.json", []),
