@@ -560,7 +560,6 @@ def area_of(path, reg):
             if pat.endswith("/*") and rel.startswith(pat[:-1]):
                 return area
     return None
-
 def src_files(root):
     out = []
     base = root / "crates"
@@ -576,7 +575,6 @@ def src_files(root):
 
 
 _SRC_TEXT_CACHE = {}
-
 def source_texts(root):
     key = str(root)
     cached = _SRC_TEXT_CACHE.get(key)
