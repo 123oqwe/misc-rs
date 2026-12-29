@@ -8653,7 +8653,7 @@ class P15PlanChecks(unittest.TestCase):
         P = mod["Plan"](TOOLS.parent)
         self.assertFalse(P.errors, P.errors[:3])
         deps = P.p15_deps
-        keep_unmerged = {i for i, c in cards.items() if c.get("stage") not in ("0",)} | {"P15-D27", "P15-E01", "P1-X49"}
+        keep_unmerged = {i for i, c in cards.items() if c.get("stage") not in ("0",)} | {"P15-D27", "P15-E01"}
         merged = set(cards) - keep_unmerged
         selected, lines, _ = mod["next_ready"](cards, deps, merged, lanes=8, behind=P.p15_behind)
         self.assertIn("P15-D27", selected)
