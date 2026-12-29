@@ -1554,7 +1554,7 @@ pub fn burst(keys: &[(u64 /* 离上一个几毫秒 */, char)]) -> (Vec<String>, 
 fn before_read();                                                                          // 空的，带 seam!：输入线程每次读以前调，测试让它 panic
 ```
 
-- B-206 只在标准输入是终端时开输入行；不是终端的一个字节都不变。粘贴的多行算一条；行尾 `\` 接着写下一行；`/edit` 开 `$EDITOR` 写长的，存了就发，空的不发，没设就说 `set the EDITOR environment variable to use /edit`；上箭头翻以前的，行内能改。再长也不截：系统自己的行缓冲里 “lines longer than 4096 chars are truncated”（https://man7.org/linux/man-pages/man3/termios.3.html ）。Windows 上有的终端把粘贴当成一个个按键送来，用 `reedline` 的 `PasteBurstHook` 认（https://github.com/nushell/reedline/pull/1132 ）。
+- B-206 只在标准输入是终端时开输入行；不是终端的一个字节都不变。粘贴的多行算一条；行尾 `\` 接着写下一行；`/edit` 开 `$EDITOR` 写长的，存了就发，空的不发，没设就说 `set the EDITOR environment variable to use /edit`；上箭头翻以前的，行内能改。再长也不截：系统自己的行缓冲里 “lines longer than 4096 chars are truncated”（https://man7.org/linux/man-pages/man3/termios.3.html ）。Windows 上有的终端把粘贴当成一个个按键送来，照决定 0032 写的回车规则认（https://github.com/nushell/reedline/pull/1132 ）。
 - B-213 读在一个普通线程里，主循环照常跑。外面有事（总停、要你批准、要填密钥、停止信号）就 `wake`，一秒内带着打了一半的字回来，下次接着编；后台来的话不用叫醒，经 `printer()` 打在提示符上面。同一时间只有一处在读标准输入。Ctrl-C：正在跑时第一次停下、第二次退出码 6，和一期一样，没送出去的话照 B-253；提示符上，有字就清掉那行，空行就退出。怎么退出（`SIGTERM`、panic、出错）都先还原终端。
 - B-252 **正在跑时照样能打字**（第 1 批）。没敲键以前，画面和一期一样逐字出；敲了第一个键，最下面才开出输入行，这期间的输出按整行打在它上面，发出去或清空以后又逐字出。发的三种，来源是自己进程里的会话还是 Gateway 都一样，走 `route.md` M-95 的 `mode`：
   - 回车是 `steer`：马上 `Session::send`，不打断正在跑的工具，下次调模型就看到。打一行 `Sent. It will see this at its next step.`。
@@ -1566,9 +1566,9 @@ fn before_read();                                                               
 - B-253 **停下时没送出去的还给你**（第 1 批）。按第一次 Ctrl-C（`/stop` 一样）：排着的几条按先后换行接成一段，放回输入行，后面接上打了一半的字，一条也不自己发；已经送进会话的不退，日志里有了。第二次 Ctrl-C 退出时，还排着的一条一行打出来：`Not sent: <原话>`。断电、强杀：排着的只在内存里，但每说一句就进了历史（B-214），再开对话按上箭头还在；接着 Gateway 的存在库里，不丢。理由：你按停是要它别动，停稳了又自己把排着的话送进去，等于没停。
 - B-214 历史存 `~/.open-agent/chat-history`，只有你能读（0600），留最近 1000 条。`--private` 的对话（标签 `memory:off`）只放内存；批准时的回答、密钥不进。每说完一句就写盘。它是你敲过的原话，所以跟着“删掉”走（B-223）；别的窗口里已经读进内存的，说完下一句就没了。
 
-**为什么**：一期一行一条，粘 20 行就变成 20 条消息。没用 `rustyline`：Windows 上要带 `clipboard-win`，许可证 BSL-1.0 不在名单里，也不能从外面叫醒；`reedline` 能：“When the `AtomicBool` is set to `true` by an external thread, `Reedline::read_line()` will return `Signal::ExternalBreak` with the current buffer contents.”（https://docs.rs/reedline/0.53.0/reedline/struct.Reedline.html ）
+**为什么**：一期一行一条，粘 20 行就变成 20 条消息。没用 `rustyline`：Windows 上要带 `clipboard-win`，许可证 BSL-1.0 不在名单里，也不能从外面叫醒；`reedline` 本来能（T15 后改用 `crossterm` 自己读键，见决定 0032）：“When the `AtomicBool` is set to `true` by an external thread, `Reedline::read_line()` will return `Signal::ExternalBreak` with the current buffer contents.”（https://docs.rs/reedline/0.53.0/reedline/struct.Reedline.html ）
 
-**现有代码**：`crates/agent-cli/src/interactive.rs:49-78` 循环，133-148 逐行读。**套用还是自己写**：`reedline`，多 28 个包；自己写 200–250 行。用哪一份由试验 T15（`P15-D27`）定：`reedline` 有一段不过，就用 `crossterm` 自己写读键，同样四段再试，过了用它；五个平台用同一份，写进决定 0032。`LineInput` 的接口、历史文件的写法、P15-B38 的 16 条用例都不改。两份都不过，停下告诉 owner。理由：粘贴、插话是答应过的，库不行就换写法，不少做一样。
+**现有代码**：`crates/agent-cli/src/interactive.rs:49-78` 循环，133-148 逐行读。**套用还是自己写**：试验 T15（`P15-D27`）定用自己写（`crossterm` 自己读键），`reedline` 只保留可选对照；五个平台用同一份，写进决定 0032。`LineInput` 的接口、历史文件的写法、P15-B38 的 16 条用例都不改。两份都不过，停下告诉 owner。理由：粘贴、插话是答应过的，库不行就换写法，不少做一样。
 
 **怎么测**（`os_input_line.rs`，伪终端）：用例在 P15-B38；断电 `sigterm_restores_terminal`、`killed_with_a_queued_line_keeps_it_in_history`；不许误伤 `half_typed_text_survives_message`、`piped_stdin_unchanged`、`nothing_changes_until_you_type`。
 
@@ -1733,5 +1733,5 @@ pub async fn apply(rt: &Runtime, feed: Feed, now: &SessionPlan, next: SessionPla
 
 1. 思考块换成 `Gone` 以后，同一轮续接时厂商可能拒收，没试过。先这么做，`route` 用真模型核一次；不行就在有扩展声明 `All` 时关掉思考。
 2. 第 11 节的提示词没跑过评测，要花钱，得你点头。
-3. 100 个公开技能的解析率没测过（试验 T10）；`reedline` 没在五个目标上编过（试验 T15）。
+3. 100 个公开技能的解析率没测过（试验 T10）；试验 T15 已做完，选了 `crossterm` 自己写读键，见决定 0032。
 4. `off.toml` 看修改时间，个别网络盘只精确到秒，可能晚一次看见。
