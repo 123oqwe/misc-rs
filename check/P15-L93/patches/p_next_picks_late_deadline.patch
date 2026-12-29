@@ -1,0 +1,13 @@
+diff --git a/crates/agent-runtime/src/seam.rs b/crates/agent-runtime/src/seam.rs
+index f194d376..bb7b9930 100644
+--- a/crates/agent-runtime/src/seam.rs
++++ b/crates/agent-runtime/src/seam.rs
+@@ -425,7 +425,7 @@ mod testkit_impl {
+     fn write_next(clock_file: &std::path::Path) {
+         let next = PathBuf::from(format!("{}.next", clock_file.display()));
+         let map = deadlines().lock().unwrap_or_else(|e| e.into_inner());
+-        if let Some(first) = map.keys().next() {
++        if let Some(first) = map.keys().next_back() {
+             let _ = std::fs::write(next, first.to_string());
+         } else {
+             let _ = std::fs::remove_file(next);

@@ -1,0 +1,18 @@
+diff --git a/crates/agent-runtime/src/seam.rs b/crates/agent-runtime/src/seam.rs
+index f194d376..954e4311 100644
+--- a/crates/agent-runtime/src/seam.rs
++++ b/crates/agent-runtime/src/seam.rs
+@@ -411,11 +411,8 @@ mod testkit_impl {
+         fn drop(&mut self) {
+             {
+                 let mut map = deadlines().lock().unwrap_or_else(|e| e.into_inner());
+-                if let Some(count) = map.get_mut(&self.deadline) {
+-                    *count -= 1;
+-                    if *count == 0 {
+-                        map.remove(&self.deadline);
+-                    }
++                if map.contains_key(&self.deadline) {
++                    map.remove(&self.deadline);
+                 }
+             }
+             write_next(&self.clock_file);

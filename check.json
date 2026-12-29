@@ -1,0 +1,41 @@
+{
+  "card": "P15-L93",
+  "base": "ee63fafff34c9ca15eb340a371d65df3967599a2",
+  "head": "94eafc65e1a0bb52dcad9562da8c0bb3f60e0835",
+  "patches": [
+    {
+      "id": "p_cancel_both_keeps_next",
+      "file": "crates/agent-runtime/src/seam.rs",
+      "line": 416,
+      "reject": false,
+      "cases": [
+        "cancelling_both_removes_next"
+      ],
+      "assertion": "两个都取消以后 .next 要没了",
+      "patch": "check/P15-L93/patches/p_cancel_both_keeps_next.patch"
+    },
+    {
+      "id": "p_next_picks_late_deadline",
+      "file": "crates/agent-runtime/src/seam.rs",
+      "line": 428,
+      "reject": false,
+      "cases": [
+        "different_deadlines_cancel_early_keeps_late"
+      ],
+      "assertion": "等：等后台把 .next 写出来，先写最早的那一刻",
+      "patch": "check/P15-L93/patches/p_next_picks_late_deadline.patch"
+    },
+    {
+      "id": "r_cancel_one_removes_next",
+      "file": "crates/agent-runtime/src/seam.rs",
+      "line": 414,
+      "reject": true,
+      "cases": [
+        "same_deadline_cancel_one_keeps_next"
+      ],
+      "assertion": "取消一个以后 .next 还在",
+      "patch": "check/P15-L93/patches/r_cancel_one_removes_next.patch"
+    }
+  ],
+  "challenges": []
+}

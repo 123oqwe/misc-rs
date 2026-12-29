@@ -1,0 +1,13 @@
+diff --git a/crates/agent-runtime/src/seam.rs b/crates/agent-runtime/src/seam.rs
+index f194d376..7595d86d 100644
+--- a/crates/agent-runtime/src/seam.rs
++++ b/crates/agent-runtime/src/seam.rs
+@@ -413,7 +413,7 @@ mod testkit_impl {
+                 let mut map = deadlines().lock().unwrap_or_else(|e| e.into_inner());
+                 if let Some(count) = map.get_mut(&self.deadline) {
+                     *count -= 1;
+-                    if *count == 0 {
++                    if *count == usize::MAX {
+                         map.remove(&self.deadline);
+                     }
+                 }
