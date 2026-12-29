@@ -5613,7 +5613,7 @@ class FreezeChecks(unittest.TestCase):
             issues = self.g(old, new, path="crates/x/tests/a.rs", **kw)
             self.assertEqual(bool(issues), bool(red), (name, issues))
             if red:
-                self.assertTrue(any("helper value changed or removed in " in i or "let literal changed or removed" in i or "raw literal changed or removed" in i for i in issues), (name, issues))
+                self.assertTrue(any("helper value changed or removed in " in i or "let literal changed or removed" in i for i in issues), (name, issues))
             self.assertTrue(not any("Traceback" in i for i in issues))
 
     def test_existing_test_files_unchanged_report_zero(self):

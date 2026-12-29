@@ -649,7 +649,7 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
                     if not any(_holds(said_new[f], want, names) if f not in near_old[t] else _same(said_new[f], want) for f in now) and collections.Counter(v for v, _ in want) - (now_own - was):
                         got = []
                 if not any(_holds(v, want, names) for v in got):
-                    issues.append(f"line {n + 1}: helper value changed or removed in {name}")
+                    issues.append(f"line {n + 1}: helper value changed or removed in {name}（卡的 how.change 点了名的才许改）")
                     break
     return issues
 
