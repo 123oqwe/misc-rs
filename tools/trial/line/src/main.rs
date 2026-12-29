@@ -82,7 +82,7 @@ fn replay(events: &[(u64, Event)], bad_release: u8, bad_any: bool) -> String {
             matches!(k.code, KeyCode::Enter | KeyCode::Tab) && k.kind != KeyEventKind::Release && {
                 let mut near = std::collections::VecDeque::new();
                 for (lt, le) in &events[i + 1..] { if *lt > *t + 15 { break; } near.push_back(le.clone()); }
-                if bad_any { !near.is_empty() } else { pending_has_press(&near, &keys.pressed, base + Duration::from_millis(*t)) }
+                if bad_any { !near.is_empty() } else { pending_has_press(&near, &keys.pressed, base + Duration::from_millis(*t), true) }
             }
         } else { false };
         match keys.on(e.clone(), base + Duration::from_millis(*t), pf) {
@@ -230,11 +230,11 @@ fn render(buf: &str, cur: usize) {
     write!(o, "\x1b[{};{}H", row + 1, col + 1).ok();
     o.flush().ok();
 }
-fn pending_has_press(pending: &std::collections::VecDeque<Event>, pressed: &KeyFilter, now: Instant) -> bool { let mut f = pressed.clone(); for e in pending.iter() { if let Event::Key(k) = e { if k.kind != KeyEventKind::Release && !(k.modifiers.contains(KeyModifiers::CONTROL) && !k.modifiers.contains(KeyModifiers::ALT)) && matches!(k.code, KeyCode::Char(_) | KeyCode::Tab | KeyCode::Enter) { return true; } if k.kind == KeyEventKind::Release { if let KeyCode::Char(c) = k.code { if f.release(c, now, 0).is_some() { return true; } } } } } false }
-fn press_follows(pending: &mut std::collections::VecDeque<Event>, within: Duration, pressed: &KeyFilter) -> bool {
+fn pending_has_press(pending: &std::collections::VecDeque<Event>, pressed: &KeyFilter, now: Instant, windows: bool) -> bool { let mut f = pressed.clone(); for e in pending.iter() { if let Event::Key(k) = e { if k.kind != KeyEventKind::Release && !(k.modifiers.contains(KeyModifiers::CONTROL) && !(windows && k.modifiers.contains(KeyModifiers::ALT) && matches!(k.code, KeyCode::Char(c) if !c.is_ascii_alphanumeric()))) && matches!(k.code, KeyCode::Char(_) | KeyCode::Tab | KeyCode::Enter) { return true; } if k.kind == KeyEventKind::Release { if let KeyCode::Char(c) = k.code { if f.release(c, now, 0).is_some() { return true; } } } } } false }
+fn press_follows(pending: &mut std::collections::VecDeque<Event>, within: Duration, pressed: &KeyFilter, windows: bool) -> bool {
     let end = Instant::now() + within;
     loop {
-        if pending_has_press(pending, pressed, Instant::now()) { return true; }
+        if pending_has_press(pending, pressed, Instant::now(), windows) { return true; }
         let left = end.saturating_duration_since(Instant::now());
         if !event::poll(left).unwrap_or(false) { return false; }
         match event::read() { Ok(e) => pending.push_back(e), Err(_) => return false }
@@ -267,7 +267,7 @@ fn child_read(initial: String, wake: Option<Arc<std::sync::atomic::AtomicBool>>,
         };
         let now = Instant::now();
         let look = matches!(&ev, Event::Key(k) if matches!(k.code, KeyCode::Enter | KeyCode::Tab) && k.kind != KeyEventKind::Release && cfg!(windows))
-            && { let f = keys.pressed.clone(); press_follows(&mut keys.pending, Duration::from_millis(15), &f) };
+            && { let f = keys.pressed.clone(); press_follows(&mut keys.pending, Duration::from_millis(15), &f, keys.windows) };
         match keys.on(ev, now, look) {
             Act::Insert(ch) => { buf.insert(cur, ch); cur += ch.len_utf8(); dirty = true; }
             Act::Tab => { buf.insert(cur, '\t'); cur += 1; dirty = true; }

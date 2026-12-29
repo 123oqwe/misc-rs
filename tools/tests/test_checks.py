@@ -5462,8 +5462,6 @@ class P15D27ChallengeChecks(unittest.TestCase):
                     mv = max(vers, key=lambda v: tuple(int(x) for x in v.split('.')))
                     if f"{name} {mv}" not in t15:
                         errors.append(f"ADR T15 must write {name} {mv}")
-                    if not re.search(re.escape(name) + " " + re.escape(mv) + r"(?![0-9.])", t15):
-                        errors.append(f"ADR T15 must write full version {name} {mv}")
         return errors
 
     def _both_failed_errors(self, results, line):
@@ -5518,17 +5516,25 @@ class P15D27LeftChecks(unittest.TestCase):
         t15 = next(l for l in adr.read_text(encoding="utf-8").splitlines() if l.startswith("| T15 |"))
         self.assertEqual([], self._both_failed_errors({"reedline": [("windows-2025", "challenge_mixed_unicode")]}, t15))
 
+    def _real_pick_strict(self, toml, lock, adr):
+        errors = P15D27ChallengeChecks()._real_pick_errors(toml, lock, adr)
+        t15 = next((l for l in adr.splitlines() if l.startswith("| T15 |")), "")
+        for name in ("crossterm", "unicode-segmentation", "unicode-width"):
+            vers = re.findall(r'name = "' + re.escape(name) + r'"\nversion = "([^"]+)"', lock)
+            if vers:
+                mv = max(vers, key=lambda v: tuple(int(x) for x in v.split(".")))
+                if not re.search(re.escape(name) + " " + re.escape(mv) + r"(?![0-9.])", t15):
+                    errors.append(f"ADR T15 must write full version {name} {mv}")
+        return errors
+
     def test_version_boundary(self):
         root = pathlib.Path(__file__).resolve().parents[2]
         toml = (root / "tools/trial/line/Cargo.toml").read_text(encoding="utf-8")
         lock = (root / "tools/trial/line/Cargo.lock").read_text(encoding="utf-8")
         adr = (root / "docs/proposals/p15/adr/0032-p15-dependencies.md").read_text(encoding="utf-8")
-        old = P15D27ChallengeChecks()
-        self.assertEqual([], old._real_pick_errors(toml, lock, adr))
-        t15 = next(l for l in adr.splitlines() if l.startswith("| T15 |"))
-        mv = max(re.findall(r'name = "unicode-width"\nversion = "([^"]+)"', lock), key=lambda v: tuple(int(x) for x in v.split(".")))
-        self.assertRegex(t15, re.escape("unicode-width " + mv) + r"(?![0-9.])")
-        self.assertIsNone(re.search(re.escape("unicode-width " + mv) + r"(?![0-9.])", t15.replace("unicode-width " + mv, "unicode-width " + mv + "0")))
+        self.assertEqual([], self._real_pick_strict(toml, lock, adr))
+        for crate, good, bad in (("unicode-segmentation", "1.14.0", "1.14.01"), ("crossterm", "0.29.0", "0.29.00"), ("unicode-width", "0.2.3", "0.2.30")):
+            self.assertTrue(self._real_pick_strict(toml, lock, adr.replace(f"{crate} {good}", f"{crate} {bad}")))
 
 if __name__ == "__main__":
     unittest.main()
