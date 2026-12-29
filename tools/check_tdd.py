@@ -162,7 +162,7 @@ def _py_added_test_ok(before, after):
     if at is None:
         return ["unparseable"]
     if bt is None:
-        return []
+        return ["unparseable"]
     used = _used_names(before)
     bad = []
 
@@ -274,25 +274,75 @@ def _py_kept_functions_classes(branch_src, merged_src, old_src="", main_src=""):
                     mname, om.get(name, {}), mm.get(name, {})):
                 bad.append(f"{name}.{mname}")
     # forbidden non-import/function/class additions at module level or class attributes from merge
-    branch_bad = {(type(n).__name__, _node_text(branch_src, n)) for n in bt.body}
-    for node in at.body:
-        if isinstance(node, (ast.Import, ast.ImportFrom, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            if isinstance(node, ast.ClassDef):
-                for item in node.body:
+    def top_texts(src, tree):
+        return {_node_text(src, n) for n in tree.body}
+    b_top = top_texts(branch_src, bt)
+    m_top = top_texts(main_src, mt) if mt is not None else set()
+    def class_attrs(src, tree, cname):
+        out = set()
+        for n in tree.body:
+            if isinstance(n, ast.ClassDef) and n.name == cname:
+                for item in n.body:
                     if not isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                        t = _node_text(merged_src, item)
-                        if ("class_attr", t) not in {(a, b) for a, b in branch_bad}:
-                            # only flag attributes not coming from branch/main class
-                            if not any(_node_text(main_src, x) == t for x in ast.walk(mt)) if mt is not None else True:
-                                bad.append(node.name)
+                        out.add(_node_text(src, item))
+        return out
+    for node in at.body:
+        if isinstance(node, (ast.Import, ast.ImportFrom, ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
-        if isinstance(node, (ast.Pass, ast.Expr)):
+        if isinstance(node, ast.ClassDef):
+            b_attrs = class_attrs(branch_src, bt, node.name)
+            m_attrs = class_attrs(main_src, mt, node.name) if mt is not None else set()
+            for item in node.body:
+                if not isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    t = _node_text(merged_src, item)
+                    if t not in b_attrs and t not in m_attrs:
+                        bad.append(node.name)
+            continue
+        if isinstance(node, ast.Pass):
+            continue
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
             continue
         t = _node_text(merged_src, node)
-        if not any(t == _node_text(branch_src, n) for n in bt.body) and \
-                not (mt is not None and any(t == _node_text(main_src, n) for n in mt.body)):
+        if t not in b_top and t not in m_top:
             bad.append("top-level")
     return sorted(set(bad))
+
+
+def _py_submitted_funcs(before, after):
+    def collect(src):
+        t = _py_syntax_parts(src)
+        out = {}
+        if t is None:
+            return out
+        for n in t.body:
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                out.setdefault(n.name, []).append(_node_text(src, n))
+            elif isinstance(n, ast.ClassDef):
+                for it in n.body:
+                    if isinstance(it, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        out.setdefault(f"{n.name}.{it.name}", []).append(_node_text(src, it))
+        return out
+    bf, af = collect(before), collect(after)
+    return {k: v for k, v in af.items() if bf.get(k) != v}
+
+
+def _py_submitted_intact(submitted, cur_src):
+    t = _py_syntax_parts(cur_src)
+    if t is None:
+        return False
+    cur = {}
+    for n in t.body:
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            cur.setdefault(n.name, []).append(_node_text(cur_src, n))
+        elif isinstance(n, ast.ClassDef):
+            for it in n.body:
+                if isinstance(it, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    cur.setdefault(f"{n.name}.{it.name}", []).append(_node_text(cur_src, it))
+    for k, texts in submitted.items():
+        have = cur.get(k, [])
+        if len(have) < len(texts) or any(texts[i] != have[i] for i in range(len(texts))):
+            return False
+    return True
 
 def _py_changed_names(before, after):
     def funcs(src):
@@ -445,6 +495,11 @@ def main() -> int:
                 return b""
         def content(rev, p):
             return raw(rev, p).decode("utf-8", "replace")
+        scaffold_submitted = {}
+        if commits and changes[0]:
+            for p in changes[0]:
+                if p.endswith(".py") and (test_like(p) or p in raw_tests):
+                    scaffold_submitted[p] = _py_submitted_funcs(content(commits[0] + "^", p), content(commits[0], p))
         first_frozen, first_lines = {}, {}
         submitted_tests, submitted_samples = {}, {}
         if commits:
@@ -520,6 +575,13 @@ def main() -> int:
                                       for p in files)
                     for p in tests_changed:
                         if p in base_files and "test-change-ok" in labels:
+                            continue
+                        scaffold_old = p in base_files and p in scaffold and p not in explicit_tests
+                        if scaffold_old:
+                            sub = scaffold_submitted.get(p, {})
+                            if p in scaffold_submitted and not _py_submitted_intact(sub, content(c, p)):
+                                bad.append(f"第 {idx} 个提交 {c[:10]}: submitted test changed after the "
+                                           f"first implementation commit: {p} " + " ".join(sorted(sub)))
                             continue
                         if test_commit and p.endswith(".py"):
                             prev_text = content(prev, p)
