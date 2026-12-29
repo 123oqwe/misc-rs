@@ -1114,3 +1114,1085 @@ def _file_has_via_async(root, rel, target):
     return any(mk.get("async") and mk.get("log") == target
                for mk in _collect_markers_from_texts([(rel, text)]))
 LAST_GATE_TESTS = {}
+def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
+    reg = load_registry(root)
+    cards = load_cards(root)
+    entries = [e for e in reg.get("outer", []) if isinstance(e, dict)]
+    errors, infos, early = [], [], []
+    scan_errs, _ = scan_errors(root, reg, cards, merged)
+    errors.extend(scan_errs)
+    green_entries = []
+    waiting_by_piece = {}
+    pieces = reg.get("pieces") or []
+    piece_order = [p.get("id") for p in pieces if isinstance(p, dict) and p.get("id")]
+    status = {"green": {}, "total": {}, "waits": {}}
+    data = None
+    if results_path:
+        data, err = load_results(results_path, root)
+        if err:
+            errors.append(err)
+        if data:
+            exp_c, exp_t = git_head(root), git_tree(root)
+            if data.get("commit") and exp_c and data.get("commit") != exp_c:
+                errors.append(f"these results are for {str(data.get('commit'))[:7]}")
+            if data.get("tree") and exp_t and data.get("tree") != exp_t:
+                errors.append("results are from a different tree")
+            if data.get("system") and data.get("system") not in (system, None) and system not in ("nightly", "hand"):
+                if data.get("system") != system:
+                    errors.append(f"results are for another system: {data.get('system')}")
+    tests = {e.get("name"): matched_result(data, e.get("name"), root, case_files(cards.get(e.get("card")), e.get("name")))
+             for e in entries if isinstance(e.get("name"), str)} if data else {}
+    eval_out = eval_lines(root, merged)
+    for line in eval_out:
+        infos.append(line)
+    base_by = {}
+    for rel in ("docs/tasks/blocks.json", "docs/proposals/p15/blocks.json"):
+        for ref in ("origin/main", "main"):
+            txt = _git_lines(root, ["show", f"{ref}:{rel}"])
+            if txt:
+                try:
+                    bd = json.loads(txt)
+                except ValueError:
+                    continue
+                for oe in bd.get("outer") or []:
+                    if isinstance(oe, dict) and isinstance(oe.get("name"), str):
+                        base_by[oe["name"]] = list(oe.get("by") or [])
+                break
+        if base_by:
+            break
+    added_by_seen = set()
+    bc_gate = branch_card(root)
+    for e in entries:
+        name = e.get("name")
+        if not isinstance(name, str):
+            continue
+        lane = entry_lane(e)
+        by = [b for b in (e.get("by") or []) if isinstance(b, str)]
+        missing = [b for b in by if b not in merged]
+        if name in base_by and name not in added_by_seen and bc_gate:
+            added_by_seen.add(name)
+            extra = [b for b in by if b not in base_by[name]]
+            if extra:
+                if lane != "ci":
+                    errors.append(f'"{name}": change its by in a plan PR')
+                elif judged_here(root, cards, e, system, runner_os):
+                    chk = result_now(root, tests, e, system) or {}
+                    said = stub_cards(chk.get("output"), _read_seam_log(seam_dir, name))
+                    errors.extend(f"no stub {z} in this run" for z in extra if chk.get("status") != "failed" or z not in said)
+        pid = piece_id(e)
+        if lane in ("ci", system) and judged_on(root, cards, e):
+            status["total"][pid] = status["total"].get(pid, 0) + 1
+        if lane == "eval":
+            continue
+        if lane == "nightly":
+            if system != "nightly" and not missing:
+                infos.append(f'"{name}" judged nightly')
+            if lane != system and system != "nightly":
+                continue
+        if lane == "hand" and system != "hand":
+            infos.append(f'"{name}" judged by hand')
+            continue
+        by_run = run_by(cards.get(e.get("card")) or {}, name)
+        if by_run:
+            infos.append(f"judged by {by_run}")
+            continue
+        if e.get("late") and e.get("card") not in merged:
+            if not _body_present(root, name):
+                infos.append(f'"{name}" comes with {e.get("card")}')
+                continue
+        if e.get("card") in merged and tests.get(name) is None and not _body_present(root, name) and not python_test_for(root, name):
+            errors.append(f'{e.get("card")} is merged but there is no test named "{name}"')
+            continue
+        if not judged_here(root, cards, e, system, runner_os):
+            if not missing:
+                infos.append(f'"{name}" judged on {", ".join(judged_on(root, cards, e))}')
+            continue
+        if missing:
+            waiting_by_piece.setdefault(pid, []).append((name, missing))
+            continue
+        res = result_now(root, tests, e, system)
+        if res is None:
+            errors.append(f'no results yet: "{name}" did not run' if data is None else f'no test named "{name}"')
+            continue
+        run_commit = data.get("commit") if isinstance(data, dict) else None
+        cr = classify_result(dict(res, commit=run_commit), name, run_commit, git_head(root))
+        if passed(res):
+            status["green"][pid] = status["green"].get(pid, 0) + 1
+            green_entries.append((e, res))
+            continue
+        if res.get("status") == "failed":
+            output = res.get("output") or ""
+            seam_text = _read_seam_log(seam_dir, name) or ""
+            stubs = stub_cards(output, seam_text)
+            if not stubs and cr.get("state") != "red":
+                hard_bad = (res.get("assertion") is False or bool(SKIP_LINE_RE.search(output))
+                            or bool(re.search(r"error\[E\d+\]|could not compile|Compilation failed|panicked at", output)))
+                if hard_bad:
+                    errors.append(f'"{name}": {cr.get("reason")}')
+                    continue
+            for wrong, line in stub_says(e, stubs, merged, cards):
+                (errors if wrong else infos).append(line)
+            if stubs:
+                continue
+            if bc_gate and bc_gate in by:
+                errors.append(f'{bc_gate} was to turn "{name}" green; it is still red')
+            else:
+                errors.append(f'"{name}" is red again in block {e.get("block")} ({pid})')
+            continue
+        if res.get("status") in ("ignored", "skipped") or SKIP_LINE_RE.search(res.get("output") or ""):
+            errors.append(f'"{name}" did not run (skipped)')
+        else:
+            errors.append(f'"{name}" did not run')
+    for e in entries:
+        if not isinstance(e, dict) or entry_lane(e) != "ci":
+            continue
+        name = e.get("name")
+        by = e.get("by") or []
+        missing = [b for b in by if b not in merged]
+        if missing and judged_here(root, cards, e, system, runner_os) and passed(tests.get(name)):
+            early.append(f'green before its cards: "{name}" (waits for {", ".join(missing)}). Is the check too loose?')
+    for e, res in green_entries:
+        name = e.get("name")
+        text = _read_seam_log(seam_dir, name)
+        if text is None:
+            continue
+        log = _parse_log(text)
+        for wrong, line in stub_says(e, log["stubs"], merged, cards):
+            if wrong:
+                errors.append(line)
+        for w in sorted(log["want"]):
+            if w not in log["cut"]:
+                errors.append(f'the cut in "{name}" was never reached')
+        card_e = cards.get(e.get("card")) or {}
+        case_e = next((c for c in card_e.get("cases") or [] if isinstance(c, dict) and c.get("name") == name), {})
+        given_e = str(case_e.get("given") or "")
+        bad_fakes = [f for f in log["fake"] if not FAKE_OK.search(f)]
+        for f in [x for x in bad_fakes if x in given_e]:
+            infos.append(f'"{name}" replaces {f} as its given allows; that crossing is not counted')
+            log["real"] = [r for r in log["real"] if f not in r]
+        bad_fakes = [x for x in bad_fakes if x not in given_e]
+        if bad_fakes:
+            log["real"] = []
+            for f in bad_fakes:
+                errors.append(f'the crossing in "{name}" replaced {f} with a fake')
+        res["_seam"] = log
+    uncovered, ambiguous_calls, ambiguous_areas, nobody, marked = compute_cross(root, reg, cards, merged)
+    for msg in ambiguous_calls:
+        infos.append(f"ambiguous cross-block call: {msg}")
+    for msg in ambiguous_areas:
+        infos.append(msg)
+    errors.extend(marker_removed_errors(root))
+    green_logs = []
+    for e, res in green_entries:
+        log = res.get("_seam") or _parse_log(_read_seam_log(seam_dir, e.get("name")) or "")
+        green_logs.append((e.get("name"), log))
+    cur = branch_card(root)
+    gate_card = cur is not None and (cards.get(cur) or {}).get("kind") == "gate"
+    merged_known = set(merged)
+    last_all = False
+    if cur and cur in cards:
+        others = [cid for cid, c in cards.items()
+                  if cid != cur and not cid.startswith("P1-") and c.get("stage") in STAGE_ORDER
+                  and not c.get("optional")]
+        last_all = bool(others) and all(o in merged_known for o in others)
+    for caller_rel, target in uncovered:
+        covered = False
+        target_rel_cov = marked.get(target, "")
+        async_marker = _file_has_via_async(root, target_rel_cov, target)
+        for name, log in green_logs:
+            for sym, loc in log.get("real", []):
+                if sym == target and (loc.startswith(caller_rel) or loc == "?" or
+                                      (async_marker and str(loc).startswith(target_rel_cov))):
+                    covered = True
+                    break
+            if covered:
+                break
+        if covered:
+            continue
+        disp = f"{_caller_short(caller_rel)} -> {target}"
+        target_rel = marked.get(target, "")
+        def _own_test_loc(loc):
+            loc = str(loc)
+            if not target_rel or "/tests/" not in loc:
+                return False
+            pp = pathlib.PurePosixPath(target_rel)
+            stem = pp.stem
+            parent = pp.parent.name
+            base = pathlib.PurePosixPath(loc).stem
+            return base in (stem, f"{parent}_{stem}") or base.endswith("_" + stem)
+        attempted = any(sym == target and (str(loc).startswith(caller_rel) or loc == "?" or
+                                           (target_rel and str(loc).startswith(target_rel)) or
+                                           _own_test_loc(loc))
+                        for _n, log in green_logs for sym, loc in log.get("real", []))
+        if attempted:
+            errors.append(f"no green outer test crosses {disp} with both sides real")
+        elif (gate_card or last_all) and system == "linux":
+            errors.append(f"not crossed yet: {disp}")
+        else:
+            infos.append(f"not crossed yet: {disp}")
+    if nobody:
+        if last_all:
+            for sym in sorted(nobody):
+                errors.append(f"nobody calls {sym}")
+        elif gate_card:
+            for sym in sorted(nobody):
+                infos.append(f"nobody calls yet: {sym}")
+    pids = []
+    for pid in piece_order:
+        if pid not in pids and pid in status["total"]:
+            pids.append(pid)
+    for pid in status["total"]:
+        if pid not in pids:
+            pids.append(pid)
+    for pid in pids:
+        total = status["total"].get(pid, 0)
+        green = status["green"].get(pid, 0)
+        waits = waiting_by_piece.get(pid, [])
+        line = f"{pid}  {green} of {total} green"
+        for wname, missing in waits:
+            line += f'; "{wname}" waits for {", ".join(missing)}'
+        infos.append(line)
+    for line in early:
+        infos.append(line)
+    LAST_GATE_TESTS.clear()
+    entry_by_name = {e.get("name"): e for e in entries if isinstance(e, dict)}
+    for nm, rs in tests.items():
+        e = entry_by_name.get(nm)
+        if isinstance(rs, dict) and e is not None and outer_due(root, cards, e, system, merged, runner_os):
+            LAST_GATE_TESTS[nm] = dict(rs)
+    if isinstance(data, dict):
+        for row in _bridge_rows(root):
+            nm = row.get("selector")
+            rs = matched_result(data, nm, root) if nm else None
+            if isinstance(rs, dict) and system in (row.get("systems") or ALL_OS):
+                LAST_GATE_TESTS[nm] = dict(rs)
+    return errors, infos
+def cmd_gate(a, root):
+    system = a.on
+    if getattr(a, "merged", None):
+        merged = {x for x in a.merged.split(",") if x}
+    else:
+        merged, err = history_state(root)
+        if err:
+            print(err)
+            return 1
+    rp = a.results or str(root / "target/outer" / f"results-{system}.json")
+    seam = a.seam_log or os.environ.get("OA_SEAM_LOG")
+    errors, infos = gate_outcome(root, system, rp, seam, merged, getattr(a, "runner_os", None))
+    try:
+        op = root / "target" / "outer" / f"outer-results-{system}.json"
+        op.parent.mkdir(parents=True, exist_ok=True)
+        op.write_text(json.dumps({"system": system, "commit": git_head(root), "tree": git_tree(root),
+                                  "tests": list(LAST_GATE_TESTS.values())},
+                                 ensure_ascii=False,
+                                 default=lambda o: sorted(o) if isinstance(o, (set, frozenset)) else str(o)),
+                      encoding="utf-8")
+    except OSError:
+        pass
+    for line in errors:
+        print(line)
+    for line in infos:
+        print(line)
+    return 1 if errors else 0
+def _judged_now(root, reg, cards, system, merged, runner_os=None):
+    judged, excluded = [], []
+    for e in reg.get("outer", []):
+        if not isinstance(e, dict) or not isinstance(e.get("name"), str):
+            continue
+        name = e.get("name")
+        ok = outer_due(root, cards, e, system, merged, runner_os)
+        if ok:
+            judged.append(name)
+        else:
+            excluded.append(name)
+    return judged, excluded
+def write_nextest_config(root, path, default_filter):
+    base = (root / ".config/nextest.toml").read_text(encoding="utf-8")
+    line = "default-filter = " + json.dumps(default_filter)
+    lines = base.splitlines()
+    out = []
+    inserted = False
+    for i, ln in enumerate(lines):
+        out.append(ln)
+        if ln.strip() == "[profile.ci]":
+            out.append(line)
+            inserted = True
+    if not inserted:
+        out += ["", "[profile.ci]", line]
+    p = pathlib.Path(path)
+    if not p.is_absolute():
+        p = root / p
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("\n".join(out) + "\n", encoding="utf-8")
+def cmd_filter(a, root):
+    system = a.on
+    reg = load_registry(root)
+    cards = load_cards(root)
+    entries = [e for e in reg.get("outer", []) if isinstance(e, dict)]
+    if getattr(a, "not_due", False):
+        if getattr(a, "merged", None):
+            merged = {x for x in a.merged.split(",") if x}
+        else:
+            merged, err = history_state(root)
+            if err:
+                print(err, file=sys.stderr)
+                return 1
+        judged, excluded = _judged_now(root, reg, cards, system, merged, getattr(a, "runner_os", None))
+        print(f"登记 {len(entries)} 条，这一遍判 {len(judged)} 条，排除 {len(excluded)} 条", file=sys.stderr)
+        names = excluded
+        if getattr(a, "not_due", False):
+            names = [n for n in excluded if any(e.get("name") == n and entry_lane(e) != "eval"
+                     and judged_here(root, cards, e, system, getattr(a, "runner_os", None)) for e in entries)]
+        if names:
+            expr = " | ".join(f"test(/(^|::){re.escape(n)}$/)" for n in sorted(set(names)))
+        elif getattr(a, "not_due", False):
+            expr = "test(/(^|::)__none__$/)"
+        else:
+            expr = "none()"
+        cfg_out = getattr(a, "config_out", None)
+        cfg_block = getattr(a, "config_blocking_out", None)
+        if cfg_out:
+            write_nextest_config(root, cfg_out, expr)
+        if cfg_block:
+            block_expr = "all()" if expr == "none()" else f"not ({expr})"
+            write_nextest_config(root, cfg_block, block_expr)
+        print(expr)
+        return 0
+    names = []
+    for e in entries:
+        lane = entry_lane(e)
+        if lane == "eval":
+            continue
+        if lane == "ci" and system in entry_systems(e, cards):
+            names.append(e.get("name"))
+        elif lane == system:
+            names.append(e.get("name"))
+    if names:
+        print("(" + " | ".join(f"test(/(^|::){re.escape(n)}$/)" for n in names) + ")")
+    else:
+        print("none()")
+    return 0
+_BODY_CACHE = {}
+def _body_present(root, name):
+    """有没有写正文：`tests/`、`crates/`、`tools/` 里所有函数名只扫一遍。"""
+    if str(root) not in _BODY_CACHE:
+        files = [p for d in ("tests", "crates", "tools") for ext in ("*.rs", "*.py") for p in (root / d).rglob(ext)]
+        _BODY_CACHE[str(root)] = {re.sub("^test_", "", n) for p in files if p.is_file()
+                                  for n in re.findall(r"\b(?:fn|def)\s+(\w+)\s*[(<]", p.read_text(encoding="utf-8", errors="replace"))}
+    return re.sub("^test_", "", name) in _BODY_CACHE[str(root)]
+def _first_commit_sha(root):
+    sha = os.environ.get("first_sha") or os.environ.get("FIRST_SHA")
+    if sha:
+        return sha.strip()
+    for ref in ("origin/main", "main"):
+        r = subprocess.run(["git", "merge-base", ref, "HEAD"], cwd=root,
+                           capture_output=True, text=True)
+        if r.returncode == 0 and r.stdout.strip():
+            rr = subprocess.run(["git", "rev-list", "--reverse", f"{r.stdout.strip()}..HEAD"],
+                                cwd=root, capture_output=True, text=True)
+            lines = rr.stdout.splitlines()
+            if lines:
+                return lines[0].strip()
+    return ""
+def _git_show_text(root, sha, rel):
+    if not sha:
+        return None
+    r = subprocess.run(["git", "show", f"{sha}:{rel}"], cwd=root,
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return r.stdout if r.returncode == 0 else None
+def _proof_assertion_reason(out, root=None, first_sha=None):
+    if not out or not out.strip():
+        return "", "no test output"
+    if re.search(r"(?m)^error\[E\d+\]|error: could not compile", out) and not re.search(r"(?m)^(?:test\s|FAIL:|ERROR:)", out):
+        return "", "compile failure"
+    if re.search(r"(?m)^ERROR:", out) and "panicked at" not in out:
+        return "", "ERROR line is not an assertion"
+    mfail = re.search(r"(?m)^FAIL:\s+test_\S*.*$", out)
+    if mfail:
+        return mfail.group(0)[:2000], ""
+    mpy = re.search(r"(?m)^FAILED\s+\S+::test_\S*\s+-\s*(?:AssertionError|assert |Failed:).*$", out)
+    if mpy:
+        return mpy.group(0)[:2000], ""
+    if re.search(r"(?m)^(?:ERROR:|FAILED\s+\S+::)", out) and "panicked at" not in out:
+        return "", "python error is not an assertion"
+    ms = list(re.finditer(r"panicked at (.+):(\d+):(\d+):", out))
+    if not ms:
+        if "AssertionError" in out or "assertion failed" in out.lower():
+            return out[:2000], ""
+        return "", "no panic location"
+    m = ms[-1]
+    rel, line_no, col_no = m.group(1).replace("\\", "/"), int(m.group(2)), int(m.group(3))
+    after = out[m.end():].splitlines()
+    msg = ""
+    if after and after[0].strip():
+        msg = after[0].strip()
+    elif len(after) > 1:
+        msg = next((ln.strip() for ln in after[1:] if ln.strip()), "")
+    if root is not None:
+        if first_sha is None:
+            first_sha = _first_commit_sha(root)
+        src = _git_show_text(root, first_sha, rel)
+        if src is None:
+            return "", f"panic file not in repo at {rel}:{line_no}:{col_no}"
+        lines = src.splitlines()
+        if line_no < 1 or line_no > len(lines):
+            return "", f"line out of range at {rel}:{line_no}:{col_no}"
+        text = lines[line_no - 1]
+        token_part = text[col_no - 1:] if col_no >= 1 else ""
+        tm = re.match(r"[\s.]*([A-Za-z_]\w*)", token_part)
+        token = tm.group(1) if tm else ""
+        if token in ("unwrap", "expect", "unwrap_err", "expect_err"):
+            return "", f"{token} at {rel}:{line_no}:{col_no}"
+    else:
+        pass
+    for pref in ("index out of bounds", "attempt to ", "already borrowed", "already mutably borrowed",
+                 "called `Result::unwrap()`", "called `Option::unwrap()`", "called `Result::expect()`", "called `Option::expect()`"):
+        if msg.startswith(pref):
+            return "", f"{pref.strip()} at {rel}:{line_no}:{col_no}"
+    if "assertion" in msg.lower() or "assertion" in out.lower():
+        return (msg or f"panicked at {rel}:{line_no}:{col_no}")[:2000], ""
+    return "", f"panic is not an assertion: {msg[:120]}"
+def _python_log_results(first_dir):
+    """首轮日志里每条 Python 用例：[(passed / failed, 那一段原文, 不算断言红的理由)]。"""
+    out, ok = {}, r"(?:\[[^\]]*\])?"
+    for p in sorted([*first_dir.rglob("*.log"), *first_dir.rglob("*.txt")]) if first_dir.is_dir() else []:
+        text = p.read_text(encoding="utf-8", errors="replace")
+        add = lambda n, *x: out.setdefault(n, []).append(x)
+        for m in re.finditer(rf"(?m)^(?:test_?(\w+)\s*(?:\([^)]*\))?\s+\.\.\.\s+ok\b|PASSED\s+\S+::test_?(\w+){ok}|\S+::test_?(\w+){ok}\s+PASSED\b)", text):
+            add(next(g for g in m.groups() if g), "passed", "", "")
+        for m in re.finditer(r"(?ms)^test_?(\w+) \([^)\n]*\)(.*?)(?=^test_?\w+ \(|^[=-]{20,}$|\Z)", text):  # 说明文字占第二行的、中间印过东西的
+            if re.search(r"\bok\s*\Z", m[2]) and not re.search(r"\.\.\. (?:FAIL|ERROR|skipped)", m[2]) and m[1] not in out:
+                add(m[1], "passed", "", "")
+        for m in re.finditer(r"(?ms)^(FAIL|ERROR): test_?(\w+)(.*?)(?=^={20,}$|^-{20,}\nRan |\Z)", text):  # unittest 的一段
+            real = m[1] == "FAIL" and "AssertionError" in m[3]
+            add(m[2], "failed", m[0][:2000], "" if real else f"unittest {m[1]}: no AssertionError")
+        for m in re.finditer(rf"(?m)^(FAILED|ERROR)\s+(\S+?)::test_?(\w+){ok}\s*-?\s*(.*)$", text):  # pytest 的一行
+            real = m[1] == "FAILED" and m[4].startswith(("AssertionError", "assert ", "Failed:"))
+            add(m[3], "failed", m[0][:2000], "" if real else f"pytest {m[1]} {m[4].strip()} at {m[2]}::{m[3]}")
+    return out
+def red_reason(root, e, res, tid, merged, cards, seam=""):
+    """这次红算不算“该红的红”：(断言原文, 不算的理由)。占位的话先过 `stub_says`。"""
+    out = res.get("output") or ""
+    stubs = stub_cards(out, seam)
+    if stubs and e is not None:
+        bad = [line for wrong, line in stub_says(e, stubs, merged, cards) if wrong]
+        return ("", bad[0]) if bad else (next((x for x in out.splitlines() if "not built yet" in x), out or f"stub {sorted(stubs)[0]}")[:2000], "")
+    if tid in stubs:
+        return out[:2000], ""
+    if "_why" in res:
+        return ("", res["_why"]) if res["_why"] else (out[:2000], "")
+    return _proof_assertion_reason(out, root, _first_commit_sha(root))
+def _pr_body(root):
+    bf = os.environ.get("PR_BODY_FILE")
+    if bf:
+        p = pathlib.Path(bf)
+        if not p.is_absolute():
+            p = root / p
+        try:
+            return p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return ""
+    return os.environ.get("OA_PR_BODY", "")
+def _trial_run_ok(root, name, body, run_spec="", card_runs=None):
+    trials = {}
+    for ln in body.splitlines():
+        m = re.match(r"^\s*trial:\s*(\S+)\s+(\S+)\s*$", ln)
+        if m:
+            trials.setdefault(m.group(1), []).append(m.group(2))
+    targets = []
+    spec = run_spec or ""
+    if "@" in spec:
+        targets = [spec]
+    elif spec:
+        targets = [t for t in (card_runs or []) if t == spec or t.startswith(spec + "@")]
+        if not targets:
+            targets = [spec]
+    if not targets:
+        return False
+    repo = os.environ.get("GITHUB_REPOSITORY") or "123oqwe/openagent"
+    head = git_head(root) or ""
+    def one_ok(target):
+        urls = trials.get(target) or []
+        if not urls:
+            return False
+        for url in urls:
+            m = re.search(r"/actions/runs/(\d+)", url)
+            if not m:
+                continue
+            run_id = int(m.group(1))
+            try:
+                r = subprocess.run(["gh", "api", f"repos/{repo}/actions/runs/{run_id}",
+                                    "--jq", "[.name,.path,.conclusion,.head_sha] | @tsv"],
+                                   capture_output=True, text=True, timeout=30)
+            except Exception:
+                continue
+            if r.returncode != 0:
+                continue
+            parts = (r.stdout or "").strip().split("\t")
+            if len(parts) < 4:
+                parts = (r.stdout or "").strip().split()
+            if len(parts) < 4:
+                continue
+            name_run, path_run, conclusion, sha = parts[0], parts[1], parts[2], parts[3]
+            if conclusion != "success":
+                continue
+            if "trial" not in name_run.lower() and not path_run.endswith("trial.yml"):
+                continue
+            base, _, rest = target.partition("@")
+            sys_t, _, flags = rest.partition("+")
+            try:
+                arts = subprocess.run(["gh", "api", f"repos/{repo}/actions/runs/{run_id}/artifacts"],
+                                      capture_output=True, text=True, timeout=30)
+                want_art = f"trial-{base}-{sys_t}-{sha}"
+                try:
+                    ad = json.loads(arts.stdout or "{}")
+                    names = [a.get("name") for a in ad.get("artifacts", []) if isinstance(a, dict)]
+                except ValueError:
+                    names = (arts.stdout or "").split()
+                if arts.returncode != 0 or want_art not in names:
+                    continue
+            except Exception:
+                continue
+            if sha != head:
+                paths = [base if (pathlib.Path(root) / base).exists() else f"tools/trial/{base}",
+                         "crates", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/trial.yml"]
+                if subprocess.run(["git", "diff", "--quiet", sha, head, "--", *paths], cwd=root).returncode != 0:
+                    continue
+            try:
+                logs = subprocess.run(["gh", "run", "view", str(run_id), "--repo", repo, "--log"],
+                                      capture_output=True, text=True, timeout=120)
+            except Exception:
+                continue
+            if logs.returncode == 0 and f"RESULT {name} ok" in (logs.stdout or "") and (not flags or re.search(rf"(?m)\buserns:\s*{re.escape(flags)}\s*$", logs.stdout or "")):
+                return True
+        return False
+    return all(one_ok(t) for t in targets)
+def cmd_single(a, root):
+    ct = runpy.run_path(str(pathlib.Path(__file__).with_name("check_tdd.py")))
+    ct_gout = ct["gout"]
+    card = ct["find_card"](root, a.card)
+    if not isinstance(card, dict):
+        return 1
+    base = a.base
+    mb = ct_gout(root, "merge-base", base, "HEAD").strip()
+    commits = ct_gout(root, "rev-list", "--reverse", f"{mb}..HEAD").split()
+    def files_of(c):
+        ps = ct_gout(root, "rev-list", "--parents", "-n1", c).split()
+        if len(ps) > 2:
+            aa = set(ct_gout(root, "diff", "--name-only", "--no-renames", ps[1], c).splitlines())
+            bb = set(ct_gout(root, "diff", "--name-only", "--no-renames", ps[2], c).splitlines())
+            return sorted(aa & bb)
+        return ct_gout(root, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r",
+                       "--no-renames", c).splitlines()
+    changes = [files_of(c) for c in commits]
+    return 0 if ct["single_ok"](card, changes) else 1
+def cmd_red_cmd(a, root):
+    card = load_cards(root).get(a.card)
+    print((card or {}).get("red_cmd") or "" if isinstance(card, dict) else "")
+    return 0
+def run_tests_now(root, names, system, python_only=False):
+    dyn = []
+    rust_names = []
+    for nm in names:
+        py = python_test_for(root, nm)
+        if py is not None:
+            pres, why = run_python_test(root, py[0], py[1], py[2], system, name=nm)
+            if pres is not None and not why:
+                out = pres.get("output") or ""
+                if out:
+                    sys.stdout.write(out)
+                    sys.stdout.flush()
+                dyn.append(pres)
+        elif not python_only and find_test_file(root, nm):
+            rust_names.append(nm)
+    if rust_names:
+        expr = " | ".join(f"test(/(^|::){re.escape(n)}$/)" for n in rust_names)
+        try:
+            (root / "target/nextest/ci/junit.xml").unlink()
+        except OSError:
+            pass
+        seam_dir = root / "target/outer/seam-mine"
+        if seam_dir.is_dir():
+            for sp in seam_dir.glob("*.log"):
+                try:
+                    sp.unlink()
+                except OSError:
+                    pass
+        env = dict(os.environ)
+        env["OA_SEAM_LOG"] = str(seam_dir)
+        try:
+            subprocess.run(["cargo", "nextest", "run", "--workspace", "--all-targets",
+                            "--no-tests=fail", "--profile", "ci", "-E", expr],
+                           cwd=root, env=env, timeout=1800)
+        except Exception as e:
+            return None, f"cargo nextest failed to start: {e}"
+        jd, _ = load_results(root / "target/nextest/ci/junit.xml", root)
+        if jd:
+            for t in jd.get("tests") or []:
+                if isinstance(t, dict):
+                    dyn.append(t)
+    return dyn, None
+def _proof_lookup(first_tests, name, paths, root):
+    cands = [t for t in first_tests
+             if t.get("name") == name or (isinstance(t.get("name"), str) and t["name"].endswith("::" + name))]
+    if not cands:
+        return None, False
+    if paths:
+        bins = set()
+        for p in paths:
+            bins |= _binary_candidates(root, p)
+        filt = [t for t in cands if not t.get("binary") or t.get("binary") in bins]
+        if not filt:
+            return None, False
+        rank = {"passed": 1, "skipped": 2, "failed": 3}
+        return max(filt, key=lambda t: rank.get(t.get("status"), 1)), False
+    if len({(t.get("binary"), t.get("name")) for t in cands}) > 1:
+        return None, True
+    return cands[0], False
+def cmd_proof(a, root):
+    cards = load_cards(root)
+    card = cards.get(a.card)
+    if not isinstance(card, dict):
+        print(f"unknown card {a.card}")
+        return 1
+    first_dir = None
+    if getattr(a, "first", None):
+        first_dir = pathlib.Path(a.first)
+        if not first_dir.is_absolute():
+            first_dir = root / first_dir
+        fdata, _ = load_results(first_dir, root)
+        first_tests = (fdata or {}).get("tests") or []
+        head = git_head(root) or ""
+        if not first_tests:
+            print(f"no first-round run for {head[:7]}")
+            return 1
+    else:
+        first_tests = []
+        head = git_head(root) or ""
+    breaks = {}
+    if a.breaks:
+        bp = pathlib.Path(a.breaks)
+        if not bp.is_absolute():
+            bp = root / bp
+        try:
+            breaks = json.loads(bp.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            breaks = {}
+    red_after = set()
+    break_cases = {}
+    for rec in (breaks.get("results") or []) if isinstance(breaks, dict) else []:
+        if isinstance(rec, dict) and rec.get("status") == "caught":
+            fc = rec.get("failed_cases") or []
+            if not fc and rec.get("failed_test"):
+                fc = [rec.get("failed_test")]
+            for c in fc:
+                red_after.add(c)
+                fm = rec.get("failed_messages") if isinstance(rec.get("failed_messages"), dict) else {}
+                break_cases[c] = (rec.get("message") or fm.get(c) or str(rec.get("message") or ""), True)
+    reg = load_registry(root)
+    case_by_all = {}
+    entry_by_name = {}
+    merged = set()
+    if card.get("kind") == "outer":
+        merged, _err = history_state(root, main_only=True)
+        first_sha = None
+        if getattr(a, "first", None) or first_dir is not None:
+            first_sha = _first_commit_sha(root)
+        merged_first = history_at(root, first_sha) if first_sha else merged
+        entries = [e for e in reg.get("outer") or [] if isinstance(e, dict) and e.get("card") == a.card]
+        for e in entries:
+            entry_by_name[e.get("name")] = e
+            case_by_all[e.get("name")] = all(b in merged_first for b in (e.get("by") or []))
+        merged = merged_first
+    current_outer_tests = []
+    if first_dir is None and card.get("kind") == "outer":
+        names_run = [n for n, ok in case_by_all.items() if not ok]
+        if names_run:
+            current_outer_tests, run_err = run_tests_now(root, names_run, "linux")
+            if run_err:
+                print(run_err)
+                return 1
+    cases_out = {}
+    for c in card.get("cases") or []:
+        if not isinstance(c, dict) or not c.get("name"):
+            continue
+        name = c.get("name")
+        where = c.get("where") if isinstance(c.get("where"), str) else ""
+        if card.get("kind") not in ("outer",) and where.startswith("self:"):
+            if name in break_cases:
+                msg = break_cases[name][0]
+                cases_out[name] = {"status": "failed", "assertion": msg or "assertion failed",
+                                   "red_after_break": True}
+            else:
+                cases_out[name] = {"status": "failed", "assertion": "", "red_after_break": False}
+                print(f"{a.card} {name}: needs a directed break")
+            continue
+        if where.startswith("run:") and not str(a.card).startswith("P15-G"):
+            print(f"judged by {where[4:]}")
+            continue
+        if first_dir is None:
+            e = entry_by_name.get(name)
+            if card.get("kind") == "outer" and e is not None and not case_by_all.get(name):
+                found = matched_result({"tests": current_outer_tests}, name, root, case_files(card, name))
+                if found is None:
+                    ent = {"status": "failed", "assertion": "", "red_after_break": False}
+                elif found.get("status") == "passed":
+                    ent = {"status": "passed", "assertion": "", "red_after_break": False}
+                elif found.get("status") == "failed":
+                    ass, why = red_reason(root, e, found, a.card, merged, cards,
+                                          _read_seam_log(str(root / "target/outer/seam-mine"), name) or "")
+                    if why:
+                        print(f"{a.card} {name}: not an assertion: {why}")
+                    ent = {"status": "failed", "assertion": ass, "red_after_break": False}
+                else:
+                    ent = {"status": "skipped", "assertion": "", "red_after_break": False}
+                if c.get("run"):
+                    ent["run_ok"] = _trial_run_ok(root, name, _pr_body(root), c.get("run") if isinstance(c.get("run"), str) else "", card.get("runs") if isinstance(card.get("runs"), list) else None)
+                cases_out[name] = ent
+                continue
+            red_ok = name in break_cases
+            msg = break_cases[name][0] if red_ok else ""
+            green_first = (c.get("expect") == "pass") or bool(case_by_all.get(name))
+            if green_first:
+                ent = {"status": "passed", "assertion": "", "red_after_break": red_ok}
+            else:
+                ent = {"status": "failed", "assertion": msg or ("assertion failed" if red_ok else ""),
+                       "red_after_break": red_ok}
+            if case_by_all.get(name):
+                ent["by_all_merged"] = True
+            if c.get("run"):
+                ent["run_ok"] = _trial_run_ok(root, name, _pr_body(root), c.get("run") if isinstance(c.get("run"), str) else "", card.get("runs") if isinstance(card.get("runs"), list) else None)
+            cases_out[name] = ent
+            continue
+        found, ambiguous = _proof_lookup(first_tests, name, case_files(card, name), root)
+        reason = ""
+        if ambiguous:
+            status, assertion = "failed", ""
+            reason = f"ambiguous: {name}"
+            print(f"{a.card} {name}: ambiguous: {name}")
+            found = None
+            cases_out[name] = {"status": status, "assertion": "", "red_after_break": name in red_after}
+            continue
+        if found is None:
+            log = _python_log_results(first_dir).get(name) or []
+            if log:  # 同名的几种参数，有一种没过就看没过的；没过的里有不算断言红的，先看它
+                st, txt, why = min(log, key=lambda x: (x[0] == "passed", not x[2]))
+                found = {"name": name, "status": st, "output": txt, "_why": why}
+        if found is None:
+            status, assertion = "failed", ""
+            reason = "not in the first round"
+            print(f"{a.card} {name}: not in the first round")
+        elif found["status"] == "passed":
+            status, assertion = "passed", ""
+        elif found["status"] == "skipped":
+            status, assertion = "skipped", ""
+        else:
+            status = "failed"
+            assertion, reason = red_reason(root, entry_by_name.get(name), found, a.card, merged, cards)
+        if status == "failed" and not assertion and reason:
+            print(f"{a.card} {name}: not an assertion: {reason}")
+        ent = {"status": status, "assertion": assertion,
+               "red_after_break": name in red_after}
+        if case_by_all.get(name):
+            ent["by_all_merged"] = True
+        if c.get("run"):
+            ent["run_ok"] = _trial_run_ok(root, name, _pr_body(root), c.get("run") if isinstance(c.get("run"), str) else "", card.get("runs") if isinstance(card.get("runs"), list) else None)
+        cases_out[name] = ent
+    out_path = pathlib.Path(a.out)
+    if not out_path.is_absolute():
+        out_path = root / out_path
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    data = {"commit": head, "cases": cases_out}
+    out_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return 0
+def cmd_mine(a, root):
+    reg = load_registry(root)
+    cards = load_cards(root)
+    merged = {x for x in (a.merged or "").split(",") if x} if getattr(a, "merged", None) else None
+    if merged is None:
+        merged, err = history_state(root)
+        if err:
+            print(err)
+            return 1
+    rp = a.results or str(root / "target/outer" / f"results-{a.on}.json")
+    data, rerr = load_results(rp, root)
+    if data is None and not a.results:
+        e_names = [e["name"] for e in reg.get("outer", []) if isinstance(e, dict) and isinstance(e.get("name"), str)
+                   and a.card in (e.get("card"), *(e.get("by") or [])) and judged_here(root, cards, e, a.on, a.runner_os)]
+        dyn_tests, run_err = run_tests_now(root, e_names, a.on, a.python_only)
+        if run_err:
+            print(run_err)
+            return 1
+        if dyn_tests:
+            data = {"tests": dyn_tests}
+    if a.results and not data:
+        cd_red = (cards.get(a.card) or {}).get("red_cmd") if cards else None
+        print(f"no results yet: run {cd_red or 'cargo nextest run --profile ci ...'}")
+        return 1
+    if data is None:
+        cd_red = (cards.get(a.card) or {}).get("red_cmd") if cards else None
+        print(f"no results yet: run {cd_red or 'cargo nextest run --profile ci ...'}")
+        return 1
+    head_sha = git_head(root)
+    if data.get("commit") and head_sha and data.get("commit") != head_sha:
+        print(f"these results are for {str(data.get('commit'))[:7]}")
+        return 1
+    if data.get("tree") and data.get("tree") != git_tree(root):
+        print("these results are for another tree")
+        return 1
+    if data.get("system") and data.get("system") != a.on:
+        print(f"these results are for another system: {data.get('system')}")
+        return 1
+    errors, infos = [], []
+    tid = a.card
+    bc_mine = branch_card(root)
+    own_unmerged = (bc_mine == tid)
+    tests = {e.get("name"): matched_result(data, e.get("name"), root, case_files(cards.get(e.get("card")), e.get("name")))
+             for e in reg.get("outer", []) if isinstance(e, dict) and isinstance(e.get("name"), str)} if data else {}
+    for e in reg.get("outer", []):
+        if not isinstance(e, dict) or tid not in (e.get("card"), *(e.get("by") or [])) \
+                or not judged_here(root, cards, e, a.on, a.runner_os):
+            continue
+        name, by, own = e.get("name"), e.get("by") or [], e.get("card") == tid
+        missing = [x for x in by if x not in merged]
+        ran = tests.get(name) is not None
+        res = result_now(root, tests, e, a.on)
+        if not ran and (res or {}).get("output"):
+            sys.stdout.write(res["output"]); sys.stdout.flush()
+        if res is None:
+            if own and not _body_present(root, name):
+                errors.append(f'{tid} is merged but there is no test named "{name}"' if tid in merged and not own_unmerged
+                              else f'"{name}": the body is not written yet')
+            elif missing:
+                infos.append(f'"{name}" waits for {", ".join(missing)}')
+            else:
+                errors.append(f'"{name}" did not run')
+            continue
+        writing = own and (own_unmerged or tid not in merged)
+        if passed(res):
+            if missing:
+                (errors if writing else infos).append(f'"{name}": green before its card {tid} is merged' if writing
+                                                      else f'"{name}" waits for {", ".join(missing)}')
+            continue
+        if res.get("status") != "failed":
+            errors.append(f'"{name}" did not run')
+            continue
+        stubs = stub_cards(res.get("output"), _read_seam_log(str(root / "target/outer/seam-mine"), name))
+        said = stub_says(e, stubs, merged, cards)
+        why = classify_result(dict(res, commit=data.get("commit")), name, data.get("commit"), head_sha)
+        if any(wrong for wrong, _ in said):
+            errors.extend(line for wrong, line in said if wrong)
+        elif writing and not stubs and why.get("state") != "red":
+            errors.append(f'"{name}": {why.get("reason")}')
+        elif missing:
+            infos.append(f'"{name}" waits for {", ".join(missing)}')
+        else:
+            errors.append(f'"{name}" is red')
+    if tid == "P15-X26":
+        if tid not in merged:
+            infos.append("P15-X26 is not merged yet")
+        else:
+            half = list((root / "docs" / "gates").glob("1-half-review-*.md"))
+            if half:
+                infos.append("already looked")
+            elif str((cards.get(tid) or {}).get("stage")) != "1":
+                infos.append("only batch 1 has a halfway look")
+    for line in errors:
+        print(line)
+    for line in infos:
+        print(line)
+    return 1 if errors else 0
+def cmd_scan(a, root):
+    reg = load_registry(root)
+    cards = load_cards(root)
+    merged, err = history_state(root)
+    if err:
+        print(err, file=sys.stderr)
+        return 1
+    errors, stub_errors = scan_errors(root, reg, cards, merged)
+    for line in errors:
+        print(line)
+    if stub_errors == 0:
+        print("ok stubs_say_not_yet")
+    return 1 if errors else 0
+def _bridge_rows(root):
+    p = pathlib.Path(root) / "docs/proposals/p15/check_how.py"
+    if p.is_file():
+        try:
+            ch = runpy.run_path(str(p))
+            return ch["bridge_jobs"]()
+        except Exception:
+            pass
+    names = ["published", "unpublished", "resume_once", "callback", "receipt", "cost"]
+    return [dict(suite="bridge", owner="P15-X45", providers=["P15-T37"],
+                 first_due="3", selector=f"test_bridge_{n}", file="tests/scenarios/tests/outer_x45.rs",
+                 systems=list(ALL_OS), groups=["real"], goal="g", negative="n", evidence_schema="job-v2")
+            for n in names]
+def cmd_report(a, root):
+    reg = load_registry(root)
+    cards = load_cards(root)
+    merged, err = history_state(root)
+    if err:
+        print(err, file=sys.stderr)
+        return 1
+    if getattr(a, "merged", None):
+        merged = {x for x in a.merged.split(",") if x}
+    rp = a.results or str(root / "target/outer" / f"results-{a.on}.json")
+    rp_path = pathlib.Path(rp)
+    if not rp_path.is_absolute():
+        rp_path = root / rp_path
+    sys_data = {}
+    exp_commit, exp_tree = (a.sha or git_head(root)), git_tree(root)
+    files = sorted(rp_path.rglob("*.json")) if rp_path.is_dir() else ([rp_path] if rp_path.is_file() else [])
+    for cp in files:
+        try:
+            d = json.loads(cp.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(d, dict):
+            continue
+        miss = next((k for k in ("system", "commit", "tree") if not d.get(k)), None)
+        if miss:
+            print(f"results file {cp.name} has no {miss}")
+            continue
+        if d.get("commit") != exp_commit or d.get("tree") != exp_tree:
+            print(f"results file {cp.name} is for another commit or tree")
+            continue
+        if isinstance(d.get("tests"), list):
+            sys_data.setdefault(d["system"], []).extend(d["tests"])
+    sha = a.sha or git_head(root)
+    repo = os.environ.get("GITHUB_REPOSITORY") or "123oqwe/openagent"
+    ret, bridges = 0, _bridge_rows(root)
+    for p in pieces_of(reg):
+        pid, mine = p.get("id"), set(p.get("cards") or [])
+        ci = [e for e in p["entries"] if entry_lane(e) == "ci" and judged_on(root, cards, e)]
+        waiting = [e for e in ci if any(x not in merged for x in e.get("by") or [])]
+        where = {e.get("name"): judged_on(root, cards, e) for e in ci if e not in waiting}
+        files = {e.get("name"): case_files(cards.get(e.get("card")), e.get("name")) for e in ci}
+        if not ci:
+            files = {row.get("selector"): [row["file"]] for row in bridges if row.get("file")}
+            where = {row.get("selector"): row.get("systems") or list(ALL_OS) for row in bridges
+                     if STAGE_ORDER.get(str(row.get("first_due")), 0) == STAGE_ORDER.get(str(p.get("stage")), -1)
+                     and mine & {row.get("owner"), *(row.get("providers") or [])}}
+        required = list(where)
+        total = len(required)
+        if total == 0:
+            continue
+        no_res, resolved = set(), {}
+        for n, systems in where.items():  # 该判的系统一个都不能少，少了就不算绿
+            got = {s: matched_result({"tests": sys_data[s]}, n, root, files.get(n)) if s in sys_data else None for s in systems}
+            no_res |= {s for s, x in got.items() if x is None}
+            if got and all(passed(x) for x in got.values()):
+                resolved[n] = {"status": "passed"}
+        green = [n for n in required if (resolved.get(n) or {}).get("status") == "passed"]
+        missing = [n for n in required if n not in green]
+        wait_cards = sorted({b for e in waiting for b in e.get("by") or [] if b not in merged})
+        state = "success" if not missing else "pending"
+        def fit(prefix, items, sep=", "):
+            shown = []
+            for nm in items:
+                trial = prefix + sep.join(shown + [nm])
+                if len(trial) <= 140:
+                    shown.append(nm)
+                else:
+                    break
+            out = prefix + sep.join(shown)
+            rest = len(items) - len(shown)
+            if rest:
+                suffix = f" +{rest} more"
+                if len(out) + len(suffix) > 140:
+                    out = out[:140 - len(suffix)]
+                out += suffix
+            return out
+        desc = f"{len(green)} of {total}"
+        if wait_cards:
+            desc += f", {len(waiting)} waits for {fit('', wait_cards)}"
+        if missing:
+            desc += "; not green: " + fit("", missing)
+        if no_res:
+            desc += "; no result from " + ", ".join(sorted(no_res))
+        if len(desc) > 140:
+            desc = desc[:139] + "…"
+        args = ["gh", "api", "--method", "POST", f"repos/{repo}/statuses/{sha}",
+                "-f", f"state={state}", "-f", f"context=block/{pid}", "-f", f"description={desc}"]
+        if not a.dry_run:
+            r = subprocess.run(args, capture_output=True, text=True)
+            if r.returncode != 0:
+                print(f"gh failed for block/{pid}: {(r.stderr or r.stdout).strip()}")
+                ret = 1
+        print(f"block/{pid} {state} {desc}")
+    return ret
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="外环检查核对")
+    ap.add_argument("--root", default=os.environ.get("REPO_ROOT") or str(DEFAULT_ROOT))
+    ap.add_argument("--merged", default=None)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name in ("gate", "due", "filter", "mine", "scan", "report", "proof", "red-cmd", "single"):
+        p = sub.add_parser(name)
+        p.add_argument("--merged", default=argparse.SUPPRESS)
+        if name in ("gate", "due", "filter", "mine", "report"):
+            p.add_argument("--on", default="linux")
+            p.add_argument("--runner-os", default=None)
+        if name == "filter":
+            p.add_argument("--not-due", action="store_true")
+            p.add_argument("--config-out", default=None)
+            p.add_argument("--config-blocking-out", default=None)
+        if name in ("gate", "mine", "report"):
+            p.add_argument("--results", default=None)
+        if name == "gate":
+            p.add_argument("--seam-log", default=None)
+        if name == "mine":
+            p.add_argument("card")
+            p.add_argument("--python-only", action="store_true")
+        if name == "proof":
+            p.add_argument("--card", required=True)
+            p.add_argument("--first", default=None)
+            p.add_argument("--breaks", default=None)
+            p.add_argument("--out", default="target/tdd/proof.json")
+        if name == "red-cmd":
+            p.add_argument("--card", required=True)
+        if name == "single":
+            p.add_argument("card")
+            p.add_argument("--base", required=True)
+        if name == "report":
+            p.add_argument("--sha", default=None)
+            p.add_argument("--dry-run", action="store_true")
+    a = ap.parse_args(argv)
+    for out in (sys.stdout, sys.stderr):
+        if hasattr(out, "reconfigure"):
+            out.reconfigure(encoding="utf-8", errors="replace")
+    root = pathlib.Path(a.root).resolve()
+    reg = registry_path(root)
+    if reg is not None and not isinstance(load_json(reg), dict):
+        print(f"cannot read {reg.relative_to(root)}")
+        return 1
+    if a.cmd == "due":
+        merged = {x for x in (a.merged or "").split(",") if x}
+        if not merged:
+            merged, err = history_state(root)
+            if err:
+                print(err, file=sys.stderr); return 1
+        reg, cards = load_registry(root), load_cards(root)
+        for e in reg.get("outer", []):
+            if isinstance(e, dict) and outer_due(root, cards, e, a.on, merged, a.runner_os):
+                print(e.get("name"))
+        return 0
+    if a.cmd == "gate":
+        return cmd_gate(a, root)
+    if a.cmd == "filter":
+        return cmd_filter(a, root)
+    if a.cmd == "mine":
+        return cmd_mine(a, root)
+    if a.cmd == "scan":
+        return cmd_scan(a, root)
+    if a.cmd == "report":
+        return cmd_report(a, root)
+    if a.cmd == "proof":
+        return cmd_proof(a, root)
+    if a.cmd == "red-cmd":
+        return cmd_red_cmd(a, root)
+    if a.cmd == "single":
+        return cmd_single(a, root)
+    return 2
+if __name__ == "__main__":
+    sys.exit(main())
