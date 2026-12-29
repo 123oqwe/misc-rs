@@ -354,7 +354,6 @@ report_install() {
   [ "${NO_TRACK:-0}" = "1" ] && return 0
   [ -n "${CI:-}" ] && return 0
   [ -n "$from" ] && return 0
-  local v host user arch payload
   v="$(version_of "$1" 2>/dev/null | awk '{print $NF}')"
   case "$v" in
     [0-9]*.[0-9]*.[0-9]*) ;;
