@@ -36,7 +36,7 @@ mod sqlite {
             let stop = Arc::new(AtomicBool::new(false));
             let writes = Arc::new(AtomicU64::new(0));
             let (s2, w2, wp) = (stop.clone(), writes.clone(), src.clone());
-            let writer_h = std::thread::spawn(move || {
+            let writer = std::thread::spawn(move || {
                 let w = Connection::open(&wp).unwrap();
                 let mut n = 0i64;
                 while !s2.load(Ordering::Relaxed) && n < 2000 {
