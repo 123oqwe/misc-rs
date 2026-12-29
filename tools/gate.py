@@ -4768,13 +4768,9 @@ def selftest_command(argv):
 def outer_eval_lines(root, merged=None):
     outer_path = pathlib.Path(__file__).resolve().with_name("outer.py")
     if not outer_path.is_file():
-        return []
-    try:
-        mod = runpy.run_path(str(outer_path))
-        return mod["eval_lines"](root, merged)
-    except Exception as e:
-        print(f"outer_eval_lines: {e}", file=sys.stderr)
-        return []
+        raise RuntimeError("outer.py not found")
+    mod = runpy.run_path(str(outer_path))
+    return mod["eval_lines"](root, merged)
 
 def main(argv=None):
     raw = list(sys.argv[1:] if argv is None else argv)

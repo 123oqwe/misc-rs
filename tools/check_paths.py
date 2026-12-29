@@ -1095,11 +1095,27 @@ def _outer_registry_errors(root, mb, head, tid, card):
     if not touched_outer and added:
         errors.append("the registry is changed by the outer author, not the writer")
     if added_cards:
+        gl = subprocess.run(["git", "grep", "-l", "stub!", head, "--", ":(glob)crates/*/src/**"],
+                            cwd=root, capture_output=True, text=True)
+        blobs = []
+        for ln in gl.stdout.splitlines():
+            f = ln.split(":", 1)[1] if ":" in ln else ln
+            sh = subprocess.run(["git", "show", f"{head}:{f}"], cwd=root,
+                                capture_output=True, text=True, errors="replace")
+            if sh.returncode == 0:
+                blobs.append(sh.stdout)
         for z in sorted(added_cards):
-            pat = f'stub![[:space:]]*\\([[:space:]]*"{z}"'
-            gr = subprocess.run(["git", "grep", "-E", pat, head, "--", ":(glob)crates/*/src/**"],
-                                cwd=root, capture_output=True, text=True)
-            if gr.returncode != 0:
+            found = False
+            for txt in blobs:
+                code = re.sub(r"//[^\n]*|/\*.*?\*/", "", txt, flags=re.S)
+                def mask(m):
+                    pre = code[max(0, m.start() - 12):m.start()]
+                    return m.group(0) if re.search(r"stub!\s*\(\s*$", pre) else " " * len(m.group(0))
+                code = re.sub(r'r#*".*?"#*|"(?:\\.|[^"\\])*"', mask, code, flags=re.S)
+                if re.search(r'stub!\s*\(\s*r?#*"\s*' + re.escape(z) + r'\s*"#*\s*\)', code):
+                    found = True
+                    break
+            if not found:
                 errors.append(f"no stub {z} in this run")
     for k in set(old) | set(new):
         if k == "outer":
