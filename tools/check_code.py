@@ -74,6 +74,9 @@ def _shell_sub_end(line, start):
                 quote = None
             i += 1
             continue
+        if c == "\\" and i + 1 < len(line):
+            i += 2
+            continue
         if c in ("'", '"', '`'):
             quote = c
             i += 1
@@ -118,11 +121,53 @@ def _shell_sleep_arg(line, i, stop):
     return False
 
 
+def _cmd_is_sleep(word):
+    return word.rsplit("/", 1)[-1] == "sleep"
+
+
+# 长：shell 词法扫描器，处理引号、命令替换与前缀包装
 def _shell_has_sleep(line):
     exempt = ("echo", "printf", "grep", "sed", "awk", "cat")
 
+    # 长：shell 扫描主循环
     def scan(start, stop):
-        i, first = start, None
+        i = start
+        cmd = wrapper = None
+        skip_next = timeout_dur = False
+
+        def accept(word, pos):
+            nonlocal cmd, wrapper, skip_next, timeout_dur
+            if cmd is None:
+                if wrapper == "timeout":
+                    if word.startswith("-"):
+                        if word in ("-s", "-k", "--signal", "--kill-after"):
+                            skip_next = True
+                        return False
+                    if skip_next:
+                        skip_next = False
+                        return False
+                    if timeout_dur:
+                        timeout_dur = False
+                        wrapper = None
+                        return False
+                if wrapper == "env" and (word.startswith("-") or re.match(r"^[A-Za-z_]\w*=", word)):
+                    return False
+                if word in ("env", "time", "nohup", "timeout"):
+                    wrapper = word
+                    if word == "timeout":
+                        timeout_dur = True
+                    return False
+                if word in ("do", "then", "else", "if", "elif", "while", "until", "case", "esac", "in"):
+                    return False
+                if wrapper:
+                    wrapper = None
+                if re.match(r"^[A-Za-z_]\w*=", word) or word.startswith("-"):
+                    return False
+                cmd = word
+            if _cmd_is_sleep(word) and cmd not in exempt and _shell_sleep_arg(line, pos, stop):
+                return True
+            return False
+
         while i < stop:
             c = line[i]
             if c == "#":
@@ -132,13 +177,20 @@ def _shell_has_sleep(line):
                 continue
             if c == "'":
                 j = line.find("'", i + 1, stop)
-                i = stop if j < 0 else j + 1
+                if j < 0:
+                    j = stop
+                elif cmd is None and accept(line[i + 1:j], j + 1):
+                    return True
+                i = j + 1
                 continue
             if c == '"':
                 i += 1
+                content = []
                 while i < stop:
                     d = line[i]
                     if d == "\\":
+                        if i + 1 < stop:
+                            content.append(line[i + 1])
                         i += 2
                         continue
                     if d == '"':
@@ -160,7 +212,10 @@ def _shell_has_sleep(line):
                             return True
                         i = j
                         continue
+                    content.append(d)
                     i += 1
+                if cmd is None and content and accept("".join(content).strip(), i):
+                    return True
                 continue
             if c == "`":
                 j = line.find("`", i + 1, stop)
@@ -179,7 +234,8 @@ def _shell_has_sleep(line):
                 i = j
                 continue
             if c in ";&|(){}":
-                first = None
+                cmd = wrapper = None
+                skip_next = timeout_dur = False
                 i += 1
                 continue
             if c in " \t\r\n<>":
@@ -195,9 +251,7 @@ def _shell_has_sleep(line):
             if not word:
                 i += 1
                 continue
-            if first is None:
-                first = word
-            if word == "sleep" and first not in exempt and _shell_sleep_arg(line, i, stop):
+            if accept(word, i):
                 return True
         return False
 
