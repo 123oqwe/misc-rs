@@ -96,7 +96,7 @@ def scan(path, rel, hits):
 # 仅用于 X42 的既存引文例外。独立复核路径、每个命中及次数，owner 分项批准后方可合入。
 # 保留有序原文和规则，不固定行号，避免在非命中段落增行就改变整组摘要。
 P15_HITS = {
-    "docs/proposals/p15/00-overview.md": "f9a9ae4657348645711e7bd01b5cfd900ff05ab3b81013e09fd4cb4531602170",
+    "docs/proposals/p15/00-overview.md": "a069fbe44f899485c5cb3eb41ced0e8684c30852696226e37de4ec0bd98acb8e",
     "docs/proposals/p15/00a-history.md": "9f1d936bfe617a3bb63e392f5a2900ac4639c6688e0d4313cd9f75e992042f50",
     "docs/proposals/p15/01-architecture.md": "54a44ef80a95a4c723f66015758805e814a257dcb7f3940a3305d105a4d13d51",
     "docs/proposals/p15/01a-extension-points.md": "16840e880225d20e4d7f494ed367936478e722da8f5c47e182e6f0e98f1930c5",

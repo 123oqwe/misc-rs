@@ -473,7 +473,7 @@
    "size": "M",
    "freezes": true,
    "what": "照《04》第 13.1 节，一共三段，这张卡只做第一段：工具能用。版本号改成 `1.0.0`；`release.yml` 的手动触发多一个输入 `step = build | candidate | prerelease | release`，不填就是现在的 `build`。`candidate` 编五个包，连同 `candidate.json` 存成草稿 `v1.0.0`，草稿的 `target_commitish` 写成候选提交：不写，标签就建在 `main` 最新的提交上；后两步只改这个发布的状态，不编、不重传。用例全用当场造的包和假 `gh`，不要任何候选包的证据：候选包要它先合才编得出来。第二段在合并以后，由做 P15-X24 的会话真编一次，是那张卡的第一步；第三段放行，归 P15-X24、P15-X25。这一批别的卡都合完才轮到它（`freezes`），可做可不做的不算；它不等那两张门卡，反过来等就成了圈。",
-   "read": ["04-13-1", "05-8", "gateway-12"],
+   "read": ["04-13-1", "05-8", "gateway-12", "04-9-2"],
    "covers": ["EVAL-02", "OPS-09"],
    "red_cmd": "python3 -I tools/tests/test_candidate.py && cargo build -p agent-cli --features testkit && cargo nextest run -p scenarios --test candidate",
    "green_cmd": "python3 -I tools/tests/test_candidate.py && cargo build -p agent-cli --features testkit && cargo nextest run -p scenarios --test candidate",

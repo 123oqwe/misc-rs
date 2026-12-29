@@ -16,7 +16,7 @@
    "size": "M",
    "what": "该用哪种方式、哪个模型、哪个岗位；选模型另跑四组对照。",
    "covers": ["EVAL-08"],
-   "read": ["04-11-2"],
+   "read": ["04-11-2", "04-9-2"],
    "cases": [
     {"name": "counts_are_forty_thirty_twenty", "kind": "ok",
      "given": "三个文件",
