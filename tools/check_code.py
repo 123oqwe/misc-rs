@@ -92,6 +92,7 @@ def _shell_sub_end(line, start):
 def _shell_has_sleep(line):
     end = len(line)
 
+    # 长：shell 词法扫描递归处理命令替换
     def scan(start, stop):
         i, command = start, True
         while i < stop:
