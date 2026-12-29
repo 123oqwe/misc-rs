@@ -1059,7 +1059,7 @@
      {"format": "`evals/audit.py`", "for": "走完那一条以后核十二条账，都要是 0"},
      {"program": "Playwright 的 Python 版", "for": "三种浏览器一套写法；`set_offline` 断网，`page.clock` 走页面的钟"}],
     "change": [
-     {"file": "crates/agent-gateway/tests/ui/conftest.py", "at": "+三种引擎", "to": "只对 `test_walk.py` 加一个参数：chromium、webkit、firefox 各乘 1280×800、390×844；另加 `world`（起假外部世界，交回 `/_truth`）。别的页的测试收集出来一条不多"}, {"file": ".github/workflows/manual.yml", "at": "+walk", "to": "`batch` 从批 4 起多一个 Linux 作业：装三种浏览器，`OA_BIN` 指到候选，跑 `test_walk.py`；作业那一层设 `OA_AUDIT_DIR`，和 Linux 场景作业一样是绝对路径，红绿都传成产物"}, {"file": ".github/workflows/nightly.yml", "at": "+walk", "to": "加 `walk` 作业：Linux 上装三种浏览器，跑 `test_walk.py`；设 `OA_AUDIT_DIR`，红绿都传产物、留 90 天；末尾判 `--on nightly` 的作业等它、收它的结果"}],
+     {"file": "crates/agent-gateway/tests/ui/conftest.py", "at": "+三种引擎", "to": "只对 `test_walk.py` 加一个参数：chromium、webkit、firefox 各乘 1280×800、390×844；另加 `world`（起假外部世界，交回 `/_truth`）。别的页的测试收集出来一条不多"}, {"file": ".github/workflows/manual.yml", "at": "+walk", "to": "`batch` 从批 4 起多一个 Linux 作业：装三种浏览器，`OA_BIN` 指到同一个提交带 `testkit` 编的那份（发布版不认 `OA_CLOCK`），跑 `test_walk.py`；作业那一层设 `OA_AUDIT_DIR`，和 Linux 场景作业一样是绝对路径，红绿都传成产物"}, {"file": ".github/workflows/nightly.yml", "at": "+walk", "to": "加 `walk` 作业：Linux 上装三种浏览器，`OA_BIN` 指到带 `testkit` 编的，跑 `test_walk.py`；设 `OA_AUDIT_DIR`，红绿都传产物、留 90 天；末尾判 `--on nightly` 的作业等它、收它的结果"}],
     "write": [],
     "steps": [
      {"do": "`conftest.py` 的 `pytest_generate_tests`：测试在 `test_walk.py` 里才乘三种引擎、两种大小。`test_walk.py` 的第一条用 `pytest --collect-only -q` 数：每条正好 6 份；再按字面搜 `tests/ui/`，没有 `sleep(`、`wait_for_timeout(`", "green": ["walk_runs_in_three_engines_two_sizes"]},
