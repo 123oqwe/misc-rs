@@ -2475,6 +2475,48 @@ class P15GuardChecks(unittest.TestCase):
 
 
 
+    def test_python_post_impl_test_commit_rules(self):
+        base = ("import unittest\n\nclass T(unittest.TestCase):\n"
+                "    def test_a(self):\n        self.assertTrue(True)\n")
+        def build(third):
+            with tempfile.TemporaryDirectory() as tmp:
+                card = self.card("P15-A02", tests=["tools/tests/test_inject.py"],
+                                 owns=["tools/fake.py"], cases=[mkcase("new_case")])
+                self.mk_repo(tmp, {}, [card])
+                write(tmp, "tools/tests/test_inject.py", base)
+                self.commit(tmp)
+                write(tmp, "tools/fake.py", "impl\n")
+                self.commit(tmp)
+                write(tmp, "tools/tests/test_inject.py", third)
+                self.commit(tmp)
+                r = self.run_tool(tmp, "check_tdd.py", card["id"])
+                return r.returncode, r.stdout + r.stderr
+        good = "import os\n" + base + "\n    def test_b(self):\n        self.assertTrue(True)\n"
+        rc, out = build(good)
+        self.assertEqual(rc, 0, out)
+        bad_dup = base + "\nclass T(unittest.TestCase):\n    pass\n"
+        rc, out = build(bad_dup)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("submitted test changed after the first implementation commit", out)
+        bad_edit = base.replace("assertTrue(True)", "assertTrue(1 == 1)")
+        rc, out = build(bad_edit)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("submitted test changed after the first implementation commit", out)
+        with tempfile.TemporaryDirectory() as tmp:
+            card = self.card("P15-A02", tests=["tools/tests/test_run.sh"],
+                             owns=["tools/fake.py"], cases=[mkcase("new_case")])
+            self.mk_repo(tmp, {"tools/tests/test_run.sh": "echo old\n"}, [card])
+            write(tmp, "tools/tests/test_run.sh", "echo old\necho new\n")
+            self.commit(tmp)
+            write(tmp, "tools/fake.py", "impl\n")
+            self.commit(tmp)
+            write(tmp, "tools/tests/test_run.sh", "echo old\necho new\necho late\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", card["id"])
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("submitted test changed after the first implementation commit", r.stdout + r.stderr)
+
+
 def real_cards():
     cards = {}
     for f in sorted((TOOLS.parent / "docs/tasks").glob("p15-*.json")):
