@@ -562,7 +562,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: python3 -I tools/gate.py artifact-id --stage "$BATCH" --run "$GITHUB_RUN_ID"
+        run: python3 -I tools/gate.py artifact-id --stage "$BATCH" --run "$GITHUB_RUN_ID" && python3 -I tools/gate.py --stage "$BATCH"
       - name: upload artifact mapping
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

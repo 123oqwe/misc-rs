@@ -131,10 +131,10 @@ fn release_check_version_permissions_token_and_explicit_fetch() {
     assert!(
         body.contains("contents: read"),
         "check-version needs contents: read"
-    );
     assert!(
-        body.contains("pull-requests: read"),
-        "check-version needs pull-requests: read"
+        !body.contains("pull-requests: read"),
+        "check-version must not request pull-requests: read"
+    );
     );
     assert!(
         body.contains("persist-credentials: true"),

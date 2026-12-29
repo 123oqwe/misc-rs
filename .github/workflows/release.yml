@@ -81,7 +81,6 @@ jobs:
       contents: read
       actions: read
       issues: read
-      pull-requests: read
       statuses: read
     outputs:
       go: ${{ steps.fork.outputs.go }}

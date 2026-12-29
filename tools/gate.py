@@ -4254,7 +4254,7 @@ def release_errors(root, tag, commit, repo=None):
     version = f"{major}.{minor}.{patch}"
     stage = gate_stage_for_tag(tag)
     if stage is None:
-        if (major, minor) == (0, 1):
+        if (major, minor) in ((0, 0), (0, 1)):
             return errors
         errors.append(f"unknown version {version}: no batch gate mapping")
         return errors
