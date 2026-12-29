@@ -861,7 +861,7 @@ def _outer_registry_errors(root, mb, head, tid, card):
         errors.append("the registry is changed by the outer author, not the writer")
     if added_cards:
         for z in sorted(added_cards):
-            gr = subprocess.run(["git", "grep", "-F", f'stub!("{z}"', head, "--", "crates/*/src"],
+            gr = subprocess.run(["git", "grep", "-F", f'stub!("{z}"', head, "--", ":(glob)crates/*/src/**"],
                                 cwd=root, capture_output=True, text=True)
             if gr.returncode != 0:
                 errors.append(f"no stub {z} in this run")
