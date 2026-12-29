@@ -245,6 +245,22 @@ class CheckCodeTests(unittest.TestCase):
             commit_change(tmp, "tools/test_x.py", "def t():\n    \"\"\"\n    sleep(1)\n    \"\"\"\n")
             self.assertEqual(run_check(tmp).returncode, 0)
 
+
+    def test_shell_rust_comments_and_macro_delims(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "echo 'sleep(1)'\n")
+            self.assertEqual(run_check(tmp).returncode, 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "crates/a/src/a.rs",
+                          "fn f() {\n    /* sleep(1);\n       panic!(1); { */\n    g();\n}\n")
+            self.assertEqual(run_check(tmp).returncode, 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "crates/a/src/a.rs", "fn f() {\n    panic!{1};\n}\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
     def test_self_check_and_bad_args(self):
         chk = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "origin/main"],
                              cwd=ROOT, capture_output=True, text=True)
