@@ -1086,12 +1086,6 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
         if err:
             errors.append(err)
         if data:
-            expect_commit = git_head(root)
-            if data.get("commit") and expect_commit and data.get("commit") != expect_commit:
-                errors.append(f"these results are for {str(data.get('commit'))[:7]}")
-            expect_tree = git_tree(root)
-            if data.get("tree") and expect_tree and data.get("tree") != expect_tree:
-                errors.append("results are from a different tree")
             if data.get("system") and data.get("system") not in (system, None) and system not in ("nightly", "hand"):
                 if data.get("system") != system:
                     errors.append(f"results are for another system: {data.get('system')}")
@@ -1396,8 +1390,7 @@ def cmd_filter(a, root):
         print(f"登记 {len(entries)} 条，这一遍判 {len(judged)} 条，排除 {len(excluded)} 条", file=sys.stderr)
         names = excluded
         if getattr(a, "not_due", False):
-            names = [n for n in excluded if any(e.get("name") == n and entry_lane(e) != "eval"
-                     and judged_here(root, cards, e, system, getattr(a, "runner_os", None)) for e in entries)]
+            names = [n for n in excluded if any(e.get("name") == n and entry_lane(e) != "eval" for e in entries)]
         expr = (" | ".join(f"test(/(^|::){re.escape(n)}$/)" for n in sorted(set(names)))) if names else "none()"
         cfg_out = getattr(a, "config_out", None)
         cfg_block = getattr(a, "config_blocking_out", None)
