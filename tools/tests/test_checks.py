@@ -5420,5 +5420,72 @@ class CatalogBootstrapTests(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
+class FreezeChecks(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.g = staticmethod(runpy.run_path(str(TOOLS / "check_paths.py"))["growth_issues"])
+
+    P = "crates/x/tests/a.rs"
+
+    @staticmethod
+    def _with_call(helper):
+        return helper + '\n#[test]\nfn t() { assert_eq!(f(), want()); }\n'
+
+    def test_direct_return_helpers_are_frozen(self):
+        cases = [
+            ("fn want() -> i32 { 42 }", "fn want() -> i32 { 43 }"),
+            ("fn want() -> P { P { a: 1 } }", "fn want() -> P { P { a: 2 } }"),
+            ("fn want() -> (i32, bool) { (1, true) }", "fn want() -> (i32, bool) { (2, true) }"),
+            ('fn want() -> Vec<i32> { vec![1, 2] }', 'fn want() -> Vec<i32> { vec![1, 3] }'),
+            ('fn want() -> Value { json!({"a": "x"}) }', 'fn want() -> Value { json!({"a": "y"}) }'),
+        ]
+        for old_h, new_h in cases:
+            issues = self.g(self._with_call(old_h), self._with_call(new_h), path=self.P)
+            self.assertTrue(issues, old_h)
+
+    def test_helper_exemptions_keep_passing(self):
+        old = self._with_call('fn want() -> i32 { foo().expect("old"); 5 }')
+        new = self._with_call('fn want() -> i32 { foo().expect("new"); 5 }')
+        self.assertEqual(self.g(old, new, path=self.P), [])
+        old = self._with_call("fn want() -> i32 {\n// old\n5\n}")
+        new = self._with_call("fn want() -> i32 {\n// new\n5\n}")
+        self.assertEqual(self.g(old, new, path=self.P), [])
+        old = self._with_call("fn want() -> i32 {\nlet a = 5;\na\n}")
+        new = self._with_call("fn want() -> i32 {\nlet b = 5;\nb\n}")
+        self.assertFalse(any("helper literal" in i for i in self.g(old, new, path=self.P)))
+
+    def test_helper_how_change_and_replaces_exemptions(self):
+        old = self._with_call("fn want() -> i32 { 5 }")
+        new = self._with_call("fn want() -> i32 { 6 }")
+        self.assertEqual(self.g(old, new, path=self.P, helper_funcs={"want"}), [])
+        self.assertEqual(self.g(old, new, path=self.P, allow_funcs={"t"}), [])
+        old = "fn want() -> i32 {\nassert!(true);\n5\n}\n#[test]\nfn t() { assert_eq!(f(), want()); }\n"
+        new = old.replace("5", "6", 1)
+        self.assertTrue(self.g(old, new, path=self.P, helper_funcs={"want"}))
+
+    def test_helper_excluded_returns_and_uncalled(self):
+        old = self._with_call('fn want() -> Output { Command::new("a") }')
+        new = self._with_call('fn want() -> Output { Command::new("b") }')
+        self.assertEqual(self.g(old, new, path=self.P), [])
+        old = 'fn used() -> i32 { 1 }\nfn unused() -> i32 { 7 }\n#[test]\nfn t() { assert_eq!(f(), used()); }\n'
+        new = old.replace("7", "8")
+        self.assertEqual(self.g(old, new, path=self.P), [])
+
+    def test_helper_rename_rules(self):
+        old = 'fn used() -> i32 { 1 }\n#[test]\nfn t() { assert_eq!(f(), used()); }\n'
+        new = 'fn used2() -> i32 { 1 }\n#[test]\nfn t() { assert_eq!(f(), used2()); }\n'
+        self.assertEqual(self.g(old, new, path=self.P), [])
+        bad = new.replace("1", "2", 1)
+        self.assertTrue(self.g(old, bad, path=self.P))
+
+    def test_raw_string_constants_are_frozen(self):
+        old = 'const E1: &str = r#"{"a":1}"#;\n'
+        self.assertTrue(self.g(old, old.replace("1", "2"), path=self.P))
+        old3 = 'const E2: &str = r#"line1\nline2\nline3"#;\n'
+        self.assertTrue(self.g(old3, old3.replace("line2", "lineX"), path=self.P))
+        self.assertEqual(self.g(old, old + "// note\n", path=self.P), [])
+        self.assertEqual(self.g(old, old, path=self.P), [])
+
+
 if __name__ == "__main__":
     unittest.main()
