@@ -24,8 +24,10 @@ import importlib.util
 import io
 import json
 import os
+import os
 import pathlib
 import re
+import runpy
 import subprocess
 import sys
 import threading
@@ -223,7 +225,7 @@ def _display_name(key, lines):
     if "matrix.os" in name_line and matrix:
         return name_line.replace("${{ matrix.os }}", matrix[0])
     return name_line
-def route_table(ci_text, event, os_true, variables):
+def route_table(ci_text, event, os_true, variables, ref=None):
     _, blocks = _job_blocks(ci_text)
     out = {}
     for key, lines in blocks:
@@ -239,6 +241,8 @@ def route_table(ci_text, event, os_true, variables):
             runs = event == "pull_request"
         elif key == "mutants":
             runs = event == "pull_request"
+        elif key == "block-status":
+            runs = event == "push" and (ref is None or ref == "refs/heads/main")
         elif key in ("test-macos", "test-windows"):
             runs = event != "pull_request" or bool(os_true)
         out[name] = {"key": key, "runner": runner, "runs": runs}
@@ -299,9 +303,9 @@ def requeue_after_removal(runs, removed_label):
         if not already:
             actions.append({"action": "rerun", "run": r["id"], "head": head, "expect_label": fallback})
     return actions
-def check_jobs_run(ci_text, event, os_true, sha, results, expected=None, pure_test=False):
+def check_jobs_run(ci_text, event, os_true, sha, results, expected=None, pure_test=False, ref=None):
     errors = []
-    table = route_table(ci_text, event, os_true, {})
+    table = route_table(ci_text, event, os_true, {}, ref=ref)
     if results.get("sha") != sha:
         errors.append("results: 提交号与要核的提交不同")
     attempt = results.get("run_attempt", 1)
@@ -603,7 +607,7 @@ def _strip_yaml_comments(text):
             block_indent = dm.end() if dm else indent
     return "\n".join(out)
 def _run_contains(lines, needle):
-    pattern = re.compile( r"^(?: {6}- run:| {8}run:)\s*" + re.escape(needle) + r"(?:\s+--locked)?(?:\s+--no-tests=fail)?\s*$")
+    pattern = re.compile( r"^(?: {6}- run:| {8}run:)\s*" + re.escape(needle) + r"(?:\s+--locked)?(?:\s+--no-tests=fail)?(?:\s+--profile ci)?(?:\s+--config-file\s+\S+)?(?:\s+\|\|\s+echo\s+\"OA_SUITE_RED=yes\"\s+>>\s+\"\$GITHUB_ENV\")?\s*$")
     return any(pattern.match(line) for line in lines)
 def _parse_yaml_list(lines, start, key_indent, rest):
     rest = rest.strip()
@@ -741,6 +745,18 @@ def provenance_errors(nightly_text, release_text):
     if not suite_jobs:
         errors.append("nightly.yml: 缺三系统全套测试命令")
     else:
+        for key, lines in suite_jobs:
+            steps = _steps(lines)
+            for si, step in enumerate(steps):
+                if not any(re.search(r"cargo nextest run --workspace --all-targets", l) for l in step):
+                    continue
+                if any(re.match(r"^\s*(?:-\s+)?if:", l) for l in step):
+                    errors.append(f"nightly.yml: {key} 的全套测试步骤带了 if: 只在一个系统上跑")
+                    continue
+                if any("OA_SUITE_RED=yes" in l for l in step):
+                    guard = next((st for st in steps[si + 1:] if any('[ "${OA_SUITE_RED:-no}" = no ]' in l for l in st)), None)
+                    if guard is None or any(re.match(r"^\s*(?:-\s+)?(?:if:|continue-on-error:\s*true)", l) for l in guard):
+                        errors.append(f"nightly.yml: {key} 的全套失败后没有无条件的判红步骤")
         for platform in required:
             if not any(platform in _job_matrix_oses(v) for _, v in suite_jobs):
                 errors.append(f"nightly.yml: 缺 {platform} 全套")
@@ -1984,14 +2000,15 @@ def _entries_state(entries, fn, paths=None):
 def _scene_due_cases(root, stage):
     path = pathlib.Path(root) / "docs" / "tasks" / "_p15-scenes.json"
     if not path.is_file():
-        return None
-    try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    scenes = doc.get("scenes") if isinstance(doc, dict) else doc
-    if not isinstance(scenes, list):
-        return None
+        scenes = []
+    else:
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        scenes = doc.get("scenes") if isinstance(doc, dict) else doc
+        if not isinstance(scenes, list):
+            return None
     current = STAGE_RANK.get(stage)
     if current is None:
         return None
@@ -2072,6 +2089,9 @@ def _scene_due_cases(root, stage):
                     ids[sysname].append(sid)
             elif other_os:
                 excluded[sysname].append(sid)
+    if (pathlib.Path(root) / "docs/tasks/blocks.json").is_file():
+        op = pathlib.Path(__file__).resolve().with_name("outer.py")
+        runpy.run_path(str(op))["add_due_eval"](root, stage, result, ids, real_model, cases_meta)
     return {"due": result, "scene_ids": ids, "not_due": not_due, "not_applicable": excluded, "real_model": real_model, "cases": cases_meta}
 def _progressive_raw_states(text):
     out = {}
@@ -4750,6 +4770,11 @@ def selftest_command(argv):
         print(f"selftest: no {tests}", file=sys.stderr)
         return 1
     return subprocess.run([sys.executable, "-I", str(tests), *selectors], cwd=root).returncode
+
+def outer_eval_lines(root, merged=None):
+    bp = pathlib.Path(root) / "docs/tasks/blocks.json"
+    if bp.is_file() and not isinstance(json.loads(bp.read_text(encoding="utf-8")), dict): raise ValueError("blocks.json is not an object")
+    return runpy.run_path(str(pathlib.Path(__file__).with_name("outer.py")))["eval_lines"](root, merged)
 def main(argv=None):
     raw = list(sys.argv[1:] if argv is None else argv)
     if raw and raw[0] == "--selftest":
@@ -4771,6 +4796,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="CI 结果核验与切换对照")
     sub = parser.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("jobs")
+    p.add_argument("--ref", default=os.environ.get("GITHUB_REF"))
+    p.add_argument("--root", default=".")
     p.add_argument("--ci", required=True)
     p.add_argument("--event", required=True)
     p.add_argument("--os", required=True)
@@ -4779,6 +4806,7 @@ def main(argv=None):
     p.add_argument("--expected")
     p.add_argument("--pure-test", action="store_true")
     p = sub.add_parser("routes")
+    p.add_argument("--ref", default=os.environ.get("GITHUB_REF"))
     p.add_argument("--ci", required=True)
     p.add_argument("--event", required=True)
     p.add_argument("--os", required=True)
@@ -4860,11 +4888,14 @@ def main(argv=None):
         ci = pathlib.Path(a.ci).read_text(encoding="utf-8")
         results = json.loads(pathlib.Path(a.results).read_text(encoding="utf-8"))
         expected = json.loads(pathlib.Path(a.expected).read_text(encoding="utf-8")) if a.expected else None
-        errors = check_jobs_run(ci, a.event, a.os == "true", a.sha, results, expected, a.pure_test)
+        errors = check_jobs_run(ci, a.event, a.os == "true", a.sha, results, expected, a.pure_test, getattr(a, "ref", None))
+        try:
+            ev = outer_eval_lines(pathlib.Path(getattr(a, "root", ".")), None); print("\n".join(ev)) if ev else None
+        except Exception as exc: errors.append(f"outer eval lines: {exc}")
     elif a.cmd == "routes":
         ci = pathlib.Path(a.ci).read_text(encoding="utf-8")
         variables = json.loads(pathlib.Path(a.vars).read_text(encoding="utf-8"))
-        print(json.dumps(route_table(ci, a.event, a.os == "true", variables), ensure_ascii=False, indent=2))
+        print(json.dumps(route_table(ci, a.event, a.os == "true", variables, ref=getattr(a, "ref", None)), ensure_ascii=False, indent=2))
         return 0
     elif a.cmd == "compare":
         ref = json.loads(pathlib.Path(a.reference).read_text(encoding="utf-8"))

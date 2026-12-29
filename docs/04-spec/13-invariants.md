@@ -58,7 +58,7 @@
 | X26 平台代码只在 `os.rs`、`os_*.rs` | 别的 `.rs` 文件里没有按系统分的 `cfg`、没有 `std::os::` | CI `rails` · 栏杆 `os-only` | 栏杆 | 0 | P0-G01 |
 | X3 测试只在 `tests/` 目录 | `crates/*/src/` 里没有按 `test` 分的 `cfg`（`16-ci-and-gates.md#test-conventions` 第 3 条、`#ci-rails` 第 9 条） | CI `rails` · 栏杆 `no-cfg-test` | 栏杆 | 0 | P0-G01 |
 | X2 冻结清单 | 冻结的文件任务卡不许改；每个文件恰好归一张卡或冻结条目；冻结的 `.rs` 里没有 `todo!()` | CI `task-branch` · `tools/check_paths.py`；CI `plan` · `python3 -I -B tools/plan.py check`；CI `rails` · 栏杆 `frozen-stubs` | CI 脚本；栏杆 | 0 | P0-G05、P0-G01 |
-| R1-14 断网能测 | 全部测试在没有网络的命名空间里照样通过 | CI `offline`（`sudo unshare -n` 里跑 `cargo test --workspace --locked --offline`） | CI | 1 | P0-G01 |
+| R1-14 断网能测 | 全部测试在没有网络的命名空间里照样通过 | CI `offline`（`sudo unshare -n` 里跑 `cargo nextest run --workspace --all-targets --locked --offline --no-tests=fail --profile ci --config-file "$RUNNER_TEMP/nextest-offline.toml"` 与 `cargo test --workspace --doc --locked --offline`） | CI | 1 | P0-G01 |
 | R1-1 真模型做完一件任务 | 真模型、4 个工具，A1 的场景做完 | `crates/agent-cli/tests/a1_finish_task.rs` · `exit_zero`、`two_requests`、`one_read_ok`、`ends_idle`；`nightly.yml` 的作业 `a1-live`（仓库变量 `NIGHTLY_LIVE` 是 `true` 才跑） | 验收；每晚 | 1 | P1-X04、P1-X12 |
 | 验收 A2 | 中途立刻停，再继续做完 | `crates/agent-cli/tests/a2_stop_resume.rs` · `cancel_now_interrupted`、`continue_exit_zero`、`log_kept`、`one_new_request`；`crates/agent-cli/tests/os_a2_stop_resume.rs` · `sigint_exit_six`、`sigint_then_continue` | 验收 | 1 | P1-X05 |
 | 验收 A4 | 几个读并发，写同一个文件不乱 | `crates/agent-cli/tests/a4_parallel_reads_one_file.rs` · `stops_for_approval`、`reads_in_one_wave`、`writes_in_order`、`file_is_second` | 验收 | 1 | P1-X07 |
