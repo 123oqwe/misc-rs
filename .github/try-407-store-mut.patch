@@ -1,0 +1,12 @@
+diff --git a/crates/agent-std/src/store/jsonl_blobs.rs b/crates/agent-std/src/store/jsonl_blobs.rs
+index 56120257..da1edda9 100644
+--- a/crates/agent-std/src/store/jsonl_blobs.rs
++++ b/crates/agent-std/src/store/jsonl_blobs.rs
+@@ -134,6 +134,7 @@ pub(crate) async fn put(
+             message: format!("{}: {error}", os::display_path(&target)),
+         });
+     }
++    let _ = scan_used(&dir).await;
+     *used_guard = Some(after);
+     Ok(BlobRef {
+         hash,
