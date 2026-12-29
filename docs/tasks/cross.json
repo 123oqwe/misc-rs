@@ -5640,13 +5640,19 @@
           "name": "nine_steps_or_no_tag",
           "given": "`target/gate/1/` 四种：少了覆盖率那份；性能慢了 24%、没写理由；结论文件里少了“管得太死的”那一节；九步都在也都过，只是真模型没跑。另五份 `docs/gates/1-review-<第几次>.md`：没有；写着 `Result: fix-first`；提交是别的；口令对不上；同一个提交、同一轮有两份结论，一份 `pass`、一份 `fix-first`",
           "when": "各跑一遍 `tools/gate.py --stage 1`",
-          "then": "前三种退出码 1，一处一行，写成 `step <第几步>: <那份结果里的原话>`（例如 `step 5: coverage: no result`），`Cargo.toml` 的版本号没动；第四种退出码 0，`docs/gates/1.md` 写着每一步来自哪次运行，真模型那行是 `real models: not run`。五份结论都退出码 1，依次写 `no acceptance for batch 1`、`acceptance says fix-first`、`acceptance is for another commit`、`token does not match the issue`、`two verdicts for one commit: the worst counts`。通读的几份意见从结论文件里读，不从 `target/gate/` 读：写它们的是验收的会话，它只交得出 `docs/`。追加独立样本。第 7 步缺当批到期的 UX 行或观测对照，第 9 步缺 `judge --all --stage 1` 判卷产物、`regression` 低于线却只交 `finish-1`、错候选、缺行或删失败改成 `not run`，逐份退出 1。未授权且列名披露的普通题可过，只记未跑。用假产物和受信清单，不依赖未来脚本。用《04》5.1 的 J01 至 J16 固定清单逐门测。漏 CA07、多交 CA01 补数、J14 漏满载、同提交换包、J16 无授权却报实跑分别拒绝。只把无授权且已披露的 J16 记作缺测，不能替代必测项 JT03 按提交、包、判据版本和步骤列已到期与待交，错一项就红。"
+          "then": "前三种退出码 1，一处一行，写成 `step <第几步>: <那份结果里的原话>`（例如 `step 5: coverage: no result`），`Cargo.toml` 的版本号没动；第四种退出码 0，`docs/gates/1.md` 写着每一步来自哪次运行，真模型那行是 `real models: not run`。五份结论都退出码 1，依次写 `no acceptance for batch 1`、`acceptance says fix-first`、`acceptance is for another commit`、`token does not match the issue`、`two verdicts for one commit: the worst counts`。通读的几份意见从结论文件里读，不从 `target/gate/` 读：写它们的是验收的会话，它只交得出 `docs/`。追加独立样本。第 7 步缺当批到期的 UX 行或观测对照，第 9 步缺 `judge-all.json`、读不懂、不是 `judge-v1`、里面是别的提交，或者有一条命令没有 `gate.py record` 留的那份，`regression` 低于线却只交 `finish-1`、错候选、缺行或删失败改成 `not run`，逐份退出 1。未授权且列名披露的普通题可过，只记未跑。用假产物和受信清单，不依赖未来脚本。用《04》5.1 的 J01 至 J16 固定清单逐门测。漏 CA07、多交 CA01 补数、J14 漏满载、同提交换包、J16 无授权却报实跑分别拒绝。只把无授权且已披露的 J16 记作缺测，不能替代必测项 JT03 按提交、包、判据版本和步骤列已到期与待交，错一项就红。"
         },
         {
           "name": "a_result_edited_by_hand_is_named",
           "given": "三份 `target/gate/2A/`，产物编号都写着 11：原样的；`daily.json` 改过一个字；编号指的是别的提交那一次。GitHub 的接口用假的",
           "when": "跑 `tools/gate.py --stage 2A`",
           "then": "第一份过；后两份退出码 1，写 `daily.json does not match artifact 11`、`artifact 11 ran on another commit`"
+        },
+        {
+          "name": "full_batch_on_this_commit_passes",
+          "given": "`target/gate/1/`：九步都齐，都是这个提交跑的；`judge-all.json` 是 `judge-v1`；每条命令都有 `gate.py record` 留的那份；没授权的真模型题写着 `not run`，`README.md` 里点了名",
+          "when": "`tools/gate.py --stage 1`",
+          "then": "退出码 0，写出 `docs/gates/1.md`，一条报错都没有"
         }
       ],
       "red_cmd": "python3 -I tools/tests/test_checks.py",
@@ -5827,9 +5833,9 @@
         },
         {
           "name": "skeleton_requires_one_complete_pr",
-          "given": "G05 只交一部分，另造 G05a、G05b 及完整 G05。",
+          "given": "G05 只交一部分，另造 G05a、G05b 及完整 G05。再造两条分支，都只有一个提交：普通卡、骨架卡。",
           "when": "核主干、`outer.py` 和完整用例。",
-          "then": "后缀不能冒充整卡，不计合入；缺一例拒绝。只有完整同头通过且主干验过才解锁后继。"
+          "then": "后缀不能冒充整卡，不计合入；缺一例拒绝。只有完整同头通过且主干验过才解锁后继。两条分支上 `outer.py single` 和 `check_tdd.py` 都拒。"
         },
         {
           "name": "moving_code_inside_a_module_asks_nothing",
@@ -5854,9 +5860,9 @@
           "given": "有效断言失败与编译失败、忽略、未收集、空结果、错提交各一份。",
           "when": "用 outer.py 内部函数逐条核对测试名、阶段、提交与失败类型。",
           "then": "仅匹配本次测试的真实断言算红。其他逐项点名阻断。"
-        }
+        }, {"name": "a_single_commit_of_tests_only_is_fine", "given": "一条只有一个提交的分支，是只写测试的外环卡", "when": "跑 `outer.py single` 和 `check_tdd.py`", "then": "两样都过，没有一句拒绝"}
       ],
-      "red_cmd": "python3 -I tools/tests/test_outer.py",
+      "red_cmd": "bash -c 'rc=0; python3 -I tools/tests/test_outer.py || rc=1; python3 -I tools/tests/test_checks.py || rc=1; exit $rc'",
       "green_cmd": "python3 -I tools/tests/test_outer.py && python3 -I tools/tests/test_checks.py && bash tools/selftest.sh",
       "reqs": [],
       "trunk": true,
