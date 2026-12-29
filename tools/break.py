@@ -957,7 +957,7 @@ def _is_mutation_patch_file(path, card, challenges=None):
         return True
     remaining = [p for p in owns_edits if not blocked(p) and not is_testkit(p)]
     outer_only_fixtures = (
-        isinstance(card, dict) and card.get("kind") == "outer"
+        isinstance(card, dict) and card.get("kind") in ("tests", "outer")
         and bool(remaining) and all(_is_fixture_like_path(p) for p in remaining)
     )
     if not remaining or outer_only_fixtures:
