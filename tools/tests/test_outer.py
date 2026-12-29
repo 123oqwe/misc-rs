@@ -2408,17 +2408,28 @@ class X49Round3Checks(unittest.TestCase):
 
     def test_nightly_total_counts_what_it_judges(self):
         with tempfile.TemporaryDirectory() as tmp:
-            es = [entry("a", on=["linux"], card="P15-L03"), entry("b", on=["nightly"], card="P15-L03")]
+            es = [entry("a", on=["linux"], card="P15-L03"), entry("b", on=["nightly"], card="P15-L03"), entry("c", on=["macos"], card="P15-L03")]
             root = outer_repo(tmp, es, outer_cards(), merged=["P15-L07"], branch="task/P15-L07")
             write_results(root, "target/outer/results-linux.json", results(root, [{"name": "b", "status": "passed", "output": ""}]))
             r = run_outer(root, "gate", "--on", "nightly", "--runner-os", "linux", "--results", str(root / "target/outer/results-linux.json"))
             self.assertIn("1 of 2 green", r.stdout + r.stderr)
+            write_results(root, "target/outer/results-linux.json", results(root, [{"name": "a", "status": "passed", "output": ""}]))
+            r = run_outer(root, "gate", "--results", str(root / "target/outer/results-linux.json"))
+            self.assertIn("1 of 1 green", r.stdout + r.stderr)
 
     def test_suite_command_in_a_comment_is_not_a_run(self):
         mod = _load(GATE)
-        needle = "cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci --config-file x"
-        self.assertFalse(mod["_run_contains"](["# " + needle, "          echo " + needle], "cargo nextest run --workspace --all-targets"))
-        self.assertTrue(mod["_run_contains"](["      - run: " + needle + ' || echo "OA_SUITE_RED=yes" >> "$GITHUB_ENV"'], "cargo nextest run --workspace --all-targets"))
+        nightly = NIGHTLY.read_text(encoding="utf-8")
+        release = (REPO / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        orig = mod["provenance_errors"](nightly, release)
+        anchor = "      - name: doc tests"
+        cmd = "cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci --config-file x"
+        cstep = f"      - name: fake\n        if: always()\n        run: echo '# {cmd}'\n"
+        estep = f"      - name: fake\n        if: always()\n        run: echo \"{cmd}\"\n"
+        rstep = f"      - name: fake\n        if: always()\n        run: {cmd}\n"
+        self.assertEqual(mod["provenance_errors"](nightly.replace(anchor, cstep + anchor, 1), release), orig)
+        self.assertEqual(mod["provenance_errors"](nightly.replace(anchor, estep + anchor, 1), release), orig)
+        self.assertGreater(len(mod["provenance_errors"](nightly.replace(anchor, rstep + anchor, 1), release)), len(orig))
 
 
     def test_squashed_gate_record_is_accepted(self):
@@ -2429,16 +2440,14 @@ class X49Round3Checks(unittest.TestCase):
             _git(root, "init", "-b", "main")
             rel = "docs/gates/" + stage + ".md"
             src = "crates/agent-cli/src/lib.rs"
-            payload = b"\x00\x01" if binary else "v1\n"
-            if binary:
-                _write(root, src, payload.decode("latin1"))
-            else:
-                _write(root, src, payload)
+            payload = b"\xff\xfe\x00" if binary else b"v1\n"
+            (root / src).parent.mkdir(parents=True, exist_ok=True)
+            (root / src).write_bytes(payload)
             _git(root, "add", ".")
             _git(root, "commit", "-m", "base")
             base = _git(root, "rev-parse", "HEAD").stdout.strip()
             _git(root, "checkout", "-b", "cand")
-            newval = b"\x00\x02" if binary else b"v2\n"
+            newval = b"\xff\xfe\x01" if binary else b"v2\n"
             (root / src).write_bytes(newval)
             _git(root, "add", ".")
             _git(root, "commit", "-m", "candidate")
