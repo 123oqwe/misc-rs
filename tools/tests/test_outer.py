@@ -1292,6 +1292,16 @@ class OuterCrossCases20To30(unittest.TestCase):
             self.assertEqual(r.returncode, 0, out)
             self.assertIn('"a" comes with P15-X33', out)
             self.assertNotIn("P15-X33 is merged", out)
+        # author merged on main, no test
+        with tempfile.TemporaryDirectory() as tmp:
+            es = [entry("a", card="P15-X33", by=["P15-L07", "P15-L08"], late=True)]
+            cards = outer_cards()
+            root = outer_repo(tmp, es, cards, merged=["P15-X33"], branch="task/P15-L07")
+            write_results(root, "target/outer/results-linux.json", results(root, []))
+            r = run_outer(root, "gate", "--results", str(root / "target/outer/results-linux.json"))
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn('P15-X33 is merged but there is no test named "a"', out)
             # author merged, test exists, by still waiting
             write(root, "tests/scenarios/tests/outer_x33.rs", "fn a() {}\n")
             write_results(root, "target/outer/results-linux.json",
