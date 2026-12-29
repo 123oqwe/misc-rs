@@ -1,8 +1,8 @@
 diff --git a/tools/outer.py b/tools/outer.py
-index f42748ad..d5ddc94b 100644
+index 32128bee..19c03ac5 100644
 --- a/tools/outer.py
 +++ b/tools/outer.py
-@@ -1171,7 +1171,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
+@@ -1241,7 +1241,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
              continue
          res = result_now(root, tests, e, system)
          if res is None:
@@ -10,4 +10,4 @@ index f42748ad..d5ddc94b 100644
 +            errors.append(f'no results yet: "{name}" did not run' if data is None else f'missing test "{name}"')
              continue
          run_commit = data.get("commit") if isinstance(data, dict) else None
-         cr = classify_result(dict(res, commit=run_commit), name, run_commit, git_head(root))
+         cr = classify_result(dict(res, commit=run_commit), name, run_commit, git_head(root), root=root, first_sha=git_head(root))
