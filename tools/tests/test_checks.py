@@ -2176,6 +2176,65 @@ class P15GuardChecks(unittest.TestCase):
             r = self.run_tool(tmp, "check_tdd.py", "P15-A02")
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_empty_fixture_deleted_is_rejected(self):
+        card = self.card("P15-A02", tests=["crates/a/tests/new.rs"], fixtures=["tests/data/sample.txt"])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "crates/a/tests/new.rs", "#[test]\nfn new_case() {}\n")
+            write(tmp, "tests/data/sample.txt", "")
+            self.commit(tmp)
+            (pathlib.Path(tmp) / "tests/data/sample.txt").unlink()
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", "P15-A02")
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("submitted sample changed or removed", out)
+
+    def test_empty_fixture_deleted_restored_is_ok(self):
+        card = self.card("P15-A02", tests=["crates/a/tests/new.rs"], fixtures=["tests/data/sample.txt"])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "crates/a/tests/new.rs", "#[test]\nfn new_case() {}\n")
+            write(tmp, "tests/data/sample.txt", "")
+            self.commit(tmp)
+            (pathlib.Path(tmp) / "tests/data/sample.txt").unlink()
+            self.commit(tmp)
+            write(tmp, "tests/data/sample.txt", "")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", "P15-A02")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_empty_fixture_untouched_is_ok(self):
+        card = self.card("P15-A02", tests=["crates/a/tests/new.rs"], fixtures=["tests/data/sample.txt"], owns=["tools/fake.py"], edits=["tools/fake.py"])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "crates/a/tests/new.rs", "#[test]\nfn new_case() {}\n")
+            write(tmp, "tests/data/sample.txt", "")
+            self.commit(tmp)
+            write(tmp, "tools/fake.py", "impl\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", "P15-A02")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_empty_fixture_deleted_in_merge_is_rejected(self):
+        card = self.card("P15-A02", tests=["crates/a/tests/new.rs"], fixtures=["tests/data/sample.txt"])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "crates/a/tests/new.rs", "#[test]\nfn new_case() {}\n")
+            write(tmp, "tests/data/sample.txt", "")
+            self.commit(tmp)
+            self.out(tmp, "checkout", "-q", "main")
+            write(tmp, "z.txt", "z\n")
+            self.commit(tmp)
+            self.out(tmp, "checkout", "-q", "task/P15-A02")
+            subprocess.run(["git", *GIT_ID, "merge", "-q", "--no-commit", "--no-ff", "main"], cwd=tmp, capture_output=True, text=True)
+            (pathlib.Path(tmp) / "tests/data/sample.txt").unlink()
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", "P15-A02")
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("submitted sample changed or removed", out)
+
     def test_gate_without_conclusion_is_rejected(self):
         card = self.card("P15-X09", kind="gate", edits=["tools/gate.py", "docs/gates/1.md"], tests=[])
         with tempfile.TemporaryDirectory() as tmp:
@@ -2516,7 +2575,7 @@ class P15GuardChecks(unittest.TestCase):
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn("submitted test changed after the first implementation commit", r.stdout + r.stderr)
 
-    def test_python_late_change_examples_67(self):
+    def test_python_late_change_examples_75(self):
         import concurrent.futures as cf
         import types
         M = types.SimpleNamespace(**runpy.run_path(str(TOOLS / "check_tdd.py")))
@@ -2550,6 +2609,10 @@ class P15GuardChecks(unittest.TestCase):
          ("有冲突，合的时候改了自己的测试", {T: OLD}, [t("import sys\n" + NEW), W, ("主干", {T: "import re\n" + OLD}), ("合并", {T: "import re\nimport sys\n" + NEW + "\nimport json\n"})], 1),
          ("有冲突，合的时候多写一个同样的测试", {T: OLD}, [t("import sys\n" + NEW), W, ("主干", {T: "import re\n" + OLD}), ("合并", {T: "import re\nimport sys\n" + NEW + "\ndef helper():\n    return 1\n"})], 1),
          ("有冲突，合的时候改了老帮手", {T: OLD}, [t("import sys\n" + NEW), W, ("主干", {T: "import re\n" + OLD}), ("合并", {T: "import re\nimport sys\n" + NEW.replace("return 1", "return 2")})], 1),
+         ("老文件：实现时往测试的类里换掉 assertEqual", {T: OLD}, [t(NEW), {**W, T: NEW.replace("\ndef helper", "\n    def assertEqual(self, *a):\n        pass\n\ndef helper")}], 1, "edits"),
+         ("新类叫 load_tests", {}, [t(A), W, t(A + "\nclass load_tests:\n    pass\n")], 1), ("import setup_module", {}, [t(A), W, t(A + "\nfrom fake import setup_module\n")], 1),
+         ("import 盖住自带的 len", {}, [t(A), W, t(A + "\nfrom other import len\n")], 1), ("import other as unittest", {}, [t(A.replace("import unittest", "import unittest.mock")), W, t(A.replace("import unittest", "import unittest.mock\nimport other as unittest"))], 1),
+         ("实现写在合并提交里，再改测试", {T: OLD}, [t(NEW), ("主干", {"z": "1\n"}), ("合并", {I: "impl\n"}), t(NEW.replace("self.x, 1", "1, 1"))], 1),
          ("合并时改测试", {T: OLD}, [t(NEW), W, ("主干", {"z": "1\n"}), ("合并", {T: NEW.replace("self.x, 1", "1, 1")})], 1), ("合并时删测试", {T: OLD}, [t(NEW), W, ("主干", {T: "import re\n" + OLD}), ("合并", {T: "import re\n" + OLD})], 1),
          ("合并时加同名测试", {T: OLD}, [t(NEW), W, ("主干", {T: "import re\n" + OLD}), ("合并", {T: "import re\n" + NEW + "\nclass Old:\n    pass\n"})], 1),
          ("别的文件冲突，趁机改测试", {T: OLD, "z": "0\n"}, [t(NEW), {**W, "z": "1\n"}, ("主干", {"z": "2\n"}), ("合并", {"z": "3\n", T: NEW.replace("self.x, 1", "1, 1")})], 1),
@@ -2568,6 +2631,8 @@ class P15GuardChecks(unittest.TestCase):
          ("合并后接着补测试", {T: OLD}, [t(NEW), W, ("主干", {T: "import re\n" + OLD}), ("合并", {}), t("import re\n" + NEW + "\ndef test_z():\n    pass\n")], 0),
          ("合并有冲突，两边都留", {T: OLD}, [t("import sys\n" + NEW), W, ("主干", {T: "import re\n" + OLD}), ("合并", {T: "import re\nimport sys\n" + NEW})], 0),
          ("合并有冲突，import 并成一行", {T: OLD}, [t(NEW.replace("import os\n", "import os, sys\n")), W, ("主干", {T: OLD.replace("import os\n", "import os, re\n")}), ("合并", {T: NEW.replace("import os\n", "import os, re, sys\n")})], 0),
+         ("合并有冲突，两边各加一句没名字的", {T: OLD}, [t("sys.path.insert(0, 'a')\n" + NEW), W, ("主干", {T: "sys.path.insert(0, 'b')\n" + OLD}), ("合并", {T: "sys.path.insert(0, 'b')\nsys.path.insert(0, 'a')\n" + NEW})], 0),
+         ("已有 unittest.mock，再 import unittest", {}, [t("import a.b\n" + A), W, t("import a.b\nimport a\n" + B)], 0),
          ("别的文件冲突，测试照样", {T: OLD, "z": "0\n"}, [t(NEW), {**W, "z": "1\n"}, ("主干", {"z": "2\n"}), ("合并", {"z": "3\n"})], 0),
          ("从主干那头合过来", {T: OLD}, [t(NEW), W, ("主干", {T: "import re\n" + OLD}), ("反着合并", {})], 0),
         ]
@@ -2592,7 +2657,7 @@ class P15GuardChecks(unittest.TestCase):
                 root = pathlib.Path(d); mb = g("merge-base", "main", "w").strip(); cs = g("rev-list", "--reverse", f"{mb}..w").split(); ch = []
                 for c in cs:
                     ps = g("rev-list", "--parents", "-n1", c).split()[1:]
-                    ch.append(g("diff-tree", "--no-commit-id", "--name-only", "-r", "--no-renames", c).splitlines() if len(ps) < 2 else [])
+                    ch.append(g("diff-tree", "--no-commit-id", "--name-only", "-r", "--no-renames", c).splitlines() if len(ps) < 2 else sorted(set.intersection(*(set(g("diff", "--name-only", "--no-renames", q, c).splitlines()) for q in ps[:2]))))
                 def text(rev, p):
                     try: return M.gbytes(root, "show", f"{rev}:{p}").decode()
                     except (RuntimeError, ValueError): return ""
@@ -2603,8 +2668,7 @@ class P15GuardChecks(unittest.TestCase):
         wrong = [r for r in R if bool(r[2]) != bool(r[1])]
         for n, w, got in wrong:
             self.assertFalse(wrong, (n, w, got))
-        self.assertEqual(len(R), 67)
-
+        self.assertEqual(len(R), 75)
 
 def real_cards():
     cards = {}

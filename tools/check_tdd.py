@@ -2,6 +2,7 @@
 """CI 用：检查一张任务卡的分支先红后绿、交过的测试只许增加。退出码：0 通过，1 违反规则，2 用法错或 git 出错。"""
 import argparse
 import ast
+import builtins
 import difflib
 import fnmatch
 import json
@@ -49,7 +50,7 @@ def is_fixture(p, fixtures):
                (any(ch in f for ch in "*?[") and fnmatch.fnmatchcase(p, f)) for f in fixtures)
 def first_ok(p, allowed, fixtures):
     return p in allowed or is_fixture(p, fixtures)
-HOOKS = {"setUp", "tearDown", "setUpClass", "tearDownClass", "run", "load_tests", "setUpModule", "tearDownModule", "*"}
+HOOK = re.compile(r"setUp|tearDown|(?:setup|teardown)_|pytest|load_tests$|run$|\*$")  # 测试框架自己会去叫的名字
 def _py_names(src):  # {(哪个类里, 名字): [(哪一类, 内容)…]}，没名字的语句记在 None 下；只看意思，不看空格、注释
     out = {}
     put = lambda scope, name, kind, what: out.setdefault((scope, name), []).append((kind, what))
@@ -81,18 +82,21 @@ def _late_py(before, after, mine, scaffold, add):  # 开始写实现以后，这
         (scope, name), was, now = key, old.get(key, []), new.get(key, [])
         if was == now:
             continue
-        kinds, root = {k for k, _ in was + now}, old.get(("", (name or "").split(".")[0]), [])
+        kinds, root = {k for k, _ in was + now}, (name or "").split(".")[0]
+        hook, home = HOOK.match(name or ""), scope and scope in {s for s, _ in mine}  # home：自己交的测试就在这个类里
         if scope and ("", scope.split(".")[0]) not in old:  # 整个新加的类
             ok = add and name is not None
         elif was or name is None or len(now) != 1:  # 改了、删了、重名了、没名字的语句
-            ok = scaffold and kinds == {"def"} and len(was) == len(now) and key not in mine and \
-                not (name in HOOKS and (not scope or scope in {s for s, _ in mine}))
+            ok = scaffold and kinds == {"def"} and len(was) == len(now) and key not in mine and not (hook and (home or not scope))
+        elif hook or (not scope and hasattr(builtins, root)):  # 新名字盖住框架的、Python 自带的
+            ok = False
         elif kinds == {"class"} or (kinds == {"def"} and name.startswith("test")):
             ok = add and (kinds == {"def"} or not scope)
         elif kinds == {"import"} and add:
-            ok = not scope and name not in HOOKS and ("." not in name or all(k == "import" for k, _ in root))
+            same = [x for (s, n), v in old.items() if not s and n and n.split(".")[0] == root for x in v]
+            ok = not scope and all(k == "import" for k, _ in same) and (not same or "." in name or now[0][1].split()[-1] == name)
         else:
-            ok = scaffold and name not in HOOKS and not (scope and scope in {s for s, _ in mine} and kinds != {"def"})
+            ok = scaffold and not home
         if not ok:
             bad.append(f"{scope}{name or '顶层语句' if not scope else name or '类里的语句'}")
     return bad
@@ -111,11 +115,8 @@ def _merged_ok(root, c, parents, p, text):  # 合并主干：和 git 自己合�
         o, a, b, m = (_py_names(text(rev, p)) for rev in (base, *parents[:2], c))
     except (SyntaxError, ValueError):
         return False
-    def cap(k):
-        if k[1] is None:
-            return len(o.get(k, [])) + sum(max(0, len(side.get(k, [])) - len(o.get(k, []))) for side in (a, b))
-        return max(len(a.get(k, [])), len(b.get(k, [])))
-    return all(len(v) <= cap(k) and all(x in a.get(k, []) + b.get(k, []) for x in v)
+    most = lambda k: max(len(a.get(k, [])), len(b.get(k, []))) if k[1] else len(a.get(k, [])) + len(b.get(k, [])) - len(o.get(k, []))
+    return all(len(v) <= most(k) and all(x in a.get(k, []) + b.get(k, []) for x in v)
                for k, v in m.items()) and \
         all(x in m.get(k, []) for side in (a, b) for k, v in side.items() for x in v if x not in o.get(k, []))
 def late_changes(root, commits, changes, guarded, scaffold, is_impl, text):  # 开始写实现以后，交过的 Python、shell 测试不许动
@@ -123,13 +124,13 @@ def late_changes(root, commits, changes, guarded, scaffold, is_impl, text):  # �
     for idx, (c, files) in enumerate(zip(commits, changes), 1):
         parents = gout(root, "rev-list", "--parents", "-n1", c).split()[1:]
         say = lambda p, what="": bad.append(f"第 {idx} 个提交 {c[:10]}: submitted test changed after the first implementation commit: {p} {what}".rstrip())
+        impl = idx > 1 and any(is_impl(p) for p in files)  # 头一个提交归上面那条管
+        started = started or impl
         if len(parents) > 1:
             for p in sorted(guarded) if started else []:
                 if not _merged_ok(root, c, parents, p, text):
                     say(p, "（合并时另改了；真要改，请 owner 贴 test-change-ok）")
             continue
-        impl = idx > 1 and any(is_impl(p) for p in files)  # 头一个提交归上面那条管
-        started = started or impl
         for p in sorted(guarded & set(files)):
             before, after = text(c + "^", p), text(c, p)
             if started and (impl or before):
@@ -324,9 +325,15 @@ def main() -> int:
                 return gbytes(root, "show", f"{rev}:{p}")
             except (RuntimeError, ValueError):
                 return b""
+        def has_file(rev, p):
+            try:
+                gbytes(root, "cat-file", "-e", f"{rev}:{p}")
+                return True
+            except (RuntimeError, ValueError):
+                return False
         def content(rev, p):
             return raw(rev, p).decode("utf-8", "replace")
-        guarded = {p for p in (raw_tests | {q for q in allowed if test_like(q)}) if p.endswith((".py", ".sh")) and not (p in base_files and "test-change-ok" in labels)}
+        guarded = {p for p in allowed if p.endswith((".py", ".sh")) and not (p in base_files and "test-change-ok" in labels)}
         scaffold = {p for k in ("edits", "owns") for p in card.get(k) or [] if isinstance(p, str) and p in base_files}
         is_impl = lambda p: not (test_like(p) or first_ok(p, raw_tests, fixtures) or
                                  (kind == "gate" and p.startswith(("docs/gates/", "tests/data/", "evals/evidence/"))) or
@@ -434,7 +441,10 @@ def main() -> int:
                 if not any([l.strip() for l in s[1]] == list(lines) for s in segs):
                     bad.append(f"head {head[:10]}: submitted test changed or removed: {p} {name}")
         for p in sorted(submitted_samples):
-            if p.startswith("tests/data/keys/"):
+            head_has = has_file(head, p)
+            if not head_has:
+                bad.append(f"head {head[:10]}: submitted sample changed or removed: {p}")
+            elif p.startswith("tests/data/keys/"):
                 before_lines = submitted_samples[p].decode("utf-8", "replace").splitlines()
                 after_lines = raw(head, p).decode("utf-8", "replace").splitlines()
                 from collections import Counter
