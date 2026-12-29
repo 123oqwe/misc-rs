@@ -351,6 +351,42 @@ jobs:
             echo "os=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+                    case "${GITHUB_HEAD_REF:-}" in
+                      task/*)
+                        card="${GITHUB_HEAD_REF#task/}"
+                        if python3 -I - "$card" <<'INLINE'
+          import glob, json, sys
+          card = sys.argv[1]
+          want = False
+          for f in glob.glob("docs/tasks/*.json") + ["docs/proposals/p15/batch0-cards.json"]:
+              try:
+                  data = json.load(open(f, encoding="utf-8"))
+              except (OSError, ValueError):
+                  continue
+              for t in data.get("tasks") or []:
+                  if isinstance(t, dict) and t.get("id") == card:
+                      systems = list(t.get("os") or []) + [x for c in t.get("cases") or [] if isinstance(c, dict) for x in c.get("os") or []]
+                      if "macos" in systems or "windows" in systems:
+                          want = True
+          try:
+              blocks = json.load(open("docs/tasks/blocks.json", encoding="utf-8"))
+          except (OSError, ValueError):
+              blocks = {}
+          for o in blocks.get("outer") or []:
+              if not isinstance(o, dict) or card not in (o.get("by") or []):
+                  continue
+              on = o.get("on") or []
+              if "macos" in on or "windows" in on or (not on and o.get("level") != "eval"):
+                  want = True
+          sys.exit(0 if want else 1)
+          INLINE
+                        then
+                          echo "task $card needs os-matrix: os=true"
+                          echo "os=true" >> "$GITHUB_OUTPUT"
+                          exit 0
+                        fi
+                        ;;
+                    esac
           hit=$(git diff --name-only HEAD^1 HEAD -- \
             ':(glob)crates/*/src/**/os.rs' \
             ':(glob)crates/*/src/**/os_*.rs' \
