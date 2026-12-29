@@ -2205,7 +2205,7 @@ def cmd_report(a, root):
     if not rp_path.is_absolute():
         rp_path = root / rp_path
     sys_data = {}
-    exp_commit, exp_tree = sha, git_tree(root)
+    exp_commit, exp_tree = (a.sha or git_head(root)), git_tree(root)
     files = sorted(rp_path.rglob("*.json")) if rp_path.is_dir() else ([rp_path] if rp_path.is_file() else [])
     for cp in files:
         try:
