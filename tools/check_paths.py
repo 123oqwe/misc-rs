@@ -54,6 +54,7 @@ def _plain(text):  # 原始字符串、跨行的字符串都换成一行写完�
         if raw:
             part = '"' + part[raw.end() - i:len(part) - 1 - len(raw.group(1))].replace("\\", "\\\\").replace('"', '\\"') + '"'
         if len(part) > 1 and "\n" in part and not part.startswith("/*"):
+            part = re.sub(r"\\\r?\n[ \t]*", "", part)
             owe += part.count("\n"); part = part.replace("\n", "\\n")
         out.append(part if part != "\n" else "\n" * (1 + owe)); owe = 0 if part == "\n" else owe
         i = j
@@ -84,7 +85,7 @@ def _gives_value(lines):  # 有返回值，而且不是进程、文件夹这类�
     if not m or re.match(r"(?:(?:\w+::)*Result<\s*)?\(\)", m[1]):
         return False
     made = r"(?:(?:std|tokio|io|tempfile)::[\w:]*|Result<|Option<|\(|&(?:'\w+ )?)*(?:Output|Child|Command|TempDir|PathBuf|Path|JoinHandle)\b"
-    return not re.match(made, m[1]) or m[1].startswith("(") and bool(re.search(r"\b(?:[iuf]\d+|[iu]size|bool|char|str|String|Value)\b", m[1]))
+    return not re.match(made, m[1]) or bool(re.search(r"\([^)]*\b(?:[iuf]\d+|[iu]size|bool|char|str|String|Value)\b[^)]*\)", m[1]))
 
 def _value_return_type(segs_lines):
     head = " ".join(segs_lines)
@@ -489,7 +490,9 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
                 if kind := owner(where[at][0]):
                     graph[kind].add(n); names.add(kind)
         for n, segs in blocks.items():
-            graph[n] |= set(re.findall(r"\b([A-Za-z_]\w*)\b", "\n".join(l for _, ls, _ in segs for l in ls).partition("{")[2])) & names - {n}
+            body = "\n".join(l for _, ls, _ in segs for l in ls).partition("{")[2]
+            body = _plain(body); body = re.sub(r'"(?:\\.|[^"\\])*"', " ", body); body = re.sub(r"//[^\n]*", " ", body)
+            graph[n] |= set(re.findall(r"\b([A-Za-z_]\w*)\b", body)) & names - {n}
         return graph
     def reach(graph, start):
         seen, todo = set(), [start]
@@ -515,8 +518,9 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
     for name, segs in ob.items():
         if name in allow_funcs:
             continue
+        is_pub = any(re.match(r"\s*pub\b", l) for _, ss, _ in segs for l in ss[:1])
         for n, ls, tested in segs:
-            if tested_names and name not in outer and not users[name]:
+            if tested_names and name not in outer and not users[name] and not is_pub:
                 continue
             if tested or not _gives_value(ls) or not _values(ls) or name in scaffold and not any(re.search(r"\bassert|\bpanic!", l) for l in ls):
                 continue
@@ -535,7 +539,7 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
                 else:  # `common/` 里的、顶上的 `const` 叫的：有返回值一样的新帮手，就当是它换了名；没有就是删了
                     tail = lambda l: re.sub(r"\s+", "", " ".join(l).partition("{")[0].rpartition("->")[2])
                     got = [body(c) for c in fresh_fns if any(tail(l) == tail(ls) for _, l, _ in nb[c])] or [want]
-                if not owner(place[0]) and any(t in nb and name not in near_new[t] and not any(  # 每条不再叫它的测试，新叫的帮手里要有一个装着原来的值
+                if (not owner(place[0]) or name not in nb) and any(t in nb and name not in near_new[t] and not any(  # 每条不再叫它的测试，新叫的帮手里要有一个装着原来的值
                         _holds(body(c), want) if c not in near_old[t] else body(c) == want for c in near_new[t] if c in nb) for t in users[name]):
                     got = []
                 if not any(_holds(v, want) for v in got):
