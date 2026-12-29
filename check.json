@@ -49,5 +49,23 @@
       "patch": "check/P15-L92/patches/p_reap_early_exit.patch"
     }
   ],
-  "challenges": []
+  "challenges": [],
+  "zero_enumeration": {
+    "all": {
+      "head": "440403c3b355d3431bd37eeff1db4a88b38fc5ee",
+      "diff_paths": [
+        "crates/agent-cli/tests/box/os_box_trial.rs",
+        "crates/agent-std/tests/env_local.rs",
+        "crates/agent-std/tests/mutation_gap_310.rs",
+        "crates/agent-std/tests/perf.rs"
+      ],
+      "exclusions": [
+        {"path": "crates/agent-cli/tests/box/os_box_trial.rs", "reason": "只改测试等待方式，无产品代码变动"},
+        {"path": "crates/agent-std/tests/env_local.rs", "reason": "只改测试等待方式，无产品代码变动"},
+        {"path": "crates/agent-std/tests/mutation_gap_310.rs", "reason": "只改测试等待方式，无产品代码变动"},
+        {"path": "crates/agent-std/tests/perf.rs", "reason": "只改测试量法，无产品代码变动"}
+      ],
+      "digest": "e66bdad364c2cfed1d216a75dc52ad245997f946b33e17202d784a12562599c4"
+    }
+  }
 }
