@@ -345,6 +345,18 @@ class CheckCodeTests(unittest.TestCase):
             commit_change(tmp, "tools/tests/test_a.sh", "foo && sleep 5\n")
             self.assertEqual(run_check(tmp).returncode, 1)
 
+    def test_shell_sleep_option_duration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "sleep -- 5\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_backtick_duration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "sleep `printf 5`\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
     def test_shell_sleep_after_env_assignment(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
