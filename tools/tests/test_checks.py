@@ -7868,8 +7868,8 @@ class FreezeChecks(unittest.TestCase):
         for old, new, red in cases:
             issues = self.g(wrap(old), wrap(new), path="crates/x/tests/a.rs")
             self.assertEqual(bool(issues), red, (old, new, issues))
-        old = wrap("let assertion = g(1);\nP { a: assertion }")
-        new = wrap("let assertion = g(2);\nP { a: assertion }")
+        old = wrap("let assertion = g();\nP { a: assertion }")
+        new = wrap("let assertion = h();\nP { a: assertion }")
         self.assertEqual(self.g(old, new, path="crates/x/tests/a.rs", scaffold={"want"}), [])
         old = wrap("assert_sorted(g(1));\nP { a: 1 }")
         new = wrap("assert_sorted(g(2));\nP { a: 1 }")
