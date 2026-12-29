@@ -96,7 +96,7 @@ fn key_filter_checks() -> (bool, bool) {
     let parse = |s: &str| -> Vec<(u64, Event)> {
         s.split(';').filter(|x| !x.is_empty()).map(|tok| {
             let mut p = tok.splitn(3, ':'); let t: u64 = p.next().unwrap().parse().unwrap(); let k = p.next().unwrap(); let cs = p.next().unwrap();
-            let (code, kind) = if cs == "Enter" { (KeyCode::Enter, if k == "R" { Release } else { Press }) } else { (KeyCode::Char(cs.chars().next().unwrap()), if k == "R" { Release } else { Press }) };
+            let (code, kind) = if cs == "Enter" { (KeyCode::Enter, if k == "R" { Release } else { Press }) } else if cs == "Left" { (KeyCode::Left, if k == "R" { Release } else { Press }) } else if cs == "Backspace" { (KeyCode::Backspace, if k == "R" { Release } else { Press }) } else { (KeyCode::Char(cs.chars().next().unwrap()), if k == "R" { Release } else { Press }) };
             (t, Event::Key(KeyEvent::new_with_kind(code, if k == "C" { KeyModifiers::CONTROL } else if k == "A" { KeyModifiers::CONTROL | KeyModifiers::ALT } else { KeyModifiers::empty() }, kind)))
         }).collect()
     };
