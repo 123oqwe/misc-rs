@@ -5541,6 +5541,30 @@ class HowCheckedTests(unittest.TestCase):
             r = self._run(root)
             self.assertIn("main 上没有 crates/no/such.rs", r.stdout + r.stderr)
 
+    def test_registered_main_row_downgrades_to_note(self):
+        import subprocess as sp
+        with tempfile.TemporaryDirectory() as tmp:
+            root = copy_repo(tmp)
+            self._add_fake(root)
+            mod = root / "docs/proposals/p15/10-modules.md"
+            mod.write_text(mod.read_text(encoding="utf-8") + "\n- **卡**：批 1：B99\n", encoding="utf-8")
+            book = root / "docs/tasks/_p15-challenges.json"
+            bd = json.loads(book.read_text(encoding="utf-8"))
+            bd["challenges"]["P15-B99"] = {}
+            book.write_text(json.dumps(bd, ensure_ascii=False), encoding="utf-8")
+            w = self._run(root, "names", "--write")
+            self.assertEqual(w.returncode, 0, w.stdout + w.stderr)
+            env = {**os.environ, "GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@a", "GIT_COMMITTER_NAME": "a", "GIT_COMMITTER_EMAIL": "a@a"}
+            sp.run(["git", "init", "-q", "-b", "main"], cwd=root, env=env, check=True)
+            sp.run(["git", "add", "-A"], cwd=root, env=env, check=True)
+            sp.run(["git", "commit", "-qm", "base"], cwd=root, env=env, check=True)
+            sp.run(["git", "update-ref", "refs/remotes/origin/main", "HEAD"], cwd=root, env=env, check=True)
+            (root / self.FAKE).write_text("fn beta() {}\n", encoding="utf-8")
+            r = self._run(root)
+            out = r.stdout + r.stderr
+            self.assertIn("说明：P15-B99：", out)
+            self.assertNotIn("P15-B99：crates/zz/src/a.rs 里搜不到", out)
+
     def test_corrupt_registry_and_real_repo(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = copy_repo(tmp)

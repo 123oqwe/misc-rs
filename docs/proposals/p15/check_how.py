@@ -60,7 +60,15 @@ NOTES = []
 
 
 def _main_known():
-    for ref in ("origin/main", "HEAD^1"):
+    refs = ["origin/main"]
+    try:
+        ev = json.loads(Path(os.environ.get("GITHUB_EVENT_PATH", "")).read_text(encoding="utf-8"))
+        base = ev.get("pull_request", {}).get("base", {}).get("sha")
+        if isinstance(base, str) and re.fullmatch(r"[0-9a-f]{40}", base):
+            refs.append(base)
+    except (OSError, ValueError, AttributeError, TypeError):
+        pass
+    for ref in refs:
         try:
             r = subprocess.run(["git", "show", f"{ref}:docs/proposals/p15/how-checked.json"],
                                cwd=str(ROOT), capture_output=True, text=True)
