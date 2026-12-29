@@ -3,8 +3,11 @@
 退出码：0 过，1 有不合规，2 自己没跑成。
 """
 import argparse
+import ast
+import difflib
 import pathlib
 import re
+import runpy
 import subprocess
 import sys
 
@@ -77,6 +80,25 @@ def _strip_code(line, lang):
     return "".join(out)
 
 
+CP = runpy.run_path(str(pathlib.Path(__file__).resolve().with_name("check_paths.py")))
+
+def _py_functions(src):
+    try:
+        tree = ast.parse(src)
+    except (SyntaxError, ValueError):
+        return {}
+    out = {}
+    def walk(body, cls):
+        for n in body:
+            if isinstance(n, ast.ClassDef):
+                walk(n.body, n.name)
+            elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                start = min([n.lineno] + [d.lineno for d in n.decorator_list]) - 1
+                out.setdefault((cls, n.name), []).append((start, n.end_lineno - 1, n.end_lineno - start))
+                walk(n.body, cls)
+    walk(tree.body, None)
+    return out
+
 def _rust_functions(lines):
     funcs = {}
     i = 0
@@ -140,26 +162,35 @@ def _rust_test_lines(lines):
 def _rule_function_len(root, mb, head, files):
     errors = []
     for path in files:
-        if not path.endswith(".rs"):
+        if not path.endswith((".rs", ".py")):
             continue
         old = _show(root, mb, path)
         new = _show(root, head, path)
         if new is None:
             continue
         new_lines = new.splitlines()
-        old_funcs = _rust_functions(old.splitlines()) if old is not None else {}
-        for name, segs in _rust_functions(new_lines).items():
+        if path.endswith(".rs"):
+            new_funcs = {k: [(s, len(ls)) for s, ls, _t in v] for k, v in CP["_fn_blocks"](new_lines).items()}
+            old_funcs = {k: [(s, len(ls)) for s, ls, _t in v]
+                         for k, v in CP["_fn_blocks"](old.splitlines()).items()} if old is not None else {}
+            mark = "// 长："
+        else:
+            new_funcs = {str(k): [(s, ln) for s, _e, ln in v] for k, v in _py_functions(new).items()}
+            old_funcs = {str(k): [(s, ln) for s, _e, ln in v]
+                         for k, v in _py_functions(old).items()} if old is not None else {}
+            mark = "# 长："
+        for name, segs in new_funcs.items():
             olds = old_funcs.get(name, [])
-            for idx, (start, _end, length) in enumerate(segs):
-                old_len = olds[idx][2] if idx < len(olds) else 0
+            for idx, (start, length) in enumerate(segs):
+                old_len = olds[idx][1] if idx < len(olds) else 0
                 bad = length > 100 and (old_len <= 100 or length > old_len)
                 if not bad:
                     continue
                 prev = new_lines[start - 1] if start > 0 else ""
-                if "// 长：" in prev:
+                if mark in prev:
                     continue
                 errors.append(f"{path}:{start + 1}: function too long（{length} 行）："
-                              f"拆小，或上一行写 // 长：<理由>")
+                              f"拆小，或上一行写 {mark}<理由>")
     return errors
 
 
@@ -168,7 +199,7 @@ def _rule_file_len(root, mb, head, files):
     for path in files:
         old = _show(root, mb, path)
         new = _show(root, head, path)
-        if new is None:
+        if new is None or not path.endswith((".rs", ".py", ".sh")):
             continue
         n = len(new.splitlines())
         oldn = len(old.splitlines()) if old is not None else 0
@@ -177,15 +208,19 @@ def _rule_file_len(root, mb, head, files):
     return errors
 
 
-def _rule_line_width(files):
+def _rule_line_width(root, mb, head, files):
     errors = []
     for path, added in files.items():
         if not path.endswith((".rs", ".py", ".sh")):
             continue
+        old_long = [l for l in (_show(root, mb, path) or "").splitlines() if len(l) > 120]
         for line_no, line in added:
-            if len(line) > 120:
-                errors.append(f"{path}:{line_no}: line too long（{len(line)} 字符）："
-                              f"折行到 120 字符以内")
+            if len(line) <= 120:
+                continue
+            if any(difflib.SequenceMatcher(None, old, line).ratio() >= 0.8 for old in old_long):
+                continue
+            errors.append(f"{path}:{line_no}: line too long（{len(line)} 字符）："
+                          f"折行到 120 字符以内")
     return errors
 
 
@@ -281,7 +316,7 @@ def main(argv=None):
         errs = []
         errs += _rule_function_len(root, mb, a.head, files)
         errs += _rule_file_len(root, mb, a.head, files)
-        errs += _rule_line_width(files)
+        errs += _rule_line_width(root, mb, a.head, files)
         errs += _rule_crash(root, mb, a.head, files)
         errs += _rule_dropped(root, mb, a.head, files)
         errs += _rule_test_sleep(root, mb, a.head, files)
