@@ -54,7 +54,7 @@ def _plain(text):  # 原始字符串、跨行的字符串都换成一行写完�
     return "".join(out)
 
 VALUE_RE = re.compile(r"""(?P<skip>//.*|\.\s*expect(?:_err)?\s*\(\s*"(?:\\.|[^"\\])*"|(?<![.])\.\d+)|b?"(?:\\.|[^"\\])*"|b?'(?:\\.|[^'\\])[^']{0,8}'"""
-                      r"""|\b(?:true|false)\b|(?<![\w.])-?\d[\w]*(?:\.\d[\w]*)?""")
+                      r"""|\b(?:true|false)\b|(?:(?<![\w.])-?\d[\w]*(?:\.\d[\w]*)?|(?<=\.\.)-?\d[\w]*(?:\.\d[\w]*)?)""")
 
 def _values(lines):  # 函数体里写死的值，按次序；注释、`expect` 的说明、`.0` 这种不算
     body = "\n".join(lines).partition("{")[2]
