@@ -4632,7 +4632,7 @@ class X56BatchGateChecks(unittest.TestCase):
         self.assertIn('tools/gate.py record --step 1 --name "step1-$SYSTEM"', systems)
         self.assertIn("--need Cargo.toml:P15-G01", systems)
         self.assertIn('OA_CUT_ALL: "1"', systems)
-        self.assertIn("--step 1 --name python", systems)
+        self.assertIn("--step 1 --name step1-python", systems)
         self.assertIn("pytest -v", systems)
         self.assertIn("unittest -v", systems)
         self.assertIn("needs: [batch-systems, batch-cheap]", blocks["batch-mutants"])

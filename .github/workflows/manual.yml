@@ -352,7 +352,7 @@ jobs:
         run: mkdir -p "$OA_AUDIT_DIR" && python3 -I tools/gate.py record --step 1 --name "step1-$SYSTEM" --note "system=$SYSTEM" --need Cargo.toml:P15-G01 -- env -u DEEPSEEK_API_KEY -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u G1_DEEPSEEK_API_KEY -u G1_ANTHROPIC_API_KEY -u GH_TOKEN -u GITHUB_TOKEN cargo nextest run --workspace --all-targets --locked --no-tests=fail --no-fail-fast --status-level all --no-capture --success-output final
       - name: step 1 python scenes
         if: always() && runner.os == 'Linux'
-        run: python3 -I tools/gate.py record --step 1 --name python -- sh -c "for f in \$(python3 -I tools/gate.py due-python --stage \"\$BATCH\"); do case \"\$f\" in *tests/ui/*) python3 -m pytest -v \"\$f\" || exit 1 ;; *) python3 -m unittest -v \"\$f\" || exit 1 ;; esac; done"
+        run: python3 -I tools/gate.py record --step 1 --name step1-python -- sh -c "for f in \$(python3 -I tools/gate.py due-python --stage \"\$BATCH\"); do case \"\$f\" in *tests/ui/*) python3 -m pytest -v \"\$f\" || exit 1 ;; *) python3 -m unittest -v \"\$f\" || exit 1 ;; esac; done"
       - name: upload step 1 evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -438,7 +438,7 @@ jobs:
         run: python3 -I tools/gate.py cheap-steps --stage "$BATCH"
 
   batch-mutants:
-    if: ${{ !cancelled() && inputs.batch != '' && inputs.batch != 'none' && (inputs.job == '' || inputs.job == 'none' || inputs.job == 'batch' || inputs.job == 'both') }}
+    if: ${{ !cancelled() && needs.batch-cheap.result == 'success' && inputs.batch != '' && inputs.batch != 'none' && (inputs.job == '' || inputs.job == 'none' || inputs.job == 'batch' || inputs.job == 'both') }}
     needs: [batch-systems, batch-cheap]
     runs-on: ubuntu-24.04
     timeout-minutes: 150
@@ -484,7 +484,7 @@ jobs:
         with: { name: "gate-${{ inputs.batch }}-mutants-${{ matrix.i }}", path: "target/gate/${{ inputs.batch }}/step6.diff\ntarget/gate/${{ inputs.batch }}/step6-shard-*\ntarget/gate/${{ inputs.batch }}/mutants-shard-*/mutants.out/outcomes.json", if-no-files-found: warn, retention-days: 30 }
 
   batch:
-    if: ${{ !cancelled() && inputs.batch != '' && inputs.batch != 'none' && (inputs.job == '' || inputs.job == 'none' || inputs.job == 'batch' || inputs.job == 'both') }}
+    if: ${{ !cancelled() && needs.batch-cheap.result == 'success' && inputs.batch != '' && inputs.batch != 'none' && (inputs.job == '' || inputs.job == 'none' || inputs.job == 'batch' || inputs.job == 'both') }}
     needs: [batch-systems, batch-cheap, batch-mutants]
     runs-on: ubuntu-24.04
     timeout-minutes: 300

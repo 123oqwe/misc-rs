@@ -28,6 +28,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import threading
 import tomllib
 import zipfile
 PACKAGES = ("agent-cli", "agent-std", "agent-runtime")
@@ -1695,7 +1696,7 @@ def _validate_judge(doc, stage, candidate, label, root=None):
                 statuses = [str(x).strip().lower() if not isinstance(x, dict) else str(x.get("status", "")).strip().lower() for x in runs]
                 if all(s in ("not run", "not_run", "missing") for s in statuses):
                     entry = disclosed_map.get(str(qid))
-                    if not entry or entry.get("authorized") is not False or not entry.get("disclosed"):
+                    if (not entry or entry.get("authorized") is not False or not _not_run_disclosure(root, entry, ("regression", str(qid)))):
                         errors.append(f"{label}: regression: {qid}: failure rewritten as not run")
                     continue
                 if any(s in ("not run", "not_run", "missing") for s in statuses):
@@ -2125,7 +2126,7 @@ def _ev_step1(root, stage_dir, stage, candidate, ctx):
     test_entries = {"linux": [], "macos": [], "windows": []}
     # step 1: raw logs + meta per system
     scene_info = _scene_due_cases(root, stage)
-    pending_gate = []
+    pending_gate = ctx["pending_gate"]
     for sysname in ("linux", "macos", "windows"):
         mpath = stage_dir / f"step1-{sysname}.meta.json"
         if not mpath.is_file():
@@ -3004,8 +3005,6 @@ def _ev_step9(root, stage, stage_dir, candidate, ctx):
                         or any(s == "fail" for s in owner_states)):
                     status = "fail"
                 elif matched and all(s == "pass" for s in matched):
-                    status = "pass"
-                elif owner_states and all(s == "pass" for s in owner_states):
                     status = "pass"
                 else:
                     status = "not run"
@@ -4430,9 +4429,21 @@ def _run_recorded(argv, stage_dir, base_name, step, commit, run_id, timeout_seco
     try:
         proc = subprocess.Popen(expanded, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 stdin=subprocess.DEVNULL, start_new_session=True)
+        out_chunks, err_chunks, merged = [], [], []
+        lock = threading.Lock()
+        def pump(stream, dest):
+            while True:
+                chunk = stream.read(4096)
+                if not chunk:
+                    break
+                with lock:
+                    dest.append(chunk)
+                    merged.append(chunk)
+        t_out = threading.Thread(target=pump, args=(proc.stdout, out_chunks), daemon=True)
+        t_err = threading.Thread(target=pump, args=(proc.stderr, err_chunks), daemon=True)
+        t_out.start(); t_err.start()
         try:
-            out, err = proc.communicate(timeout=timeout_seconds)
-            rc = proc.returncode
+            rc = proc.wait(timeout=timeout_seconds)
         except subprocess.TimeoutExpired:
             timed_out = True
             try:
@@ -4440,21 +4451,25 @@ def _run_recorded(argv, stage_dir, base_name, step, commit, run_id, timeout_seco
             except Exception:
                 pass
             try:
-                out, err = proc.communicate(timeout=5)
+                proc.wait(timeout=5)
             except Exception:
                 try:
                     os.killpg(proc.pid, 9)
                 except Exception:
                     pass
-                out, err = proc.communicate()
+                proc.wait()
             rc = 124
+        t_out.join(timeout=2); t_err.join(timeout=2)
+        out = b"".join(out_chunks)
+        err = b"".join(err_chunks)
+        combined = b"".join(merged)
     except OSError as exc:
         err = str(exc).encode("utf-8", "replace")
         rc = 127
     end = _utc_now()
     stage_dir.mkdir(parents=True, exist_ok=True)
     stdout_name = base_name + ".stdout.log"
-    (stage_dir / raw_name).write_bytes((out or b"") + (err or b""))
+    (stage_dir / raw_name).write_bytes(combined or ((out or b"") + (err or b"")))
     (stage_dir / stdout_name).write_bytes(out or b"")
     doc = {
         "commit": commit, "run": run_id, "step": step,
