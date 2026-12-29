@@ -190,6 +190,8 @@ def _py_added_ok(before, after):
                 if name == "*" or al.asname == "load_tests" or name.split(".")[-1] == "load_tests":
                     return False
                 if isinstance(node, ast.Import):
+                    if al.asname and al.asname in used_global:
+                        return False
                     if len(name.split(".")) > 1:
                         continue
                     b = al.asname or name.split(".")[0]
@@ -236,8 +238,7 @@ def _py_submitted_intact(submitted, cur_src):
     if cur is None:
         return False
     for k, texts in submitted.items():
-        have = cur.get(k, [])
-        if len(have) < len(texts) or any(texts[i] != have[i] for i in range(len(texts))):
+        if cur.get(k, []) != texts:
             return False
     return True
 
@@ -413,7 +414,7 @@ def main() -> int:
             pre_rev = commits[first_impl - 2]
             for p in guard_tests:
                 pre_src = content(pre_rev, p)
-                base_src = content(mb, p)
+                base_src = content(base, p)
                 if pre_src and p.endswith(".py"):
                     af, bf = _py_funcs(pre_src), _py_funcs(base_src)
                     if af is not None and bf is not None:
@@ -423,7 +424,8 @@ def main() -> int:
             parents = gout(root, "rev-list", "--parents", "-n1", c).split()
             is_merge = len(parents) > 2
             if is_merge:
-                merge_files = gout(root, "diff", "--name-only", parents[1], c).splitlines()
+                merge_files = sorted(set(gout(root, "diff", "--name-only", "--no-renames", parents[1], c).splitlines()) |
+                                     set(gout(root, "diff", "--name-only", "--no-renames", parents[2], c).splitlines()))
                 for p in merge_files:
                     if p not in guard_tests:
                         continue
@@ -432,6 +434,11 @@ def main() -> int:
                         continue
                     mr = subprocess.run(["git", "merge-tree", "--write-tree", parents[1], other], cwd=root,
                                         capture_output=True, text=True)
+                    if mr.returncode != 0:
+                        mn = subprocess.run(["git", "merge-tree", "--write-tree", "--name-only", parents[1], other],
+                                            cwd=root, capture_output=True, text=True).stdout.splitlines()
+                        if len(mn) > 1 and p not in mn[1:]:
+                            mr = subprocess.CompletedProcess(mr.args, 0, mr.stdout.splitlines()[0] + "\n", "")
                     if mr.returncode == 0:
                         tree = mr.stdout.splitlines()[0].strip()
                         try:
@@ -471,7 +478,13 @@ def main() -> int:
                     if scaffold:
                         old_lines = content(prev, p).splitlines()
                         new_lines = content(c, p).splitlines()
-                        if not _py_submitted_intact(pretest_funcs.get(p, {}), content(c, p)) if p.endswith(".py") else False:
+                        new_test = False
+                        if p.endswith(".py"):
+                            pf, cf = _py_funcs(content(prev, p)), _py_funcs(content(c, p))
+                            if pf is not None and cf is not None:
+                                new_test = any(k.split(".")[-1].startswith("test_") and cf.get(k) != pf.get(k)
+                                               for k in cf)
+                        if new_test or (not _py_submitted_intact(pretest_funcs.get(p, {}), content(c, p)) if p.endswith(".py") else False):
                             bad.append(f"第 {idx} 个提交 {c[:10]}: submitted test changed after the "
                                        f"first implementation commit: {p}")
                         elif subseq(old_lines, new_lines) is not None:
