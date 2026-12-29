@@ -339,6 +339,11 @@ SH
   fi
   kill "$sleeper" 2>/dev/null
   trial_macos_peek
+  if [ "$same_rc" -eq 0 ] && grep -q LISTEN <<<"$same_lsof"; then
+    result trial_macos_own_session_stays_visible ok
+  else
+    fail_section trial_macos_own_session_stays_visible "same sandbox cannot see own port"
+  fi
   if [ "$PS_OK" -eq 1 ] && [ "$PEEK_HIDDEN" -eq 1 ] && [ "$lsof_ok" -eq 1 ]; then
     result trial_macos_ps_shows_no_other_session ok
   else

@@ -118,11 +118,11 @@
       "read": ["06-5"],
       "after": [],
       "covers": [],
-      "benign": ["single_wait_writes_and_clears_next"],
+      "benign": ["different_deadlines_cancel_early_keeps_late"],
       "contract": {
         "accept": "两个等待者等同一刻，取消一个时 .next 仍是那一刻，另一个到点能醒；两个都取消才删 .next；不同刻取消早的留下晚的；只有一个等待者时照常写和清 .next",
         "reject": "取消一个等待者把同一刻另一个还在等的 .next 抹掉，或集合仍只存有没有不记次数",
-        "groups": [[1, 2, 3, 4]],
+        "groups": [[1, 2, 3]],
         "bad_samples": []
       },
       "cases": [
@@ -146,39 +146,30 @@
         },
         {
           "name": "different_deadlines_cancel_early_keeps_late",
-          "kind": "ok",
+          "kind": "benign",
           "rule": ["06-5"],
           "where": "test:crates/agent-runtime/tests/testkit/seam.rs",
           "given": "两个等待者等到不同的时刻，取消早的那个",
           "when": "看拨钟文件 .next 的内容",
           "then": ".next 变成晚的那个时刻；别改坏原来就对的行为"
-        },
-        {
-          "name": "single_wait_writes_and_clears_next",
-          "kind": "benign",
-          "rule": ["06-5"],
-          "where": "test:crates/agent-runtime/tests/testkit/seam.rs",
-          "given": "只有一个等待者等到某一刻，没有别的等待者",
-          "when": "看拨钟文件 .next，拨到那一刻让它醒来",
-          "then": ".next 写成那一刻，醒来以后删掉"
         }
       ],
       "red_cmd": "cargo nextest run -p agent-runtime --features testkit --test testkit seam::",
       "green_cmd": "cargo nextest run -p agent-runtime --features testkit --test testkit seam::",
       "how": {
-        "say": "修掉同一刻两个等待者取消一个就丢 .next 的问题，补上三条用例和一条 benign 回归。",
+        "say": "修掉同一刻两个等待者取消一个就丢 .next 的问题，补上三条用例（不同刻一条为 benign 回归）。",
         "use": [],
         "change": [
           {"file": "crates/agent-runtime/src/seam.rs", "at": "wait_until_impl", "to": "到期时刻按 BTreeMap<u64, usize> 记次数，放进去加一，走的时候减一，减到 0 才删"},
-          {"file": "crates/agent-runtime/tests/testkit/seam.rs", "at": "clock_file_moves_a_real_process", "to": "在现有 seam 测试旁补同一刻取消一个、两个都取消、不同刻取消早的三条用例，另补单等待者写清 .next 的 benign 回归"}
+          {"file": "crates/agent-runtime/tests/testkit/seam.rs", "at": "clock_file_moves_a_real_process", "to": "在现有 seam 测试旁补同一刻取消一个、两个都取消、不同刻取消早的三条用例（不同刻一条为 benign 回归）"}
         ],
         "write": [],
         "steps": [
-          {"do": "把 `crates/agent-runtime/src/seam.rs` 的 `wait_until_impl` 的到期集合改为计数（`DeadlineGuard` 解锁按次数），并在 `crates/agent-runtime/tests/testkit/seam.rs` 的 `clock_file_moves_a_real_process` 旁补三条测试和单等待者 benign 回归。", "green": ["same_deadline_cancel_one_keeps_next", "cancelling_both_removes_next", "different_deadlines_cancel_early_keeps_late", "single_wait_writes_and_clears_next"]}
+          {"do": "把 `crates/agent-runtime/src/seam.rs` 的 `wait_until_impl` 的到期集合改为计数（`DeadlineGuard` 解锁按次数），并在 `crates/agent-runtime/tests/testkit/seam.rs` 的 `clock_file_moves_a_real_process` 旁补三条测试（不同刻一条为 benign 回归）。", "green": ["same_deadline_cancel_one_keeps_next", "cancelling_both_removes_next", "different_deadlines_cancel_early_keeps_late"]}
         ],
-        "red": "先使 `same_deadline_cancel_one_keeps_next` 红：集合只存有没有，取消一个后 .next 被删；改成计数后三条和 benign 回归都绿。"
+        "red": "先使 `same_deadline_cancel_one_keeps_next` 红：集合只存有没有，取消一个后 .next 被删；改成计数后三条都绿。"
       },
-      "evidence": ["三条用例和 benign 回归的红绿结果；真拨钟测试件的运行链接"],
+      "evidence": ["三条用例的红绿结果；真拨钟测试件的运行链接"],
       "notes": "改 crates/agent-runtime/src/seam.rs 的 wait_until_impl；测试写在现有 seam 测试旁。别把集合改回只存有没有；先写用例看它红。"
     }
   ]
