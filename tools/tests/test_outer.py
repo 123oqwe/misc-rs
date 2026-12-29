@@ -2161,6 +2161,22 @@ class X49ReviewFollowupTests(unittest.TestCase):
                 if s_rc:
                     self.assertTrue((root / "gate_ran").exists(), "suite red skipped gate")
 
+    def test_5084189781_nightly_provenance_rejects_bad_guards(self):
+        g = runpy.run_path(str(GATE))
+        nightly = NIGHTLY.read_text(encoding="utf-8")
+        release = (REPO / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        self.assertEqual(g["provenance_errors"](nightly, release), [])
+        bad = nightly.replace("--no-tests=fail --profile ci", "--no-tests=pass --profile ci", 1)
+        self.assertNotEqual(bad, nightly)
+        self.assertTrue(g["provenance_errors"](bad, release))
+        bad2 = nightly.replace('          [ "${OA_SUITE_RED:-no}" = no ]\n', '', 1)
+        self.assertNotEqual(bad2, nightly)
+        self.assertTrue(g["provenance_errors"](bad2, release))
+        bad3 = nightly.replace("      - name: outer.py gate (nightly)\n        run:",
+                               "      - name: outer.py gate (nightly)\n        continue-on-error: true\n        run:", 1)
+        self.assertNotEqual(bad3, nightly)
+        self.assertTrue(g["provenance_errors"](bad3, release))
+
     def test_5084189852_mine_rejects_wrong_tree_or_system(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
