@@ -33,6 +33,7 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
+      OA_AUDIT_DIR: ${{ github.workspace }}/target/audit/nightly/${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -73,6 +74,14 @@ jobs:
         run: cargo nextest run --workspace --all-targets --locked --no-tests=fail
       - name: doc tests
         run: cargo test --workspace --doc --locked
+      - name: upload audits
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: nightly-audit-${{ matrix.os }}
+          path: target/audit/nightly/${{ matrix.os }}
+          if-no-files-found: warn
+          retention-days: 90
 
   a1-live:
     if: ${{ vars.NIGHTLY_LIVE == 'true' }}
