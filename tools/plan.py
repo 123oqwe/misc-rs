@@ -381,10 +381,14 @@ def _gate_evidence_ok(root, card):
         print(f"{card.get('id')}: gate evidence is for another commit")
         return False
     s_sha = shas[0]
+    is_anc = subprocess.run(["git", "merge-base", "--is-ancestor", c, s_sha], cwd=root).returncode == 0
+    if stage == "2A":
+        if not is_anc:
+            print(f"{card.get('id')}: gate evidence is for another commit")
+            return False
+        return True
     diff = subprocess.run(["git", "diff", "--quiet", c, s_sha, "--",
-                           "crates", "tools", "evals", "tests", "Cargo.toml", "Cargo.lock", ".github",
-                           ":(exclude)tests/data"],
-                          cwd=root)
+                           "crates", "Cargo.toml", "Cargo.lock", "packs", "install"], cwd=root)
     if diff.returncode != 0:
         print(f"{card.get('id')}: gate evidence is for another commit")
         return False

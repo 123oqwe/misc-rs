@@ -254,6 +254,8 @@ def route_table(ci_text, event, os_true, variables):
             runs = event == "pull_request"
         elif key == "mutants":
             runs = event == "pull_request"
+        elif key == "block-status":
+            runs = event == "push"
         elif key in ("test-macos", "test-windows"):
             runs = event != "pull_request" or bool(os_true)
         out[name] = {"key": key, "runner": runner, "runs": runs}

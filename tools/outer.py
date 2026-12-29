@@ -30,13 +30,11 @@ SQL_RE = re.compile(r"""\b(?:
 SQL_EXCEPTIONS = {"crates/agent-runner/src/task/scrub.rs", "crates/agent-runner/src/ops/chats.rs"}
 SKIP_LINE_RE = re.compile(r"(?m)^\s*skipped:\s*no\b")
 FAKE_OK = re.compile(r"(^|::)(model|provider|world|clock|time|os_service|guard)(::|$)")
-
 def load_json(path):
     try:
         return json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-
 def registry_path(root):
     for rel in ("docs/tasks/blocks.json", "docs/proposals/p15/blocks.json"):
         p = root / rel
@@ -1409,8 +1407,10 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
     for line in early:
         infos.append(line)
     LAST_GATE_TESTS.clear()
+    entry_by_name = {e.get("name"): e for e in entries if isinstance(e, dict)}
     for nm, rs in tests.items():
-        if isinstance(rs, dict):
+        e = entry_by_name.get(nm)
+        if isinstance(rs, dict) and e is not None and outer_due(root, cards, e, system, merged, runner_os):
             LAST_GATE_TESTS[nm] = dict(rs)
     return errors, infos
 
@@ -1990,13 +1990,14 @@ def cmd_proof(a, root):
             pylog = _python_log_results(first_dir)
             log = pylog.get(name)
             if log:
-                ok_red, txt, why = log[0]
-                if ok_red == "passed":
+                if all(x[0] == "passed" for x in log):
                     found = {"name": name, "status": "passed", "output": ""}
-                elif ok_red:
-                    found = {"name": name, "status": "failed", "output": txt, "_assertion": txt}
                 else:
-                    found = {"name": name, "status": "failed", "output": "", "_reason": why}
+                    ok_red, txt, why = next(x for x in log if x[0] != "passed")
+                    if ok_red:
+                        found = {"name": name, "status": "failed", "output": txt, "_assertion": txt}
+                    else:
+                        found = {"name": name, "status": "failed", "output": "", "_reason": why}
         if found is None:
             status, assertion = "failed", ""
             reason = "not in the first round"

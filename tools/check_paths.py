@@ -816,7 +816,22 @@ def _outer_registry_errors(root, mb, head, tid, card):
         if p not in files:
             continue
         if len(ps) > 2:
-            continue
+            mr = subprocess.run(["git", "merge-tree", "--write-tree", "--name-only", ps[1], ps[2]],
+                                cwd=root, capture_output=True, text=True)
+            if mr.returncode == 0:
+                tree = mr.stdout.splitlines()[0].strip() if mr.stdout.strip() else ""
+                same = False
+                if tree:
+                    try:
+                        same = subprocess.run(["git", "show", f"{tree}:{p}"], cwd=root,
+                                              capture_output=True).stdout == subprocess.run(
+                            ["git", "show", f"{c}:{p}"], cwd=root, capture_output=True).stdout
+                    except OSError:
+                        pass
+                if same:
+                    continue
+            elif len(mr.stdout.splitlines()) > 1 and p not in mr.stdout.splitlines()[1:]:
+                continue
         body = gout(root, "log", "-1", "--format=%b", c).splitlines()
         first = next((l.strip() for l in body if l.strip()), "")
         if first != "Role: outer" or set(files) != {p}:
