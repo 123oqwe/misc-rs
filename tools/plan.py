@@ -380,7 +380,7 @@ def _ci_outer(e):
     on = e.get("on") or []
     return not ("hand" in on or "nightly" in on or on == ["hand"] or on == ["nightly"])
 
-def p15_deps(cards_dict, outer_outer_by=True):
+def p15_deps(cards_dict, outer_outer_by=True, outer_entries=None):
     cards = list(cards_dict.values())
     by = cards_dict
     out = {}
@@ -400,7 +400,8 @@ def p15_deps(cards_dict, outer_outer_by=True):
         if i in gate.get(st, []) and not any(g != i and i in by[g].get("after", []) for g in gate.get(st, [])):
             d += [x["id"] for x in cards if x.get("stage") == st and not x.get("optional")]
         out[i] = sorted(set(d) - {i})
-    outer = {c["id"]: c for c in cards if c.get("kind") == "outer" and _ci_outer(c)}
+    non_ci = {o.get("name") for o in (outer_entries or []) if isinstance(o, dict) and not _ci_outer(o)}
+    outer = {c["id"]: c for c in cards if c.get("kind") == "outer" and _ci_outer(c) and c["id"] not in non_ci}
     for c in cards:
         if c.get("kind") == "fix":
             continue
@@ -1740,7 +1741,8 @@ class Plan:
             before_p15 = len(self.errors)
             p15_basic_errors(self.p15_raw + list(self.batch0.values()), old_phase, self.errors)
             try:
-                self.p15_deps = p15_deps(self.p15_all)
+                reg = load_blocks(self.root)
+                self.p15_deps = p15_deps(self.p15_all, outer_entries=(reg.get("outer") or []))
                 self.p15_deps = registry_body_deps(self.root, self.p15_all, self.p15_deps)
                 self.p15_behind = p15_behind(self.p15_all, self.p15_deps)
             except Exception as e:
