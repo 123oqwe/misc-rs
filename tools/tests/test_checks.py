@@ -5324,7 +5324,7 @@ class P15D27ChallengeChecks(unittest.TestCase):
         return errors
 
     def _both_failed_errors(self, line):
-        ok = "windows-2025" in line and "challenge_mixed_unicode" in line and line.count("不过") >= 2
+        ok = "windows-2025" in line and "challenge_mixed_unicode" in line and "reedline" in line and "crossterm" in line and "不过" in line
         return [] if ok else ["must record first failure"]
 
     def test_real_line_dependency_matches_pick(self):
@@ -5338,6 +5338,8 @@ class P15D27ChallengeChecks(unittest.TestCase):
         self.assertTrue(self._real_pick_errors(toml, lock, adr.replace("1.14.0", "1.12.0")))
         self.assertTrue(self._real_pick_errors(toml, lock, adr.replace("challenge_mixed_unicode", "x")))
         self.assertTrue(self._real_pick_errors(toml, lock, adr.replace("pick: crossterm", "pick: reedline")))
+        t15 = next(l for l in adr.splitlines() if l.startswith("| T15 |"))
+        self.assertEqual([], self._both_failed_errors(t15))
         line = "| T15 | reedline 1.0 在 windows-2025 的 challenge_mixed_unicode 不过；crossterm 2.0 也不过 |"
         self.assertEqual([], self._both_failed_errors(line))
         self.assertEqual(["must record first failure"], self._both_failed_errors(line.replace("challenge_mixed_unicode", "x")))
