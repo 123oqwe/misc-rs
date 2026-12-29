@@ -2177,6 +2177,46 @@ class X49ReviewFollowupTests(unittest.TestCase):
         self.assertNotEqual(bad3, nightly)
         self.assertTrue(g["provenance_errors"](bad3, release))
 
+    def test_every_due_eval_is_on_the_gate_list(self):
+        gate = runpy.run_path(str(GATE))
+        outer = runpy.run_path(str(OUTER))
+        for st in ("1", "2A", "2B", "3", "4", "5"):
+            info = gate["_scene_due_cases"](REPO, st)
+            expect = {(sid, fn) for sid, fn, *_ in outer["due_eval_entries"](REPO, st)}
+            got = {(sid, fn) for sid, fn in info["due"]["linux"] if sid.startswith("outer:")}
+            self.assertEqual(expect, got, st)
+
+    def test_jobs_prints_the_eval_line_and_broken_blocks_json_is_red(self):
+        gate = runpy.run_path(str(GATE))
+        lines = gate["outer_eval_lines"](REPO)
+        self.assertTrue(any(l.startswith("judged at the batch gate:") for l in lines), lines)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write(root, "docs/tasks/blocks.json", "{broken")
+            with self.assertRaises(Exception):
+                gate["outer_eval_lines"](root)
+
+    def test_python_test_that_cannot_start_or_times_out_is_not_an_assertion_red(self):
+        outer = _load(OUTER)
+        orig = outer["subprocess"].run
+        for exc in (OSError("cannot start"), subprocess.TimeoutExpired("cmd", 1)):
+            outer["subprocess"].run = lambda *a, **k: (_ for _ in ()).throw(exc)
+            try:
+                res, why = outer["run_python_test"](REPO, pathlib.Path("x.py"), None, "test_x", "linux")
+            finally:
+                outer["subprocess"].run = orig
+            self.assertEqual(res["status"], "error")
+            self.assertNotEqual(outer["classify_result"](res, "test_x").get("state"), "red")
+
+    def test_bad_card_id_in_blocks_json_is_named_not_a_traceback(self):
+        plan = _load(PLAN)
+        for cid in ([], {}, 3):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                _write(root, "docs/tasks/blocks.json", json.dumps({"outer": [{"name": "a", "card": cid, "by": []}]}))
+                errs = plan["blocks_scope_errors"](root, {})
+                self.assertTrue(any("unknown card" in str(e) for e in errs), (cid, errs))
+
     def test_5084189852_mine_rejects_wrong_tree_or_system(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
