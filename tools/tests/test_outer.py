@@ -2497,5 +2497,31 @@ class X49Round3Checks(unittest.TestCase):
                 self.assertFalse(make(t / f"{stage}-orphan", stage, "orphan"), stage)
                 self.assertTrue(make(t / f"{stage}-bin", stage, "squash", binary=True), stage)
 
+
+    def test_assert_with_a_message_is_an_assertion_red(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp); _git(root, "init", "-b", "main")
+            _write(root, "src/lib.rs", 'fn a() {\n    assert!(ok, "说明");\n    assert!(\n        ok,\n        "多行");\n    debug_assert!(ok, "d");\n    assert_ne!(x, y, "n");\n}\n')
+            _git(root, "add", "."); _git(root, "commit", "-m", "x")
+            sha = _git(root, "rev-parse", "HEAD").stdout.strip()
+            mod = _load(OUTER)
+            for ln in (2, 3, 6, 7):
+                out = f"panicked at src/lib.rs:{ln}:5:\n说明\n"
+                got, why = mod["_proof_assertion_reason"](out, root, sha)
+                self.assertTrue(got, (ln, why))
+
+    def test_panic_that_says_assertion_is_not_an_assertion_red(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp); _git(root, "init", "-b", "main")
+            _write(root, "src/lib.rs", 'fn a() {\n    panic!("assertion x");\n    unreachable!();\n    todo!();\n    x.expect("说明");\n    x.unwrap();\n}\n')
+            _git(root, "add", "."); _git(root, "commit", "-m", "x")
+            sha = _git(root, "rev-parse", "HEAD").stdout.strip()
+            mod = _load(OUTER)
+            for ln in range(2, 7):
+                out = f"panicked at src/lib.rs:{ln}:5:\nassertion x\n"
+                got, why = mod["_proof_assertion_reason"](out, root, sha)
+                self.assertEqual(got, "", (ln, why))
+                self.assertTrue(why.startswith(("panic", "unreachable", "todo", "expect", "unwrap")), why)
+
 if __name__ == "__main__":
     unittest.main()
