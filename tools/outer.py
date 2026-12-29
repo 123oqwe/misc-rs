@@ -102,7 +102,7 @@ def history_state(root, main_only=False):
             if m:
                 merged.add(m.group(1))
     has_origin = git(root, "rev-parse", "--verify", "origin/main")[0] == 0
-    if rc == 0 and not (main_only and has_origin):
+    if rc == 0 and not has_origin:
         collect(log)
     rc_mb, mb_sha, _ = git(root, "merge-base", "HEAD", "origin/main")
     if rc_mb == 0 and mb_sha.strip():

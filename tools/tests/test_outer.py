@@ -1282,14 +1282,16 @@ class OuterCrossCases20To30(unittest.TestCase):
             out = r.stdout + r.stderr
             self.assertEqual(r.returncode, 0, out)
             self.assertIn('"a" comes with P15-X33', out)
-            # author merged, no test
+            # a branch commit title is not a main merge
             write(root, "m.txt", "m\n")
             git(root, "add", ".")
             git(root, "commit", "-m", "[P15-X33] outer")
+            write_results(root, "target/outer/results-linux.json", results(root, []))
             r = run_outer(root, "gate", "--results", str(root / "target/outer/results-linux.json"))
             out = r.stdout + r.stderr
-            self.assertEqual(r.returncode, 1, out)
-            self.assertIn('P15-X33 is merged but there is no test named "a"', out)
+            self.assertEqual(r.returncode, 0, out)
+            self.assertIn('"a" comes with P15-X33', out)
+            self.assertNotIn("P15-X33 is merged", out)
             # author merged, test exists, by still waiting
             write(root, "tests/scenarios/tests/outer_x33.rs", "fn a() {}\n")
             write_results(root, "target/outer/results-linux.json",
