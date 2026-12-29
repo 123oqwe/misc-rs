@@ -5536,6 +5536,77 @@ class HowCheckedTests(unittest.TestCase):
         r = run_plan(TOOLS.parent, "check")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+class P15D27ChallengeChecks(unittest.TestCase):
+    def _real_pick_errors(self, toml, lock, adr):
+        errors = []
+        deps = toml.split("[dependencies]", 1)[1] if "[dependencies]" in toml else toml
+        dep_lines = {}
+        for line in deps.splitlines():
+            m = re.match(r"\s*([A-Za-z0-9_-]+)\s*=\s*(.*)", line)
+            if m:
+                dep_lines[m.group(1)] = bool(re.search(r"optional\s*=\s*true", m.group(2)))
+        nonoptional = {n for n, opt in dep_lines.items() if not opt}
+        if re.search(r"(?m)^\s*crossterm\s*=\s*\{[^}]*optional\s*=\s*true", deps) or "crossterm" not in nonoptional:
+            errors.append("crossterm must be non-optional")
+        if re.search(r"(?m)^\s*reedline\s*=", deps) and not re.search(r"(?m)^\s*reedline\s*=\s*\{[^}]*optional\s*=\s*true", deps):
+            errors.append("reedline must be optional")
+        t15 = next((l for l in adr.splitlines() if l.startswith("| T15 |")), "")
+        picks = re.findall(r"pick:\s*([A-Za-z0-9_-]+)\s+([0-9.]+)", t15)
+        if len(picks) != 1:
+            errors.append("ADR T15 must have exactly one pick")
+        else:
+            name, ver = picks[0]
+            if name not in nonoptional:
+                errors.append("pick must be a non-optional dependency")
+            mline = re.search(r'name = "trial-line"[\s\S]*?dependencies = \[([\s\S]*?)\]', lock)
+            linked = re.findall(re.escape(name) + r' ([0-9][^"\s]*)', mline.group(1)) if mline else []
+            vers = linked or re.findall(r'name = "' + re.escape(name) + r'"\nversion = "([^"]+)"', lock)
+            key = lambda v: tuple(int(x) for x in v.split('.'))
+            if not vers or key(ver) not in [key(v) for v in vers]:
+                errors.append("pick version must match Cargo.lock")
+        fails = re.findall(r"`?([A-Za-z0-9_-]+) [0-9.]+`? 在 windows-2025 的 `?challenge_mixed_unicode`? 不过", t15)
+        if not fails:
+            errors.append("ADR T15 must record failed library on windows-2025 challenge_mixed_unicode")
+        elif picks and picks[0][0] == fails[0]:
+            errors.append("pick must not be the failed library")
+        for name in ("crossterm", "unicode-segmentation", "unicode-width"):
+            if name in dep_lines:
+                vers = re.findall(r'name = "' + re.escape(name) + r'"\nversion = "([^"]+)"', lock)
+                if not vers:
+                    errors.append(f"Cargo.lock must contain {name}")
+                else:
+                    mv = max(vers, key=lambda v: tuple(int(x) for x in v.split('.')))
+                    if f"{name} {mv}" not in t15:
+                        errors.append(f"ADR T15 must write {name} {mv}")
+        return errors
+
+    def _both_failed_errors(self, results, line):
+        errors = []
+        for lib, fails in results.items():
+            if not fails:
+                continue
+            system, case = fails[0]
+            if system not in line or case not in line:
+                errors.append(f"must record first failure for {lib}")
+        return errors
+
+    def test_real_line_dependency_matches_pick(self):
+        root = pathlib.Path(__file__).resolve().parents[2]
+        toml = (root / "tools/trial/line/Cargo.toml").read_text(encoding="utf-8")
+        lock = (root / "tools/trial/line/Cargo.lock").read_text(encoding="utf-8")
+        adr = (root / "docs/proposals/p15/adr/0032-p15-dependencies.md").read_text(encoding="utf-8")
+        self.assertEqual([], self._real_pick_errors(toml, lock, adr))
+        self.assertTrue(self._real_pick_errors(toml.replace("optional = true", "optional = false"), lock, adr))
+        self.assertTrue(self._real_pick_errors(toml.replace('crossterm = "0.29"', 'crossterm = { version = "0.29", optional = true }'), lock, adr))
+        self.assertTrue(self._real_pick_errors(toml, lock, adr.replace("1.14.0", "1.12.0")))
+        self.assertTrue(self._real_pick_errors(toml, lock, adr.replace("challenge_mixed_unicode", "x")))
+        self.assertTrue(self._real_pick_errors(toml, lock, adr.replace("pick: crossterm", "pick: reedline")))
+        res = {"libA": [("macos-15", "case_one")], "libB": [("ubuntu-24.04", "case_two")]}
+        line = "| T15 | libA macos-15 case_one 不过；libB ubuntu-24.04 case_two 不过 |"
+        self.assertEqual([], self._both_failed_errors(res, line))
+        self.assertTrue(self._both_failed_errors(res, line.replace("case_two", "missing")))
+        main = (root / "tools/trial/line/src/main.rs").read_text(encoding="utf-8")
+        self.assertIn("EnableBracketedPaste", main)
 
 if __name__ == "__main__":
     unittest.main()
