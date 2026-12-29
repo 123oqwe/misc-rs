@@ -347,7 +347,7 @@ jobs:
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-nextest@0.9.152
-      - name: step 1 integration tests
+      - name: step 1 integration tests (J14 test_j14_os05 test_j14_os06 test_j14_ux04)
         if: always()
         run: mkdir -p "$OA_AUDIT_DIR" && python3 -I tools/gate.py record --step 1 --name "step1-$SYSTEM" --note "system=$SYSTEM" --need Cargo.toml:P15-G01 -- env -u DEEPSEEK_API_KEY -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u G1_DEEPSEEK_API_KEY -u G1_ANTHROPIC_API_KEY -u GH_TOKEN -u GITHUB_TOKEN cargo nextest run --workspace --all-targets --locked --no-tests=fail --no-fail-fast --status-level all --no-capture --success-output final
       - name: step 1 python scenes
@@ -375,6 +375,7 @@ jobs:
     timeout-minutes: 180
     permissions:
       contents: read
+      statuses: read
     env:
       BATCH: ${{ inputs.batch }}
     steps:
@@ -394,7 +395,7 @@ jobs:
           tool: cargo-nextest@0.9.152
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
-          tool: cargo-llvm-cov
+          tool: cargo-llvm-cov@0.6.21
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { pattern: "gate-${{ inputs.batch }}-step1-*", path: "target/gate/${{ inputs.batch }}", merge-multiple: true, if-no-files-found: warn }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -418,7 +419,7 @@ jobs:
         with: { name: "gate-${{ inputs.batch }}-step3", path: "target/gate/${{ inputs.batch }}/step3-*", if-no-files-found: "warn", retention-days: "30" }
       - name: step 4 audit
         if: always()
-        run: python3 -I tools/gate.py record --step 4 --name step4-audit --need evals/audit.py:P15-X01 --need "target/audit/$BATCH:P15-X01" -- python3 -I evals/audit.py --sum "target/audit/$BATCH" --json
+        run: python3 -I tools/gate.py record --step 4 --name step4-audit --need evals/audit.py:P15-X01 --need "target/audit/$BATCH:P15-X01" --split -- python3 -I evals/audit.py --sum "target/audit/$BATCH" --json
       - name: step 4 fault list
         if: always()
         run: python3 -I tools/gate.py record --step 4 --name step4-inject --need tools/inject.py:P15-D03 -- python3 -I tools/inject.py check --stage "$BATCH"
@@ -433,6 +434,15 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with: { name: "gate-${{ inputs.batch }}-step5", path: "target/gate/${{ inputs.batch }}/step5-*", if-no-files-found: "warn", retention-days: "30" }
+      - name: step 6 mutant diff base
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I tools/gate.py record --step 6 --name step6-base --last-segment
+      - name: upload step 6 diff base
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with: { name: "gate-${{ inputs.batch }}-step6-base", path: "target/gate/${{ inputs.batch }}/step6.diff", if-no-files-found: "warn", retention-days: "30" }
       - name: cheap steps check
         if: always()
         run: python3 -I tools/gate.py cheap-steps --stage "$BATCH"
@@ -444,7 +454,6 @@ jobs:
     timeout-minutes: 150
     permissions:
       contents: read
-      statuses: read
     strategy:
       fail-fast: false
       matrix:
@@ -473,11 +482,11 @@ jobs:
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-mutants@27.1.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: "gate-${{ inputs.batch }}-step6-base", path: "target/gate/${{ inputs.batch }}", merge-multiple: true, if-no-files-found: warn }
       - name: step 6 mutants in diff one shard
         if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: i="$MATRIX_I"; n=$((i-1)); python3 -I tools/gate.py record --step 6 --name "step6-shard-$n" --last-segment --timeout 110m --note "outcomes=mutants-shard-$n/mutants.out/outcomes.json" -- cargo mutants --in-diff "target/gate/$BATCH/step6.diff" --timeout 60 --baseline=skip --caught --test-workspace=true --shard "$n/8" -o "target/gate/$BATCH/mutants-shard-$n"
+        run: i="$MATRIX_I"; n=$((i-1)); python3 -I tools/gate.py record --step 6 --name "step6-shard-$n" --timeout 110m --note "outcomes=mutants-shard-$n/mutants.out/outcomes.json" -- env -u GH_TOKEN -u GITHUB_TOKEN cargo mutants --in-diff "target/gate/$BATCH/step6.diff" --timeout 60 --baseline=skip --caught --test-workspace=true --shard "$n/8" -o "target/gate/$BATCH/mutants-shard-$n"
       - name: upload step 6 shard evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -530,14 +539,14 @@ jobs:
         if: always()
         run: case "$BATCH" in 3|4) cargo build --release --locked -p agent-cli --features testkit --target-dir target/testkit;; esac
       - name: step 9 fake model finish
-        if: always()
+        if: always() && inputs.batch != 'A' && inputs.batch != 'B'
         run: L="${BATCH/2A/2a}"; L="${L/2B/2b}"; BIN=target/release/openagent; case "$BATCH" in 3|4) BIN=target/testkit/release/openagent;; esac; python3 -I tools/gate.py record --step 9 --name step9-fake --need evals/real/run.py:P15-D44 -- python3 -I evals/real/run.py fake "finish-$L" "target/finish/$L" --bin "$BIN"
       - name: step 9 finish
-        if: always()
+        if: always() && inputs.batch != 'A' && inputs.batch != 'B'
         run: L="${BATCH/2A/2a}"; L="${L/2B/2b}"; python3 -I tools/gate.py record --step 9 --name "step9-finish-$BATCH" --need evals/real/run.py:P15-D44 -- python3 -I evals/real/run.py judge "finish-$L" "target/finish/$L"
       - name: step 9 judge all
         if: always()
-        run: python3 -I tools/gate.py record --step 9 --name step9-judge-all --need evals/batch.py:P15-D05 -- python3 -I evals/batch.py judge --all --stage "$BATCH" --json "target/gate/$BATCH/judge-all.json"
+        run: S="$BATCH"; case "$S" in A|B) S=5;; esac; python3 -I tools/gate.py record --step 9 --name step9-judge-all --need evals/batch.py:P15-D05 -- python3 -I evals/batch.py judge --all --stage "$S" --json "target/gate/$BATCH/judge-all.json"
       - name: step 9 regression not run
         if: always()
         run: python3 -I tools/gate.py record --step 9 --name step9-regression --not-run --note suite=regression
