@@ -5524,7 +5524,7 @@ class P15D27LeftChecks(unittest.TestCase):
             vers = re.findall(r'name = "' + re.escape(name) + r'"\nversion = "([^"]+)"', lock)
             if vers:
                 mv = max(vers, key=lambda v: tuple(int(x) for x in v.split(".")))
-                if not re.search(re.escape(name) + " " + re.escape(mv) + r"(?![0-9.])", t15):
+                if not re.search(re.escape(name) + " " + re.escape(mv) + r"(?![0-9A-Za-z.+-])", t15):
                     errors.append(f"ADR T15 must write full version {name} {mv}")
         return errors
 
@@ -5534,7 +5534,7 @@ class P15D27LeftChecks(unittest.TestCase):
         lock = (root / "tools/trial/line/Cargo.lock").read_text(encoding="utf-8")
         adr = (root / "docs/proposals/p15/adr/0032-p15-dependencies.md").read_text(encoding="utf-8")
         self.assertEqual([], self._real_pick_strict(toml, lock, adr))
-        for crate, good, bad in (("unicode-segmentation", "1.14.0", "1.14.01"), ("crossterm", "0.29.0", "0.29.00"), ("unicode-width", "0.2.3", "0.2.30")):
+        for crate, good, bad in (("unicode-segmentation", "1.14.0", "1.14.01"), ("crossterm", "0.29.0", "0.29.00"), ("unicode-width", "0.2.3", "0.2.30"), ("unicode-width", "0.2.3", "0.2.3-typo")):
             self.assertTrue(self._real_pick_strict(toml, lock, adr.replace(f"{crate} {good}", f"{crate} {bad}")))
 
 if __name__ == "__main__":
