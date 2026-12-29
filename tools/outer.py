@@ -2219,8 +2219,12 @@ def cmd_report(a, root):
                 sys = d.get("system") or ("linux" if "linux" in cp.name else "macos" if "macos" in cp.name else "windows" if "windows" in cp.name else a.on)
                 sys_data.setdefault(sys, []).extend(d["tests"])
     elif isinstance(data, dict):
-        d_sys = data.get("system") or a.on
-        sys_data[d_sys] = data.get("tests") or []
+        d_sys = data.get("system")
+        if d_sys:
+            sys_data[d_sys] = data.get("tests") or []
+        else:
+            for _s in ALL_OS:
+                sys_data[_s] = data.get("tests") or []
     sha = a.sha or git_head(root)
     repo = os.environ.get("GITHUB_REPOSITORY") or "123oqwe/openagent"
     pieces = [p for p in (reg.get("pieces") or []) if isinstance(p, dict)]
