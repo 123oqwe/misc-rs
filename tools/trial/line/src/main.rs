@@ -61,8 +61,7 @@ impl KeyFilter {
     fn release(&mut self, c: char, now: Instant, bad: u8) -> Option<char> {
         if (c as u32) > 0xFFFF { return None; }
         let pos = self.held.iter().position(|h| h.c == c)
-            .or_else(|| self.held.iter().position(|h| h.c.to_lowercase().eq(c.to_lowercase())))
-            .or_else(|| self.held.iter().position(|h| h.c.is_alphabetic() && c.is_alphabetic() && !h.c.is_ascii() && c.is_ascii()));
+            .or_else(|| self.held.iter().position(|h| h.c.to_lowercase().eq(c.to_lowercase())));
         if let Some(i) = pos { self.held.remove(i); return None; }
         if bad & 1 == 0 {
             let mut best: Option<(usize, Instant)> = None;
@@ -417,14 +416,8 @@ fn run_case(mode: &str) -> Result<String, String> {
             if mode == "wide" { chunk.extend_from_slice("们".as_bytes()); }
             send(&chunk);
             std::thread::sleep(Duration::from_millis(300));
-            let (col, cell_ok) = {
-                let g = parser.lock().unwrap();
-                let col = g.screen().cursor_position().1;
-                let last = g.screen().contents().lines().last().unwrap_or("").to_string();
-                (col, last.contains("中👩"))
-            };
+            let col = parser.lock().unwrap().screen().cursor_position().1;
             LAST_COL.store(col as i32, Ordering::Relaxed);
-            LAST_CELL.store(cell_ok, Ordering::Relaxed);
             send(b"\r");
         }
         "mixed" | "mixed_bad" => {

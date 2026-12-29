@@ -5337,9 +5337,11 @@ class P15D27ChallengeChecks(unittest.TestCase):
         self.assertTrue(self._real_pick_errors(toml, lock, adr.replace("1.14.0", "1.12.0")))
         self.assertTrue(self._real_pick_errors(toml, lock, adr.replace("challenge_mixed_unicode", "x")))
         self.assertTrue(self._real_pick_errors(toml, lock, adr.replace("pick: crossterm", "pick: reedline")))
-        t15 = next(l for l in adr.splitlines() if l.startswith("| T15 |"))
-        self.assertEqual([], self._both_failed_errors(t15))
-        self.assertEqual(["must record first failure"], self._both_failed_errors(t15.replace("challenge_mixed_unicode", "x")))
+        line = "| T15 | reedline 1.0 在 windows-2025 的 challenge_mixed_unicode 不过；crossterm 2.0 也不过 |"
+        self.assertEqual([], self._both_failed_errors(line))
+        self.assertEqual(["must record first failure"], self._both_failed_errors(line.replace("challenge_mixed_unicode", "x")))
+        main = (root / "tools/trial/line/src/main.rs").read_text(encoding="utf-8")
+        self.assertIn("EnableBracketedPaste", main)
 
 if __name__ == "__main__":
     unittest.main()

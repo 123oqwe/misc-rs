@@ -36,7 +36,7 @@ mod sqlite {
             let stop = Arc::new(AtomicBool::new(false));
             let writes = Arc::new(AtomicU64::new(0));
             let (s2, w2, wp) = (stop.clone(), writes.clone(), src.clone());
-            let writer = std::thread::spawn(move || {
+            let writer_h = std::thread::spawn(move || {
                 let w = Connection::open(&wp).unwrap();
                 let mut n = 0i64;
                 while !s2.load(Ordering::Relaxed) && n < 2000 {
@@ -111,7 +111,7 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
             let cp_moved = Arc::new(AtomicU64::new(0));
             let cp_err = Arc::new(AtomicBool::new(false));
             let (s2, w2, cp2, cm2, ce2, sp) = (stop.clone(), writes.clone(), cp_done.clone(), cp_moved.clone(), cp_err.clone(), src.clone());
-            let writer = std::thread::spawn(move || {
+            let writer_h = std::thread::spawn(move || {
                 let w = Connection::open(&sp).unwrap();
                 w.execute_batch("PRAGMA wal_autocheckpoint=1; PRAGMA synchronous=NORMAL;").ok();
                 let mut n = 0u64;
@@ -148,6 +148,9 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
                     }
                 }
             }
+            struct StopGuard(Arc<AtomicBool>, Option<std::thread::JoinHandle<()>>);
+            impl Drop for StopGuard { fn drop(&mut self) { self.0.store(true, Ordering::Relaxed); if let Some(h) = self.1.take() { let _ = h.join(); } } }
+            let mut guard = StopGuard(stop.clone(), Some(writer_h));
             std::thread::sleep(Duration::from_millis(20));
             let mut all_ok = true;
             let reader = Connection::open(&src).map_err(|e| e.to_string())?;
@@ -202,8 +205,8 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
             let u_done = cp_done.load(Ordering::Relaxed) - u_done0;
             let u_moved = cp_moved.load(Ordering::Relaxed) - u_moved0;
             println!("wal unpinned checkpoints_done={u_done} moved={u_moved}");
-            stop.store(true, Ordering::Relaxed);
-            let _ = writer.join();
+            guard.0.store(true, Ordering::Relaxed);
+            if let Some(h) = guard.1.take() { let _ = h.join(); }
             let w = writes.load(Ordering::Relaxed);
             let bad_caught = mismatches >= 1;
             println!("wal challenge copies=20 writes={w} all_ok={all_ok} unpinned_mismatch={mismatches} bad={}", if bad_caught { "caught" } else { "missed" });
