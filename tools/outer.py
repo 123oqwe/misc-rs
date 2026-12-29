@@ -1403,10 +1403,7 @@ def cmd_filter(a, root):
     else:
         print("none()")
     return 0
-
-
 _BODY_CACHE = {}
-
 def _body_present(root, name):
     """有没有写正文：`tests/`、`crates/`、`tools/` 里所有函数名只扫一遍。"""
     if str(root) not in _BODY_CACHE:
@@ -1414,7 +1411,6 @@ def _body_present(root, name):
         _BODY_CACHE[str(root)] = {re.sub("^test_", "", n) for p in files if p.is_file()
                                   for n in re.findall(r"\b(?:fn|def)\s+(\w+)\s*[(<]", p.read_text(encoding="utf-8", errors="replace"))}
     return re.sub("^test_", "", name) in _BODY_CACHE[str(root)]
-
 def _first_commit_sha(root):
     sha = os.environ.get("first_sha") or os.environ.get("FIRST_SHA")
     if sha:
@@ -1429,7 +1425,6 @@ def _first_commit_sha(root):
             if lines:
                 return lines[0].strip()
     return ""
-
 def _git_show_text(root, sha, rel):
     if not sha:
         return None
@@ -1582,7 +1577,12 @@ def _trial_run_ok(root, name, body, run_spec="", card_runs=None):
                 arts = subprocess.run(["gh", "api", f"repos/{repo}/actions/runs/{run_id}/artifacts"],
                                       capture_output=True, text=True, timeout=30)
                 want_art = f"trial-{base}-{sys_t}-{sha}"
-                if arts.returncode != 0 or not re.search(rf"(?m)^{re.escape(want_art)}$", arts.stdout or ""):
+                try:
+                    ad = json.loads(arts.stdout or "{}")
+                    names = [a.get("name") for a in ad.get("artifacts", []) if isinstance(a, dict)]
+                except ValueError:
+                    names = (arts.stdout or "").split()
+                if arts.returncode != 0 or want_art not in names:
                     continue
             except Exception:
                 continue
