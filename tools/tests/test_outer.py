@@ -2395,5 +2395,88 @@ class X49Round3Checks(unittest.TestCase):
         self.assertLess(text.index("keep full-suite junit"), text.index("outer.py not-due checks"))
         self.assertIn('--results "$RUNNER_TEMP/junit-nightly.xml"', text)
 
+
+    def test_stale_results_are_not_written_under_this_commit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            es = [entry("a", by=["P15-L07"])]
+            root = outer_repo(tmp, es, outer_cards(), merged=["P15-L07"], branch="task/P15-L07")
+            rel = make_red(root, "a", commit="0" * 40)
+            r = run_outer(root, "gate", "--results", str(root / rel))
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            written = json.loads((root / "target/outer/outer-results-linux.json").read_text(encoding="utf-8"))
+            self.assertEqual(written.get("tests"), [])
+
+    def test_nightly_total_counts_what_it_judges(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            es = [entry("a", on=["linux"], card="P15-L03"), entry("b", on=["nightly"], card="P15-L03")]
+            root = outer_repo(tmp, es, outer_cards(), merged=["P15-L07"], branch="task/P15-L07")
+            write_results(root, "target/outer/results-linux.json", results(root, [{"name": "b", "status": "passed", "output": ""}]))
+            r = run_outer(root, "gate", "--on", "nightly", "--runner-os", "linux", "--results", str(root / "target/outer/results-linux.json"))
+            self.assertIn("1 of 2 green", r.stdout + r.stderr)
+
+    def test_suite_command_in_a_comment_is_not_a_run(self):
+        mod = _load(GATE)
+        needle = "cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci --config-file x"
+        self.assertFalse(mod["_run_contains"](["# " + needle, "          echo " + needle], "cargo nextest run --workspace --all-targets"))
+        self.assertTrue(mod["_run_contains"](["      - run: " + needle + ' || echo "OA_SUITE_RED=yes" >> "$GITHUB_ENV"'], "cargo nextest run --workspace --all-targets"))
+
+
+    def test_squashed_gate_record_is_accepted(self):
+        mod = _load(PLAN)
+        mod["_main_ci_green"] = lambda root, card: True
+        def make(root, stage, kind, binary=False):
+            root.mkdir(parents=True, exist_ok=True)
+            _git(root, "init", "-b", "main")
+            rel = "docs/gates/" + stage + ".md"
+            src = "crates/agent-cli/src/lib.rs"
+            payload = b"\x00\x01" if binary else "v1\n"
+            if binary:
+                _write(root, src, payload.decode("latin1"))
+            else:
+                _write(root, src, payload)
+            _git(root, "add", ".")
+            _git(root, "commit", "-m", "base")
+            base = _git(root, "rev-parse", "HEAD").stdout.strip()
+            _git(root, "checkout", "-b", "cand")
+            newval = b"\x00\x02" if binary else b"v2\n"
+            (root / src).write_bytes(newval)
+            _git(root, "add", ".")
+            _git(root, "commit", "-m", "candidate")
+            cand = _git(root, "rev-parse", "HEAD").stdout.strip()
+            if kind == "orphan":
+                _git(root, "checkout", "--orphan", "orph")
+                _git(root, "rm", "-rf", "--ignore-unmatch", ".")
+                (root / src).parent.mkdir(parents=True, exist_ok=True)
+                (root / src).write_bytes(newval)
+                _git(root, "add", ".")
+                _git(root, "commit", "-m", "candidate")
+                cand = _git(root, "rev-parse", "HEAD").stdout.strip()
+                _git(root, "checkout", "main")
+            elif kind == "side":
+                _git(root, "checkout", "main")
+                _write(root, "side.txt", "x\n")
+                _git(root, "add", ".")
+                _git(root, "commit", "-m", "main moved")
+            else:
+                _git(root, "checkout", "main")
+            (root / src).write_bytes(newval if kind not in ("side",) else b"different\n")
+            _write(root, rel, f"Result: pass\nCommit: {cand}\n")
+            _git(root, "add", ".")
+            if kind == "ancestor":
+                pass
+            _git(root, "commit", "--allow-empty", "-m", "[P15-X01] gate")
+            at = _git(root, "rev-parse", "HEAD").stdout.strip()
+            _git(root, "update-ref", "refs/remotes/origin/main", at)
+            card = {"id": "P15-X01", "stage": stage, "owns": [rel]}
+            return mod["_gate_evidence_ok"](root, card)
+        with tempfile.TemporaryDirectory() as tmp:
+            t = pathlib.Path(tmp)
+            for stage in ("1", "2A"):
+                self.assertTrue(make(t / f"{stage}-squash", stage, "squash"), stage)
+                self.assertTrue(make(t / f"{stage}-old", stage, "old"), stage)
+                self.assertFalse(make(t / f"{stage}-side", stage, "side"), stage)
+                self.assertFalse(make(t / f"{stage}-orphan", stage, "orphan"), stage)
+                self.assertTrue(make(t / f"{stage}-bin", stage, "squash", binary=True), stage)
+
 if __name__ == "__main__":
     unittest.main()
