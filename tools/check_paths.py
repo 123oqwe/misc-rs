@@ -809,7 +809,6 @@ def _outer_registry_errors(root, mb, head, tid, card):
         return ["blocks.json: 顶层不是对象"], False
     touched_outer = False
     added = []
-    added_by_name = {}
     for c in gout(root, "rev-list", "--reverse", f"{mb}..{head}").splitlines():
         ps = gout(root, "rev-list", "--parents", "-n1", c).split()
         files = gout(root, "diff-tree", "--no-commit-id", "--name-only", "-r", f"{c}^", c).splitlines()
@@ -838,8 +837,6 @@ def _outer_registry_errors(root, mb, head, tid, card):
             errors.append("the registry is changed by the outer author, not the writer")
         else:
             touched_outer = True
-    if not touched_outer and added:
-        errors.append("the registry is changed by the outer author, not the writer")
     old_entries = old.get("outer") or []
     new_entries = new.get("outer") or []
     if len(old_entries) != len(new_entries):
@@ -858,7 +855,8 @@ def _outer_registry_errors(root, mb, head, tid, card):
         for x in nb:
             if x not in ob:
                 added.append(x)
-                added_by_name.setdefault(oe.get("name"), []).append(x)
+    if not touched_outer and added:
+        errors.append("the registry is changed by the outer author, not the writer")
     for k in set(old) | set(new):
         if k == "outer":
             continue
