@@ -4717,7 +4717,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                 "python3 test_new_runner.py\n",
             )
             for script in forms:
-                script = script + "# crates/x/tests/new_chal.rs\n"
+                script = script + "cp x/new_chal.rs crates/x/tests/new_chal.rs\n"
                 self.assertFalse(
                     b["_script_new_tests_ok"](script, [], {}, root, check, head), script)
                 self.assertFalse(
@@ -5087,7 +5087,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                 [{"kind": "reference", "when": "pr", "catches": "x"}], [],
                 check_extra={"check/P1-X47/challenges/ch02_cut_threads.rs": "# new test\n",
                              "check/P1-X47/check.json": "{}\n"})
-            script = "cargo test --test new_chal # ch02_cut_threads.rs\n"
+            script = "git show check/P1-X47/challenges/ch02_cut_threads.rs > crates/x/tests/new_chal.rs\ncargo test --test new_chal\n"
             self.assertTrue(b["_script_new_tests_ok"](
                 script, [], {"new_tests": ["check/P1-X47/challenges/ch02_cut_threads.rs"]},
                 root, check, head))
@@ -8165,6 +8165,7 @@ class Fix426Checks(unittest.TestCase):
         b = break_module()
         ok = b["_script_new_tests_ok"]("echo hi\n", [b"pytest"], {}, ".", "c", "h")
         self.assertTrue(ok)
+        self.assertFalse(b["_script_new_tests_ok"]("echo new_chal.rs\ncargo test --test old\n", [], {"new_tests": ["crates/x/tests/new_chal.rs"]}, ".", "c", "h"))
 
 
 if __name__ == "__main__":

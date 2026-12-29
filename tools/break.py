@@ -932,6 +932,12 @@ def _is_new_test_path(rel):
     return False
 
 
+def _script_code_bytes(script_text):
+    text = getattr(script_text, "decode", lambda *_: script_text)("utf-8", "replace") if isinstance(script_text, bytes) else str(script_text or "")
+    keep = [l for l in text.splitlines() if not re.match(r"\s*(?:#|echo\b|printf\b)", l)]
+    return "\n".join(keep).encode("utf-8")
+
+
 def _script_unused_new_tests(script_text, ch, attached=()):
     text = _script_text_bytes(script_text)
     if not _TEST_RUNNER_BYTES_RE.search(text):
@@ -939,7 +945,7 @@ def _script_unused_new_tests(script_text, ch, attached=()):
     new_tests = ch.get("new_tests") if isinstance(ch, dict) else None
     if not isinstance(new_tests, list):
         return []
-    script_bytes = _script_text_bytes(script_text)
+    script_bytes = _script_code_bytes(script_text)
     return [rel for rel in new_tests
             if isinstance(rel, str) and pathlib.PurePosixPath(rel).name.encode() not in script_bytes]
 
@@ -951,7 +957,7 @@ def _script_new_tests_ok(script_text, attached_texts, ch, repo, check_sha, head_
     new_tests = ch.get("new_tests")
     if not isinstance(new_tests, list) or not new_tests:
         return False
-    script_bytes = _script_text_bytes(script_text)
+    script_bytes = _script_code_bytes(script_text)
     for rel in new_tests:
         if not _safe_rel(rel):
             return False
