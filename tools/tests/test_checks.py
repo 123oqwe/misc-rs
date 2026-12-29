@@ -5520,6 +5520,11 @@ class P15D27LeftChecks(unittest.TestCase):
     def _real_pick_strict(self, toml, lock, adr):
         errors = P15D27ChallengeChecks()._real_pick_errors(toml, lock, adr)
         t15 = next((l for l in adr.splitlines() if l.startswith("| T15 |")), "")
+        pick = re.search(r"pick:\s*([A-Za-z0-9_-]+)\s+([0-9][0-9A-Za-z.+-]*)", t15)
+        if pick:
+            vers = re.findall(r'name = "' + re.escape(pick.group(1)) + r'"\nversion = "([^"]+)"', lock)
+            if pick.group(2) not in vers:
+                errors.append(f"pick version must match Cargo.lock exactly: {pick.group(2)}")
         for name in ("crossterm", "unicode-segmentation", "unicode-width"):
             vers = re.findall(r'name = "' + re.escape(name) + r'"\nversion = "([^"]+)"', lock)
             if vers:
@@ -5534,6 +5539,7 @@ class P15D27LeftChecks(unittest.TestCase):
         lock = (root / "tools/trial/line/Cargo.lock").read_text(encoding="utf-8")
         adr = (root / "docs/proposals/p15/adr/0032-p15-dependencies.md").read_text(encoding="utf-8")
         self.assertEqual([], self._real_pick_strict(toml, lock, adr))
+        self.assertTrue(self._real_pick_strict(toml, lock, adr.replace("pick: crossterm 0.29.0", "pick: crossterm 0.29.00")))
         for crate, good, bad in (("unicode-segmentation", "1.14.0", "1.14.01"), ("crossterm", "0.29.0", "0.29.00"), ("unicode-width", "0.2.3", "0.2.30"), ("unicode-width", "0.2.3", "0.2.3-typo")):
             self.assertTrue(self._real_pick_strict(toml, lock, adr.replace(f"{crate} {good}", f"{crate} {bad}")))
 
