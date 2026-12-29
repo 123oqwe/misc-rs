@@ -439,8 +439,19 @@ def p15_deps(cards_dict, outer_outer_by=True, outer_entries=None):
         if i in gate.get(st, []) and not any(g != i and i in by[g].get("after", []) for g in gate.get(st, [])):
             d += [x["id"] for x in cards if x.get("stage") == st and not x.get("optional")]
         out[i] = sorted(set(d) - {i})
-    non_ci = {o.get("card") for o in (outer_entries or []) if isinstance(o, dict) and not _ci_outer(o)}
-    outer = {c["id"]: c for c in cards if c.get("kind") == "outer" and _ci_outer(c) and c["id"] not in non_ci}
+    outer = {}
+    for c in cards:
+        if c.get("kind") != "outer":
+            continue
+        if outer_entries is None:
+            outer[c["id"]] = c
+            continue
+        rows = [o for o in outer_entries if isinstance(o, dict) and o.get("card") == c["id"]]
+        if not rows:
+            outer[c["id"]] = {**c, "by": []}
+        else:
+            bys = sorted({b for o in rows if _ci_outer(o) for b in o.get("by") or [] if b in by})
+            outer[c["id"]] = {**c, "by": bys}
     for c in cards:
         if c.get("kind") == "fix":
             continue
