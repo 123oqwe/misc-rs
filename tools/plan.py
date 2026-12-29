@@ -210,6 +210,9 @@ def blocks_scope_errors(root, cards):
         if not isinstance(o, dict):
             continue
         name, cid = o.get("name"), o.get("card")
+        if not isinstance(cid, str):
+            errors.append(f"{name}: outer check names unknown card {cid}")
+            continue
         card = cards.get(cid)
         case = next((x for x in (card or {}).get("cases") or []
                      if isinstance(x, dict) and x.get("name") == name), None)

@@ -1057,7 +1057,7 @@ def run_python_test(root, path, cls, func, system, name=None):
         r = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=300,
                            encoding="utf-8", errors="replace")
     except (OSError, subprocess.TimeoutExpired) as e:
-        return {"name": name or func, "status": "failed", "output": f"python test failed: {e}"}, None
+        return {"name": name or func, "status": "error", "output": f"python test failed: {e}"}, None
     out = (r.stdout or "") + (r.stderr or "")
     no_tests = (not out.strip()) or bool(re.search(r"Ran 0 tests|NO TESTS RAN|no tests ran", out, re.I))
     skipped = (bool(SKIP_LINE_RE.search(out)) or bool(re.search(r"skipped=[1-9]\d*", out))
