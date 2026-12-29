@@ -279,6 +279,15 @@ def load_results(path, root):
     if p.is_dir():
         merged = []
         for cp in sorted(list(p.rglob("*.xml")) + list(p.rglob("*.json"))):
+            if cp.suffix == ".json":
+                try:
+                    rawd = json.loads(cp.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if isinstance(rawd, dict):
+                    miss = next((k for k in ("commit", "tree", "system") if not rawd.get(k)), None)
+                    if miss:
+                        return None, f"results file {cp.name} has no {miss}"
             d, err = load_results(cp, root)
             if d:
                 merged.extend(d.get("tests") or [])
