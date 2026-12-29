@@ -81,8 +81,10 @@ def _gives_value(lines):  # 有返回值，而且不是进程、文件夹这类�
                 head = head[k + 1:].lstrip()
                 break
     m = re.match(r"->\s*(.+?)\s*(?:\bwhere\b.*)?$", head)
-    return bool(m) and not re.match(r"(?:(?:\w+::)*Result<\s*)?\(\)", m[1]) and not re.match(
-        r"(?:(?:std|tokio|io|tempfile)::[\w:]*|Result<|Option<|\(|&(?:'\w+ )?)*(?:Output|Child|Command|TempDir|PathBuf|Path|JoinHandle)\b", m[1])
+    if not m or re.match(r"(?:(?:\w+::)*Result<\s*)?\(\)", m[1]):
+        return False
+    made = r"(?:(?:std|tokio|io|tempfile)::[\w:]*|Result<|Option<|\(|&(?:'\w+ )?)*(?:Output|Child|Command|TempDir|PathBuf|Path|JoinHandle)\b"
+    return not re.match(made, m[1]) or m[1].startswith("(") and bool(re.search(r"\b(?:[iuf]\d+|[iu]size|bool|char|str|String|Value)\b", m[1]))
 
 def _value_return_type(segs_lines):
     head = " ".join(segs_lines)
@@ -475,6 +477,72 @@ def scaffold_for(card, path):  # 卡的 `how.change` 在这个文件里点了名
                     out.add(m[1])
     return out
 
+def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaffold):
+    issues = []
+    tested_names = {name for name, segs in ob.items() for _, _, tested in segs if tested}
+    # 帮手函数直接返回的值（#389）：谁在叫它，按名字往上找到测试
+    owner = lambda scope: (re.findall(r"\bimpl\b(?:<[^{}]*?>)?\s+(?:[^{}]*?\bfor\s+)?&?(\w+)", scope) or [None])[-1]
+    def calls(blocks, where):  # 谁叫谁；用了一个假工具，就算叫了它的方法
+        graph, names = collections.defaultdict(set), set(blocks)
+        for n, segs in blocks.items():
+            for at, _, _ in segs:
+                if kind := owner(where[at][0]):
+                    graph[kind].add(n); names.add(kind)
+        for n, segs in blocks.items():
+            graph[n] |= set(re.findall(r"\b([A-Za-z_]\w*)\b", "\n".join(l for _, ls, _ in segs for l in ls).partition("{")[2])) & names - {n}
+        return graph
+    def reach(graph, start):
+        seen, todo = set(), [start]
+        while todo:
+            for n in graph.get(todo.pop(), ()):
+                if n not in seen:
+                    seen.add(n); todo.append(n)
+        return seen
+    old_calls, new_calls = calls(ob, mods_old), calls(nb, mods_new)
+    near_old, near_new = {t: reach(old_calls, t) for t in tested_names}, {t: reach(new_calls, t) for t in tested_names}
+    users = {n: {t for t in tested_names if n in near_old[t]} - set(allow_funcs) for n in ob}
+    def helpers(blocks, where):  # 每个系统编出来的帮手：(哪几层, 名字) -> 写死的值
+        out = {o: collections.defaultdict(list) for o in (*OSES, "")}
+        for name, segs in blocks.items():
+            for n, ls, tested in segs:
+                for o in () if tested else (*_on(where[n][1]), ""):
+                    out[o][(where[n][0], name)] += _values(ls)
+        return out
+    given_old, given_new = helpers(ob, mods_old), helpers(nb, mods_new)
+    inside = {n for a, z, _ in ranges_old for n in range(a, z)}
+    outer = set(re.findall(r"\w+", " ".join(l for n, l in enumerate(bl) if n not in inside)))  # 顶上的 `const`、宏里叫的
+    fresh_fns = [n for n, segs in nb.items() if n not in ob and not any(t for _, _, t in segs)]
+    for name, segs in ob.items():
+        if name in allow_funcs:
+            continue
+        for n, ls, tested in segs:
+            if tested_names and name not in outer and not users[name]:
+                continue
+            if tested or not _gives_value(ls) or not _values(ls) or name in scaffold and not any(re.search(r"\bassert|\bpanic!", l) for l in ls):
+                continue
+            place = (mods_old[n][0], name)
+            for o in _on(mods_old[n][1]) or [""]:
+                want, body = given_old[o][place], lambda c: [x for _, l, t in nb[c] if not t for x in _values(l)]
+                if place in given_new[o]:
+                    own = given_new[o][place]
+                    got = [own] + [v for c in new_calls.get(name, ()) if c in fresh_fns for v in (body(c) + own, own + body(c))]  # 函数体挪进了新帮手
+                elif name in nb:  # 搬走了：只认新冒出来的，几个一起搬的按次序对
+                    gone = [p for p in given_old[o] if p[1] == name and p not in given_new[o]]
+                    new_at = [v for p, v in given_new[o].items() if p[1] == name and p not in given_old[o]] or [v for p, v in given_new[o].items() if p[1] == name]
+                    got = [new_at[min(gone.index(place), len(new_at) - 1)]] if new_at else []
+                elif users[name]:  # 换了名字，看下面那条
+                    got = [want]
+                else:  # `common/` 里的、顶上的 `const` 叫的：有返回值一样的新帮手，就当是它换了名；没有就是删了
+                    tail = lambda l: re.sub(r"\s+", "", " ".join(l).partition("{")[0].rpartition("->")[2])
+                    got = [body(c) for c in fresh_fns if any(tail(l) == tail(ls) for _, l, _ in nb[c])] or [want]
+                if not owner(place[0]) and any(t in nb and name not in near_new[t] and not any(  # 每条不再叫它的测试，新叫的帮手里要有一个装着原来的值
+                        _holds(body(c), want) if c not in near_old[t] else body(c) == want for c in near_new[t] if c in nb) for t in users[name]):
+                    got = []
+                if not any(_holds(v, want) for v in got):
+                    issues.append(f"line {n + 1}: helper value changed or removed in {name}")
+                    break
+    return issues
+
 def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False, strict_new=False, path="", skeleton=False, scaffold=()):
     issues = []
     os_file = path.rsplit("/", 1)[-1] == "os.rs" or path.rsplit("/", 1)[-1].startswith("os_")
@@ -648,54 +716,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             top, mine = next((a, t) for a, ls, t in old_segs if a <= start < a + len(ls))
             if lost(top, fn, _lit_key(line), mine):
                 issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
-        # 帮手函数直接返回的值（#389）：谁在叫它，按名字往上找到测试
-        calls = lambda blocks: {n: set(re.findall(r"\b([A-Za-z_]\w*)\b", "\n".join(l for _, ls, _ in segs for l in ls).partition("{")[2])) & set(blocks) - {n}
-                                for n, segs in blocks.items()}
-        def reach(graph, start):
-            seen, todo = set(), [start]
-            while todo:
-                for n in graph.get(todo.pop(), ()):
-                    if n not in seen:
-                        seen.add(n); todo.append(n)
-            return seen
-        old_calls, new_calls = calls(ob), calls(nb)
-        users = {n: {t for t in tested_names if n in reach(old_calls, t)} for n in ob}
-        def helpers(blocks, where):  # 每个系统编出来的帮手：(哪几层, 名字) -> 写死的值
-            out = {o: collections.defaultdict(list) for o in (*OSES, "")}
-            for name, segs in blocks.items():
-                for n, ls, tested in segs:
-                    for o in () if tested else (*_on(where[n][1]), ""):
-                        out[o][(where[n][0], name)] += _values(ls)
-            return out
-        given_old, given_new = helpers(ob, mods_old), helpers(nb, mods_new)
-        inside = {n for a, z, _ in ranges_old for n in range(a, z)}
-        outer = set(re.findall(r"\w+", " ".join(l for n, l in enumerate(bl) if n not in inside)))  # 顶上的 `const`、宏里叫的
-        fresh_fns = [n for n, segs in nb.items() if n not in ob and not any(t for _, _, t in segs)]
-        for name, segs in ob.items():
-            if name in allow_funcs or (tested_names and name not in outer and not users[name] - set(allow_funcs)):
-                continue
-            for n, ls, tested in segs:
-                if tested or not _gives_value(ls) or not _values(ls) or name in scaffold and not any(re.search(r"\bassert|\bpanic!", l) for l in ls):
-                    continue
-                place = (mods_old[n][0], name)
-                for o in _on(mods_old[n][1]) or [""]:
-                    want, body = given_old[o][place], lambda c: [x for _, l, t in nb[c] if not t for x in _values(l)]
-                    if place in given_new[o]:
-                        own = given_new[o][place]
-                        got = [own] + [v for c in new_calls.get(name, ()) if c in fresh_fns for v in (body(c) + own, own + body(c))]  # 函数体挪进了新帮手
-                    elif name in nb:  # 搬走了：只认新冒出来的，几个一起搬的按次序对
-                        gone = [p for p in given_old[o] if p[1] == name and p not in given_new[o]]
-                        new_at = [v for p, v in given_new[o].items() if p[1] == name and p not in given_old[o]] or [v for p, v in given_new[o].items() if p[1] == name]
-                        got = [new_at[min(gone.index(place), len(new_at) - 1)]] if new_at else []
-                    elif users[name] - set(allow_funcs):  # 换了名字：每条叫过它的测试，新叫的帮手里要有一个装着原来的值
-                        got = [want] if all(any(_holds(body(c), want) if c not in reach(old_calls, t) else body(c) == want for c in reach(new_calls, t))
-                                            for t in users[name] - set(allow_funcs)) else []
-                    else:  # `common/` 里的、顶上的 `const` 叫的：有返回值一样的新帮手，就当是它换了名；没有就是删了
-                        tail = lambda l: re.sub(r"\s+", "", " ".join(l).partition("{")[0].rpartition("->")[2])
-                        got = [body(c) for c in fresh_fns if any(tail(l) == tail(ls) for _, l, _ in nb[c])] or [want]
-                    if not any(_holds(v, want) for v in got):
-                        issues.append(f"line {n + 1}: helper value changed or removed in {name}")
-                        break
+        issues += _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaffold)
     old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs
                     for _, _, tested in segs if tested)
     new_attrs = sum(bool(re.match(r"\s*#\[(?:tokio::)?test\b", l)) for l in al)
