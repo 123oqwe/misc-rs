@@ -151,8 +151,10 @@ def _py_syntax_parts(src):
 def _py_added_test_ok(before, after):
     """Return violations of the post-implementation test-only addition rule."""
     bt, at = _py_syntax_parts(before), _py_syntax_parts(after)
-    if bt is None or at is None:
-        return ["unparseable"] if bt is None and at is not None else []
+    if at is None:
+        return ["unparseable"]
+    if bt is None:
+        return []
     used = _used_names(before)
     bad = []
 
@@ -163,11 +165,25 @@ def _py_added_test_ok(before, after):
         if isinstance(node, ast.FunctionDef) or isinstance(node, ast.AsyncFunctionDef):
             return node.name.startswith("test_") and node.name not in used
         if top and isinstance(node, ast.ClassDef):
-            return node.name not in used
+            if node.name in used:
+                return False
+            for item in node.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    if not item.name.startswith("test_") or item.name in used:
+                        return False
+                elif isinstance(item, ast.Pass):
+                    continue
+                elif isinstance(item, ast.Expr) and isinstance(item.value, ast.Constant) and isinstance(item.value.value, str):
+                    continue
+                else:
+                    return False
+            return True
         if top and isinstance(node, (ast.Import, ast.ImportFrom)):
+            if isinstance(node, ast.ImportFrom) and node.module == "__future__":
+                return True
             for al in node.names:
                 bound = al.asname or al.name.split(".")[0]
-                if bound in used:
+                if bound == "*" or bound in used or bound in dir(__builtins__):
                     return False
             return True
         return False
@@ -205,30 +221,48 @@ def _py_added_test_ok(before, after):
     return bad
 
 
-def _py_kept_functions_classes(branch_src, merged_src):
+def _py_kept_functions_classes(branch_src, merged_src, old_src=""):
     bt, at = _py_syntax_parts(branch_src), _py_syntax_parts(merged_src)
+    ot = _py_syntax_parts(old_src) if old_src else None
     if bt is None or at is None:
         return ["unparseable"]
-    amap, aheaders, amembers = {}, {}, {}
-    for node in at.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            amap[node.name] = _node_text(merged_src, node)
-        elif isinstance(node, ast.ClassDef):
-            aheaders[node.name] = _class_header(merged_src, node)
-            amembers[node.name] = {item.name: _node_text(merged_src, item) for item in node.body
-                                   if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    def collect(src, tree):
+        funcs, headers, members = {}, {}, {}
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                funcs.setdefault(node.name, []).append(_node_text(src, node))
+            elif isinstance(node, ast.ClassDef):
+                headers.setdefault(node.name, []).append(_class_header(src, node))
+                members.setdefault(node.name, {}).setdefault("__methods__", [])
+                for item in node.body:
+                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        members[node.name].setdefault(item.name, []).append(_node_text(src, item))
+        return funcs, headers, members
+    bf, bh, bm = collect(branch_src, bt)
+    af, ah, am = collect(merged_src, at)
+    if ot is not None:
+        of, oh, om = collect(old_src, ot)
+    else:
+        of, oh, om = {}, {}, {}
     bad = []
-    for node in bt.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if amap.get(node.name) != _node_text(branch_src, node):
-                bad.append(node.name)
-        elif isinstance(node, ast.ClassDef):
-            if aheaders.get(node.name) != _class_header(branch_src, node):
-                bad.append(node.name)
-            for item in node.body:
-                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    if amembers.get(node.name, {}).get(item.name) != _node_text(branch_src, item):
-                        bad.append(f"{node.name}.{item.name}")
+    for name, texts in bf.items():
+        if of.get(name) == texts:
+            continue
+        if not all(af.get(name) and texts[i] == af[name][i] for i in range(len(texts)) if i < len(af.get(name, []))):
+            bad.append(name)
+    for name, texts in bh.items():
+        if oh.get(name) == texts:
+            continue
+        if not all(ah.get(name) and texts[i] == ah[name][i] for i in range(len(texts)) if i < len(ah.get(name, []))):
+            bad.append(name)
+        for mname, mtexts in bm.get(name, {}).items():
+            if not isinstance(mtexts, list):
+                continue
+            if om.get(name, {}).get(mname) == mtexts:
+                continue
+            if not all(am.get(name, {}).get(mname) and mtexts[i] == am[name][mname][i]
+                       for i in range(len(mtexts)) if i < len(am.get(name, {}).get(mname, []))):
+                bad.append(f"{name}.{mname}")
     return bad
 
 
@@ -348,8 +382,16 @@ def main() -> int:
                              for p in gate_changed))
         enforce_first = (kind not in ("gate", "docs") and bool(allowed or fixtures)) or \
             (kind == "gate" and not gate_only)
-        impl_indices = [i for i, (c, fl) in enumerate(zip(commits, changes), 1)
-                        if any(not (test_like(p) or p in raw_tests or is_fixture(p, fixtures)) for p in fl)]
+        child_tests = {p for p in card.get("tests") or [] if isinstance(p, str)}
+        def impl_file(p):
+            if test_like(p) or p in child_tests or p in raw_tests or is_fixture(p, fixtures):
+                return False
+            if kind == "gate" and p.startswith(("docs/gates/", "tests/data/", "evals/evidence/")):
+                return False
+            if "fix-main" in labels and p.startswith("docs/tasks/"):
+                return False
+            return True
+        impl_indices = [i for i, (c, fl) in enumerate(zip(commits, changes), 1) if any(impl_file(p) for p in fl)]
         first_impl = min(impl_indices) if impl_indices else None
         if commits:
             first = changes[0]
@@ -415,8 +457,15 @@ def main() -> int:
                                 main_changed = True
                                 break
                         if main_changed:
-                            badnames = _py_kept_functions_classes(content(parents[1], p), content(c, p)) \
-                                if p.endswith(".py") else ([] if raw(c, p) == raw(parents[1], p) else [p])
+                            if p.endswith(".py"):
+                                mbm = gout(root, "merge-base", parents[1], parents[2]).strip()
+                                branch_src = content(parents[1], p)
+                                old_src = content(mbm, p)
+                                badnames = _py_kept_functions_classes(branch_src, content(c, p), old_src)
+                            else:
+                                b_lines = [l.strip() for l in content(parents[1], p).splitlines()]
+                                m_lines = [l.strip() for l in content(c, p).splitlines()]
+                                badnames = [] if subseq(b_lines, m_lines) is None else [p]
                             if badnames:
                                 bad.append(f"第 {idx} 个提交 {c[:10]}: submitted test changed after the "
                                            f"first implementation commit: {p} " + " ".join(badnames))
@@ -425,13 +474,17 @@ def main() -> int:
                                        f"first implementation commit: {p}")
                 continue
             if first_impl is not None and idx >= first_impl:
-                tests_changed = [p for p in files if p in raw_tests and p.endswith((".py", ".sh"))]
+                guard_tests = {p for p in card.get("tests") or [] if isinstance(p, str)}
+                tests_changed = [p for p in files if p in guard_tests and p.endswith((".py", ".sh"))]
                 if tests_changed:
                     test_commit = all(test_like(p) or p in raw_tests or is_fixture(p, fixtures)
                                       for p in files)
                     for p in tests_changed:
+                        if p in base_files and "test-change-ok" in labels:
+                            continue
                         if test_commit and p.endswith(".py"):
-                            why = _py_added_test_ok(content(prev, p), content(c, p))
+                            prev_text = content(prev, p)
+                            why = [] if not prev_text.strip() else _py_added_test_ok(prev_text, content(c, p))
                             if why:
                                 bad.append(f"第 {idx} 个提交 {c[:10]}: submitted test changed after the "
                                            f"first implementation commit: {p} " + " ".join(why))
