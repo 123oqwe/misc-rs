@@ -5564,6 +5564,14 @@ class HowCheckedTests(unittest.TestCase):
             out = r.stdout + r.stderr
             self.assertIn("说明：P15-B99：", out)
             self.assertNotIn("P15-B99：crates/zz/src/a.rs 里搜不到", out)
+            sp.run(["git", "update-ref", "-d", "refs/remotes/origin/main"], cwd=root, env=env, check=True)
+            sha = sp.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True).stdout.strip()
+            ev = root / "event.json"; ev.write_text(json.dumps({"pull_request": {"base": {"sha": sha}}}), encoding="utf-8")
+            r2 = subprocess.run([sys.executable, "-I", str(root / "docs/proposals/p15/check_how.py")], cwd=root,
+                                capture_output=True, text=True, env={**os.environ, "GITHUB_EVENT_PATH": str(ev)})
+            out2 = r2.stdout + r2.stderr
+            self.assertIn("说明：P15-B99：", out2)
+            self.assertNotIn("P15-B99：crates/zz/src/a.rs 里搜不到", out2)
 
     def test_corrupt_registry_and_real_repo(self):
         with tempfile.TemporaryDirectory() as tmp:
