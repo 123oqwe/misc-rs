@@ -94,7 +94,13 @@ def _late_py(before, after, mine, scaffold, add):  # 开始写实现以后，这
             ok = add and (kinds == {"def"} or not scope)
         elif kinds == {"import"} and add:
             same = [x for (s, n), v in old.items() if not s and n and n.split(".")[0] == root for x in v]
-            ok = not scope and all(k == "import" for k, _ in same) and (not same or "." in name or now[0][1].split()[-1] == name)
+            if same:
+                old_ok = all(k == "import" and w.startswith("0  ") and w[3:].split()[0].startswith(root) for k, w in same)
+                nw = now[0][1]
+                new_ok = nw.startswith("0  ") and nw[3:].split()[0].startswith(root)
+                ok = not scope and old_ok and new_ok
+            else:
+                ok = not scope and bool(name) and "." in name or (not scope and bool(name) and not same)
         else:
             ok = scaffold and not home
         if not ok:
