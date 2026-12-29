@@ -2523,5 +2523,44 @@ class X49Round3Checks(unittest.TestCase):
                 self.assertEqual(got, "", (ln, why))
                 self.assertTrue(why.startswith(("panic", "unreachable", "todo", "expect", "unwrap")), why)
 
+
+    def test_assert_inside_a_helper_still_counts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp); _git(root, "init", "-b", "main")
+            _write(root, "src/lib.rs", 'fn a() {\n    same_text(a, b);\n    check_all!(a, b);\n}\n')
+            _git(root, "add", "."); _git(root, "commit", "-m", "x")
+            sha = _git(root, "rev-parse", "HEAD").stdout.strip(); mod = _load(OUTER)
+            for ln in (2, 3):
+                got, why = mod["_proof_assertion_reason"](f"panicked at src/lib.rs:{ln}:5:\nassertion `left == right` failed\n", root, sha)
+                self.assertTrue(got, (ln, why))
+
+    def test_moved_lines_use_the_tree_that_ran(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp); _git(root, "init", "-b", "main")
+            _write(root, "src/lib.rs", 'fn a() {\n    assert!(ok, "说明");\n}\n')
+            _git(root, "add", "."); _git(root, "commit", "-m", "x")
+            _write(root, "src/lib.rs", '\n\nfn a() {\n    assert!(ok, "说明");\n}\n')
+            _git(root, "add", "."); _git(root, "commit", "-m", "moved")
+            sha = _git(root, "rev-parse", "HEAD").stdout.strip(); mod = _load(OUTER)
+            got, why = mod["_proof_assertion_reason"]("panicked at src/lib.rs:4:5:\n说明\n", root, sha)
+            self.assertTrue(got, why)
+
+
+    def test_mine_writing_accepts_assert_with_a_message(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cards = outer_cards()
+            root = outer_repo(tmp, [entry("a", card="P15-X33", by=[])], cards, merged=[], branch="task/P15-X07",
+                              files={"src/lib.rs": 'fn a() {\n    assert!(ok, "说明");\n}\n',
+                                     "src/panic.rs": 'fn b() {\n    panic!("assertion x");\n}\n'})
+            write_results(root, "target/outer/results-linux.json", results(root, [
+                {"name": "a", "status": "failed", "output": "panicked at src/lib.rs:2:5:\n说明\n"}]))
+            r = run_outer(root, "mine", "P15-X33", "--results", str(root / "target/outer/results-linux.json"))
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            write_results(root, "target/outer/results-linux.json", results(root, [
+                {"name": "a", "status": "failed", "output": "panicked at src/panic.rs:2:5:\nassertion x\n"}]))
+            r = run_outer(root, "mine", "P15-X33", "--results", str(root / "target/outer/results-linux.json"))
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("panic", r.stdout + r.stderr)
+
 if __name__ == "__main__":
     unittest.main()
