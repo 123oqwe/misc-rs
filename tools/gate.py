@@ -2000,14 +2000,15 @@ def _entries_state(entries, fn, paths=None):
 def _scene_due_cases(root, stage):
     path = pathlib.Path(root) / "docs" / "tasks" / "_p15-scenes.json"
     if not path.is_file():
-        return None
-    try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    scenes = doc.get("scenes") if isinstance(doc, dict) else doc
-    if not isinstance(scenes, list):
-        return None
+        scenes = []
+    else:
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        scenes = doc.get("scenes") if isinstance(doc, dict) else doc
+        if not isinstance(scenes, list):
+            return None
     current = STAGE_RANK.get(stage)
     if current is None:
         return None
