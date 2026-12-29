@@ -394,11 +394,10 @@ def _main_ci_green(root, card):
     repo = os.environ.get("GITHUB_REPOSITORY")
     if not repo:
         rem = subprocess.run(["git", "remote", "get-url", "origin"], cwd=root, capture_output=True, text=True)
-        if rem.returncode != 0 or not rem.stdout.strip():
-            return True
-        m = re.search(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?$", rem.stdout.strip())
+        m = re.search(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?$", rem.stdout.strip()) if rem.returncode == 0 else None
         if not m:
-            return True
+            print("cannot ask GitHub about main", file=sys.stderr)
+            return False
         repo = m.group(1)
     try:
         g = subprocess.run(["gh", "run", "list", "-R", repo, "--workflow", "ci.yml", "--branch", "main",
@@ -440,7 +439,7 @@ def p15_deps(cards_dict, outer_outer_by=True, outer_entries=None):
         if i in gate.get(st, []) and not any(g != i and i in by[g].get("after", []) for g in gate.get(st, [])):
             d += [x["id"] for x in cards if x.get("stage") == st and not x.get("optional")]
         out[i] = sorted(set(d) - {i})
-    non_ci = {o.get("name") for o in (outer_entries or []) if isinstance(o, dict) and not _ci_outer(o)}
+    non_ci = {o.get("card") for o in (outer_entries or []) if isinstance(o, dict) and not _ci_outer(o)}
     outer = {c["id"]: c for c in cards if c.get("kind") == "outer" and _ci_outer(c) and c["id"] not in non_ci}
     for c in cards:
         if c.get("kind") == "fix":
@@ -1600,7 +1599,8 @@ def render_p15_card(P, i):
         v = c.get(k)
         if k == "os":
             vals = list(v or ["linux", "windows"])
-            for o in (load_blocks(P.root).get("outer") or []):
+            reg_card = load_blocks(P.root) or {}
+            for o in (reg_card.get("outer") or []):
                 if isinstance(o, dict) and i in (o.get("by") or []):
                     on = o.get("on") or []
                     for x in (on or ["linux", "windows"]):

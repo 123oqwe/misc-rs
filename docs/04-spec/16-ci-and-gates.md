@@ -575,7 +575,7 @@ jobs:
       # 再换回 runner 用户跑 cargo（工具链和依赖缓存都在这个用户的目录里）。
       - name: cargo test without network
         run: |
-          sudo unshare -n -- sh -c 'ip link set lo up && exec runuser -u "$1" -- env PATH="$2" HOME="$3" CARGO_HOME="$4" RUSTUP_HOME="$5" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo nextest run --workspace --all-targets --locked --offline --no-tests=fail --profile ci --config-file "$6"' \
+          sudo unshare -n -- sh -c 'ip link set lo up && runuser -u "$1" -- env PATH="$2" HOME="$3" CARGO_HOME="$4" RUSTUP_HOME="$5" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo nextest run --workspace --all-targets --locked --offline --no-tests=fail --profile ci --config-file "$6" && runuser -u "$1" -- env PATH="$2" HOME="$3" CARGO_HOME="$4" RUSTUP_HOME="$5" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo test --workspace --doc --locked --offline' \
             sh "$(id -un)" "$PATH" "$HOME" "${CARGO_HOME:-$HOME/.cargo}" "${RUSTUP_HOME:-$HOME/.rustup}" "$RUNNER_TEMP/nextest-offline.toml"
       - name: disk after tests
         if: always()

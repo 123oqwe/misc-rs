@@ -953,9 +953,9 @@ def scan_errors(root, reg, cards, merged):
         if rel in SQL_EXCEPTIONS:
             continue
         text = p.read_text(encoding="utf-8", errors="replace")
-        code = _strip_code(text, keep_strings=True)
+        code = re.sub(r"\\\s*\n\s*", " ", _strip_code(text, keep_strings=True))
         for m in SQL_RE.finditer(code):
-            if m.group(0).lstrip().upper().startswith("UPDATE") and not re.match(r"\s+SET\b", code[m.end():], re.I):
+            if m.group(0).lstrip().upper().startswith("UPDATE") and not re.match(r"\s+(?:AS\s+\w+\s+)?SET\b", code[m.end():], re.I):
                 continue
             table = m.group(1).lower().strip("\"'`")
             table_lookup = next((t for t in tables if t.lower() == table), None)
@@ -1581,7 +1581,8 @@ def _trial_run_ok(root, name, body, run_spec="", card_runs=None):
             try:
                 arts = subprocess.run(["gh", "api", f"repos/{repo}/actions/runs/{run_id}/artifacts"],
                                       capture_output=True, text=True, timeout=30)
-                if arts.returncode != 0 or f"trial-{base}-{sys_t}-" not in (arts.stdout or ""):
+                want_art = f"trial-{base}-{sys_t}-{sha}"
+                if arts.returncode != 0 or not re.search(rf"(?m)^{re.escape(want_art)}$", arts.stdout or ""):
                     continue
             except Exception:
                 continue
@@ -1595,7 +1596,7 @@ def _trial_run_ok(root, name, body, run_spec="", card_runs=None):
                                       capture_output=True, text=True, timeout=120)
             except Exception:
                 continue
-            if logs.returncode == 0 and f"RESULT {name} ok" in (logs.stdout or "") and (not flags or flags in logs.stdout):
+            if logs.returncode == 0 and f"RESULT {name} ok" in (logs.stdout or "") and (not flags or re.search(rf"(?m)^\s*userns:\s*{re.escape(flags)}\s*$", logs.stdout or "")):
                 return True
         return False
     return all(one_ok(t) for t in targets)
@@ -1946,7 +1947,8 @@ def cmd_scan(a, root):
     cards = load_cards(root)
     merged, err = history_state(root)
     if err:
-        merged = set()
+        print(err, file=sys.stderr)
+        return 1
     errors, stub_errors = scan_errors(root, reg, cards, merged)
     for line in errors:
         print(line)
@@ -1975,7 +1977,8 @@ def cmd_report(a, root):
     cards = load_cards(root)
     merged, err = history_state(root)
     if err:
-        merged = set()
+        print(err, file=sys.stderr)
+        return 1
     if getattr(a, "merged", None):
         merged = {x for x in a.merged.split(",") if x}
     rp = a.results or str(root / "target/outer" / f"results-{a.on}.json")
