@@ -156,6 +156,15 @@ def _shell_has_sleep(line):
             if c in " \t\r\n":
                 i += 1
                 continue
+            if command:
+                m = re.match(r"[0-9]*(?:>>?|<)", line[i:stop])
+                if m:
+                    i += m.end()
+                    while i < stop and line[i] in " \t":
+                        i += 1
+                    while i < stop and line[i] not in " \t\r\n;&|(){}<>!":
+                        i += 1
+                    continue
             if c in ")}><":
                 command = False
                 i += 1
@@ -181,6 +190,19 @@ def _shell_has_sleep(line):
             if word in ("time", "nohup", "do", "then", "else"):
                 continue
             if word == "timeout":
+                while i < stop:
+                    while i < stop and line[i] in " \t":
+                        i += 1
+                    if i >= stop or line[i] != "-":
+                        break
+                    opt_start = i
+                    while i < stop and line[i] not in " \t\r\n;&|(){}<>!":
+                        i += 1
+                    if line[opt_start:i] in ("-s", "-k", "--signal", "--kill-after"):
+                        while i < stop and line[i] in " \t":
+                            i += 1
+                        while i < stop and line[i] not in " \t\r\n;&|(){}<>!":
+                            i += 1
                 while i < stop and line[i] in " \t":
                     i += 1
                 while i < stop and line[i] not in " \t\r\n;&|(){}<>!":
