@@ -52,14 +52,14 @@ jobs:
           tool: cargo-nextest@0.9.152
       - name: list selected
         run: |
-          filter='test(=cancel_drains_queued_chunks_into_capture) + test(=cancel_kills) + test(=boundary_exit_keeps_code) + test(=background_killed) + test(=reap_waits_for_stdin_eof)'
+          filter='test(=cancel_drains_queued_chunks_into_capture) + test(=cancel_kills) + test(=boundary_exit_keeps_code) + test(=background_killed) + test(=os_box_trial::reap_waits_for_stdin_eof)'
           cargo nextest list --locked -p agent-std -p agent-cli -E "$filter" | tee selected.txt
           for name in cancel_drains_queued_chunks_into_capture cancel_kills boundary_exit_keeps_code background_killed reap_waits_for_stdin_eof; do
             grep -q "$name" selected.txt || { echo "missing $name"; exit 1; }
           done
       - name: stress 20
         run: |
-          filter='test(=cancel_drains_queued_chunks_into_capture) + test(=cancel_kills) + test(=boundary_exit_keeps_code) + test(=background_killed) + test(=reap_waits_for_stdin_eof)'
+          filter='test(=cancel_drains_queued_chunks_into_capture) + test(=cancel_kills) + test(=boundary_exit_keeps_code) + test(=background_killed) + test(=os_box_trial::reap_waits_for_stdin_eof)'
           cargo nextest run --locked -p agent-std -p agent-cli --stress-count 20 --no-tests=fail -E "$filter"
       - name: store_put stress 20
         env:
