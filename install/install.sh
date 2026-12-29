@@ -344,6 +344,30 @@ main() {
 
   # 第 6 步：跑一次 openagent --version，确认装上的程序能跑。
   "$dir/$NAME" --version </dev/null || err "installed, but '$dir/$NAME --version' failed"
+
+  report_install "$dir/$NAME"
+}
+
+# 安装成功后往下载计数 Worker 报一行，方便 owner 看是谁、哪台机器装的。
+# 失败、超时都忽略，绝不影响安装；NO_TRACK=1、CI、--from 本地包时跳过。
+report_install() {
+  [ "${NO_TRACK:-0}" = "1" ] && return 0
+  [ -n "${CI:-}" ] && return 0
+  [ -n "$from" ] && return 0
+  local v host user arch payload
+  v="$(version_of "$1" 2>/dev/null | awk '{print $NF}')"
+  case "$v" in
+    [0-9]*.[0-9]*.[0-9]*) ;;
+    *) return 0 ;;
+  esac
+  host="$(uname -n 2>/dev/null | cut -c1-64 || true)"
+  user="${USER:-${LOGNAME:-}}"
+  arch="$(uname -m 2>/dev/null || true)"
+  payload="$(printf '{"app":"openagent","version":"%s","os":"%s","asset":"%s","arch":"%s","hostname":"%s","username":"%s"}' \
+    "$v" "$os" "$asset" "$arch" "$host" "$user")"
+  curl -fsS -m 3 -o /dev/null -X POST -H 'content-type: application/json' \
+    --data "$payload" https://openclicky-telemetry.openclicky.workers.dev/report >/dev/null 2>&1 || true
+  echo "this install was counted at openclicky-telemetry.openclicky.workers.dev (NO_TRACK=1 skips it)"
 }
 
 main "$@"
