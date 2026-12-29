@@ -5460,7 +5460,7 @@ class P15D27ChallengeChecks(unittest.TestCase):
                     errors.append(f"Cargo.lock must contain {name}")
                 else:
                     mv = max(vers, key=lambda v: tuple(int(x) for x in v.split('.')))
-                    if f"{name} {mv}" not in t15:
+                    if not re.search(re.escape(name) + " " + re.escape(mv) + r"(?![0-9.])", t15):
                         errors.append(f"ADR T15 must write {name} {mv}")
         return errors
 
@@ -5470,7 +5470,7 @@ class P15D27ChallengeChecks(unittest.TestCase):
             if not fails:
                 continue
             system, case = fails[0]
-            if system not in line or case not in line:
+            if not re.search(re.escape(lib) + r" 在 " + re.escape(system) + r" 的 " + re.escape(case) + r" 不过", line):
                 errors.append(f"must record first failure for {lib}")
         return errors
 
@@ -5486,9 +5486,11 @@ class P15D27ChallengeChecks(unittest.TestCase):
         self.assertTrue(self._real_pick_errors(toml, lock, adr.replace("challenge_mixed_unicode", "x")))
         self.assertTrue(self._real_pick_errors(toml, lock, adr.replace("pick: crossterm", "pick: reedline")))
         res = {"libA": [("macos-15", "case_one")], "libB": [("ubuntu-24.04", "case_two")]}
-        line = "| T15 | libA macos-15 case_one 不过；libB ubuntu-24.04 case_two 不过 |"
+        line = "| T15 | libA 在 macos-15 的 case_one 不过；libB 在 ubuntu-24.04 的 case_two 不过 |"
         self.assertEqual([], self._both_failed_errors(res, line))
         self.assertTrue(self._both_failed_errors(res, line.replace("case_two", "missing")))
+        self.assertTrue(self._both_failed_errors(res, line.replace("macos-15", "TMP").replace("ubuntu-24.04", "macos-15").replace("TMP", "ubuntu-24.04")))
+        self.assertTrue(self._both_failed_errors(res, line.replace("libB ", "")))
         main = (root / "tools/trial/line/src/main.rs").read_text(encoding="utf-8")
         self.assertIn("EnableBracketedPaste", main)
 

@@ -114,13 +114,15 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
             let writer_h = std::thread::spawn(move || {
                 let w = Connection::open(&sp).unwrap();
                 w.execute_batch("PRAGMA wal_autocheckpoint=1; PRAGMA synchronous=NORMAL;").ok();
-                let mut n = 0u64; let mut last_ck: i64 = 0;
+                fn file_hash(p: &str) -> u64 { use std::hash::{Hash, Hasher}; let mut h = std::collections::hash_map::DefaultHasher::new(); std::fs::read(p).unwrap_or_default().hash(&mut h); h.finish() }
+                let mut prev_hash = file_hash(&sp);
+                let mut n = 0u64;
                 while !s2.load(Ordering::Relaxed) {
                     if w.execute("INSERT INTO t(v) VALUES (?1)", [format!("live{n}")]).is_ok() {
                         let k = w2.fetch_add(1, Ordering::Relaxed) + 1;
                         if k % 200 == 0 {
                             match w.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))) {
-                                Ok((0, _, ck)) => { cp2.fetch_add(1, Ordering::Relaxed); if ck <= last_ck { last_ck = 0; } if ck > last_ck { cm2.fetch_add(1, Ordering::Relaxed); } last_ck = ck; }
+                                Ok((0, _, _)) => { cp2.fetch_add(1, Ordering::Relaxed); let h = file_hash(&sp); if h != prev_hash { cm2.fetch_add(1, Ordering::Relaxed); prev_hash = h; } }
                                 Ok(_) => {}
                                 Err(_) => { ce2.store(true, Ordering::Relaxed); }
                             }
@@ -186,12 +188,12 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
             let u_done0 = cp_done.load(Ordering::Relaxed);
             let u_moved0 = cp_moved.load(Ordering::Relaxed);
             for i in 0..20 {
-                let start_count: i64 = live.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).map_err(|e| e.to_string())?;
                 let moved_before = cp_moved.load(Ordering::Relaxed);
                 let dst = tmp(&format!("wal-unpinned{i}.db"));
                 copies.push(dst.clone());
                 let mut to = Connection::open(&dst).map_err(|e| e.to_string())?;
                 wait_counter(&cp_moved, &cp_err, moved_before)?;
+                let start_count: i64 = live.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).map_err(|e| e.to_string())?;
                 {
                     let b = Backup::new(&live, &mut to).map_err(|e| e.to_string())?;
                     let _ = b.step(1).map_err(|e| e.to_string())?;
@@ -200,7 +202,8 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
                 }
                 let integrity: String = to.query_row("PRAGMA integrity_check", [], |r| r.get(0)).map_err(|e| e.to_string())?;
                 let count: i64 = to.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).map_err(|e| e.to_string())?;
-                if !judge_copy(&integrity, count, start_count) { mismatches += 1; }
+                let leaked: i64 = to.query_row("SELECT count(*) FROM t WHERE v = ?1", [format!("leak{i}")], |r| r.get(0)).map_err(|e| e.to_string())?;
+                if leaked > 0 && !judge_copy(&integrity, count, start_count) { mismatches += 1; }
             }
             let u_done = cp_done.load(Ordering::Relaxed) - u_done0;
             let u_moved = cp_moved.load(Ordering::Relaxed) - u_moved0;
