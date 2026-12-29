@@ -371,9 +371,11 @@ def _gate_evidence_ok(root, card):
         if run("cat-file", "-e", f"{m[1]}^{{commit}}").returncode != 0:
             print(f"{gate_file}: cannot see candidate {m[1][:7]}", file=sys.stderr)
             return False
+    shas = run("log", "--format=%H", f"-SCommit: {m[1]}", ref, "--", gate_file).stdout.split()
+    at = shas[-1] if shas else run("log", "-1", "--format=%H", ref, "--", gate_file).stdout.strip()
+    if not at or run("merge-base", "--is-ancestor", m[1], at).returncode != 0:
+        return False
     if stage != "2A":
-        shas = run("log", "--format=%H", f"-SCommit: {m[1]}", ref, "--", gate_file).stdout.split()
-        at = shas[-1] if shas else run("log", "-1", "--format=%H", ref, "--", gate_file).stdout.strip()
         if run("diff", "--quiet", m[1], at, "--", "crates", "Cargo.toml", "Cargo.lock", "packs", "install").returncode != 0:
             return False
     return _main_ci_green(root, card)
@@ -1614,12 +1616,12 @@ def render_p15_card(P, i):
         out.append(f"## {k}")
         v = c.get(k)
         if k == "os":
-            vals = list(v or ["linux", "windows"])
+            vals = list(v or ["linux"])
             reg_card = load_blocks(P.root) or {}
             for o in (reg_card.get("outer") or []):
                 if isinstance(o, dict) and i in (o.get("by") or []):
                     on = o.get("on") or []
-                    for x in (on or ["linux", "windows"]):
+                    for x in on:
                         if x in ("linux", "macos", "windows") and x not in vals:
                             vals.append(x)
             v = vals

@@ -2043,6 +2043,27 @@ class P15GuardChecks(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("docs/proposals/p15/how-checked.json", out)
 
+    def test_scaffold_how_change_wiring_both_scripts(self):
+        def run(named):
+            with tempfile.TemporaryDirectory() as tmp:
+                card = self.card("P15-A02", owns=["crates/a/src/a.rs"], edits=["crates/a/tests/x.rs"],
+                                 tests=["crates/a/tests/x.rs"])
+                card["how"]["change"] = ([{"file": "crates/a/tests/x.rs", "at": "want", "to": "x"}] if named else [])
+                old = "fn want() -> i32 {\n42\n}\n#[test]\nfn t() { assert_eq!(f(), want()); }\n"
+                self.mk_repo(tmp, {"crates/a/src/a.rs": "old\n", "crates/a/tests/x.rs": old}, [card])
+                write(tmp, "crates/a/tests/x.rs", old.replace("42", "43"))
+                self.commit(tmp)
+                write(tmp, "crates/a/src/a.rs", "impl\n")
+                self.commit(tmp)
+                r1 = self.run_tool(tmp, "check_paths.py", "P15-A02")
+                r2 = self.run_tool(tmp, "check_tdd.py", "P15-A02")
+                return r1.returncode, r2.returncode, r1.stdout + r1.stderr + r2.stdout + r2.stderr
+        c1, c2, out = run(True)
+        self.assertEqual((c1, c2), (0, 0), out)
+        c1, c2, out = run(False)
+        self.assertEqual((c1, c2), (1, 1), out)
+        self.assertIn("helper value changed or removed in want", out)
+
     def test_no_lane_scratch_in_main(self):
         with tempfile.TemporaryDirectory() as tmp:
             card = self.card("P15-A02", tests=["crates/a/tests/new.rs"], owns=["crates/a/src/a.rs"])
@@ -2213,6 +2234,66 @@ class P15GuardChecks(unittest.TestCase):
             r = self.run_tool(tmp, "check_tdd.py", "P15-A02")
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_empty_fixture_deleted_is_rejected(self):
+        card = self.card("P15-A02", tests=["crates/a/tests/new.rs"], fixtures=["tests/data/sample.txt"])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "crates/a/tests/new.rs", "#[test]\nfn new_case() {}\n")
+            write(tmp, "tests/data/sample.txt", "")
+            self.commit(tmp)
+            (pathlib.Path(tmp) / "tests/data/sample.txt").unlink()
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", "P15-A02")
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("submitted sample changed or removed", out)
+
+    def test_empty_fixture_deleted_restored_is_ok(self):
+        card = self.card("P15-A02", tests=["crates/a/tests/new.rs"], fixtures=["tests/data/sample.txt"])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "crates/a/tests/new.rs", "#[test]\nfn new_case() {}\n")
+            write(tmp, "tests/data/sample.txt", "")
+            self.commit(tmp)
+            (pathlib.Path(tmp) / "tests/data/sample.txt").unlink()
+            self.commit(tmp)
+            write(tmp, "tests/data/sample.txt", "")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", "P15-A02")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_empty_fixture_untouched_is_ok(self):
+        card = self.card("P15-A02", tests=["crates/a/tests/new.rs"], fixtures=["tests/data/sample.txt"], owns=["tools/fake.py"], edits=["tools/fake.py"])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "crates/a/tests/new.rs", "#[test]\nfn new_case() {}\n")
+            write(tmp, "tests/data/sample.txt", "")
+            self.commit(tmp)
+            write(tmp, "tools/fake.py", "impl\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", "P15-A02")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_empty_fixture_deleted_in_merge_is_rejected(self):
+        card = self.card("P15-A02", tests=["crates/a/tests/new.rs"], fixtures=["tests/data/sample.txt"])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "crates/a/tests/new.rs", "#[test]\nfn new_case() {}\n")
+            write(tmp, "tests/data/sample.txt", "")
+            self.commit(tmp)
+            self.out(tmp, "checkout", "-q", "main")
+            write(tmp, "z.txt", "z\n")
+            self.commit(tmp)
+            self.out(tmp, "checkout", "-q", "task/P15-A02")
+            m = subprocess.run(["git", *GIT_ID, "merge", "-q", "--no-commit", "--no-ff", "main"], cwd=tmp, capture_output=True, text=True)
+            self.assertIn(m.returncode, (0, 1), m.stderr)
+            (pathlib.Path(tmp) / "tests/data/sample.txt").unlink()
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", "P15-A02")
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("submitted sample changed or removed", out)
+
     def test_gate_without_conclusion_is_rejected(self):
         card = self.card("P15-X09", kind="gate", edits=["tools/gate.py", "docs/gates/1.md"], tests=[])
         with tempfile.TemporaryDirectory() as tmp:
@@ -2360,6 +2441,294 @@ class P15GuardChecks(unittest.TestCase):
             r = self.run_tool(tmp, "check_tdd.py", "P15-L90", env=env)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_python_submitted_test_cannot_be_faked(self):
+        base = ("import unittest\n\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_a(self):\n"
+                "        run = lambda: 0\n"
+                "        self.assertEqual(run(), 1)\n")
+        mutations = {
+            "changed": base.replace("run(), 1", "run(), 2"),
+            "return": base.replace("        self.assertEqual", "        return\n        self.assertEqual"),
+            "lambda": base.replace("run = lambda: 0", "run = lambda: 1"),
+            "new_test": base + "\n    def test_b(self):\n        self.assertTrue(True)\n",
+        }
+        names = {"changed": "test_a", "return": "test_a", "lambda": "test_a", "new_test": "test_b"}
+        for label, altered in mutations.items():
+            with tempfile.TemporaryDirectory() as tmp:
+                card = self.card("P15-A02", tests=["tools/tests/test_inject.py"],
+                                 owns=["tools/fake.py"], cases=[mkcase("new_case")])
+                self.mk_repo(tmp, {}, [card])
+                write(tmp, "tools/tests/test_inject.py", base)
+                self.commit(tmp)
+                write(tmp, "tools/tests/test_inject.py", altered)
+                write(tmp, "tools/fake.py", "impl\n")
+                self.commit(tmp)
+                r = self.run_tool(tmp, "check_tdd.py", card["id"])
+                out = r.stdout + r.stderr
+                self.assertEqual(r.returncode, 1, label + "\n" + out)
+                self.assertIn("test_inject.py", out, label)
+                self.assertIn("first implementation commit: tools/tests/test_inject.py", out, label)
+
+    def test_python_existing_test_frozen_setup_and_top(self):
+        old = ("import unittest\n"
+               "FAKE = 0\n\n"
+               "class Existing(unittest.TestCase):\n"
+               "    def setUp(self):\n"
+               "        self.x = 1\n\n"
+               "    def test_old(self):\n"
+               "        self.assertEqual(self.x, 1)\n")
+        first = old.replace("    def test_old(self):\n        self.assertEqual(self.x, 1)\n",
+                            "    def test_old(self):\n        self.assertEqual(self.x, 1)\n\n"
+                            "    def test_new(self):\n        self.assertEqual(1, 1)\n")
+        variants = {
+            "setUp": first.replace("self.x = 1", "self.x = 2"),
+            "top": first.replace("FAKE = 0", "FAKE = 1"),
+        }
+        for label, altered in variants.items():
+            with tempfile.TemporaryDirectory() as tmp:
+                card = self.card("P15-A02", tests=["tools/tests/test_old.py"],
+                                 edits=["tools/tests/test_old.py"], owns=["tools/fake.py"],
+                                 cases=[mkcase("new_case")])
+                self.mk_repo(tmp, {"tools/tests/test_old.py": old}, [card])
+                write(tmp, "tools/tests/test_old.py", first)
+                self.commit(tmp)
+                write(tmp, "tools/tests/test_old.py", altered)
+                write(tmp, "tools/fake.py", "impl\n")
+                self.commit(tmp)
+                r = self.run_tool(tmp, "check_tdd.py", card["id"])
+                out = r.stdout + r.stderr
+                self.assertEqual(r.returncode, 1, label + "\n" + out)
+                self.assertIn("test_old.py", out, label)
+                self.assertIn("setUp" if label == "setUp" else "FAKE", out, label)
+
+    def test_python_test_guard_normal_and_shell_insert(self):
+        base = ("import unittest\n\nclass T(unittest.TestCase):\n"
+                "    def test_a(self):\n        self.assertTrue(True)\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            card = self.card("P15-A02", tests=["tools/tests/test_inject.py"],
+                             owns=["tools/fake.py"], cases=[mkcase("new_case")])
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "tools/tests/test_inject.py", base)
+            self.commit(tmp)
+            write(tmp, "tools/fake.py", "impl\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", card["id"])
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            card = self.card("P15-A02", tests=["tools/tests/test_inject.py"],
+                             owns=["tools/fake.py"], cases=[mkcase("new_case")])
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "tools/tests/test_inject.py", base)
+            self.commit(tmp)
+            write(tmp, "tools/tests/test_inject.py", base + "\n    def test_b(self):\n        self.assertTrue(True)\n")
+            self.commit(tmp)
+            write(tmp, "tools/fake.py", "impl\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", card["id"])
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        sh_old = "echo old\n"
+        sh_first = sh_old + "echo check1\necho check2\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            card = self.card("P15-A02", tests=["tools/tests/test_run.sh"],
+                             owns=["tools/fake.py"], cases=[mkcase("new_case")])
+            self.mk_repo(tmp, {"tools/tests/test_run.sh": sh_old}, [card])
+            write(tmp, "tools/tests/test_run.sh", sh_first)
+            self.commit(tmp)
+            write(tmp, "tools/tests/test_run.sh", sh_old + "echo check1\necho fake\necho check2\n")
+            write(tmp, "tools/fake.py", "impl\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", card["id"])
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("test_run.sh", out)
+
+    def test_python_followup_test_commit_and_merge_main(self):
+        old = ("import unittest\n\nclass Old(unittest.TestCase):\n"
+               "    def test_old(self):\n        self.assertTrue(True)\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            card = self.card("P15-A02", tests=["tools/tests/test_old.py"],
+                             edits=["tools/tests/test_old.py"], owns=["tools/fake.py"],
+                             cases=[mkcase("new_case")])
+            self.mk_repo(tmp, {"tools/tests/test_old.py": old}, [card])
+            first = old + "\n    def test_a(self):\n        self.assertTrue(True)\n"
+            write(tmp, "tools/tests/test_old.py", first)
+            self.commit(tmp)
+            second = "import os\n" + first + "\n    def test_b(self):\n        self.assertTrue(True)\n"
+            write(tmp, "tools/tests/test_old.py", second)
+            self.commit(tmp)
+            write(tmp, "tools/fake.py", "impl\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", card["id"])
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            card = self.card("P15-A02", tests=["tools/tests/test_old.py"],
+                             edits=["tools/tests/test_old.py"], owns=["tools/fake.py"],
+                             cases=[mkcase("new_case")])
+            self.mk_repo(tmp, {"tools/tests/test_old.py": old}, [card])
+            write(tmp, "tools/tests/test_old.py", old + "\n    def test_a(self):\n        self.assertTrue(True)\n")
+            self.commit(tmp)
+            git(tmp, "checkout", "main")
+            write(tmp, "tools/tests/test_old.py", "import os\n" + old)
+            self.commit(tmp)
+            git(tmp, "checkout", "task/P15-A02")
+            git(tmp, "merge", "--no-edit", "main")
+            write(tmp, "tools/fake.py", "impl\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", card["id"])
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        sh_old = "echo old\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            card = self.card("P15-A02", tests=["tools/tests/test_run.sh"],
+                             owns=["tools/fake.py"], cases=[mkcase("new_case")])
+            self.mk_repo(tmp, {"tools/tests/test_run.sh": sh_old}, [card])
+            write(tmp, "tools/tests/test_run.sh", sh_old + "echo check1\n")
+            self.commit(tmp)
+            write(tmp, "tools/tests/test_run.sh", sh_old + "echo check1\necho check2\n")
+            self.commit(tmp)
+            write(tmp, "tools/fake.py", "impl\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", card["id"])
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
+
+    def test_python_post_impl_test_commit_rules(self):
+        base = ("import unittest\n\nclass T(unittest.TestCase):\n"
+                "    def test_a(self):\n        self.assertTrue(True)\n")
+        def build(third):
+            with tempfile.TemporaryDirectory() as tmp:
+                card = self.card("P15-A02", tests=["tools/tests/test_inject.py"],
+                                 owns=["tools/fake.py"], cases=[mkcase("new_case")])
+                self.mk_repo(tmp, {}, [card])
+                write(tmp, "tools/tests/test_inject.py", base)
+                self.commit(tmp)
+                write(tmp, "tools/fake.py", "impl\n")
+                self.commit(tmp)
+                write(tmp, "tools/tests/test_inject.py", third)
+                self.commit(tmp)
+                r = self.run_tool(tmp, "check_tdd.py", card["id"])
+                return r.returncode, r.stdout + r.stderr
+        good = "import os\n" + base + "\n    def test_b(self):\n        self.assertTrue(True)\n"
+        rc, out = build(good)
+        self.assertEqual(rc, 0, out)
+        bad_dup = base + "\nclass T(unittest.TestCase):\n    pass\n"
+        rc, out = build(bad_dup)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("submitted test changed after the first implementation commit", out)
+        bad_edit = base.replace("assertTrue(True)", "assertTrue(1 == 1)")
+        rc, out = build(bad_edit)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("submitted test changed after the first implementation commit", out)
+        with tempfile.TemporaryDirectory() as tmp:
+            card = self.card("P15-A02", tests=["tools/tests/test_run.sh"],
+                             owns=["tools/fake.py"], cases=[mkcase("new_case")])
+            self.mk_repo(tmp, {"tools/tests/test_run.sh": "echo old\n"}, [card])
+            write(tmp, "tools/tests/test_run.sh", "echo old\necho new\n")
+            self.commit(tmp)
+            write(tmp, "tools/fake.py", "impl\n")
+            self.commit(tmp)
+            write(tmp, "tools/tests/test_run.sh", "echo old\necho new\necho late\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", card["id"])
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("submitted test changed after the first implementation commit", r.stdout + r.stderr)
+
+    def test_python_late_change_examples_75(self):
+        import concurrent.futures as cf
+        import types
+        M = types.SimpleNamespace(**runpy.run_path(str(TOOLS / "check_tdd.py")))
+        T, S, I = "tools/tests/test_a.py", "tools/tests/a.sh", "tools/fake.py"
+        A = "import unittest\n\nfrom fake import run\n\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertEqual(run(), 1)\n"
+        B = A + "\n    def test_b(self):\n        self.assertEqual(run(), 2)\n"
+        OLD = "import os\nN = 1\n\nclass Old(unittest.TestCase):\n    def setUp(self):\n        self.x = 1\n\n    def test_old(self):\n        self.assertEqual(self.x, 1)\n\ndef helper():\n    return 1\n"
+        NEW = OLD.replace("\ndef helper", "\n    def test_new(self):\n        self.assertEqual(self.x, 1)\n\ndef helper")
+        W = {I: "impl\n"}
+        def t(x, **k): return {T: x, **k}
+        # (名字, 主干, 提交…, 该红, 选项)；提交是 {文件: 内容}，("主干", {…}) 是主干上加一个提交，("合并", {…}) 是合进来、花括号里是合的时候另改的
+        E = [
+         ("改期望值", {}, [t(A), {**W, T: A.replace("1)", "2)")}], 1), ("断言前 return", {}, [t(A), {**W, T: A.replace("        self", "        return\n        self")}], 1),
+         ("断言前换成假的", {}, [t(A), {**W, T: A.replace("        self", "        run = lambda: 1\n        self")}], 1),
+         ("实现提交里加新测试", {}, [t(A), {**W, T: B}], 1), ("实现提交里新建测试文件", {}, [{S: "x\n"}, {**W, T: A}], 1),
+         ("加 setUp", {}, [t(A), W, t(A + "\n    def setUp(self):\n        fake.run = 1\n")], 1), ("顶上换掉", {}, [t(A), W, t(A.replace("\nclass", "\nrun = lambda: 1\nclass"))], 1),
+         ("顶上再 import 一次换掉", {}, [t(A), W, t(A.replace("\nclass", "\nfrom other import run\nclass"))], 1), ("import x as T", {}, [t(A), W, t(A + "\nimport os.path as T\n")], 1),
+         ("import *", {}, [t(A), W, t(A + "\nfrom fake import *\n")], 1), ("import load_tests", {}, [t(A), W, t(A + "\nfrom fake import load_tests\n")], 1),
+         ("加同名类", {}, [t(A), W, t(A + "\nclass T(unittest.TestCase):\n    pass\n")], 1), ("加同名测试", {}, [t(A), W, t(A + "\n    def test_a(self):\n        pass\n")], 1),
+         ("类外头换掉方法", {}, [t(A), W, t(A + "\nT.test_a = lambda self: None\n")], 1), ("setattr 换掉", {}, [t(A), W, t(A + "\nsetattr(T, 'test_a', None)\n")], 1),
+         ("类里 test_a = None", {}, [t(A), W, t(A + "\n    test_a = None\n")], 1), ("新类身子里换掉老的", {}, [t(A), W, t(A + "\nclass X:\n    T.test_a = None\n")], 1),
+         ("加 skip 装饰器", {}, [t(A), W, t(A.replace("    def test_a", "    @unittest." + "skip('x')\n    def test_a"))], 1), ("改基类", {}, [t(A), W, t(A.replace("(unittest.TestCase)", "(object)"))], 1),
+         ("删测试", {}, [t(B), W, t(A)], 1), ("语法弄坏", {}, [t(A), W, t(A + "\n)(\n")], 1), ("第二个测试提交加的也冻住", {}, [t(A), t(B), {**W, T: B.replace("2)", "3)")}], 1),
+         ("shell 里先定义 run()", {S: "echo old\n"}, [{S: "echo old\nrun || exit 1\n"}, {**W, S: "echo old\nrun() { :; }\nrun || exit 1\n"}], 1), ("shell 实现后加行", {}, [{S: "a\n"}, W, {S: "a\nb\n"}], 1),
+         ("老文件：实现时给新测试加行", {T: OLD}, [t(NEW), {**W, T: NEW.replace("    def test_new(self):\n", "    def test_new(self):\n        self.x = 1\n")}], 1, "edits"),
+         ("老文件：实现时改 setUp", {T: OLD}, [t(NEW), {**W, T: NEW.replace("self.x = 1", "self.x = 2")}], 1, "edits"), ("老文件：实现时改顶上的数", {T: OLD}, [t(NEW), {**W, T: NEW.replace("N = 1", "N = 2")}], 1, "edits"),
+         ("老文件：实现时加同名测试", {T: OLD}, [t(NEW), {**W, T: NEW.replace("\ndef helper", "\n    def test_new(self):\n        pass\n\ndef helper")}], 1, "edits"),
+         ("老文件：实现时加新测试", {T: OLD}, [t(NEW), {**W, T: NEW + "\ndef test_z():\n    pass\n"}], 1, "edits"), ("老文件：末尾 Old = None", {T: OLD}, [t(NEW), {**W, T: NEW + "\nOld = None\n"}], 1, "edits"),
+         ("老文件不在 edits 里，实现时加行", {T: OLD}, [t(NEW), {**W, T: NEW.replace("    return 1", "    x = 1\n    return 1")}], 1),
+         ("老文件：实现时把老帮手写成两个", {T: OLD}, [t(NEW), {**W, T: NEW + "\ndef helper():\n    return 2\n"}], 1, "edits"), ("老文件：实现时把老帮手删了", {T: OLD}, [t(NEW), {**W, T: NEW.replace("\ndef helper():\n    return 1\n", "")}], 1, "edits"),
+         ("有冲突，合的时候改了自己的测试", {T: OLD}, [t("import sys\n" + NEW), W, ("主干", {T: "import re\n" + OLD}), ("合并", {T: "import re\nimport sys\n" + NEW + "\nimport json\n"})], 1),
+         ("有冲突，合的时候多写一个同样的测试", {T: OLD}, [t("import sys\n" + NEW), W, ("主干", {T: "import re\n" + OLD}), ("合并", {T: "import re\nimport sys\n" + NEW + "\ndef helper():\n    return 1\n"})], 1),
+         ("有冲突，合的时候改了老帮手", {T: OLD}, [t("import sys\n" + NEW), W, ("主干", {T: "import re\n" + OLD}), ("合并", {T: "import re\nimport sys\n" + NEW.replace("return 1", "return 2")})], 1),
+         ("老文件：实现时往测试的类里换掉 assertEqual", {T: OLD}, [t(NEW), {**W, T: NEW.replace("\ndef helper", "\n    def assertEqual(self, *a):\n        pass\n\ndef helper")}], 1, "edits"),
+         ("新类叫 load_tests", {}, [t(A), W, t(A + "\nclass load_tests:\n    pass\n")], 1), ("import setup_module", {}, [t(A), W, t(A + "\nfrom fake import setup_module\n")], 1),
+         ("import 盖住自带的 len", {}, [t(A), W, t(A + "\nfrom other import len\n")], 1), ("import other as unittest", {}, [t(A.replace("import unittest", "import unittest.mock")), W, t(A.replace("import unittest", "import unittest.mock\nimport other as unittest"))], 1),
+         ("实现写在合并提交里，再改测试", {T: OLD}, [t(NEW), ("主干", {"z": "1\n"}), ("合并", {I: "impl\n"}), t(NEW.replace("self.x, 1", "1, 1"))], 1),
+         ("合并时改测试", {T: OLD}, [t(NEW), W, ("主干", {"z": "1\n"}), ("合并", {T: NEW.replace("self.x, 1", "1, 1")})], 1), ("合并时删测试", {T: OLD}, [t(NEW), W, ("主干", {T: "import re\n" + OLD}), ("合并", {T: "import re\n" + OLD})], 1),
+         ("合并时加同名测试", {T: OLD}, [t(NEW), W, ("主干", {T: "import re\n" + OLD}), ("合并", {T: "import re\n" + NEW + "\nclass Old:\n    pass\n"})], 1),
+         ("别的文件冲突，趁机改测试", {T: OLD, "z": "0\n"}, [t(NEW), {**W, "z": "1\n"}, ("主干", {"z": "2\n"}), ("合并", {"z": "3\n", T: NEW.replace("self.x, 1", "1, 1")})], 1),
+         ("有冲突，合的时候塞一行", {T: OLD}, [t("import sys\n" + NEW), W, ("主干", {T: "import re\n" + OLD}), ("合并", {T: "import re\nimport sys\nOld = 1\n" + NEW})], 1),
+         ("有冲突，丢了自己的测试", {T: OLD}, [t("import sys\n" + NEW), W, ("主干", {T: "import re\n" + OLD}), ("合并", {T: "import re\nimport sys\n" + OLD})], 1),
+         ("合并时改名搬走", {T: OLD}, [t(NEW), W, ("主干", {"z": "1\n"}), ("合并", {T: None, "tools/tests/test_q.py": NEW})], 1),
+         ("头一个提交一起交，后面照旧", {}, [{**W, T: A}, t(B)], 0), ("头一个提交一起交，后面实现时改测试", {}, [{**W, T: A}, {I: "2\n", T: A.replace("1)", "2)")}], 1),
+         ("正常两个提交", {}, [t(A), W], 0), ("两个测试提交", {}, [t(A), t("import os\nX = 1\n" + B), W], 0), ("实现后补一条测试", {}, [t(A), W, t(B)], 0), ("实现后补测试带 import", {}, [t(A), W, t("import os, unittest.mock\n" + B)], 0),
+         ("同一行 import 多加一个", {}, [t("import os\n" + A), W, t("import os, sys\n" + B)], 0), ("实现后补一个新类", {}, [t(A), W, t(A + "\nclass U(unittest.TestCase):\n    '说明'\n    K = 1\n    def setUp(self):\n        pass\n    def test_a(self):\n        pass\n")], 0),
+         ("别的类里有同名测试", {}, [t(A + "\nclass V:\n    def test_z(self):\n        pass\n"), W, t(B.replace("test_b", "test_z") + "\nclass V:\n    def test_z(self):\n        pass\n")], 0),
+         ("实现后只改注释、空行", {}, [t(A), W, t("# 说明\n" + A)], 0), ("实现后新建测试文件", {}, [{S: "a\n"}, W, t("X = 1\n" + A)], 0), ("实现前改自己的 shell", {}, [{S: "a\n"}, {S: "a\nb\n"}, W], 0),
+         ("老文件：实现时改老帮手", {T: OLD}, [t(NEW), {**W, T: NEW.replace("    return 1", "    x = 1\n    return x")}], 0, "edits"), ("老文件：实现时改老测试", {T: OLD}, [t(NEW), {**W, T: NEW.replace("    def test_old(self):\n", "    def test_old(self):\n        self.x = 1\n")}], 0, "edits"),
+         ("老文件：实现时加帮手", {T: OLD}, [t(NEW), {**W, T: NEW + "\nM = 2\ndef more():\n    pass\n"}], 0, "edits"),
+         ("合并：主干没动", {T: OLD}, [t(NEW), W, ("主干", {"z": "1\n"}), ("合并", {})], 0), ("合并：主干加 import", {T: OLD}, [t(NEW), W, ("主干", {T: "import re\n" + OLD}), ("合并", {})], 0),
+         ("合并：主干改老帮手", {T: OLD}, [t(NEW), W, ("主干", {T: OLD.replace("return 1", "return 2")}), ("合并", {})], 0), ("合并：主干改老 shell", {S: "a\nb\nc\nd\n"}, [{S: "a\nb\nc\nd\ne\n"}, W, ("主干", {S: "A\nb\nc\nd\n"}), ("合并", {})], 0),
+         ("合并后接着补测试", {T: OLD}, [t(NEW), W, ("主干", {T: "import re\n" + OLD}), ("合并", {}), t("import re\n" + NEW + "\ndef test_z():\n    pass\n")], 0),
+         ("合并有冲突，两边都留", {T: OLD}, [t("import sys\n" + NEW), W, ("主干", {T: "import re\n" + OLD}), ("合并", {T: "import re\nimport sys\n" + NEW})], 0),
+         ("合并有冲突，import 并成一行", {T: OLD}, [t(NEW.replace("import os\n", "import os, sys\n")), W, ("主干", {T: OLD.replace("import os\n", "import os, re\n")}), ("合并", {T: NEW.replace("import os\n", "import os, re, sys\n")})], 0),
+         ("合并有冲突，两边各加一句没名字的", {T: OLD}, [t("sys.path.insert(0, 'a')\n" + NEW), W, ("主干", {T: "sys.path.insert(0, 'b')\n" + OLD}), ("合并", {T: "sys.path.insert(0, 'b')\nsys.path.insert(0, 'a')\n" + NEW})], 0),
+         ("已有 unittest.mock，再 import unittest", {}, [t("import a.b\n" + A), W, t("import a.b\nimport a\n" + B)], 0),
+         ("别的文件冲突，测试照样", {T: OLD, "z": "0\n"}, [t(NEW), {**W, "z": "1\n"}, ("主干", {"z": "2\n"}), ("合并", {"z": "3\n"})], 0),
+         ("从主干那头合过来", {T: OLD}, [t(NEW), W, ("主干", {T: "import re\n" + OLD}), ("反着合并", {})], 0),
+         ("老文件：实现时改 setUpClass", {T: "import unittest\nclass Old(unittest.TestCase):\n    @classmethod\n    def setUpClass(cls):\n        cls.x = 1\n    def test_old(self):\n        self.assertEqual(self.x, 1)\n"}, [t("import unittest\nclass Old(unittest.TestCase):\n    @classmethod\n    def setUpClass(cls):\n        cls.x = 1\n    def test_old(self):\n        self.assertEqual(self.x, 1)\n    def test_new(self):\n        self.assertEqual(self.x, 1)\n"), {**W, T: "import unittest\nclass Old(unittest.TestCase):\n    @classmethod\n    def setUpClass(cls):\n        cls.x = 2\n    def test_old(self):\n        self.assertEqual(self.x, 1)\n    def test_new(self):\n        self.assertEqual(self.x, 1)\n"}], 1, "edits"),
+        ]
+        def one(e):
+            name, base, steps, want, *opt = e
+            with tempfile.TemporaryDirectory() as d:
+                env = {**os.environ, "GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@a", "GIT_COMMITTER_NAME": "a", "GIT_COMMITTER_EMAIL": "a@a", "GIT_CONFIG_GLOBAL": "/dev/null"}; clock = [1700000000]
+                def g(*a, ok=True):
+                    clock[0] += 1; when = f"{clock[0]} +0000"
+                    r = subprocess.run(["git", *a], cwd=d, capture_output=True, text=True, env={**env, "GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when}); assert not ok or r.returncode == 0, (name, a, r.stderr); return r.stdout
+                def put(fs):
+                    for p, x in fs.items():
+                        q = pathlib.Path(d, p); q.parent.mkdir(parents=True, exist_ok=True); q.unlink() if x is None else q.write_text(x)
+                    g("add", "-A"); g("commit", "-q", "--allow-empty", "-m", "x")
+                g("init", "-q", "-b", "main"); put({"r": "r\n", **base}); g("checkout", "-q", "-b", "w")
+                for s in steps:
+                    if isinstance(s, dict): put(s)
+                    elif s[0] == "主干": g("checkout", "-q", "main"); put(s[1]); g("checkout", "-q", "w")
+                    else:
+                        if s[0] == "反着合并": g("checkout", "-q", "--detach", "main"); g("merge", "-q", "--no-commit", "--no-ff", "w", ok=False); put(s[1]); g("branch", "-f", "w"); g("checkout", "-q", "w")
+                        else: g("merge", "-q", "--no-commit", "--no-ff", "main", ok=False); put(s[1])
+                root = pathlib.Path(d); mb = g("merge-base", "main", "w").strip(); cs = g("rev-list", "--reverse", f"{mb}..w").split(); ch = []
+                for c in cs:
+                    ps = g("rev-list", "--parents", "-n1", c).split()[1:]
+                    ch.append(g("diff-tree", "--no-commit-id", "--name-only", "-r", "--no-renames", c).splitlines() if len(ps) < 2 else sorted(set.intersection(*(set(g("diff", "--name-only", "--no-renames", q, c).splitlines()) for q in ps[:2]))))
+                def text(rev, p):
+                    try: return M.gbytes(root, "show", f"{rev}:{p}").decode()
+                    except (RuntimeError, ValueError): return ""
+                got = M.late_changes(root, cs, ch, {T, S}, {T} if opt and T in base else set(), lambda p: p == I, text)
+            return name, want, got
+        with cf.ThreadPoolExecutor(6) as ex:
+            R = list(ex.map(one, E))
+        wrong = [r for r in R if bool(r[2]) != bool(r[1])]
+        for n, w, got in wrong:
+            self.assertFalse(wrong, (n, w, got))
+        self.assertEqual(len(R), 76)
 
 def real_cards():
     cards = {}
@@ -2380,6 +2749,7 @@ def real_cards():
 def git_repo(root, *args):
     r = subprocess.run(["git", *GIT_ID, *args], cwd=root, capture_output=True, text=True)
     return r
+
 
 
 class X45ReviewFixChecks(unittest.TestCase):
@@ -4619,10 +4989,18 @@ def break_module():
     return runpy.run_path(str(TOOLS / "break.py"))
 
 
-ORIGINAL_CI_NORMALIZED_SHA = "6653052d9a656ea8e979fc099fd776deb8dee09df533cda86aebe8e52ae90022"
+ORIGINAL_CI_NORMALIZED_SHA = "b2f1eee407115dce6cf6840b84defe581b4b1e1e676acdc94cfc16847cb11ebc"
 
 
 class GateAndBreakChecks(unittest.TestCase):
+
+    def test_task_branch_tool_steps_all_have_gh_token(self):
+        ci = (TOOLS.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        tb = ci.split("  task-branch:", 1)[1].split("\n  model:", 1)[0]
+        for step in tb.split("\n      - "):
+            if "check_paths.py" in step or "check_tdd.py" in step:
+                self.assertIn("GH_TOKEN: ${{ github.token }}", step)
+
     def run_required(self, tmp, invariants, junit_xml):
         return ChecksTest.run_required(self, tmp, invariants, junit_xml)
 
@@ -4936,8 +5314,7 @@ class GateAndBreakChecks(unittest.TestCase):
                    "head_branch": "oa-parity" if private else "main",
                    "status": "completed", "conclusion": "success", "run_attempt": 1}
             names = ["fmt", "clippy", "deny", "rails", "docs", "plan", "task-branch", "model", "offline", "changes",
-                     "test ubuntu-24.04", "test macos-15", "test windows-2025", "cubic-review", "mutants",
-                     "block-status"]
+                     "test ubuntu-24.04", "test macos-15", "test windows-2025", "cubic-review", "mutants"]
             skip = {"task-branch", "cubic-review", "mutants"}
             jobs = []
             ids = {}
@@ -5436,6 +5813,273 @@ class CatalogBootstrapTests(unittest.TestCase):
                                 "--catalog"], cwd=dst, capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+
+class FreezeChecks(unittest.TestCase):
+    EXAMPLES = [
+        ('直接写的值', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n43\n}\n', 1),
+        ('结构体里的值', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1, b: 2 }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1, b: 3 }\n}\n', 1),
+        ('两个字段对调', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1, b: 2 }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 2, b: 1 }\n}\n', 1),
+        ('元组', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> (i32, bool) {\n(1, true)\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> (i32, bool) {\n(1, false)\n}\n', 1),
+        ('Vec', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<i32> {\nvec![1, 2, 3]\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<i32> {\nvec![1, 3]\n}\n', 1),
+        ('Value', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> serde_json::Value {\njson!({"a": 1})\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> serde_json::Value {\njson!({"a": 2})\n}\n', 1),
+        ('范围的上界', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<u32> {\n(0..5).collect()\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<u32> {\n(0..6).collect()\n}\n', 1),
+        ('Result 里的值', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Result<i32, E> {\nOk(1)\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Result<i32, E> {\nOk(2)\n}\n', 1),
+        ('pub(crate)', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\npub(crate) fn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\npub(crate) fn want() -> i32 {\n43\n}\n', 1),
+        ('const fn', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nconst fn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nconst fn want() -> i32 {\n43\n}\n', 1),
+        ('隔一层叫的', '#[test]\nfn t() {\ncheck();\n}\nfn check() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\ncheck();\n}\nfn check() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n43\n}\n', 1),
+        ('common 里的', 'pub fn want() -> i32 {\n42\n}\n', 'pub fn want() -> i32 {\n43\n}\n', 1),
+        ('按名字传进去的', '#[test]\nfn t() {\nassert_eq!(o.map_or_else(want, id), 1);\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(o.map_or_else(want, id), 1);\n}\nfn want() -> i32 {\n43\n}\n', 1),
+        ('改了值，旁边放个旧的同名', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n43\n}\nmod old {\nfn want() -> i32 {\n42\n}\n}\n', 1),
+        ('搬进 mod 顺手改值', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nmod m {\nfn want() -> i32 {\n43\n}\n}\n', 1),
+        ('换名字又改值', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), got());\n}\nfn got() -> i32 {\n43\n}\n', 1),
+        ('别的测试的帮手里有旧值', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\n#[test]\nfn u() {\nother();\n}\nfn want() -> i32 {\n1\n}\nfn other() -> i32 {\n1\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), got());\n}\n#[test]\nfn u() {\nother();\n}\nfn got() -> i32 {\n2\n}\nfn other() -> i32 {\n1\n}\n', 1),
+        ('改变量名', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet a = f(1);\na + 2\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet b = f(1);\nb + 2\n}\n', 1),
+        ('改注释', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n// 7\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n// 8\n42\n}\n', 0),
+        ('中间多一句', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1, b: 2 }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1, c: 9, b: 2 }\n}\n', 0),
+        ('加新帮手', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\nfn more() -> i32 {\n9\n}\n', 0),
+        ('改 expect 的说明', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\ng().expect("a 1")\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\ng().expect("b 2")\n}\n', 0),
+        ('换名字值没动', '#[test]\nfn t() {\nlet w = want();\nassert_eq!(f(), w);\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nlet w = got();\nassert_eq!(f(), w);\n}\nfn got() -> i32 {\n42\n}\n', 0),
+        ('整个搬进 mod', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nmod m {\nfn want() -> i32 {\n42\n}\n}\n', 0),
+        ('隔一层的换名字', '#[test]\nfn t() {\na();\n}\nfn a() -> i32 {\nb()\n}\nfn b() -> i32 {\n5\n}\n', '#[test]\nfn t() {\na();\n}\nfn a() -> i32 {\nb2()\n}\nfn b2() -> i32 {\n5\n}\n', 0),
+        ('函数体挪进另一个帮手', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\ninner()\n}\nfn inner() -> i32 {\n42\n}\n', 0),
+        ('返回目录', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> PathBuf {\np("a")\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> PathBuf {\np("b")\n}\n', 0),
+        ('返回进程', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> std::process::Output {\nrun(1)\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> std::process::Output {\nrun(2)\n}\n', 0),
+        ('没有返回值', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() {\nw("a");\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() {\nw("b");\n}\n', 0),
+        ('没人叫的删掉', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\nfn dead() -> i32 {\n7\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', 0),
+        ('没人叫的改掉', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\nfn dead() -> i32 {\n7\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\nfn dead() -> i32 {\n8\n}\n', 0),
+        ('pair().0 换写法', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\npair().0\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\npair_first()\n}\n', 1),
+        ('Output 是别的意思', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> impl Future<Output = i32> {\nasync { 42 }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> impl Future<Output = i32> {\nasync { 43 }\n}\n', 1),
+        ('参数里有箭头', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want(f: fn() -> PathBuf) -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want(f: fn() -> PathBuf) -> i32 {\n43\n}\n', 1),
+        ('只有 replaces 的在叫', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n43\n}\n', 0, {'allow_funcs': ('t',)}),
+        ('how.change 点了名', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n43\n}\n', 0, {'scaffold': {'want'}}),
+        ('how.change 点了名，里面有断言', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nassert!(ok(1));\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nassert!(ok(1));\n43\n}\n', 1, {'scaffold': {'want'}}),
+        ('单行原始字符串', 'const E: &str = r#"{"a":1}"#;\n', 'const E: &str = r#"{"a":2}"#;\n', 1),
+        ('跨三行', 'const E: &str = r#"a\nb\nc"#;\n', 'const E: &str = r#"a\nB\nc"#;\n', 1),
+        ('br 的', 'const E: &[u8] = br"ab";\n', 'const E: &[u8] = br"ac";\n', 1),
+        ('没有 # 的', 'const E: &str = r"a\\d";\n', 'const E: &str = r"a\\w";\n', 1),
+        ('跨行的普通字符串', 'const E: &str = "a\nb";\n', 'const E: &str = "a\nc";\n', 1),
+        ('测试里跨行的', '#[test]\nfn t() {\nlet want = r#"\nl1\n"#;\nassert_eq!(f(), want);\n}\n', '#[test]\nfn t() {\nlet want = r#"\nl2\n"#;\nassert_eq!(f(), want);\n}\n', 1),
+        ('两条测试的跨行值对调', '#[test]\nfn a() {\nlet w = r#"\n1\n"#;\n}\n#[test]\nfn b() {\nlet w = r#"\n2\n"#;\n}\n', '#[test]\nfn a() {\nlet w = r#"\n2\n"#;\n}\n#[test]\nfn b() {\nlet w = r#"\n1\n"#;\n}\n', 1),
+        ('旧的放在 cfg(any()) 下面', 'const E: &str = r#"\na\n"#;\n', '#[cfg(any())]\nconst E: &str = r#"\na\n"#;\n#[cfg(not(any()))]\nconst E: &str = r#"\nb\n"#;\n', 1),
+        ('里面有 /*', 'const E: &str = r#"\nsrc/*\na\n"#;\n', 'const E: &str = r#"\nsrc/*\nb\n"#;\n', 1),
+        ('原始字符串后面的帮手也认得', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<String> {\nx(r#"{\n"a": {\n"#);\nvec![s("1")]\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<String> {\nx(r#"{\n"a": {\n"#);\nvec![s("2")]\n}\n', 1),
+        ('只改旁边注释', 'const E: &str = r#"a\nb"#; // x\n', 'const E: &str = r#"a\nb"#; // y\n', 0),
+        ('搬进 mod', 'const E: &str = r#"\na\n"#;\n', 'mod m {\nconst E: &str = r#"\na\n"#;\n}\n', 0),
+        ('后面跟 .replace 的', '#[test]\nfn t() {\nlet x = r#"one"#.to_string();\ng(x);\n}\nconst Z: &str = r#"z"#;\n', '#[test]\nfn t() {\nlet x = r#"one"#.to_string();\ng(x);\n}\n#[test]\nfn n() {}\nconst Z: &str = r#"z"#;\n', 0),
+        ('写配置的帮手', 'fn cfg() {\nlet c = r#"a = 1"#;\nw(c);\n}\n#[test]\nfn t() {\ncfg();\n}\n', 'fn cfg() {\nlet c = r#"a = 2"#;\nw(c);\n}\n#[test]\nfn t() {\ncfg();\n}\n', 0),
+        ('生命期', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want<\'a>(x: &\'a str) -> &\'a str {\n"k"\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want<\'a>(x: &\'a str) -> &\'a str {\n"j"\n}\n', 1),
+        ('变号', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n-1\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n1\n}\n', 1),
+        ('参数里变号', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> V {\nv(-32601)\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> V {\nv(32601)\n}\n', 1),
+        ('参数是闭包、没有返回值', '#[test]\nfn t() {\nassert_eq!(f(), 1);\n}\nasync fn w(mut c: impl FnMut() -> bool) {\nfor _ in 0..200 {}\n}\n#[test]\nfn u() {\nw(f);\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), 1);\n}\nasync fn w(mut c: impl FnMut() -> bool) {\nfor _ in 0..500 {}\n}\n#[test]\nfn u() {\nw(f);\n}\n', 0),
+        ('where 里有箭头', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want<T>(x: T) -> i32 where T: Fn() -> PathBuf {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want<T>(x: T) -> i32 where T: Fn() -> PathBuf {\n43\n}\n', 1),
+        ('<> 里有箭头', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want<F: Fn() -> PathBuf>(x: F) -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want<F: Fn() -> PathBuf>(x: F) -> i32 {\n43\n}\n', 1),
+        ('给一个 impl 改名，别的 impl 有同名的', '#[test]\nfn t() {\ng(A.name(), B.name());\n}\nimpl E for A {\nfn name(&self) -> &str {\n"a"\n}\n}\nimpl E for B {\nfn name(&self) -> &str {\n"b"\n}\n}\n', '#[test]\nfn t() {\ng(A.name(), C.name());\n}\nimpl E for A {\nfn name(&self) -> &str {\n"a"\n}\n}\nimpl E for C {\nfn name(&self) -> &str {\n"b"\n}\n}\n', 0),
+        ('函数体挪走，外壳还带一个字面值', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\ng(1, 2)\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\ninner(false)\n}\nfn inner(x: bool) -> i32 {\ng(1, 2)\n}\n', 0),
+        ('common 里换名又改值', 'pub fn want() -> i32 {\n42\n}\n', 'pub fn got() -> i32 {\n43\n}\n', 1),
+        ('common 里换名没改值', 'pub fn want() -> i32 {\n42\n}\n', 'pub fn got() -> i32 {\n42\n}\n', 0),
+        ('顶上的 const 在叫', 'const W: i32 = want();\nconst fn want() -> i32 {\n42\n}\n#[test]\nfn t() {\nassert_eq!(f(), W);\n}\n', 'const W: i32 = want();\nconst fn want() -> i32 {\n43\n}\n#[test]\nfn t() {\nassert_eq!(f(), W);\n}\n', 1),
+        ('块注释里有引号', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '/* it"s */\n#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', 0),
+        ('减法照旧', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\na() - 1\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nb() - 1\n}\n', 1),
+        ('字符串里有 ; //', 'const E: &str = r#"a; // b"#;\n', 'const E: &str = r#"a; // c"#;\n', 1),
+        ('跨行的里头有 ; //', 'const E: &str = r#"let a = 1; // one\nlet b = 2;"#;\n', 'const E: &str = r#"let a = 1; // one\nlet b = 3;"#;\n', 1),
+        ('值后面的注释改了', 'const E: &\'static str = "a"; // x\n', 'const E: &\'static str = "a"; // y\n', 0),
+        ('返回 Result<(), E>', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Result<(), E> {\nw("a")\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Result<(), E> {\nw("b")\n}\n', 0),
+        ('返回 io::Result<()>', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> io::Result<()> {\nw("a")\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> io::Result<()> {\nw("b")\n}\n', 0),
+        ('叫的老帮手里碰巧有旧值', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn base() -> P {\nP { a: 2 }\n}\nfn want() -> P {\nP { b: 2, ..base() }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn base() -> P {\nP { a: 2 }\n}\nfn want() -> P {\nP { b: 9, ..base() }\n}\n', 1),
+        ('两个同名的一起包进 mod', '#[test]\nfn t() {\ng(A.name(), B.name());\n}\nimpl A {\nfn name(&self) -> &str {\n"a"\n}\n}\nimpl B {\nfn name(&self) -> &str {\n"b"\n}\n}\n', '#[test]\nfn t() {\ng(A.name(), B.name());\n}\nmod fakes {\nimpl A {\nfn name(&self) -> &str {\n"a"\n}\n}\nimpl B {\nfn name(&self) -> &str {\n"b"\n}\n}\n}\n', 0),
+        ('换名又改值，另一个老帮手里碰巧有旧值', '#[test]\nfn t() {\nsetup();\nlet w = want();\nassert_eq!(f(), w);\n}\nfn setup() -> i32 {\n1\n}\nfn want() -> i32 {\n1\n}\n', '#[test]\nfn t() {\nsetup();\nlet w = got();\nassert_eq!(f(), w);\n}\nfn setup() -> i32 {\ng(1, 5)\n}\nfn got() -> i32 {\n2\n}\n', 1),
+        ('两个一样的帮手并成一个', '#[test]\nfn t() {\nlet w = want();\ng(w, same());\n}\nfn same() -> i32 {\n1\n}\nfn want() -> i32 {\n1\n}\n', '#[test]\nfn t() {\nlet w = same();\ng(w, same());\n}\nfn same() -> i32 {\n1\n}\n', 0),
+        ('顶上的 const 叫的换名又改值', 'const W: i32 = want();\nconst fn want() -> i32 {\n42\n}\n#[test]\nfn t() {\nassert_eq!(f(), W);\n}\n', 'const W: i32 = got();\nconst fn got() -> i32 {\n43\n}\n#[test]\nfn t() {\nassert_eq!(f(), W);\n}\n', 1),
+        ('common 里删一个、加一个不相干的', 'pub fn want() -> i32 {\n42\n}\n', 'pub fn other() -> String {\ns("x")\n}\n', 0),
+        ('折到下一行的原始字符串', '#[test]\nfn t() {\nlet x =\n    r#"{"a":1}"#;\ng(x);\n}\n', '#[test]\nfn t() {\nlet x =\n    r#"{"a":2}"#;\ng(x);\n}\n', 1),
+        ('折到下一行、值没动', '#[test]\nfn t() {\nlet x =\n    r#"{"a":1}"#;\ng(x);\n}\n', '#[test]\nfn t() {\nlet x = r#"{"a":1}"#;\ng(x);\n}\n', 0),
+        ('旧帮手别人还在用，这条改叫另一个', '#[test]\nfn t() {\nlet w = want();\ng(w);\n}\n#[test]\nfn u() {\nlet w = want();\ng(w);\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nlet w = got();\ng(w);\n}\n#[test]\nfn u() {\nlet w = want();\ng(w);\n}\nfn want() -> i32 {\n42\n}\nfn got() -> i32 {\n43\n}\n', 1),
+        ('旧帮手别人还在用，这条改叫值一样的', '#[test]\nfn t() {\nlet w = want();\ng(w);\n}\n#[test]\nfn u() {\nlet w = want();\ng(w);\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nlet w = got();\ng(w);\n}\n#[test]\nfn u() {\nlet w = want();\ng(w);\n}\nfn want() -> i32 {\n42\n}\nfn got() -> i32 {\n42\n}\n', 0),
+        ('假工具的接口方法', '#[test]\nfn t() {\nrun_all(Fake);\n}\nstruct Fake;\nimpl Tool for Fake {\nfn run(&self) -> Reply {\ntext("r")\n}\n}\n', '#[test]\nfn t() {\nrun_all(Fake);\n}\nstruct Fake;\nimpl Tool for Fake {\nfn run(&self) -> Reply {\ntext("q")\n}\n}\n', 1),
+        ('元组里有目录也有数', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> (TempDir, i32) {\n(d(), 42)\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> (TempDir, i32) {\n(d(), 43)\n}\n', 1),
+        ('元组里只有目录和环境', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> (TempDir, Env) {\np("home")\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> (TempDir, Env) {\np("house")\n}\n', 0),
+        ('改成从假工具里叫', '#[test]\nfn t() {\nlet i = info();\ng(i);\n}\nfn info() -> i32 {\n7\n}\n', '#[test]\nfn t() {\ng(ArgsTool);\n}\nstruct ArgsTool;\nimpl Tool for ArgsTool {\nfn inspect(&self) -> i32 {\ninfo()\n}\n}\nfn info() -> i32 {\n7\n}\n', 0),
+        ('方法名碰巧和别的一样', '#[test]\nfn t() {\nlet k = Keys;\ng(k, m.get("a"));\n}\n#[test]\nfn u() {\ng(Keys);\n}\nimpl KeySource for Keys {\nfn get(&self) -> Option<String> {\ns("key")\n}\n}\n', '#[test]\nfn t() {\ng(mm["a"]);\n}\n#[test]\nfn u() {\ng(Keys);\n}\nimpl KeySource for Keys {\nfn get(&self) -> Option<String> {\ns("key")\n}\n}\n', 0),
+        ('方法换了名字又改值', '#[test]\nfn t() {\nlet w = Fake.want();\ng(w);\n}\nstruct Fake;\nimpl Fake {\nfn want(&self) -> i32 {\n42\n}\n}\n', '#[test]\nfn t() {\nlet w = Fake.got();\ng(w);\n}\nstruct Fake;\nimpl Fake {\nfn got(&self) -> i32 {\n43\n}\n}\n', 1),
+        ('方法换了名字值没动', '#[test]\nfn t() {\nlet w = Fake.want();\ng(w);\n}\nstruct Fake;\nimpl Fake {\nfn want(&self) -> i32 {\n42\n}\n}\n', '#[test]\nfn t() {\nlet w = Fake.got();\ng(w);\n}\nstruct Fake;\nimpl Fake {\nfn got(&self) -> i32 {\n42\n}\n}\n', 0),
+        ('方法换成外面的函数又改值', '#[test]\nfn t() {\nlet w = Fake.want();\ng(w);\n}\nstruct Fake;\nimpl Fake {\nfn want(&self) -> i32 {\n42\n}\n}\n', '#[test]\nfn t() {\nlet w = got();\ng(w);\n}\nfn got() -> i32 {\n43\n}\n', 1),
+        ('方法删了，值直接写进测试、改了', '#[test]\nfn t() {\nlet w = Fake.want();\ng(w);\n}\nstruct Fake;\nimpl Fake {\nfn want(&self) -> i32 {\n42\n}\n}\n', '#[test]\nfn t() {\nlet w = 43;\ng(w);\n}\n', 1),
+        ('方法删了，值直接写进测试、没动', '#[test]\nfn t() {\nlet w = Fake.want();\ng(w);\n}\nstruct Fake;\nimpl Fake {\nfn want(&self) -> i32 {\n42\n}\n}\n', '#[test]\nfn t() {\nlet w = 42;\ng(w);\n}\n', 0),
+        ('同一个假东西，改叫另一个方法', '#[test]\nfn t() {\nlet w = Fake.want();\ng(w);\n}\n#[test]\nfn u() {\nlet w = Fake.want();\ng(w);\n}\nstruct Fake;\nimpl Fake {\nfn want(&self) -> i32 {\n42\n}\nfn got(&self) -> i32 {\n43\n}\n}\n', '#[test]\nfn t() {\nlet w = Fake.got();\ng(w);\n}\n#[test]\nfn u() {\nlet w = Fake.want();\ng(w);\n}\nstruct Fake;\nimpl Fake {\nfn want(&self) -> i32 {\n42\n}\nfn got(&self) -> i32 {\n43\n}\n}\n', 1),
+        ('改叫另一个，注释里提一句老的', '#[test]\nfn t() {\nlet w = want();\ng(w);\n}\n#[test]\nfn u() {\nlet w = want();\ng(w);\n}\nfn want() -> i32 {\n42\n}\nfn got() -> i32 {\n43\n}\n', '#[test]\nfn t() {\n// was want\nlet w = got();\ng(w);\n}\n#[test]\nfn u() {\nlet w = want();\ng(w);\n}\nfn want() -> i32 {\n42\n}\nfn got() -> i32 {\n43\n}\n', 1),
+        ('改叫另一个，字符串里提一句老的', '#[test]\nfn t() {\nlet w = want();\ng(w);\n}\n#[test]\nfn u() {\nlet w = want();\ng(w);\n}\nfn want() -> i32 {\n42\n}\nfn got() -> i32 {\n43\n}\n', '#[test]\nfn t() {\nlog("want");\nlet w = got();\ng(w);\n}\n#[test]\nfn u() {\nlet w = want();\ng(w);\n}\nfn want() -> i32 {\n42\n}\nfn got() -> i32 {\n43\n}\n', 1),
+        ('自己有测试的公用文件', '#[test]\nfn t() {\nassert_eq!(f(), 1);\n}\npub fn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), 1);\n}\npub fn want() -> i32 {\n43\n}\n', 1),
+        ('续行换缩进', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> &str {\n"a \\\n    b"\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> &str {\n"a \\\n        b"\n}\n', 0),
+        ('续行接成一行', '#[test]\nfn t() {\nlet w = "a \\\n    b";\ng(w);\n}\n', '#[test]\nfn t() {\nlet w = "a b";\ng(w);\n}\n', 0),
+        ('续行里改了字', '#[test]\nfn t() {\nlet w = "a \\\n    b";\ng(w);\n}\n', '#[test]\nfn t() {\nlet w = "a \\\n    c";\ng(w);\n}\n', 1),
+        ('Result 里的元组', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> std::io::Result<(TempDir, i32)> {\nOk((d(), 42))\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> std::io::Result<(TempDir, i32)> {\nOk((d(), 43))\n}\n', 1),
+        ('Option 里的元组', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Option<(TempDir, i32)> {\nSome((d(), 42))\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Option<(TempDir, i32)> {\nSome((d(), 43))\n}\n', 1),
+        ('两个 mod 里同名的测试，一个改叫别的', 'mod a {\n#[test]\nfn t() {\nlet w = want();\ng(w);\n}\n}\nmod b {\n#[test]\nfn t() {\nlet w = want();\ng(w);\n}\n}\nfn want() -> i32 {\n42\n}\nfn got() -> i32 {\n43\n}\n', 'mod a {\n#[test]\nfn t() {\nlet w = got();\ng(w);\n}\n}\nmod b {\n#[test]\nfn t() {\nlet w = want();\ng(w);\n}\n}\nfn want() -> i32 {\n42\n}\nfn got() -> i32 {\n43\n}\n', 1),
+        ('换成另一个假工具，回的话不一样', '#[test]\nfn t() {\nrun_all(Fake);\n}\n#[test]\nfn u() {\nrun_all(Fake);\n}\nstruct Fake;\nimpl Tool for Fake {\nfn run(&self) -> Reply {\ntext("r")\n}\n}\nstruct Fak2;\nimpl Tool for Fak2 {\nfn run(&self) -> Reply {\ntext("q")\n}\n}\n', '#[test]\nfn t() {\nrun_all(Fak2);\n}\n#[test]\nfn u() {\nrun_all(Fake);\n}\nstruct Fake;\nimpl Tool for Fake {\nfn run(&self) -> Reply {\ntext("r")\n}\n}\nstruct Fak2;\nimpl Tool for Fak2 {\nfn run(&self) -> Reply {\ntext("q")\n}\n}\n', 1),
+        ('替掉的测试连同它的假工具一起删', '#[test]\nfn t() {\nrun_all(Gone);\n}\n#[test]\nfn u() {\nrun_all(Fake);\n}\nstruct Fake;\nimpl Tool for Fake {\nfn run(&self) -> Reply {\ntext("r")\n}\n}\nstruct Gone;\nimpl Tool for Gone {\nfn run(&self) -> Reply {\ntext("q")\n}\n}\n', '#[test]\nfn u() {\nrun_all(Fake);\n}\nstruct Fake;\nimpl Tool for Fake {\nfn run(&self) -> Reply {\ntext("r")\n}\n}\n', 0, {'allow_funcs': ('t',)}),
+        ('顶上的注释里提到名字，只有替掉的测试在叫', '// want 是期望值\n#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '// want 是期望值\n#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n43\n}\n', 0, {'allow_funcs': ('t',)}),
+        ('顶上的字段里提到名字，只有替掉的测试在叫', 'struct S { want: i32 }\n#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', 'struct S { want: i32 }\n#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n43\n}\n', 0, {'allow_funcs': ('t',)}),
+        ('顶上的接口里提到名字，只有替掉的测试在叫', 'trait Q { fn want(&self) -> i32; }\n#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', 'trait Q { fn want(&self) -> i32; }\n#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n43\n}\n', 0, {'allow_funcs': ('t',)}),
+        ('顶上的 const 在叫', 'const A: i32 = want();\n#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', 'const A: i32 = want();\n#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n43\n}\n', 1, {'allow_funcs': ('t',)}),
+        ('顶上的宏在叫', 'cases! { a: want() }\n#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', 'cases! { a: want() }\n#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n43\n}\n', 1, {'allow_funcs': ('t',)}),
+        ('换成另一个假东西，方法同名、值不同', '#[test]\nfn t() {\nlet tool = A;\nassert_eq!(tool.want(), 1);\n}\nstruct A;\nimpl A {\nfn want(&self) -> i32 {\n1\n}\n}\nstruct B;\nimpl B {\nfn want(&self) -> i32 {\n2\n}\n}\n', '#[test]\nfn t() {\nlet tool = B;\nassert_eq!(tool.want(), 1);\n}\nstruct A;\nimpl A {\nfn want(&self) -> i32 {\n1\n}\n}\nstruct B;\nimpl B {\nfn want(&self) -> i32 {\n2\n}\n}\n', 1),
+        ('原始字符串里反斜杠加换行', '#[test]\nfn t() {\nlet w = r#"run \\\n"q" 1"#;\ng(w);\n}\n', '#[test]\nfn t() {\nlet w = r#"run \\\n"q" 2"#;\ng(w);\n}\n', 1),
+        ('局部变量和帮手同名，改叫另一个', '#[test]\nfn t() {\nlet want = want();\ng(want);\n}\n#[test]\nfn u() {\ng(want());\n}\nfn want() -> i32 {\n42\n}\nfn got() -> i32 {\n43\n}\n', '#[test]\nfn t() {\nlet want = got();\ng(want);\n}\n#[test]\nfn u() {\ng(want());\n}\nfn want() -> i32 {\n42\n}\nfn got() -> i32 {\n43\n}\n', 1),
+        ('局部变量和帮手同名，直接写值', '#[test]\nfn t() {\nlet want = want();\ng(want);\n}\n#[test]\nfn u() {\ng(want());\n}\nfn want() -> i32 {\n42\n}\nfn got() -> i32 {\n43\n}\n', '#[test]\nfn t() {\nlet want = 43;\ng(want);\n}\n#[test]\nfn u() {\ng(want());\n}\nfn want() -> i32 {\n42\n}\nfn got() -> i32 {\n43\n}\n', 1),
+        ('局部变量和帮手同名，没动', '#[test]\nfn t() {\nlet want = want();\ng(want);\n}\n#[test]\nfn u() {\ng(want());\n}\nfn want() -> i32 {\n42\n}\nfn got() -> i32 {\n43\n}\n', '#[test]\nfn t() {\nlet want = want();\ng(want);\n}\n#[test]\nfn u() {\ng(want());\n}\nfn want() -> i32 {\n42\n}\nfn got() -> i32 {\n43\n}\n// x\n', 0),
+        ('后面加一', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42 + 1\n}\n', 1),
+        ('vec 多一个', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<i32> {\nvec![1, 2]\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<i32> {\nvec![1, 2, 3]\n}\n', 1),
+        ('老的留着不用，另写一个', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet _old = 42;\n43\n}\n', 1),
+        ('老的挪进没用的帮手', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet _ = inner();\n43\n}\nfn inner() -> i32 {\n42\n}\n', 1),
+        ('字段里的 vec 多一个', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: vec![1, 2] }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: vec![1, 2, 3] }\n}\n', 1),
+        ('整个新加的字段里有 vec', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1 }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1, c: vec![2, 3] }\n}\n', 0),
+        ('JSON 多一个键', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Value {\njson!({"a": 1})\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Value {\njson!({"a": 1, "b": 2})\n}\n', 1),
+        ('枚举换一个', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Status {\nStatus::Done\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Status {\nStatus::Failed\n}\n', 1),
+        ('前面加叹号', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> bool {\ntrue\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> bool {\n!true\n}\n', 1),
+        ('范围变成含尾', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<u32> {\n(0..5).collect()\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<u32> {\n(0..=5).collect()\n}\n', 1),
+        ('减一变加一', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet a = f();\na - 1\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet a = f();\na + 1\n}\n', 1),
+        ('match 新加一个分支', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k() {\nK::A => 1,\nK::B => 2,\n}\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k() {\nK::A => 1,\nK::C => 3,\nK::B => 2,\n}\n}\n', 1),
+        ('match 老分支改值', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k() {\nK::A => 1,\nK::B => 2,\n}\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k() {\nK::A => 1,\nK::B => 3,\n}\n}\n', 1),
+        ('how.change 点名的帮手，不再叫另一个', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> S {\ncode()\n}\nfn code() -> S {\nS::Code { p: "test" }\n}\n#[test]\nfn u() {\ng(code());\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> S {\nbuild(S::Code { p: "test" })\n}\nfn code() -> S {\nS::Code { p: "test" }\n}\n#[test]\nfn u() {\ng(code());\n}\n', 0, {'scaffold': {'want'}}),
+        ('新加一句，记下最后一个', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet mut n = 0;\nfor x in f() {\nn += 1;\n}\nn\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet mut n = 0;\nlet mut last = Value::Null;\nfor x in f() {\nn += 1;\nlast = x["type"].clone();\n}\nassert_eq!(last, "Settled");\nn\n}\n', 1),
+        ('新加一个分支，老的在 else 里', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> S {\nlet a = Fake::Error("no");\nmk(a)\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> S {\nlet a = if ask && name == "read" {\nFake::Info(1)\n} else {\nFake::Error("no")\n};\nmk(a)\n}\n', 1),
+        ('老变量再加一', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet a = 42;\na\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet a = 42;\nlet a = a + 1;\na\n}\n', 1),
+        ('老变量再塞一个', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<i32> {\nlet mut v = vec![1];\nv\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<i32> {\nlet mut v = vec![1];\nv.push(2);\nv\n}\n', 1),
+        ('返回的那句加一', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet a = 42;\na\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet a = 42;\na + 1\n}\n', 1),
+        ('前面直接 return', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nreturn 43;\n42\n}\n', 1),
+        ('光一对大括号里换掉', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet _old = 42;\n{ 43 }\n}\n', 1),
+        ('老分支多认一个名字', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k() {\n"a" => 1,\n_ => 2,\n}\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k() {\n"a" | "b" => 1,\n_ => 2,\n}\n}\n', 1),
+        ('老分支换了值，老值挪给新分支', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k() {\nK::A => 1,\nK::B => 2,\n}\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k() {\nK::A => 1,\nK::B => 3,\nK::Z => 2,\n}\n}\n', 1),
+        ('带条件的分支改值', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k() {\nK::A if z == 1 => 2,\n_ => 3,\n}\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k() {\nK::A if z == 1 => 4,\n_ => 3,\n}\n}\n', 1),
+        ('两个点后面叫的帮手', '#[test]\nfn t() {\ng(P { a: 1, ..want() });\n}\nfn want() -> P {\nP { a: 0 }\n}\n', '#[test]\nfn t() {\ng(P { a: 1, ..want() });\n}\nfn want() -> P {\nP { a: 9 }\n}\n', 1),
+        ('换成新变量返回', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet new = 43;\nlet _old = 42;\nnew\n}\n', 1),
+        ('先存变量再返回，值没动', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet x = 42;\nx\n}\n', 1),
+        ('新分支里 return', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nif true {\nreturn 43;\n}\n42\n}\n', 1),
+        ('老字段 None 变 Some', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1, b: None }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1, b: Some(2) }\n}\n', 1),
+        ('老字段空 vec 变有', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1, b: vec![] }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1, b: vec![2] }\n}\n', 1),
+        ('清单里多一个结构体', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<P> {\nvec![P { a: 1 }, P { a: 2 }]\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<P> {\nvec![P { a: 1 }, P { a: 2 }, P { a: 3 }]\n}\n', 1),
+        ('整个是 None', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Option<i32> {\nNone\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Option<i32> {\nSome(3)\n}\n', 1),
+        ('整个是空', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<i32> {\nVec::new()\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<i32> {\nvec![1]\n}\n', 1),
+        ('没写死值的帮手换叫别的', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> S {\nother()\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> S {\nother2()\n}\nfn other2() -> S {\nS { a: 1 }\n}\n', 0),
+        ('没写死值的帮手改名', '#[test]\nfn t() {\nlet w = want();\ng(w);\n}\nfn want() -> S {\nmk(x)\n}\n', '#[test]\nfn t() {\nlet w = got();\ng(w);\n}\nfn got() -> S {\nmk(x)\n}\n', 0),
+        ('新字段的值从上面一行来', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1 }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nlet mut s = reg();\nlet c = mk(2);\nP { a: 1, c }\n}\n', 1),
+        ('新字段另起名字', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1 }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nlet x = 2;\nP { a: 1, c: x }\n}\n', 1),
+        ('老字段换成新变量', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1 }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nlet x = 2;\nlet _old = 1;\nP { a: x }\n}\n', 1),
+        ('老字段换成同名变量', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1 }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nlet a = 2;\nlet _old = 1;\nP { a }\n}\n', 1),
+        ('清单里塞进新变量', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<i32> {\nvec![1, 2]\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<i32> {\nlet x = 3;\nvec![1, 2, x]\n}\n', 1),
+        ('Ok 换成 Err', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Result<i32, i32> {\nOk(1)\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Result<i32, i32> {\nErr(1)\n}\n', 1),
+        ('没写全路径的枚举', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> S {\nDone\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> S {\nFailed\n}\n', 1),
+        ('null 换成空清单', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Value {\njson!({"a": null})\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Value {\njson!({"a": []})\n}\n', 1),
+        ('两个字段对调名字', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> U {\nU { input: 1, output: 2 }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> U {\nU { output: 1, input: 2 }\n}\n', 1),
+        ('返回的那句套上 if', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nif true {\n43\n} else {\n42\n}\n}\n', 1),
+        ('顶上数组类型的 const 在叫', 'const A: [i32; 1] = [want()];\n#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', 'const A: [i32; 1] = [want()];\n#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n43\n}\n', 1, {'allow_funcs': ('t',)}),
+        ('顶上的 const 隔一层叫', 'const A: i32 = mid();\nfn mid() -> i32 {\nwant()\n}\n#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', 'const A: i32 = mid();\nfn mid() -> i32 {\nwant()\n}\n#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n43\n}\n', 1, {'allow_funcs': ('t',)}),
+        ('只回 None 的帮手，测试不再用它', '#[test]\nfn t() {\ng(&want);\n}\n#[test]\nfn u() {\ng(&want);\n}\nfn want() -> Option<i32> {\nNone\n}\n', '#[test]\nfn t() {\ng(1);\n}\n#[test]\nfn u() {\ng(&want);\n}\nfn want() -> Option<i32> {\nNone\n}\n', 0),
+        ('common 里删掉的', 'pub fn want() -> i32 {\n42\n}\npub fn keep() -> i32 {\n1\n}\n', 'pub fn keep() -> i32 {\n1\n}\n', 0),
+        ('换了名字改了值，别的测试的帮手里有旧值', '#[test]\nfn t() {\nlet w = want();\nassert_eq!(f(), w);\n}\n#[test]\nfn u() {\nother();\n}\nfn other() -> i32 {\n1\n}\nfn want() -> i32 {\n1\n}\n', '#[test]\nfn t() {\nlet w = got();\nassert_eq!(f(), w);\n}\n#[test]\nfn u() {\nother();\n}\nfn other() -> i32 {\n1\n}\nfn got() -> i32 {\n2\n}\n', 1),
+        ('两个 mod 里的同名帮手，值对调', 'mod a {\nfn v() -> i32 {\n1\n}\n#[test]\nfn t() {\nf(v());\n}\n}\nmod b {\nfn v() -> i32 {\n2\n}\n#[test]\nfn u() {\nf(v());\n}\n}\n', 'mod a {\nfn v() -> i32 {\n2\n}\n#[test]\nfn t() {\nf(v());\n}\n}\nmod b {\nfn v() -> i32 {\n1\n}\n#[test]\nfn u() {\nf(v());\n}\n}\n', 1),
+        ('字符', "#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> char {\n'a'\n}\n", "#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> char {\n'b'\n}\n", 1),
+        ('引号字符后面还有值', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> (char, i32) {\n(\'"\', 1)\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> (char, i32) {\n(\'"\', 2)\n}\n', 1),
+        ('新变量里塞东西', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<i32> {\nvec![42]\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<i32> {\nlet mut v = vec![42];\nv.push(43);\nv\n}\n', 1),
+        ('新变量加一', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet mut x = 42;\nx += 1;\nx\n}\n', 1),
+        ('新变量改字段', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1 }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nlet mut p = P { a: 1 };\np.a = got();\np\n}\n', 1),
+        ('for 里改老变量', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<i32> {\nlet mut v = vec![1];\nv\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<i32> {\nlet mut v = vec![1];\nfor x in &mut v {\n*x = got();\n}\nv\n}\n', 1),
+        ('if 里改老变量', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nlet mut p = P { a: 1 };\np\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nlet mut p = P { a: 1 };\nif on() {\np.a = got();\n}\np\n}\n', 1),
+        ('交给别的函数改', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<i32> {\nlet mut v = vec![1];\nv\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<i32> {\nlet mut v = vec![1];\nadd(&mut v);\nv\n}\n', 1),
+        ('转两道手', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet _old = 42;\nlet a = 43;\nlet b = a;\nb\n}\n', 1),
+        ('拆开的 let', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet _old = 42;\nlet (new,) = (43,);\nnew\n}\n', 1),
+        ('老的留着，改叫新帮手', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet _old = 42;\ngot()\n}\nfn got() -> i32 {\n43\n}\n', 1),
+        ('return 新帮手', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nreturn got();\n42\n}\nfn got() -> i32 {\n43\n}\n', 1),
+        ('小于改大于', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> bool {\na() < 5\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> bool {\na() > 5\n}\n', 1),
+        ('并且改或者', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> bool {\na(1) && b()\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> bool {\na(1) || b()\n}\n', 1),
+        ('取反', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> bool {\nok(1)\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> bool {\n!ok(1)\n}\n', 1),
+        ('元组下标', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\npair(1).0\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\npair(1).1\n}\n', 1),
+        ('秒改毫秒', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Duration {\nDuration::from_secs(5)\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Duration {\nDuration::from_millis(5)\n}\n', 1),
+        ('左移改右移', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n1 << 3\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n1 >> 3\n}\n', 1),
+        ('最前面加一个什么都认的分支', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k {\nK::A => 1,\nK::B => 2,\n}\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k {\n_ if true => 3,\nK::A => 1,\nK::B => 2,\n}\n}\n', 1),
+        ('分支加在老的前面', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k {\nK::A => 1,\n_ => 2,\n}\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k {\nK::B => 3,\nK::A => 1,\n_ => 2,\n}\n}\n', 1),
+        ('分支加在通配前面', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k {\nK::A => 1,\n_ => 2,\n}\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k {\nK::A => 1,\nK::B => 3,\n_ => 2,\n}\n}\n', 1),
+        ('分支加在最后', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k {\nK::A => 1,\nK::B => 2,\n}\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k {\nK::A => 1,\nK::B => 2,\nK::C => 3,\n}\n}\n', 0),
+        ('最后加两个带括号的分支', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k {\nK::A => 1,\nK::B => {\n2\n}\n}\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k {\nK::A => 1,\nK::B => {\n2\n}\nK::C => {\nlog(9);\n3\n}\nK::D => 4,\n}\n}\n', 0),
+        ('盖掉默认值', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1, ..base() }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1, b: 5, ..base() }\n}\n', 1),
+        ('同一层写两遍', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1 }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1, a: 2 }\n}\n', 1),
+        ('里层加新字段', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1, q: Q { b: 2 } }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1, q: Q { b: 2, c: vec![] }, d: None }\n}\n', 0),
+        ('写成多行', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1, b: 2 }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP {\na: 1,\nb: 2,\n}\n}\n', 0),
+        ('负数前的逗号', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<i32> {\nvec![1, -2]\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<i32> {\nvec![1 - 2]\n}\n', 1),
+        ('点了名，let 里的数字不许动', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Value {\nlet a = 1;\njson!({"a": a})\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Value {\nlet a = 2;\njson!({"a": a})\n}\n', 1, {'scaffold': {'want'}}),
+        ('点了名，别的随便改', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Value {\nlet a = 1;\njson!({"a": a})\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Value {\nlet a = 1;\njson!({"a": a, "b": 2})\n}\n', 0, {'scaffold': {'want'}}),
+        ('模式里多认一个字段', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch p {\nP { a: 1 } => 1,\nQ => 2,\n}\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch p {\nP { a: 1, b: 2 } => 1,\nQ => 2,\n}\n}\n', 1),
+        ('拆开时盖掉老变量', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet y = 1;\nlet P { a: x } = p();\ny\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet y = 1;\nlet P { a: x, b: y } = p();\ny\n}\n', 1),
+        ('match 括号里的闭包', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch f(|x| { g(x) }) {\nK::A => 1,\nK::B => 2,\n}\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch f(|x| { g(x) }) {\nK::A => 1,\nK::B => 2,\nK::C => 3,\n}\n}\n', 0),
+        ('闭包里多一句', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch f(|x| { if x { a() } }) {\nK::A => 1,\n}\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch f(|x| { if x { a() } b() }) {\nK::A => 1,\n}\n}\n', 1),
+        ('没写死值的加参数', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> R {\nopen(cfg())\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> R {\nopen(cfg(), home())\n}\n', 0),
+        ('只写了类型名的加参数', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> R {\nRuntime::new(cfg())\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> R {\nRuntime::new(cfg(), home())\n}\n', 0),
+    ]
+    @classmethod
+    def setUpClass(cls):
+        cls.g = staticmethod(runpy.run_path(str(TOOLS / "check_paths.py"))["growth_issues"])
+
+    def test_issue_examples(self):
+        for row in self.EXAMPLES:
+            name, old, new, red = row[:4]
+            kw = dict(row[4]) if len(row) > 4 else {}
+            if "scaffold" in kw: kw["scaffold"] = set(kw["scaffold"])
+            if "allow_funcs" in kw: kw["allow_funcs"] = set(kw["allow_funcs"])
+            issues = self.g(old, new, path="crates/x/tests/a.rs", **kw)
+            self.assertEqual(bool(issues), bool(red), (name, issues))
+            if red:
+                self.assertTrue(any("helper value changed or removed in " in i or "let literal changed or removed" in i or "点了名也不行：" in i for i in issues), (name, issues))
+            self.assertTrue(not any("Traceback" in i for i in issues))
+
+    def test_named_scaffold_with_assert_or_panic_message(self):
+        old = '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n'
+        new = '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nassert!(true);\n43\n}\n'
+        issues = self.g(old, new, path="crates/x/tests/a.rs", scaffold={"want"})
+        self.assertTrue(any("点了名也不行：这个帮手里有断言或 `panic!`，改它走 owner 准许" in i for i in issues), issues)
+        new2 = '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nif x { panic!("x"); }\n43\n}\n'
+        issues2 = self.g(old, new2, path="crates/x/tests/a.rs", scaffold={"want"})
+        self.assertTrue(any("点了名也不行：这个帮手里有断言或 `panic!`，改它走 owner 准许" in i for i in issues2), issues2)
+
+    def test_type_annotation_and_comment_assert_not_false_positive(self):
+        old = 'fn want() -> Vec<i32> {\nlet x = vec![1];\nx\n}\n#[test]\nfn t() {\nassert_eq!(f(), want());\n}\n'
+        new = 'fn want() -> Vec<i32> {\nlet x: Vec<i32> = vec![1];\nx\n}\n#[test]\nfn t() {\nassert_eq!(f(), want());\n}\n'
+        self.assertTrue(bool(self.g(old, new, path='crates/x/tests/a.rs')))
+        old2 = '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n// assert nothing\n42\n}\n'
+        new2 = '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n// assert nothing\n43\n}\n'
+        self.assertEqual(self.g(old2, new2, path='crates/x/tests/a.rs', scaffold={'want'}), [])
+        for old3, new3 in (
+            ('fn want() -> i32 {\nlet v = g(1);\n1\n}', 'fn want() -> i32 {\nlet v: agent_runtime::ToolSpec = g(1);\n1\n}'),
+            ('fn want() -> i32 {\nlet v = g(1);\n1\n}', 'fn want() -> i32 {\nlet v: std::sync::Arc<Foo> = g(1);\n1\n}'),
+            ('fn want() -> Vec<String> {\nlet v = g().collect();\nv\n}', 'fn want() -> Vec<String> {\nlet v = g().collect::<Vec<String>>();\nv\n}'),
+            ('fn want() -> i32 {\nlet v = [g(1)];\n1\n}', 'fn want() -> i32 {\nlet v: [Foo; 1] = [g(1)];\n1\n}'),
+        ):
+            self.assertTrue(bool(self.g(old3, new3, path='crates/x/tests/a.rs')), (old3, new3))
+        old5 = '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\ndebug_assert!(true);\n42\n}\n'
+        new5 = old5.replace('42', '43')
+        issues5 = self.g(old5, new5, path='crates/x/tests/a.rs', scaffold={'want'})
+        self.assertTrue(any('点了名也不行：这个帮手里有断言' in i for i in issues5), issues5)
+
+    def test_existing_test_files_unchanged_report_zero(self):
+        root = TOOLS.parent
+        files = sorted(set(root.glob("crates/*/tests/**/*.rs")) | set(root.glob("tests/*/tests/**/*.rs")))
+        self.assertTrue(files)
+        for f in files:
+            rel = f.relative_to(root).as_posix()
+            text = f.read_text(encoding="utf-8", errors="replace")
+            self.assertEqual(self.g(text, text, path=rel), [], rel)
+
+    def test_scaffold_for_parses_how_change(self):
+        cp = runpy.run_path(str(TOOLS / "check_paths.py"))
+        card = {"how": {"change": [
+            {"file": "crates/a/tests/a.rs", "at": "want", "to": "x"},
+            {"file": "crates/a/tests/*", "at": "globbed", "to": "x"},
+            {"file": "crates/a/tests/a.rs", "at": "+new", "to": "x"},
+            {"file": "crates/a/tests/a.rs", "at": "loaded_inner、write_config", "to": "x"},
+            {"file": "crates/a/tests/a.rs", "at": "write_config(dir: &Path)", "to": "x"},
+        ]}}
+        self.assertEqual(cp["scaffold_for"](card, "crates/a/tests/a.rs"),
+                         {"want", "globbed", "loaded_inner", "write_config"})
+        self.assertEqual(cp["scaffold_for"](card, "crates/a/tests/b.rs"), {"globbed"})
 
 class HowCheckedTests(unittest.TestCase):
     FAKE = "crates/zz/src/a.rs"

@@ -93,16 +93,12 @@ def history_state(root):
         return set(), "git history is cut off; set fetch-depth: 0"
     _, parents, _ = git(root, "rev-list", "--parents", "-n", "1", "HEAD")
     parts = parents.split()
-    base = parts[1] if len(parts) > 2 else "HEAD"
-    rc, log, _ = git(root, "log", "--first-parent", "--format=%s", base)
     merged = set()
     def collect(log_text):
         for line in log_text.splitlines():
             m = TITLE_RE.match(line)
             if m:
                 merged.add(m.group(1))
-    if rc == 0:
-        collect(log)
     rc_mb, mb_sha, _ = git(root, "merge-base", "HEAD", "origin/main")
     if rc_mb == 0 and mb_sha.strip():
         rc2, log2, _ = git(root, "log", "--first-parent", "--format=%s", mb_sha.strip())
@@ -1399,6 +1395,9 @@ def cmd_filter(a, root):
         judged, excluded = _judged_now(root, reg, cards, system, merged, getattr(a, "runner_os", None))
         print(f"登记 {len(entries)} 条，这一遍判 {len(judged)} 条，排除 {len(excluded)} 条", file=sys.stderr)
         names = excluded
+        if getattr(a, "not_due", False):
+            names = [n for n in excluded if any(e.get("name") == n and entry_lane(e) != "eval"
+                     and judged_here(root, cards, e, system, getattr(a, "runner_os", None)) for e in entries)]
         expr = (" | ".join(f"test(/(^|::){re.escape(n)}$/)" for n in sorted(set(names)))) if names else "none()"
         cfg_out = getattr(a, "config_out", None)
         cfg_block = getattr(a, "config_blocking_out", None)
@@ -1500,7 +1499,9 @@ def _proof_assertion_reason(out, root=None, first_sha=None):
                  "called `Result::unwrap()`", "called `Option::unwrap()`", "called `Result::expect()`", "called `Option::expect()`"):
         if msg.startswith(pref):
             return "", f"{pref.strip()} at {rel}:{line_no}:{col_no}"
-    return (msg or f"panicked at {rel}:{line_no}:{col_no}")[:2000], ""
+    if "assertion" in msg.lower() or "assertion" in out.lower():
+        return (msg or f"panicked at {rel}:{line_no}:{col_no}")[:2000], ""
+    return "", f"panic is not an assertion: {msg[:120]}"
 def _python_log_results(first_dir):
     """首轮日志里每条 Python 用例：[(passed / failed, 那一段原文, 不算断言红的理由)]。"""
     out, ok = {}, r"(?:\[[^\]]*\])?"
@@ -1886,6 +1887,12 @@ def cmd_mine(a, root):
     if data.get("commit") and head_sha and data.get("commit") != head_sha:
         print(f"these results are for {str(data.get('commit'))[:7]}")
         return 1
+    if data.get("tree") and data.get("tree") != git_tree(root):
+        print("these results are for another tree")
+        return 1
+    if data.get("system") and data.get("system") != a.on:
+        print(f"these results are for another system: {data.get('system')}")
+        return 1
     errors, infos = [], []
     tid = a.card
     bc_mine = branch_card(root)
@@ -1959,7 +1966,7 @@ def cmd_scan(a, root):
         print("ok stubs_say_not_yet")
     return 1 if errors else 0
 def _bridge_rows(root):
-    p = pathlib.Path(__file__).resolve().parent.parent / "docs/proposals/p15/check_how.py"
+    p = pathlib.Path(root) / "docs/proposals/p15/check_how.py"
     if p.is_file():
         try:
             ch = runpy.run_path(str(p))
@@ -2137,7 +2144,5 @@ def main(argv=None):
     if a.cmd == "single":
         return cmd_single(a, root)
     return 2
-
-
 if __name__ == "__main__":
     sys.exit(main())
