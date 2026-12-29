@@ -5324,7 +5324,8 @@ class P15D27ChallengeChecks(unittest.TestCase):
         return errors
 
     def _both_failed_errors(self, line):
-        return [] if ("windows-2025" in line and "challenge_mixed_unicode" in line) else ["must record first failure"]
+        ok = "windows-2025" in line and "challenge_mixed_unicode" in line and line.count("不过") >= 2
+        return [] if ok else ["must record first failure"]
 
     def test_real_line_dependency_matches_pick(self):
         root = pathlib.Path(__file__).resolve().parents[2]
