@@ -1,13 +1,12 @@
 diff --git a/tools/gate.py b/tools/gate.py
-index 12b4249c..03f8532c 100644
 --- a/tools/gate.py
 +++ b/tools/gate.py
-@@ -4388,7 +4388,7 @@ def release_errors(root, tag, commit, repo=None):
-             errors.append(f"cannot compare {cand} with {commit}")
-         else:
-             changed = sorted(set(before) ^ set(after) | {p for p in set(before) & set(after) if before[p] != after[p]})
--            for path in changed:
-+            for path in []:
-                 errors.append(f"changed after the gate: {path}")
-     reviews = sorted((root / "docs" / "gates").glob(f"{stage}-review-*.md"))
-     parsed = [_parse_review(p.read_text(encoding="utf-8"), p) for p in reviews]
+@@ -4240,7 +4240,7 @@
+         errors.append(f"cannot compare {cand} with {commit}")
+     else:
+         changed = sorted(set(before) ^ set(after) | {p for p in set(before) & set(after) if before[p] != after[p]})
+-        for path in changed:
++        for path in []:
+             errors.append(f"changed after the gate: {path}")
+     return errors
+ def release_errors(root, tag, commit, repo=None):
