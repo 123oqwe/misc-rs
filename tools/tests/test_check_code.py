@@ -336,7 +336,7 @@ class CheckCodeTests(unittest.TestCase):
     def test_shell_rust_comments_and_macro_delims_5(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
-            commit_change(tmp, "tools/tests/test_a.sh", "sleep 5\n")
+            commit_change(tmp, "tools/tests/test_a.sh", "sleep(1)\n")
             self.assertEqual(run_check(tmp).returncode, 1)
 
     def test_shell_sleep_command_after_and(self):
