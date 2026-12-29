@@ -2925,6 +2925,17 @@ class X56BatchGateChecks(unittest.TestCase):
                 if "/actions/workflows/nightly.yml/runs" in ep:
                     print(json.dumps(load("nightly.json", {"workflow_runs": []})))
                     sys.exit(0)
+                if "/actions/runs/" in ep and "/artifacts" not in ep:
+                    if (cfg / "actions_run_fail").exists():
+                        print("run lookup failed", file=sys.stderr)
+                        sys.exit(1)
+                    rid = ep.split("/actions/runs/", 1)[1].split("/", 1)[0]
+                    runs = load("actions_runs.json", {})
+                    if str(rid) in runs:
+                        print(json.dumps(runs[str(rid)]))
+                        sys.exit(0)
+                    print("run not found", file=sys.stderr)
+                    sys.exit(1)
                 if "/actions/artifacts/" in ep:
                     if (cfg / "artifact_fail").exists():
                         print("artifact API failed", file=sys.stderr)
@@ -2963,7 +2974,7 @@ class X56BatchGateChecks(unittest.TestCase):
         script.chmod(0o755)
         for name, default in (("issues.json", []), ("nightly.json", {"workflow_runs": []}),
                               ("artifacts.json", {}), ("runs.json", []), ("releases.json", []),
-                              ("statuses.json", {})):
+                              ("statuses.json", {}), ("actions_runs.json", {})):
             if not (fake_root / name).exists():
                 self._write_json(fake_root / name, default)
         return script
@@ -3006,6 +3017,12 @@ class X56BatchGateChecks(unittest.TestCase):
                                            "ux": ux, "observations": {k: "trace and external timing" for k in ux}})
         self._write_json(d / f"finish-{stage}.json", {"commit": sha, "run": 110,
                                                       "runs": ["pass", "pass", "pass"]})
+        self._write(d, "step9-fake.raw.log", "fake model: pass\n")
+        meta_doc = {"commit": sha, "run": 9001, "step": 9,
+                    "start": "2026-12-28T00:00:00Z", "end": "2026-12-28T00:00:01Z",
+                    "exit_code": 0, "command": "fake", "raw": "step9-fake.raw.log",
+                    "stdout": "step9-fake.stdout.log"}
+        self._write_json(d / "step9-fake.meta.json", meta_doc)
         pkg, crit = f"pkg-{sha[:8]}", "criteria-v1"
         jobs = []
         for i in range(1, self.J_COUNTS[stage] + 1):
@@ -3075,10 +3092,12 @@ class X56BatchGateChecks(unittest.TestCase):
         artifacts = {}
         mapping = {}
         next_id = 1000
-        for p in sorted(d.glob("*.json")):
-            if p.name == "artifacts.json":
+        for p in sorted(d.glob("*")):
+            if not p.is_file() or p.name == "artifacts.json":
                 continue
-            doc = json.loads(p.read_text(encoding="utf-8"))
+            doc = {}
+            if p.suffix == ".json":
+                doc = json.loads(p.read_text(encoding="utf-8"))
             if p.name == "daily.json":
                 aid = 11
             else:
@@ -3089,10 +3108,24 @@ class X56BatchGateChecks(unittest.TestCase):
                 "id": aid,
                 "name": f"gate-{stage}",
                 "digest": "sha256:" + hashlib.sha256(p.read_bytes()).hexdigest(),
-                "workflow_run": {"head_sha": sha, "id": doc.get("run", 0)},
+                "workflow_run": {"head_sha": sha, "id": doc.get("run", 9001)},
             }
         self._write_json(d / "artifacts.json", mapping)
         self._write_json(fake / "artifacts.json", artifacts)
+        run_docs = {}
+        for entry in artifacts.values():
+            rid = (entry.get("workflow_run") or {}).get("id")
+            if rid is not None:
+                run_docs[str(rid)] = {
+                    "id": int(rid), "name": "manual", "display_title": "manual",
+                    "path": ".github/workflows/manual.yml", "head_sha": sha,
+                    "event": "workflow_dispatch", "status": "completed", "conclusion": "success",
+                    "run_number": int(rid), "run_attempt": 1, "head_branch": "task/P1-X56",
+                    "repository": {"full_name": "owner/repo", "id": 1},
+                    "head_repository": {"full_name": "owner/repo", "id": 1},
+                    "triggering_actor": {"login": "owner", "id": 1},
+                }
+        self._write_json(fake / "actions_runs.json", run_docs)
         return {"tmp": pathlib.Path(tmp), "root": root, "fake": fake, "stage_dir": d,
                 "env": env, "sha": sha, "pn": pkg, "crit": crit}
 
@@ -4093,6 +4126,8 @@ class X56BatchGateChecks(unittest.TestCase):
             meta(f"step7-perf-{i}.meta.json", 7, f"step7-perf-{i}.raw.log")
         wr("step9-finish-1.raw.log", "fake model: 3/3\n")
         meta("step9-finish-1.meta.json", 9, "step9-finish-1.raw.log", {"batch": stage})
+        wr("step9-fake.raw.log", "fake model: pass\n")
+        meta("step9-fake.meta.json", 9, "step9-fake.raw.log")
         questions = {f"q{i:02d}": ["pass", "pass", "pass"] for i in range(32)}
         judge = judge_v1_sample()
         judge.update({"commit": sha, "stage": stage, "package": "pkg-test",
@@ -4147,6 +4182,15 @@ class X56BatchGateChecks(unittest.TestCase):
         }}
         self._write_json(info["fake"] / "artifacts.json", artifacts)
         self._write_json(info["fake"] / "artifact_zips.json", {str(aid): zname})
+        self._write_json(info["fake"] / "actions_runs.json", {"9001": {
+            "id": 9001, "name": "manual", "display_title": "manual",
+            "path": ".github/workflows/manual.yml", "head_sha": info["sha"],
+            "event": "workflow_dispatch", "status": "completed", "conclusion": "success",
+            "run_number": 1, "run_attempt": 1, "head_branch": "task/P1-X56",
+            "repository": {"full_name": "owner/repo", "id": 1},
+            "head_repository": {"full_name": "owner/repo", "id": 1},
+            "triggering_actor": {"login": "owner", "id": 1},
+        }})
 
     def test_full_batch_on_this_commit_passes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -4509,10 +4553,11 @@ class X56BatchGateChecks(unittest.TestCase):
             end = starts[pos + 1][0] if pos + 1 < len(starts) else len(lines)
             blocks[name] = "\n".join(lines[start:end])
         batch = blocks["batch"]
+        cheap = blocks["batch-cheap"]
         systems = blocks["batch-systems"]
         self.assertIn("batch-input", blocks)
         self.assertIn("batch-mutants", blocks)
-        self.assertLess(len(lines), 430)
+        self.assertLess(len(lines), 500)
         self.assertIn("job=batch needs inputs.batch", blocks["batch-input"])
         self.assertNotIn("python3 - <<", manual)
         self.assertNotIn("<<'PY'", manual)
@@ -4531,7 +4576,7 @@ class X56BatchGateChecks(unittest.TestCase):
                     cur[1].append(line)
             return out
 
-        for label, block in (("batch", batch), ("batch-systems", systems), ("batch-mutants", blocks["batch-mutants"])):
+        for label, block in (("batch", batch), ("batch-cheap", cheap), ("batch-systems", systems), ("batch-mutants", blocks["batch-mutants"])):
             for name, body in named_steps(block):
                 self.assertTrue(any(l.strip().startswith("if: always()") for l in body),
                                 f"{label}/{name}: if always")
@@ -4543,12 +4588,13 @@ class X56BatchGateChecks(unittest.TestCase):
         for known in ("free disk space", "toolchain"):
             self.assertIn(known, systems)
             self.assertIn(known, batch)
-        for job in ("batch-systems", "batch"):
+            self.assertIn(known, cheap)
+        for job in ("batch-systems", "batch", "batch-cheap"):
             body = blocks[job]
             m = re.search(r"^    timeout-minutes:\s*(\d+)\s*$", body, re.M)
             self.assertIsNotNone(m, job)
             self.assertLessEqual(int(m.group(1)), 360, job)
-        for job in ("batch", "batch-systems", "batch-mutants"):
+        for job in ("batch", "batch-cheap", "batch-systems", "batch-mutants"):
             self.assertRegex(blocks[job], r"if: \$\{\{ !cancelled\(\) && inputs\.batch")
         self.assertGreaterEqual(batch.count("if-no-files-found: warn"), 2)
         self.assertIn("--no-capture", systems)
@@ -4569,6 +4615,15 @@ class X56BatchGateChecks(unittest.TestCase):
 
         self.assertIn('tools/gate.py record --step 1 --name "step1-$SYSTEM"', systems)
         self.assertIn("--need Cargo.toml:P15-G01", systems)
+        self.assertIn('OA_CUT_ALL: "1"', systems)
+        self.assertIn("--step 1 --name python", systems)
+        self.assertIn("pytest -v", systems)
+        self.assertIn("unittest -v", systems)
+        self.assertIn("needs: [batch-systems, batch-cheap]", blocks["batch-mutants"])
+        self.assertIn("needs: [batch-systems, batch-cheap, batch-mutants]", batch)
+        mut_env = next(l for l in blocks["batch-mutants"].splitlines() if l.strip().startswith("env:"))
+        self.assertNotIn("GH_TOKEN", mut_env)
+        self.assertIn("GH_TOKEN: ${{ github.token }}", blocks["batch-mutants"])
         for needle in [
             "tools/gate.py record --step 2 --name step2 --drill",
             "--step 3 --name step3-usability --need tools/outer.py:P15-X05",
@@ -4576,6 +4631,10 @@ class X56BatchGateChecks(unittest.TestCase):
             "--step 4 --name step4-audit --need evals/audit.py:P15-X01 --need \"target/audit/$BATCH:P15-X01\"",
             "--step 4 --name step4-inject --need tools/inject.py:P15-D03",
             "--step 5 --name step5-coverage --note raw=step5-coverage.raw.json",
+            "tools/gate.py cheap-steps --stage \"$BATCH\"",
+        ]:
+            self.assertIn(needle, cheap, needle)
+        for needle in [
             "--step 7 --name step7-perf --repeat 3",
             "--step 9 --name \"step9-finish-$BATCH\" --need evals/real/run.py:P15-D44 -- python3 -I evals/real/run.py judge",
             "--step 9 --name step9-judge-all --need evals/batch.py:P15-D05",
@@ -5416,14 +5475,15 @@ class X56BatchGateChecks(unittest.TestCase):
             blocks[name] = "\n".join(lines[start:end])
         systems = blocks["batch-systems"]
         batch = blocks["batch"]
+        cheap = blocks["batch-cheap"]
         self.assertIn("OA_AUDIT_DIR: ${{ github.workspace }}/target/audit/${{ inputs.batch }}/${{ matrix.system }}", systems)
         self.assertIn('mkdir -p "$OA_AUDIT_DIR"', systems)
         self.assertIn('name: "gate-${{ inputs.batch }}-audit-${{ matrix.system }}"', systems)
         self.assertIn('path: "target/audit/${{ inputs.batch }}"', systems)
-        self.assertIn('pattern: "gate-${{ inputs.batch }}-audit-*"', batch)
-        self.assertIn('path: "target/audit/${{ inputs.batch }}"', batch)
-        self.assertLess(batch.index('gate-${{ inputs.batch }}-audit-*'),
-                        batch.index("--step 4 --name step4-audit"))
+        self.assertIn('pattern: "gate-${{ inputs.batch }}-audit-*"', cheap)
+        self.assertIn('path: "target/audit/${{ inputs.batch }}"', cheap)
+        self.assertLess(cheap.index('gate-${{ inputs.batch }}-audit-*'),
+                        cheap.index("--step 4 --name step4-audit"))
         fake_line = next(l for l in batch.splitlines() if "--name step9-fake" in l)
         self.assertNotIn("--repeat", fake_line)
         self.assertIn("--need evals/real/run.py:P15-D44", fake_line)
@@ -5431,7 +5491,7 @@ class X56BatchGateChecks(unittest.TestCase):
         self.assertIn('BIN=target/release/openagent', fake_line)
         self.assertIn('BIN=target/testkit/release/openagent', fake_line)
         self.assertIn('--features testkit --target-dir target/testkit', batch)
-        self.assertIn('evals/audit.py --sum "target/audit/$BATCH" --json', batch)
+        self.assertIn('evals/audit.py --sum "target/audit/$BATCH" --json', cheap)
         self.assertIn("BATCH/2A/2a", fake_line)
         self.assertIn("L/2B/2b", fake_line)
         finish_line = next(l for l in batch.splitlines()
@@ -5491,6 +5551,8 @@ class X56BatchGateChecks(unittest.TestCase):
             d = info["stage_dir"]
             (d / "step9-finish-1.raw.log").unlink()
             (d / "step9-finish-1.meta.json").unlink()
+            (d / "step9-fake.raw.log").unlink()
+            (d / "step9-fake.meta.json").unlink()
             env = dict(info["env"], BATCH="1", GITHUB_SHA=self.SHA, GITHUB_RUN_ID="9001")
             proc = record(info["root"], env)
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
@@ -5710,6 +5772,211 @@ class X56BatchGateChecks(unittest.TestCase):
             info = self._setup_release(tmp, change_after_gate=True)
             errs = g["gate_passed_errors"](info["root"], "1", info["tag"])
             self.assertIn("changed after the gate: crates/agent-runner/src/run.rs", errs)
+
+
+    def test_owner_22_25_python_due_and_parser(self):
+        g = runpy.run_path(str(TOOLS / "gate.py"))
+        status = g["_parse_test_log"](
+            "test_alpha (test_demo.DemoCase) ... ok\n"
+            "evals/test_demo.py::test_beta PASSED\n"
+            "tests/ui/test_walk.py::TestWalk::test_gamma PASSED\n")
+        for key in ("test_alpha", "test_beta", "test_gamma"):
+            self.assertEqual(status.get(key), "pass", key)
+        self.assertEqual(g["_parse_test_log"]("test_x (m.C) ... FAIL\n").get("test_x"), "fail")
+        _s, entries = g["_parse_test_log_entries"](
+            "        PASS [ 0.1s] one::shared\n"
+            "        FAIL [ 0.1s] two::shared\n")
+        self.assertEqual(g["_entries_state"](entries, "shared", ["crates/a/tests/one.rs"]), "pass")
+        self.assertEqual(g["_entries_state"](entries, "shared", ["crates/a/tests/two.rs"]), "fail")
+        self.assertIsNone(g["_entries_state"](entries, "shared", ["crates/a/tests/three.rs"]))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            cards = [
+                {"id": "P15-P1", "stage": "2A", "tests": ["evals/test_demo.py"],
+                 "cases": [{"name": "py_case"}]},
+                {"id": "P15-R1", "stage": "1", "tests": ["crates/a/tests/one.rs"],
+                 "cases": [{"name": "rs_case"}]},
+            ]
+            self._write(root, "docs/tasks/cards.json",
+                        json.dumps({"tasks": cards}, ensure_ascii=False))
+            self._write(root, "docs/tasks/_p15-scenes.json", json.dumps({"scenes": [
+                {"id": "PY1", "batch": "2A", "cases": ["P15-P1/py_case"]},
+                {"id": "RS1", "batch": "1", "cases": ["P15-R1/rs_case"]},
+            ]}, ensure_ascii=False))
+            info = g["_scene_due_cases"](str(root), "2A")
+            self.assertIn(("PY1", "py_case"), info["due"]["linux"])
+            self.assertNotIn(("PY1", "py_case"), info["due"]["macos"])
+            self.assertIn(("RS1", "rs_case"), info["due"]["linux"])
+            self.assertIn(("RS1", "rs_case"), info["due"]["windows"])
+            self.assertNotIn(("RS1", "rs_case"), info["due"]["macos"])
+            proc = subprocess.run(
+                [sys.executable, "-I", str(TOOLS / "gate.py"), "due-python", "--stage", "2A",
+                 "--root", str(root)], capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual(proc.stdout.strip().splitlines(), ["evals/test_demo.py"])
+
+    def test_owner_22_25_python_scene_judged_from_python_log_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "2A")
+            root, d = info["root"], info["stage_dir"]
+            cards = [{"id": "P15-P1", "stage": "2A", "tests": ["evals/test_demo.py"],
+                      "cases": [{"name": "py_case"}]}]
+            self._write(root, "docs/tasks/cards.json",
+                        json.dumps({"tasks": cards}, ensure_ascii=False))
+            self._write(root, "docs/tasks/_p15-scenes.json", json.dumps({"scenes": [
+                {"id": "PY1", "batch": "2A", "cases": ["P15-P1/py_case"]}]},
+                ensure_ascii=False))
+            g = runpy.run_path(str(TOOLS / "gate.py"))
+            # nextest log naming the same function must not satisfy a Python scene case
+            raw = d / "step1-linux.raw.log"
+            raw.write_text(raw.read_text(encoding="utf-8")
+                           + "        PASS [   0.100s] evals/test_demo.py::py_case\n",
+                           encoding="utf-8")
+            docs, errs, _nd, _ts = g["_raw_stage_evidence"](root, d, "2A", info["sha"])
+            self.assertNotEqual(docs["linux.json"][0]["scenes"].get("PY1"), "pass")
+            self.assertTrue(errs)
+            # only the separate Linux python record counts
+            self._write(d, "step1-python.raw.log", "evals/test_demo.py::py_case PASSED\n")
+            self._write_json(d / "step1-python.meta.json", {
+                "commit": info["sha"], "run": 9001, "step": 1,
+                "start": "2026-12-28T00:00:00Z", "end": "2026-12-28T00:00:01Z",
+                "exit_code": 0, "command": "python", "raw": "step1-python.raw.log"})
+            docs, errs, _nd, _ts = g["_raw_stage_evidence"](root, d, "2A", info["sha"])
+            self.assertEqual(docs["linux.json"][0]["scenes"].get("PY1"), "pass", errs)
+
+    def test_owner_22_25_review_models_cards_and_bad_files(self):
+        g = runpy.run_path(str(TOOLS / "gate.py"))
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_stage(tmp, "1")
+            root = info["root"]
+            review = (root / "docs/gates/1-review-1.md").read_text(encoding="utf-8")
+            cards = " ".join(self._review_cards_for("1"))
+            self.assertTrue(all(g["_sections_ok"](
+                review, root=root, stage="1", candidate=info["sha"]).values()))
+            bad_overall = review.replace("Model: Opus 5.6", "Model: Fable 5.2", 1)
+            self.assertFalse(g["_sections_ok"](
+                bad_overall, root=root, stage="1", candidate=info["sha"])["总体通读"])
+            bad_state = review.replace("Model: Fable 5.2", "Model: Opus 5.6", 1)
+            self.assertFalse(g["_sections_ok"](
+                bad_state, root=root, stage="1", candidate=info["sha"])["状态机"])
+            check_fable = review.replace(
+                "## 校验“管得太死的”\nSession: s3 Model: Opus 5.6",
+                "## 校验“管得太死的”\nSession: s3 Model: Fable 5.2")
+            self.assertTrue(all(g["_sections_ok"](
+                check_fable, root=root, stage="1", candidate=info["sha"]).values()))
+            total_no_cards = review.replace(
+                "## 总体通读\nSession: s1 Model: Opus 5.6 Cards: " + cards,
+                "## 总体通读\nSession: s1 Model: Opus 5.6")
+            self.assertTrue(all(g["_sections_ok"](
+                total_no_cards, root=root, stage="1", candidate=info["sha"]).values()))
+            state_extra = review.replace("Cards: " + cards, "Cards: " + cards + " P15-Z9", 2)
+            self.assertTrue(all(g["_sections_ok"](
+                state_extra, root=root, stage="1", candidate=info["sha"]).values()))
+            path = root / "docs/gates/1-review-1.md"
+            path.write_text("Commit: abc\nResult: pass\n", encoding="utf-8")
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1)
+            out = self._out(proc)
+            self.assertIn("bad acceptance file 1-review-1.md:", out)
+            self.assertIn("Round", out)
+            self.assertIn("commit is not 40 hex", out)
+            errs = g["release_errors"](root, "v0.2.0", info["sha"], repo="owner/repo")
+            self.assertTrue(any(e.startswith("bad acceptance file 1-review-1.md:")
+                                for e in errs), errs)
+
+    def test_owner_22_25_artifact_run_query_perf_threshold_fake_and_verdicts(self):
+        g = runpy.run_path(str(TOOLS / "gate.py"))
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_stage(tmp, "1")
+            run_path = info["fake"] / "actions_runs.json"
+            docs = json.loads(run_path.read_text(encoding="utf-8"))
+            for doc in docs.values():
+                doc["path"] = ".github/workflows/ci.yml"
+            self._write_json(run_path, docs)
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1, self._out(proc))
+            self.assertIn("wrong workflow", self._out(proc))
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_stage(tmp, "1")
+            (info["fake"] / "actions_run_fail").write_text("1", encoding="utf-8")
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1, self._out(proc))
+            self.assertIn("query run failed", self._out(proc))
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_stage(tmp, "1")
+            p = info["stage_dir"] / "perf.json"
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            doc.update(slowdown_percent=20, reason="", result="pass", message="")
+            self._write_json(p, doc)
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1, self._out(proc))
+            self.assertIn("step 7:", self._out(proc))
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_stage(tmp, "1")
+            root = info["root"]
+            self._write(root, "docs/gates/1-verdicts.json",
+                        json.dumps({"verdicts": {"m": "repo wins"}}))
+            self._write_json(info["stage_dir"] / "verdicts.json",
+                             {"verdicts": {"m": "artifact loses"}})
+            got = g["_verdicts_map"](g["_verdicts_doc"](root, info["stage_dir"], "1"))
+            self.assertEqual(got.get("m"), "repo wins")
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            d = info["stage_dir"]
+            (d / "step9-fake.meta.json").unlink()
+            self._refresh_raw_artifacts(info)
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1, self._out(proc))
+            self.assertIn("step 9: fake: no result", self._out(proc))
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            d = info["stage_dir"]
+            (d / "step9-fake.meta.json").write_text("{bad", encoding="utf-8")
+            self._refresh_raw_artifacts(info)
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1, self._out(proc))
+            self.assertIn("step 9: cannot read step9-fake.meta.json", self._out(proc))
+
+    def test_owner_22_25_record_stdout_raw_json_and_cheap_steps(self):
+        g = runpy.run_path(str(TOOLS / "gate.py"))
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            code = ("import sys; print('warning', file=sys.stderr); "
+                    "print('{\"ok\": true, \"counts\": {\"ledger\": 0}}'); sys.exit(0)")
+            proc = subprocess.run(
+                [sys.executable, "-I", str(TOOLS / "gate.py"), "record", "--step", "4",
+                 "--dir", str(tmp / "g"), "--name", "step4-audit", "--",
+                 sys.executable, "-c", code],
+                cwd=tmp, env=dict(os.environ, BATCH="1", GITHUB_SHA=self.SHA,
+                                  GITHUB_RUN_ID="9001"), capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            meta = json.loads((tmp / "g/step4-audit.meta.json").read_text(encoding="utf-8"))
+            self.assertEqual(meta["raw"], "step4-audit.raw.log")
+            self.assertEqual(meta["stdout"], "step4-audit.stdout.log")
+            out = (tmp / "g/step4-audit.stdout.log").read_text(encoding="utf-8")
+            raw = (tmp / "g/step4-audit.raw.log").read_text(encoding="utf-8")
+            self.assertIn('"counts"', out)
+            self.assertNotIn("warning", out)
+            self.assertIn("warning", raw)
+            text, name = g["_meta_json_text"](tmp / "g", meta, "step4-audit.raw.log")
+            self.assertEqual(name, "step4-audit.stdout.log")
+            self.assertEqual(json.loads(text)["counts"], {"ledger": 0})
+            (tmp / "g/plain.raw.log").write_text("commit: " + self.SHA + "\nrun: 77\n",
+                                                 encoding="utf-8")
+            doc, _ = g["_load_result"](tmp / "g/plain.raw.log")
+            self.assertIsNone(doc)
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            proc = subprocess.run(
+                [sys.executable, "-I", "tools/gate.py", "cheap-steps", "--stage", "1"],
+                cwd=info["root"], env=info["env"], capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            (info["stage_dir"] / "step5-coverage.meta.json").unlink()
+            proc = subprocess.run(
+                [sys.executable, "-I", "tools/gate.py", "cheap-steps", "--stage", "1"],
+                cwd=info["root"], env=info["env"], capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+
 
 class X45FixForwardChecks(unittest.TestCase):
     def test_key_mutants_reads_outcomes_counts_and_unviable_names(self):
