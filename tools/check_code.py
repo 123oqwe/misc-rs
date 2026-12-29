@@ -88,6 +88,7 @@ def _shell_sub_end(line, start):
     return len(line)
 
 
+# 长：shell 词法扫描器，单引号/双引号/命令替换要一起看
 def _shell_has_sleep(line):
     end = len(line)
 
