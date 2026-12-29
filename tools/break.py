@@ -925,6 +925,17 @@ def _is_new_test_path(rel):
     return False
 
 
+def _script_unused_new_tests(script_text, ch):
+    if not _TEST_RUNNER_BYTES_RE.search(_script_text_bytes(script_text)):
+        return []
+    new_tests = ch.get("new_tests") if isinstance(ch, dict) else None
+    if not isinstance(new_tests, list):
+        return []
+    script_bytes = _script_text_bytes(script_text)
+    return [rel for rel in new_tests
+            if isinstance(rel, str) and pathlib.PurePosixPath(rel).name.encode() not in script_bytes]
+
+
 def _script_new_tests_ok(script_text, attached_texts, ch, repo, check_sha, head_sha):
     text = b"\n".join([_script_text_bytes(script_text)] +
                        [_script_text_bytes(x) for x in (attached_texts or [])])
@@ -933,10 +944,13 @@ def _script_new_tests_ok(script_text, attached_texts, ch, repo, check_sha, head_
     new_tests = ch.get("new_tests")
     if not isinstance(new_tests, list) or not new_tests:
         return False
+    script_bytes = _script_text_bytes(script_text)
     for rel in new_tests:
         if not _safe_rel(rel):
             return False
         if not _is_new_test_path(rel):
+            return False
+        if pathlib.PurePosixPath(rel).name.encode() not in script_bytes:
             return False
         if _show_bytes(repo, check_sha, rel) is None:
             return False
@@ -1419,6 +1433,12 @@ def _script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
             data = _show_bytes(repo, check_sha, rel)
             if data is not None:
                 attached.append(data)
+    unused = _script_unused_new_tests(script_text, ch)
+    if unused:
+        msg = f"{script_rel} never uses {unused[0]}"
+        rec["message"] = msg
+        rec["challenge_error"] = msg
+        return rec
     if not _script_new_tests_ok(script_text, attached, ch, repo, check_sha, head_sha):
         rec["message"] = "script reruns existing tests"
         rec["challenge_error"] = "reruns tests that are already there"

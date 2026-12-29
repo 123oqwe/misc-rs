@@ -4681,6 +4681,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                 "python3 test_new_runner.py\n",
             )
             for script in forms:
+                script = script + "# crates/x/tests/new_chal.rs\n"
                 self.assertFalse(
                     b["_script_new_tests_ok"](script, [], {}, root, check, head), script)
                 self.assertFalse(
@@ -5012,6 +5013,36 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                                     "RESULT challenge_c ok\n")
             self.assertIn("挑战 c: 重复", "\n".join(errors), errors)
 
+    def test_new_tests_script_must_name_declared_file(self):
+        b = break_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head, check = self._script_repo(
+                tmp,
+                [{"kind": "reference", "when": "pr", "catches": "x"}],
+                [{"id": "ch_unused", "when": "pr", "catches": "x", "cases": ["x"],
+                  "script": "chk/ch.sh", "bad": "chk/bad.patch",
+                  "red_says": "challenge went red",
+                  "new_tests": ["crates/x/tests/new_chal.rs"]}],
+                check_extra={"crates/x/tests/new_chal.rs": "# new\n",
+                             "chk/ch.sh": "cargo test --test old\necho 'did 1 rows'\n",
+                             "chk/bad.patch": "--- a/product.py\n+++ b/product.py\n@@ -1 +1 @@\n-VALUE = \"ok\"\n+VALUE = \"bad2\"\n"})
+            errors = self._run_script_round(b, tmp, root, base, head, check)
+            self.assertIn("chk/ch.sh never uses crates/x/tests/new_chal.rs", "\n".join(errors), errors)
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head, check = self._script_repo(
+                tmp,
+                [{"kind": "reference", "when": "pr", "catches": "x"}],
+                [{"id": "ch_used", "when": "pr", "catches": "x", "cases": ["x"],
+                  "script": "chk/ch.sh", "bad": "chk/bad.patch",
+                  "red_says": "challenge went red",
+                  "new_tests": ["crates/x/tests/new_chal.rs"]}],
+                check_extra={"crates/x/tests/new_chal.rs": "# new\n",
+                             "chk/ch.sh": "cargo test --test new_chal.rs\necho 'did 1 rows'\n",
+                             "chk/bad.patch": "--- a/product.py\n+++ b/product.py\n@@ -1 +1 @@\n-VALUE = \"ok\"\n+VALUE = \"bad2\"\n"})
+            errors = self._run_script_round(b, tmp, root, base, head, check,
+                                            good_out="did 1 rows", red_out="challenge went red\n")
+            self.assertEqual(errors, [], errors)
+
     def test_new_tests_accepts_real_check_branch_test_path(self):
         b = break_module()
         with tempfile.TemporaryDirectory() as tmp:
@@ -5020,7 +5051,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                 [{"kind": "reference", "when": "pr", "catches": "x"}], [],
                 check_extra={"check/P1-X47/challenges/ch02_cut_threads.rs": "# new test\n",
                              "check/P1-X47/check.json": "{}\n"})
-            script = "cargo test --test new_chal\n"
+            script = "cargo test --test new_chal # ch02_cut_threads.rs\n"
             self.assertTrue(b["_script_new_tests_ok"](
                 script, [], {"new_tests": ["check/P1-X47/challenges/ch02_cut_threads.rs"]},
                 root, check, head))
@@ -5080,7 +5111,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                 [{"id": "ch_conflict", "when": "pr", "catches": "x", "cases": ["x"],
                   "patch": "chk/patch.patch", "bad": "chk/bad.patch",
                   "assertion": "product must say ok", "passed": True, "exit": 0}],
-                check_extra={"chk/patch.patch": "--- a/product.py\n+++ b/product.py\n@@ -1 +1 @@\n-VALUE = \"ok\"\n+VALUE = \"bad\"\n"})
+                check_extra={"chk/patch.patch": "--- a/product.py\n+++ b/product.py\n@@ -1 +1 @@\n-VALUE = \"ok\"\n+VALUE = \"bad2\"\n"})
             errors = self._run_script_round(b, tmp, root, base, head, check)
             self.assertIn("patch 和 bad 不一致", "\n".join(errors), errors)
 
