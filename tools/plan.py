@@ -321,7 +321,7 @@ def registry_body_deps(root, cards, deps):
         memo[i] = 1 + max([deep(x, seen + (i,)) for x in orig.get(i, []) if x in orig] or [0])
         return memo[i]
     for o in reg.get("outer") or []:
-        if not isinstance(o, dict):
+        if not isinstance(o, dict) or not _ci_outer(o):
             continue
         author = o.get("card")
         by = [b for b in o.get("by") or [] if b in cards]
@@ -373,6 +373,13 @@ def _gate_evidence_ok(root, card):
     at = shas[-1] if shas else run("log", "-1", "--format=%H", ref, "--", gate_file).stdout.strip()
     return run("diff", "--quiet", m[1], at, "--", "crates", "Cargo.toml", "Cargo.lock", "packs", "install").returncode == 0
 
+
+def _ci_outer(e):
+    if not isinstance(e, dict) or e.get("level") == "eval":
+        return False
+    on = e.get("on") or []
+    return not ("hand" in on or "nightly" in on or on == ["hand"] or on == ["nightly"])
+
 def p15_deps(cards_dict, outer_outer_by=True):
     cards = list(cards_dict.values())
     by = cards_dict
@@ -393,7 +400,7 @@ def p15_deps(cards_dict, outer_outer_by=True):
         if i in gate.get(st, []) and not any(g != i and i in by[g].get("after", []) for g in gate.get(st, [])):
             d += [x["id"] for x in cards if x.get("stage") == st and not x.get("optional")]
         out[i] = sorted(set(d) - {i})
-    outer = {c["id"]: c for c in cards if c.get("kind") == "outer"}
+    outer = {c["id"]: c for c in cards if c.get("kind") == "outer" and _ci_outer(c)}
     for c in cards:
         if c.get("kind") == "fix":
             continue
