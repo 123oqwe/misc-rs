@@ -661,7 +661,6 @@ def _func_calls_and_marked(root):
                     continue
                 calls.append((rel, f"{mod}::{fn}", lineno))
     return marked, calls
-
 def _caller_short(caller_rel):
     parts = caller_rel.split("/")
     if "src" in parts:
