@@ -4923,6 +4923,24 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         errs = b["verify_materials"](card, no_kind, manifest)
         self.assertTrue(any("kind 认不得" in e for e in errs), errs)
 
+    def test_ci_mutants_fetches_pr_body_with_token_only_on_fetch_step(self):
+        ci = (TOOLS.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        blocks = re.split(r"(?m)^(?=  [a-z0-9-]+:\s*$)", ci)
+        mutants = next(x for x in blocks if x.startswith("  mutants:"))
+        self.assertIn("pull-requests: read", mutants)
+        steps = re.split(r"(?m)^      - name: ", mutants)
+        fetch = next(x for x in steps if x.startswith("pr body\n"))
+        run_step = next(x for x in steps if x.startswith("break.py\n"))
+        self.assertIn("GH_TOKEN: ${{ github.token }}", fetch)
+        self.assertIn("gh api", fetch)
+        self.assertIn("--jq .body", fetch)
+        self.assertIn('$RUNNER_TEMP/pr-body.txt', fetch)
+        self.assertIn('--pr-body "$RUNNER_TEMP/pr-body.txt"', run_step)
+        self.assertNotIn("GH_TOKEN", run_step)
+        self.assertNotIn("github.token", run_step)
+        self.assertNotIn("GH_TOKEN", mutants.split("steps:", 1)[0])
+        self.assertEqual(mutants.count("github.token"), 1)
+
     def test_pr_body_file_option_used_by_run_even_with_env(self):
         b = break_module()
         card = {"id": "P1-X77", "kind": "tests", "runs": ["trial@ubuntu-24.04"],
