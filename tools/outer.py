@@ -137,9 +137,6 @@ def history_at(root, sha):
                 m = TITLE_RE.match(line)
                 if m:
                     merged.add(m.group(1))
-    bc = branch_card(root)
-    if bc:
-        merged.add(bc)
     return merged
 def entry_lane(e):
     if e.get("level") == "eval":

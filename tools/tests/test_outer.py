@@ -576,6 +576,7 @@ class OuterGateCase1To10(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             got = json.loads((root / "target/tdd/proof.json").read_text(encoding="utf-8"))
             self.assertFalse(got["cases"]["a"].get("by_all_merged", False), got)
+            self.assertNotIn("P15-L09", outer_mod()["history_at"](root, "HEAD"))
         with tempfile.TemporaryDirectory() as tmp:
             root = build(tmp, True)
             r = run_outer(root, "proof", "--card", "P15-L09", "--first", "target/tdd/first")
@@ -2123,22 +2124,42 @@ class X49ReviewFollowupTests(unittest.TestCase):
         self.assertIn("block-status", (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
 
     def test_5084189834_nightly_outer_gate_has_cancelled_guard(self):
-        def guarded(text):
-            lines = text.splitlines()
-            for i, line in enumerate(lines):
-                if re.match(r"^\s*-\s+name:\s*outer\.py gate \(nightly\)\s*$", line):
-                    block = []
-                    indent = len(line) - len(line.lstrip())
-                    for nxt in lines[i + 1:]:
-                        if re.match(rf"^\s{{0,{indent}}}-\s", nxt):
-                            break
-                        block.append(nxt)
-                    return any(re.match(r"^\s+if:\s*\$\{\{\s*!cancelled\(\)\s*\}\}\s*$", b) for b in block)
-            return False
-
-        self.assertTrue(guarded("      - name: outer.py gate (nightly)\n        if: ${{ !cancelled() }}\n        run: x\n"))
-        self.assertFalse(guarded("      - name: outer.py gate (nightly)\n        run: x\n"))
-        self.assertTrue(guarded(NIGHTLY.read_text(encoding="utf-8")))
+        text = NIGHTLY.read_text(encoding="utf-8")
+        lines = text.splitlines()
+        def script(step_name, inline=False):
+            i = next(k for k, l in enumerate(lines) if l.strip() == f"- name: {step_name}")
+            j = next(k for k in range(i + 1, len(lines)) if lines[k].strip().startswith("run:"))
+            if inline:
+                return lines[j].split("run:", 1)[1].strip()
+            out = []
+            for l in lines[j + 1:]:
+                if l.strip() and len(l) - len(l.lstrip()) <= 8:
+                    break
+                out.append(l[10:] if len(l) >= 10 else "")
+            return "\n".join(out)
+        suite = script("three-system full suite", True)
+        gate = script("outer.py gate (nightly)").replace("${{ matrix.os }}", "ubuntu-24.04")
+        self.assertIn("OA_SUITE_RED=yes", suite)
+        for s_rc, g_rc, ok in ((1, 0, False), (0, 1, False), (1, 1, False), (0, 0, True)):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                (root / "bin").mkdir()
+                (root / "bin/cargo").write_text(f"#!/bin/sh\nexit {s_rc}\n")
+                (root / "bin/python3").write_text(f"#!/bin/sh\ntouch {root}/gate_ran\nexit {g_rc}\n")
+                for f in (root / "bin/cargo", root / "bin/python3"):
+                    f.chmod(0o755)
+                envf = root / "env.sh"
+                env = {"PATH": f"{root}/bin:/usr/bin:/bin", "GITHUB_ENV": str(envf), "OA_SEAM_LOG": ""}
+                r = subprocess.run(["bash", "-eo", "pipefail", "-c", suite], cwd=root, env=env, capture_output=True, text=True)
+                if r.returncode == 0:
+                    env2 = dict(env)
+                    if envf.is_file():
+                        env2["OA_SUITE_RED"] = "yes" if "OA_SUITE_RED=yes" in envf.read_text() else "no"
+                    r = subprocess.run(["bash", "-eo", "pipefail", "-c", gate], cwd=root, env=env2, capture_output=True, text=True)
+                self.assertEqual(r.returncode == 0, ok, (s_rc, g_rc, r.stdout, r.stderr, text))
+                self.assertTrue((root / "gate_ran").exists() if s_rc else True)
+                if s_rc:
+                    self.assertTrue((root / "gate_ran").exists(), "suite red skipped gate")
 
     def test_5084189852_mine_rejects_wrong_tree_or_system(self):
         with tempfile.TemporaryDirectory() as tmp:

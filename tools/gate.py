@@ -606,7 +606,7 @@ def _strip_yaml_comments(text):
             block_indent = dm.end() if dm else indent
     return "\n".join(out)
 def _run_contains(lines, needle):
-    pattern = re.compile( r"^(?: {6}- run:| {8}run:)\s*" + re.escape(needle) + r"(?:\s+--locked)?(?:\s+--no-tests=(?:fail|pass))?(?:\s+--profile ci)?(?:\s+--config-file\s+\S+)?\s*$")
+    pattern = re.compile( r"^(?: {6}- run:| {8}run:)\s*" + re.escape(needle) + r"(?:\s+--locked)?(?:\s+--no-tests=(?:fail|pass))?(?:\s+--profile ci)?(?:\s+--config-file\s+\S+)?(?:\s+\|\|\s+echo\s+\"OA_SUITE_RED=yes\"\s+>>\s+\"\$GITHUB_ENV\")?\s*$")
     return any(pattern.match(line) for line in lines)
 def _parse_yaml_list(lines, start, key_indent, rest):
     rest = rest.strip()
