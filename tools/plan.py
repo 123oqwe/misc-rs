@@ -376,8 +376,14 @@ def _gate_evidence_ok(root, card):
             return False
     shas = run("log", "--format=%H", f"-SCommit: {m[1]}", ref, "--", gate_file).stdout.split()
     at = shas[-1] if shas else run("log", "-1", "--format=%H", ref, "--", gate_file).stdout.strip()
-    if not at or run("merge-base", "--is-ancestor", m[1], at).returncode != 0:
+    if not at:
         return False
+    mbm = run("merge-base", m[1], at).stdout.strip()
+    if run("merge-base", m[1], at).returncode != 0 or not mbm:
+        return False
+    for f in run("diff", "--name-only", mbm, m[1]).stdout.splitlines():
+        if run("show", f"{m[1]}:{f}").stdout != run("show", f"{at}:{f}").stdout:
+            return False
     if stage != "2A":
         if run("diff", "--quiet", m[1], at, "--", "crates", "Cargo.toml", "Cargo.lock", "packs", "install").returncode != 0:
             return False

@@ -10128,6 +10128,7 @@ class X49LateGateTests(unittest.TestCase):
         info = h._build_raw_stage(tmp, "1")
         root, sd = info["root"], info["stage_dir"]
         h._write(root, "tools/outer.py", (TOOLS / "outer.py").read_text(encoding="utf-8"))
+        h._write(root, "docs/tasks/_p15-scenes.json", json.dumps({"scenes": []}))
         h._write(root, "docs/tasks/blocks.json", json.dumps({"outer": [
             {"name": "test_one_real", "level": "eval", "card": "P15-X99", "stage": "1", "by": []}]}))
         h._write(root, "docs/tasks/p15-1-cross.json", json.dumps({"tasks": [

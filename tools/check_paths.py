@@ -12,6 +12,7 @@ import os
 import pathlib
 import itertools
 import re
+import runpy
 import subprocess
 import sys
 DEFAULT_ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -1041,8 +1042,9 @@ def _rust_stub_cards(root, head, cards):
         if sh.returncode == 0:
             blobs.append(sh.stdout)
     found = set()
+    outer_mod = runpy.run_path(str(pathlib.Path(__file__).with_name("outer.py")))
     for txt in blobs:
-        code = re.sub(r"//[^\n]*|/\*.*?\*/", "", txt, flags=re.S)
+        code = outer_mod["_strip_code"](txt, keep_strings=True)
         def mask(m):
             pre = code[max(0, m.start() - 12):m.start()]
             return m.group(0) if re.search(r"stub!\s*\(\s*$", pre) else " " * len(m.group(0))
