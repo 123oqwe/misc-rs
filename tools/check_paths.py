@@ -408,7 +408,7 @@ def _fn_blocks(lines):
         j, depth, saw = n, 0, False
         while j < len(lines):
             c = _clean(lines[j])
-            if not saw and ";" in c:
+            if not saw and ";" in re.sub(r"\[[^\]]*\]|<[^>]*>|\([^)]*\)", "", c):
                 break
             depth += c.count("{") - c.count("}")
             saw = saw or "{" in c
@@ -599,7 +599,7 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
             if near_old and not (name in outer and (kind(place[0]) or name) in outer) and not used and not re.match(r"\s*pub\b", ls[0]):  # `pub` 的，别的文件会叫
                 continue
             clean = lambda lines: noise.sub(" ", "\n".join(lines))
-            has_assert = lambda text: "assert" in text or bool(re.search(r"\bpanic!", text))
+            has_assert = lambda text: bool(re.search(r"\b(?:debug_|prop_)?assert(?:_eq|_ne|_matches)?!|\bpanic!", text))
             blocked_named = name in scaffold and (has_assert(clean(ls))
                                                  or any(has_assert(clean(nl)) for _, nl, _ in nb.get(name, [])))
             if tested or not _gives_value(ls):
