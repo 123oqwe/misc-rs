@@ -450,7 +450,7 @@ def p15_deps(cards_dict, outer_outer_by=True, outer_entries=None):
         if not rows:
             outer[c["id"]] = {**c, "by": []}
         else:
-            bys = sorted({b for o in rows if _ci_outer(o) for b in o.get("by") or [] if b in by})
+            bys = sorted({b for o in rows if _ci_outer(o) for b in o.get("by") or [] if b in by and b != c["id"]})
             outer[c["id"]] = {**c, "by": bys}
     for c in cards:
         if c.get("kind") == "fix":
