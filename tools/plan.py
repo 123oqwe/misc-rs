@@ -367,11 +367,12 @@ def _gate_evidence_ok(root, card):
         if run("cat-file", "-e", f"{m[1]}^{{commit}}").returncode != 0:
             print(f"{gate_file}: cannot see candidate {m[1][:7]}", file=sys.stderr)
             return False
-    if stage == "2A":  # 不发版的那道门，`main` 照常合别的卡，不比包
-        return True
-    shas = run("log", "--format=%H", f"-SCommit: {m[1]}", ref, "--", gate_file).stdout.split()
-    at = shas[-1] if shas else run("log", "-1", "--format=%H", ref, "--", gate_file).stdout.strip()
-    return run("diff", "--quiet", m[1], at, "--", "crates", "Cargo.toml", "Cargo.lock", "packs", "install").returncode == 0
+    if stage != "2A":
+        shas = run("log", "--format=%H", f"-SCommit: {m[1]}", ref, "--", gate_file).stdout.split()
+        at = shas[-1] if shas else run("log", "-1", "--format=%H", ref, "--", gate_file).stdout.strip()
+        if run("diff", "--quiet", m[1], at, "--", "crates", "Cargo.toml", "Cargo.lock", "packs", "install").returncode != 0:
+            return False
+    return _main_ci_green(root, card)
 
 
 def _ci_outer(e):
@@ -379,6 +380,37 @@ def _ci_outer(e):
         return False
     on = e.get("on") or []
     return not ("hand" in on or "nightly" in on or on == ["hand"] or on == ["nightly"])
+
+
+def _main_ci_green(root, card):
+    cid = str(card.get("id") or "")
+    r = subprocess.run(["git", "log", "origin/main", "--format=%H", "--grep", f"^\\[{cid}\\]"],
+                       cwd=root, capture_output=True, text=True)
+    shas = [x.strip() for x in r.stdout.splitlines() if x.strip()]
+    if not shas:
+        print("cannot ask GitHub about main", file=sys.stderr)
+        return False
+    sha = shas[0]
+    repo = os.environ.get("GITHUB_REPOSITORY") or "123oqwe/openagent"
+    try:
+        g = subprocess.run(["gh", "run", "list", "-R", repo, "--workflow", "ci.yml", "--branch", "main",
+                            "--event", "push", "--commit", sha, "--json", "status,conclusion", "--limit", "5"],
+                           cwd=root, capture_output=True, text=True)
+    except OSError:
+        print("cannot ask GitHub about main", file=sys.stderr)
+        return False
+    if g.returncode != 0:
+        print("cannot ask GitHub about main", file=sys.stderr)
+        return False
+    try:
+        rows = json.loads(g.stdout or "[]")
+    except ValueError:
+        print("cannot ask GitHub about main", file=sys.stderr)
+        return False
+    if not any(isinstance(x, dict) and x.get("status") == "completed" and x.get("conclusion") == "success" for x in rows):
+        print(f"main is not green at {sha[:7]}", file=sys.stderr)
+        return False
+    return True
 
 def p15_deps(cards_dict, outer_outer_by=True, outer_entries=None):
     cards = list(cards_dict.values())
