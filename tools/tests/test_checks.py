@@ -4809,7 +4809,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
             finally:
                 globs["_run_cmd"] = original
             self.assertEqual(errors, [], errors)
-    def test_ordinary_patch_replay_uses_mutation_scope(self):
+    def test_ordinary_patch_only_refuses_test_files(self):
         b = break_module()
         card = {"id": "P1-X77", "owns": ["product.py", "product2.py"], "tests": [],
                 "cases": [{"name": "x", "kind": "err"}], "green_cmd": "true"}
@@ -5317,7 +5317,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                 self.assertEqual(rec["status"], "caught", (pid, errors, rec))
             self.assertEqual(errors, [], errors)
 
-    def test_bad_patch_rejects_tests_fixtures_even_when_card_lists_them(self):
+    def test_bad_patch_only_allows_fixture_when_card_ships_nothing(self):
         b = break_module()
         cards = {}
         for path in sorted((TOOLS.parent / "docs" / "tasks").glob("*.json")):
@@ -5345,7 +5345,12 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         self.assertFalse(b["_is_bad_patch_file"]("tools/tests/test_checks.py", own))
         workflow = (TOOLS.parent / "docs/proposals/p15/06-workflow.md").read_text(encoding="utf-8")
         section = workflow.split("### 5.1", 1)[1].split("## 6", 1)[0]
-        self.assertIn("卡上列了也不算", section)
+        self.assertIn("测试文件、`check/` 一律不许", section)
+        self.assertIn("只有卡名下没有要交给用户的文件时才许", section)
+        shipping = {"id": "P15-T92", "kind": "tests",
+                    "owns": ["tests/world/world.py", "crates/a/src/lib.rs"],
+                    "tests": []}
+        self.assertFalse(b["_is_bad_patch_file"]("tests/world/world.py", shipping))
 
     def test_run_only_trial_script_challenge_without_id_is_red(self):
         import contextlib
