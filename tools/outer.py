@@ -341,8 +341,6 @@ def find_test_file(root, name):
     if not name:
         return None
     return _test_file_index(root).get(name)
-
-
 _PKG_CACHE = {}
 def _nearest_package(root, rel):
     p = (root / rel).parent
@@ -431,6 +429,14 @@ def matched_result(data, name, root, paths=None):
         if best is not None and best.get("status") == "failed":
             break
     return best
+def case_files(card, name):
+    """用例写了 `where: test:…` 就是那个文件；没写就是卡的 `tests`，加上 `edits` 里的测试文件。查不到给 None。"""
+    card = card or {}
+    for c in card.get("cases") or []:
+        if isinstance(c, dict) and c.get("name") == name and str(c.get("where") or "").startswith("test:"):
+            return [c["where"][5:].split("::")[0]]
+    edits = [p for p in card.get("edits") or [] if isinstance(p, str) and re.search(r"(?:^|/)tests/.*\.(?:rs|py)$", p)]
+    return sorted({p for p in card.get("tests") or [] if isinstance(p, str)} | set(edits)) or None
 def _read_seam_log(seam_dir, name):
     if not seam_dir:
         return None
@@ -475,7 +481,6 @@ def _parse_log(text):
         elif s.startswith("stub "):
             stubs.add(s[5:].strip().split()[0])
     return {"real": real, "fake": fake, "want": want, "cut": cut, "stubs": stubs}
-
 
 @functools.lru_cache(maxsize=1024)
 def _strip_code(text, keep_strings=False, drop_cfg_test=True):
@@ -863,9 +868,14 @@ def compute_cross(root, reg, cards, merged):
         if not matches:
             continue
         if len(matches) > 1:
-            disp = f"{_caller_short(caller_rel)} -> {target}"
+            matches = [mk for mk in matches if mk["log"] == target] or matches
+        if len(matches) > 1:
+            disp, here = f"{_caller_short(caller_rel)} -> {target}", resolved_area(caller_rel)
             if disp not in ambiguous_calls:
                 ambiguous_calls.append(disp)
+            if here and any(resolved_area(mk["file"]) not in (None, here) for mk in matches) and (caller_rel, target) not in seen:
+                seen.add((caller_rel, target))
+                uncovered.append((caller_rel, target))
             continue
         mk = matches[0]
         target_rel = mk["file"]
@@ -1018,6 +1028,11 @@ def python_test_for(root, name):
 def python_is_browser(path):
     return "crates/agent-gateway/tests/ui/" in pathlib.Path(path).as_posix()
 
+def python_cmd(path, cls, func, text):
+    """真是 unittest 的类才当脚本跑，别的（顶上的函数、普通的类）都交给 pytest。"""
+    if cls and re.search(rf"(?m)^class\s+{re.escape(cls)}\s*\([^)]*TestCase", text):
+        return [sys.executable, "-I", str(path), "-v", f"{cls}.{func}"]
+    return [sys.executable, "-I", "-m", "pytest", "-v", "::".join([str(path), *([cls] if cls else []), func])]
 def run_python_test(root, path, cls, func, system, name=None):
     if python_is_browser(path) and system not in ("linux", "nightly"):
         return None, "judged on linux"
@@ -1025,13 +1040,7 @@ def run_python_test(root, path, cls, func, system, name=None):
         text = pathlib.Path(path).read_text(encoding="utf-8", errors="replace")
     except OSError:
         text = ""
-    use_pytest = ("unittest" not in text) and (cls is None)
-    if use_pytest:
-        cmd = [sys.executable, "-I", "-m", "pytest", "-v", f"{path}::{func}"]
-    else:
-        cmd = [sys.executable, "-I", str(path), "-v"]
-        if cls:
-            cmd.append(f"{cls}.{func}")
+    cmd = python_cmd(path, cls, func, text)
     try:
         r = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=300,
                            encoding="utf-8", errors="replace")
@@ -1086,20 +1095,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
             if data.get("system") and data.get("system") not in (system, None) and system not in ("nightly", "hand"):
                 if data.get("system") != system:
                     errors.append(f"results are for another system: {data.get('system')}")
-    def _entry_paths(e):
-        card = cards.get(e.get("card"))
-        if not isinstance(card, dict):
-            return None
-        name = e.get("name")
-        paths = []
-        for c in card.get("cases") or []:
-            if isinstance(c, dict) and c.get("name") == name:
-                w = c.get("where")
-                if isinstance(w, str) and w.startswith("test:"):
-                    paths.append(w[5:].split("::")[0])
-        paths.extend(p for p in card.get("tests") or [] if isinstance(p, str))
-        return paths or None
-    tests = {e.get("name"): matched_result(data, e.get("name"), root, paths=_entry_paths(e))
+    tests = {e.get("name"): matched_result(data, e.get("name"), root, case_files(cards.get(e.get("card")), e.get("name")))
              for e in entries if isinstance(e.get("name"), str)} if data else {}
 
     eval_out = eval_lines(root, merged)
@@ -1140,7 +1136,8 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
                     said = stub_cards(chk.get("output"), _read_seam_log(seam_dir, name))
                     errors.extend(f"no stub {z} in this run" for z in extra if chk.get("status") != "failed" or z not in said)
         pid = piece_id(e)
-        status["total"][pid] = status["total"].get(pid, 0) + 1
+        if lane in ("ci", system) and judged_on(root, cards, e):
+            status["total"][pid] = status["total"].get(pid, 0) + 1
         if lane == "eval":
             continue
         if lane == "nightly":
@@ -1463,7 +1460,7 @@ def _proof_assertion_reason(out, root=None, first_sha=None):
         return "", "no test output"
     if re.search(r"(?m)^error\[E\d+\]|error: could not compile", out) and not re.search(r"(?m)^(?:test\s|FAIL:|ERROR:)", out):
         return "", "compile failure"
-    if re.search(r"(?m)^ERROR:", out):
+    if re.search(r"(?m)^ERROR:", out) and "panicked at" not in out:
         return "", "ERROR line is not an assertion"
     mfail = re.search(r"(?m)^FAIL:\s+test_\S*.*$", out)
     if mfail:
@@ -1471,7 +1468,7 @@ def _proof_assertion_reason(out, root=None, first_sha=None):
     mpy = re.search(r"(?m)^FAILED\s+\S+::test_\S*\s+-\s*(?:AssertionError|assert |Failed:).*$", out)
     if mpy:
         return mpy.group(0)[:2000], ""
-    if re.search(r"(?m)^(?:ERROR:|FAILED\s+\S+::)", out):
+    if re.search(r"(?m)^(?:ERROR:|FAILED\s+\S+::)", out) and "panicked at" not in out:
         return "", "python error is not an assertion"
     ms = list(re.finditer(r"panicked at (.+):(\d+):(\d+):", out))
     if not ms:
@@ -1518,6 +1515,9 @@ def _python_log_results(first_dir):
         add = lambda n, *x: out.setdefault(n, []).append(x)
         for m in re.finditer(rf"(?m)^(?:test_?(\w+)\s*(?:\([^)]*\))?\s+\.\.\.\s+ok\b|PASSED\s+\S+::test_?(\w+){ok}|\S+::test_?(\w+){ok}\s+PASSED\b)", text):
             add(next(g for g in m.groups() if g), "passed", "", "")
+        for m in re.finditer(r"(?ms)^test_?(\w+) \([^)\n]*\)(.*?)(?=^test_?\w+ \(|^[=-]{20,}$|\Z)", text):  # 说明文字占第二行的、中间印过东西的
+            if re.search(r"\bok\s*\Z", m[2]) and not re.search(r"\.\.\. (?:FAIL|ERROR|skipped)", m[2]) and m[1] not in out:
+                add(m[1], "passed", "", "")
         for m in re.finditer(r"(?ms)^(FAIL|ERROR): test_?(\w+)(.*?)(?=^={20,}$|^-{20,}\nRan |\Z)", text):  # unittest 的一段
             real = m[1] == "FAIL" and "AssertionError" in m[3]
             add(m[2], "failed", m[0][:2000], "" if real else f"unittest {m[1]}: no AssertionError")
@@ -1637,7 +1637,7 @@ def cmd_red_cmd(a, root):
     return 0
 
 
-def run_tests_now(root, names, system):
+def run_tests_now(root, names, system, python_only=False):
     dyn = []
     rust_names = []
     for nm in names:
@@ -1650,7 +1650,7 @@ def run_tests_now(root, names, system):
                     sys.stdout.write(out)
                     sys.stdout.flush()
                 dyn.append(pres)
-        elif find_test_file(root, nm):
+        elif not python_only and find_test_file(root, nm):
             rust_names.append(nm)
     if rust_names:
         expr = " | ".join(f"test(/(^|::){re.escape(n)}$/)" for n in rust_names)
@@ -1763,11 +1763,6 @@ def cmd_proof(a, root):
             if run_err:
                 print(run_err)
                 return 1
-    card_paths = set(p for p in card.get("tests") or [] if isinstance(p, str))
-    for c in card.get("cases") or []:
-        w = c.get("where") if isinstance(c, dict) else None
-        if isinstance(w, str) and w.startswith("test:"):
-            card_paths.add(w[5:].split("::")[0])
     cases_out = {}
     for c in card.get("cases") or []:
         if not isinstance(c, dict) or not c.get("name"):
@@ -1789,7 +1784,7 @@ def cmd_proof(a, root):
         if first_dir is None:
             e = entry_by_name.get(name)
             if card.get("kind") == "outer" and e is not None and not case_by_all.get(name):
-                found = matched_result({"tests": current_outer_tests}, name, root)
+                found = matched_result({"tests": current_outer_tests}, name, root, case_files(card, name))
                 if found is None:
                     ent = {"status": "failed", "assertion": "", "red_after_break": False}
                 elif found.get("status") == "passed":
@@ -1820,12 +1815,7 @@ def cmd_proof(a, root):
                 ent["run_ok"] = _trial_run_ok(root, name, _pr_body(root), c.get("run") if isinstance(c.get("run"), str) else "", card.get("runs") if isinstance(card.get("runs"), list) else None)
             cases_out[name] = ent
             continue
-        case_paths = None
-        if where.startswith("test:"):
-            case_paths = [where[5:].split("::")[0]]
-        elif card_paths:
-            case_paths = sorted(card_paths)
-        found, ambiguous = _proof_lookup(first_tests, name, case_paths, root)
+        found, ambiguous = _proof_lookup(first_tests, name, case_files(card, name), root)
         reason = ""
         if ambiguous:
             status, assertion = "failed", ""
@@ -1882,7 +1872,7 @@ def cmd_mine(a, root):
     if data is None and not a.results:
         e_names = [e["name"] for e in reg.get("outer", []) if isinstance(e, dict) and isinstance(e.get("name"), str)
                    and a.card in (e.get("card"), *(e.get("by") or [])) and judged_here(root, cards, e, a.on, a.runner_os)]
-        dyn_tests, run_err = run_tests_now(root, e_names, a.on)
+        dyn_tests, run_err = run_tests_now(root, e_names, a.on, a.python_only)
         if run_err:
             print(run_err)
             return 1
@@ -1904,7 +1894,7 @@ def cmd_mine(a, root):
     tid = a.card
     bc_mine = branch_card(root)
     own_unmerged = (bc_mine == tid)
-    tests = {e.get("name"): matched_result(data, e.get("name"), root)
+    tests = {e.get("name"): matched_result(data, e.get("name"), root, case_files(cards.get(e.get("card")), e.get("name")))
              for e in reg.get("outer", []) if isinstance(e, dict) and isinstance(e.get("name"), str)} if data else {}
     for e in reg.get("outer", []):
         if not isinstance(e, dict) or tid not in (e.get("card"), *(e.get("by") or [])) \
@@ -2000,7 +1990,6 @@ def cmd_report(a, root):
     if getattr(a, "merged", None):
         merged = {x for x in a.merged.split(",") if x}
     rp = a.results or str(root / "target/outer" / f"results-{a.on}.json")
-    data, _ = load_results(rp, root)
     rp_path = pathlib.Path(rp)
     if not rp_path.is_absolute():
         rp_path = root / rp_path
@@ -2031,7 +2020,9 @@ def cmd_report(a, root):
         ci = [e for e in p["entries"] if entry_lane(e) == "ci" and judged_on(root, cards, e)]
         waiting = [e for e in ci if any(x not in merged for x in e.get("by") or [])]
         where = {e.get("name"): judged_on(root, cards, e) for e in ci if e not in waiting}
+        files = {e.get("name"): case_files(cards.get(e.get("card")), e.get("name")) for e in ci}
         if not ci:
+            files = {row.get("selector"): [row["file"]] for row in bridges if row.get("file")}
             where = {row.get("selector"): row.get("systems") or list(ALL_OS) for row in bridges
                      if STAGE_ORDER.get(str(row.get("first_due")), 0) == STAGE_ORDER.get(str(p.get("stage")), -1)
                      and mine & {row.get("owner"), *(row.get("providers") or [])}}
@@ -2041,7 +2032,7 @@ def cmd_report(a, root):
             continue
         no_res, resolved = set(), {}
         for n, systems in where.items():  # 该判的系统一个都不能少，少了就不算绿
-            got = {s: matched_result({"tests": sys_data[s]}, n, root) if s in sys_data else None for s in systems}
+            got = {s: matched_result({"tests": sys_data[s]}, n, root, files.get(n)) if s in sys_data else None for s in systems}
             no_res |= {s for s, x in got.items() if x is None}
             if got and all(passed(x) for x in got.values()):
                 resolved[n] = {"status": "passed"}
@@ -2106,6 +2097,7 @@ def main(argv=None):
             p.add_argument("--seam-log", default=None)
         if name == "mine":
             p.add_argument("card")
+            p.add_argument("--python-only", action="store_true")
         if name == "proof":
             p.add_argument("--card", required=True)
             p.add_argument("--first", default=None)
@@ -2120,6 +2112,9 @@ def main(argv=None):
             p.add_argument("--sha", default=None)
             p.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
+    for out in (sys.stdout, sys.stderr):
+        if hasattr(out, "reconfigure"):
+            out.reconfigure(encoding="utf-8", errors="replace")
     root = pathlib.Path(a.root).resolve()
     reg = registry_path(root)
     if reg is not None and not isinstance(load_json(reg), dict):

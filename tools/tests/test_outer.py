@@ -1457,6 +1457,107 @@ class OuterOneRuleChecks(unittest.TestCase):
                     self.assertEqual(bool(got["assertion"]), good, (said, r.stdout, got))
 
 
+class OuterWhereTheBodyLives(unittest.TestCase):
+    """正文写在哪个文件、用什么跑、日志长什么样，四个命令看法要一样。"""
+
+    def card(self, *names, **kw):
+        kw.setdefault("tests", ["tests/scenarios/tests/outer_x33.rs"])
+        return [c for c in outer_cards() if c["id"] != "P15-X33"] + [
+            mkcard("P15-X33", kind="outer", cases=[mkcase(n, where="outer") for n in names], **kw)]
+
+    def test_body_in_an_edited_test_file_counts_everywhere(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rust = "#[test]\nfn daily_items() {{ assert!({}); }}\n"
+            root = outer_repo(tmp, [entry("daily_items")], self.card("daily_items", edits=["tests/scenarios/tests/daily.rs"]),
+                              merged=["P15-L07"], files={"tests/scenarios/tests/daily.rs": rust.format("true"),
+                                                         "tests/consumer/tests/other.rs": rust.format("true"),
+                                                         "tests/scenarios/Cargo.toml": '[package]\nname = "scenarios"\n',
+                                                         "tests/consumer/Cargo.toml": '[package]\nname = "consumer"\n'})
+            res = [{"name": "daily_items", "binary": "scenarios::daily", "status": "passed", "output": ""}]
+            write_results(root, "target/outer/results-linux.json", results(root, res))
+            r = run_outer(root, "gate", "--on", "linux")
+            self.assertNotIn("no test named", r.stdout)
+            self.assertIn("books-1  1 of 1 green", r.stdout)
+            self.assertEqual(run_outer(root, "mine", "P15-X33", "--results", "target/outer/results-linux.json").returncode, 0)
+            write_results(root, "target/outer/results/linux.json", results(root, res))
+            r = run_outer(root, "report", "--dry-run", "--results", "target/outer/results")
+            self.assertIn("block/books-1 success 1 of 1", r.stdout)
+            red = [{"name": "daily_items", "binary": "scenarios::daily", "status": "failed", "assertion": True,
+                    "output": "thread 'daily_items' panicked at tests/scenarios/tests/daily.rs:2:20:\nassertion failed: false\n"}]
+            write_results(root, "target/tdd/first/junit.json", results(root, red))
+            git(root, "checkout", "-b", "task/P15-X33"); write(root, "a.txt"); git(root, "add", "."); git(root, "commit", "-m", "first")
+            r = run_outer(root, "proof", "--card", "P15-X33", "--first", "target/tdd/first")
+            self.assertNotIn("not in the first round", r.stdout)
+
+    def test_python_files_run_the_way_they_are_written(self):
+        m = outer_mod()
+        case = "import unittest\nclass T(unittest.TestCase):\n    def test_x(self):\n        self.assertTrue({})\n" \
+               "if __name__ == '__main__':\n    unittest.main()\n"
+        for text, cls, end in (("from unittest import mock\ndef test_x():\n    pass\n", None, "f.py::test_x"),
+                               ("import unittest\nclass TestX:\n    def test_x(self):\n        pass\n", "TestX", "f.py::TestX::test_x"),
+                               (case, "T", "T.test_x")):
+            cmd = m["python_cmd"]("f.py", cls, "test_x", text)
+            self.assertEqual((cmd[-1], "pytest" in cmd), (end, end != "T.test_x"), text)
+        with tempfile.TemporaryDirectory() as tmp:
+            for val, want in ((True, "passed"), (False, "failed")):
+                res, _ = m["run_python_test"](pathlib.Path(tmp), write(tmp, f"test_{val}.py", case.format(val)), "T", "test_x", "linux", name="x")
+                self.assertEqual(res["status"], want, res)
+
+    def test_first_round_log_reads_every_shape_of_ok(self):
+        read = outer_mod()["_python_log_results"]
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, "python.log", "test_a (m.T.test_a) ... ok\ntest_b (m.T.test_b)\nSays what it does. ... ok\n"
+                  "test_c (m.T.test_c) ... some output\nok\ntest_d (m.T.test_d)\nIt breaks. ... FAIL\ntest_e (m.T.test_e) ... skipped 'no'\n\n"
+                  "======================================================================\nFAIL: test_d (m.T.test_d)\nIt breaks.\n"
+                  "----------------------------------------------------------------------\nAssertionError: 1 != 2\n\n"
+                  "----------------------------------------------------------------------\nRan 5 tests in 0.001s\n")
+            got = {k: [x[0] for x in v] for k, v in read(pathlib.Path(tmp)).items()}
+            self.assertEqual(got, {"a": ["passed"], "b": ["passed"], "c": ["passed"], "d": ["failed"]})
+
+    def test_rust_panic_wins_over_a_printed_error_line(self):
+        why = outer_mod()["_proof_assertion_reason"]
+        out = "ERROR: the fake server said no\nthread 'a' panicked at crates/a/tests/b.rs:3:5:\nassertion `left == right` failed\n"
+        self.assertEqual(why(out)[1], "")
+        self.assertTrue(why(out)[0])
+        self.assertTrue(why("ERROR: test_x (m.T.test_x)\nKeyError: 1\n")[1])
+
+    def test_green_total_counts_only_what_this_run_judges(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            es = [entry("a"), entry("n", on=["nightly"]), entry("h", on=["hand"]), entry("e", level="eval")]
+            root = outer_repo(tmp, es, outer_cards(), merged=["P15-L07"])
+            make_red(root, "a", status="passed", output="")
+            self.assertIn("books-1  1 of 1 green", run_outer(root, "gate", "--on", "linux").stdout)
+
+    def test_unclear_call_counts_as_not_crossed(self):
+        m = outer_mod()
+        later = lambda log: f'pub fn later() {{ mark!("{log}"); }}\n'
+        twin = lambda log: f'impl X {{ pub fn later(&self) {{ mark!("{log}"); }} }}\n'
+        cases = [{"later.rs": later("approve::later")}, {"later.rs": later("approve::later"), "other.rs": twin("approve::later_x")},
+                 {"later.rs": later("approve::one"), "other.rs": twin("approve::two")}]
+        for i, files in enumerate(cases):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = outer_repo(tmp, [], outer_cards(), files={
+                    "crates/agent-runner/src/verify/frame.rs": "fn x() { approve::later(); }\n",
+                    **{f"crates/agent-runner/src/approve/{k}": v for k, v in files.items()}})
+                uncovered = m["compute_cross"](root, m["load_registry"](root), m["load_cards"](root), set())[0]
+                self.assertEqual([t for _, t in uncovered], ["approve::later" if i else uncovered[0][1]], (files, uncovered))
+
+    def test_first_round_replay_does_not_build_the_workspace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            py = ("import unittest\nclass T(unittest.TestCase):\n    def test_ui_x(self):\n        self.fail('1 != 2')\n"
+                  "if __name__ == '__main__':\n    unittest.main()\n")
+            root = outer_repo(tmp, [entry("ui_x"), entry("in_rust")], outer_cards(), branch="task/P15-X33",
+                              files={"tools/tests/outer_y.py": py, "tests/s/tests/r.rs": "#[test]\nfn in_rust() {}\n"})
+            bindir = pathlib.Path(tmp) / "bin"
+            cargo = write(bindir, "cargo", "#!/bin/sh\necho called >> \"$CARGO_LOG\"\n"); cargo.chmod(0o755)
+            env = {"PATH": f"{bindir}:{os.environ['PATH']}", "CARGO_LOG": str(pathlib.Path(tmp) / "cargo.log")}
+            r = run_outer(root, "mine", "P15-X33", "--python-only", env=env)
+            self.assertIn("FAIL: test_ui_x", r.stdout)
+            self.assertFalse((pathlib.Path(tmp) / "cargo.log").exists())
+        text = (REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertIn('*"outer.py mine"*) extra=" --python-only" ;;', text)
+
+
 class OuterNotesAndWiring(unittest.TestCase):
     def test_notes_gate_vars_bracket_and_suite_if(self):
         g = runpy.run_path(str(GATE))

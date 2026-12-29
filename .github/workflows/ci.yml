@@ -1194,6 +1194,7 @@ jobs:
                 case "$part" in
                   *python3*)
                     case "$part" in
+                      *"outer.py mine"*) extra=" --python-only" ;;
                       *pytest*) extra=" -rA" ;;
                       *unittest*|*test_*.py*) extra=" -v" ;;
                       *) extra="" ;;
