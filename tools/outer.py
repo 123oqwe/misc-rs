@@ -41,7 +41,6 @@ def registry_path(root):
         if p.is_file():
             return p
     return None
-
 def load_registry(root):
     p = registry_path(root)
     if p is None:
@@ -52,7 +51,6 @@ def load_registry(root):
     for k, d in (("outer", []), ("blocks", []), ("pieces", []), ("no_block", []), ("areas", {}), ("tables", {})):
         data.setdefault(k, d)
     return data
-
 def load_cards(root):
     cards = {}
     tdir = root / "docs/tasks"
@@ -68,19 +66,15 @@ def load_cards(root):
             if isinstance(t, dict) and isinstance(t.get("id"), str):
                 cards[t["id"]] = t
     return cards
-
 def git(root, *args):
     r = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace")
     return r.returncode, r.stdout.strip(), r.stderr.strip()
-
 def git_head(root):
     rc, out, _ = git(root, "rev-parse", "HEAD")
     return out if rc == 0 else ""
-
 def git_tree(root):
     rc, out, _ = git(root, "rev-parse", "HEAD^{tree}")
     return out if rc == 0 else ""
-
 def branch_card(root):
     rc, out, _ = git(root, "rev-parse", "--abbrev-ref", "HEAD")
     ref = out.strip() if rc == 0 else ""
@@ -88,7 +82,6 @@ def branch_card(root):
         ref = os.environ.get("GITHUB_HEAD_REF") or ""
     m = re.fullmatch(r"task/((?:P[0-3]-[A-Z]\d\d|P15-[A-Z]\d\d))", ref.strip())
     return m.group(1) if m else None
-
 def history_state(root):
     """返回 (merged_ids, error)。只认第一父链上真正编进去的卡；浅历史拒绝。"""
     rc, count, _ = git(root, "rev-list", "--count", "HEAD")
@@ -126,7 +119,6 @@ def history_state(root):
     if bc:
         merged.add(bc)
     return merged, None
-
 def history_at(root, sha):
     merged = set()
     ref = sha
@@ -146,7 +138,6 @@ def history_at(root, sha):
             if m:
                 merged.add(m.group(1))
     return merged
-
 def entry_lane(e):
     if e.get("level") == "eval":
         return "eval"
@@ -1511,7 +1502,7 @@ def cmd_filter(a, root):
         judged, excluded = _judged_now(root, reg, cards, system, merged, getattr(a, "runner_os", None))
         print(f"登记 {len(entries)} 条，这一遍判 {len(judged)} 条，排除 {len(excluded)} 条", file=sys.stderr)
         names = excluded if getattr(a, "not_due", False) else judged
-        expr = (" | ".join(f"test(={n})" for n in sorted(set(names)))) if names else "none()"
+        expr = (" | ".join(f"test(/(^|::){re.escape(n)}$/)" for n in sorted(set(names)))) if names else "none()"
         cfg_out = getattr(a, "config_out", None)
         cfg_block = getattr(a, "config_blocking_out", None)
         if cfg_out:
@@ -1540,8 +1531,15 @@ def cmd_filter(a, root):
     return 0
 
 
+_BODY_CACHE = {}
+
+
 def _body_present(root, name):
+    key = (str(root), name)
+    if key in _BODY_CACHE:
+        return _BODY_CACHE[key]
     if name in _test_file_index(root):
+        _BODY_CACHE[key] = True
         return True
     for base in (root / "tests", root / "crates", root / "tools"):
         if not base.is_dir():
@@ -1552,7 +1550,9 @@ def _body_present(root, name):
             except OSError:
                 continue
             if re.search(rf"\b(?:fn|def)\s+(?:test_)?{re.escape(name)}\s*\(", text):
+                _BODY_CACHE[key] = True
                 return True
+    _BODY_CACHE[key] = False
     return False
 
 
@@ -2248,13 +2248,13 @@ def cmd_report(a, root):
     sha = a.sha or git_head(root)
     repo = os.environ.get("GITHUB_REPOSITORY") or "123oqwe/openagent"
     pieces = [p for p in (reg.get("pieces") or []) if isinstance(p, dict)]
-    if not pieces:
-        seen = {}
-        for e in reg.get("outer", []):
-            if isinstance(e, dict):
-                pid = piece_id(e)
-                seen[pid] = {"id": pid, "block": e.get("block"), "stage": str(e.get("stage")), "cards": []}
-        pieces = list(seen.values())
+    seen = {p.get("id"): p for p in pieces}
+    for e in reg.get("outer", []):
+        if isinstance(e, dict):
+            pid = piece_id(e)
+            if pid not in seen:
+                p = {"id": pid, "block": e.get("block"), "stage": str(e.get("stage")), "cards": []}
+                pieces.append(p); seen[pid] = p
     ret = 0
     for p in pieces:
         pid, block = p.get("id"), p.get("block")
@@ -2265,7 +2265,7 @@ def cmd_report(a, root):
         waiting = [e for e in entries if entry_lane(e) == "ci"
                    and any(b not in merged for b in e.get("by") or [])]
         due = [e for e in entries if entry_lane(e) == "ci"
-               and all(b in merged for b in e.get("by") or [])]
+               and outer_due(root, cards, e, a.on, merged, getattr(a, "runner_os", None))]
         names = [e.get("name") for e in due]
         required = []
         if not lane_entries:
