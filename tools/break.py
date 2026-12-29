@@ -1048,12 +1048,13 @@ def _lines_outside_html_comments(body):
 
 
 def _trial_challenge_errors(manifest, challenges, pr_body=None, card_id=None):
+    errors = [f"挑战 {i}: 不是对象" for i, c in enumerate(manifest.get("challenges") or [])
+              if isinstance(manifest, dict) and isinstance(manifest.get("challenges"), list) and not isinstance(c, dict)]
     manifest_chs = _trial_manifest_challenges(manifest)
     names = _trial_challenge_names(challenges, manifest_chs)
     body = pr_body
     if body is None:
         return ["missing --pr-body file"]
-    errors = []
     if card_id is not None and (not isinstance(manifest, dict) or manifest.get("card") != card_id):
         errors.append("check.json: 卡号不对")
     seen_ids = set()
