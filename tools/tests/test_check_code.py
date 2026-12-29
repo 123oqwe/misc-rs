@@ -339,6 +339,194 @@ class CheckCodeTests(unittest.TestCase):
             commit_change(tmp, "tools/tests/test_a.sh", "sleep(1)\n")
             self.assertEqual(run_check(tmp).returncode, 1)
 
+    def test_shell_sleep_command_after_and(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "foo && sleep 5\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_argument_after_redirection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "sleep >/dev/null 5\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_inside_substitution_after_escaped_paren(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "echo \"$(echo \\) ; sleep 5)\"\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_wrapped_non_sleep_command_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "env echo sleep 5\n")
+            self.assertEqual(run_check(tmp).returncode, 0)
+
+    def test_shell_sleep_path_qualified(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "/bin/sleep 5\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_quoted_command_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "\"/bin/sleep\" 5\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_option_duration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "sleep -- 5\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_backtick_duration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "sleep `printf 5`\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_after_env_assignment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "env A=1 sleep 1\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_after_case_close(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "case x in a) sleep 1;; esac\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_after_xargs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "xargs sleep 1\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_after_redirection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", ">log sleep 5\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_after_fd_redirection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "2>/dev/null sleep 5\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_after_timeout_option(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh",
+                          "timeout --signal=TERM 5 sleep 5\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_escaped_separator_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "printf '%s' foo\\; sleep 5\n")
+            self.assertEqual(run_check(tmp).returncode, 0)
+
+    def test_shell_sleep_in_double_quoted_substitution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "echo \"$(sleep 5)\"\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_in_double_quoted_backtick(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "echo \"`sleep 5`\"\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_after_time(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "time sleep 5\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_after_timeout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "timeout 5 sleep 6\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_after_nohup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "nohup sleep 5\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_after_assignment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "A=1 sleep 5\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_after_backtick(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "echo `sleep 5`\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_after_pipeline_negation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "! sleep 5\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_keyword_in_echo_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "echo do sleep 5\n")
+            self.assertEqual(run_check(tmp).returncode, 0)
+
+    def test_shell_sleep_after_paren(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "(sleep 1; echo x) &\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_after_brace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "{ sleep 1; echo x; }\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_after_else(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh",
+                          "if true; then echo y; else sleep 1; fi\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_in_quoted_parens_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "echo \"(sleep 5)\"\n")
+            self.assertEqual(run_check(tmp).returncode, 0)
+
+    def test_shell_sleep_previous_comment_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "# 等：等后台写完\nsleep 5\n")
+            self.assertEqual(run_check(tmp).returncode, 0)
+
+    def test_shell_sleep_in_quotes_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "echo \"sleep 5\"\n")
+            self.assertEqual(run_check(tmp).returncode, 0)
+
+    def test_shell_sleep_in_comment_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "# sleep 5\n")
+            self.assertEqual(run_check(tmp).returncode, 0)
+
     def test_shell_rust_comments_and_macro_delims_6(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
