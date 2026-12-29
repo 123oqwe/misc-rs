@@ -170,7 +170,7 @@
      "then": "只有第一份过；后三份退出码 1，依次写 `twice: too few: 40 of 100`、`sample packs: no result for the eight steps`、`sample packs ran on another build`。凭证组另判，同包全套凭证附卷、变异与 UX07 完整才过；缺项、错包、漏报均红"},
     {"name": "audit_zero_and_thirty_daily_things", "kind": "ok", "where": "gate:4",
      "given": "核账十二条，好用门 30 件，该问门 24 件，都在候选提交上跑",
-     "when": "场景、断电、浏览器长走三处存下的核账（`batch` 的产物，一场景一份）按系统放进 `target/gate/A/audit/<系统>/`，两台长跑机器第 72 小时存的那两份放进 `linux/`，每个目录跑一次 `audit.py --sum`，写成 `target/gate/A/audit.json`，一个系统一栏，每晚的和 `needs_review` 照 P15-X06 看；`python3 -I evals/asks.py gate --stage A` 写成 `daily.json`",
+     "when": "场景、演练、断电、浏览器长走四处存下的核账（`batch` 的产物，一场景一份）按系统放进 `target/gate/A/audit/<系统>/`，两台长跑机器第 72 小时存的那两份放进 `linux/`，每个目录跑一次 `audit.py --sum`，写成 `target/gate/A/audit.json`，一个系统一栏，每晚的和 `needs_review` 照 P15-X06 看；`python3 -I evals/asks.py gate --stage A` 写成 `daily.json`",
      "then": "每个系统十二条全是 0，少一栏、没有 `nightly.json` 就不过，核账脚本自己报错的写 `audit failed to run`、不算 0；两台长跑机器的那两份少一份就不过，写 `no soak audit from <机器>`；和那台自己的 `run.jsonl` 里那一小时的 `audit_sha256` 对不上的也不过，写 `soak audit from <机器> was changed`；`linux/` 里浏览器长走那六份少一份也不过，写 `no audit from test_walk.py`；24 件每件正好问一次（Windows 上第 2 件不跑，是 23 件）；30 件全做完，一共问的不超过 3 次（没有隔离的系统 4 次，《04》第 8 节）。每晚场景、断电、故障、浏览器长走的作业结论不是 `success` 的（红了、被取消、没跑完、被跳过都算；没有新提交、`nightly_pick.py run` 输出 `skip` 的那夜不算）、`needs_review` 里的每一条，都在 `docs/gates/A-verdicts.json` 写了结论：每晚的写是哪个提交修好的，或者凭什么说是架子自己的毛病，再加那条后来绿了的运行号；没写、只是重跑变绿、写的是违规的、给别的候选写的、抄的那一项和这次对不上的，不过（《04》7.2）"},
     {"name": "seventy_two_hours_stays_flat", "kind": "ok", "where": "gate:7",
      "given": "台架交上来的 72 小时记录：两台机器，装的是候选包",

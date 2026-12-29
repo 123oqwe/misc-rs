@@ -491,7 +491,7 @@
    "os": ["linux", "macos"],
    "benign": ["consumer_without_extra_unchanged"],
    "fixtures": ["tests/data/drill/claude-plugin/", "tests/data/drill/connections/", "tests/data/drill/hooks/", "tests/data/drill/program/", "tests/data/drill/research/"],
-   "notes": "不写产品代码：`owns`、`edits` 里不许有 `crates/` 下的源码，脚本查（第 21 项）。Rust 的那几种口子归 P15-X27，这里不重复。触发源和前端两条路归 `auto`、`gateway`，这里只测包和授权。",
+   "notes": "不写产品代码：`owns`、`edits` 里不许有 `crates/` 下的源码，脚本查（第 21 项）。Rust 的那几种口子归 P15-X27，这里不重复。触发源和前端两条路归 `auto`、`gateway`，这里只测包和授权。 起了真程序、留下会话日志的演练，收尾自己跑 `evals/audit.py`，十二条都要是 0，带 `--save <测试函数名>`（P15-X01；作业设了 `OA_AUDIT_DIR` 才存，批门才看得到里面的 `needs_review`）；只读文件、只编译的不核，在用例旁边写一句为什么。",
    "kind": "tests",
    "how": {"say": "不会 Rust 也能加东西：钩子、连接、命令行程序、别家的插件，各有一段照抄能跑的说明，机器逐字对过。",
     "use": [
