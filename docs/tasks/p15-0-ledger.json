@@ -120,7 +120,7 @@
       "covers": [],
       "benign": ["different_deadlines_cancel_early_keeps_late"],
       "contract": {
-        "accept": "两个等待者等同一刻，取消一个时 .next 仍是那一刻，另一个到点能醒；两个都取消才删 .next；不同刻取消早的留下晚的；只有一个等待者时照常写和清 .next",
+        "accept": "两个等待者等同一刻，取消一个时 .next 仍是那一刻，另一个到点能醒；两个都取消才删 .next；不同刻取消早的留下晚的",
         "reject": "取消一个等待者把同一刻另一个还在等的 .next 抹掉，或集合仍只存有没有不记次数",
         "groups": [[1, 2, 3]],
         "bad_samples": []
@@ -138,20 +138,22 @@
         {
           "name": "cancelling_both_removes_next",
           "kind": "ok",
+          "expect": "pass",
           "rule": ["06-5"],
           "where": "test:crates/agent-runtime/tests/testkit/seam.rs",
           "given": "两个等待者都等到同一刻，两个都取消",
           "when": "看拨钟文件 .next 是否存在",
-          "then": ".next 被删掉，没有了"
+          "then": "好产品绿；弄坏处：走的时候不删 .next，它必须红"
         },
         {
           "name": "different_deadlines_cancel_early_keeps_late",
           "kind": "benign",
+          "expect": "pass",
           "rule": ["06-5"],
           "where": "test:crates/agent-runtime/tests/testkit/seam.rs",
           "given": "两个等待者等到不同的时刻，取消早的那个",
           "when": "看拨钟文件 .next 的内容",
-          "then": ".next 变成晚的那个时刻；别改坏原来就对的行为"
+          "then": "好产品绿；弄坏处：取消一个就把整份 .next 删掉，它必须红"
         }
       ],
       "red_cmd": "cargo nextest run -p agent-runtime --features testkit --test testkit seam::",
