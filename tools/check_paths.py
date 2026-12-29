@@ -89,7 +89,7 @@ def _words(lines):
         starts = top[1] is None and k and words[k - 1] in "{,}"
         if top[0] == "{" and w == "..":
             top[2][".."] = True
-        elif top[0] == "{" and starts and w.isidentifier() and w not in top[2] and (after[:1] == [":"] or after[:1] in ([",", "}"],)):
+        elif top[0] == "{" and starts and w.isidentifier() and w not in top[2] and (after[:1] == [":"] or after[:1] in ([","], ["}"])):
             top[1] = (next(UNIT_IDS), None); top[2][w] = True; top[3].append(top[1])
         elif top[0] == "match" and starts and w != "}":
             top[1] = (next(UNIT_IDS), top[2].setdefault("match", next(UNIT_IDS))); top[3].append(top[1])
@@ -496,7 +496,7 @@ def _assert_stmts(lines):
     out, i = [], 0
     while i < len(lines):
         s = lines[i].strip()
-        if "assert" in s and not s.startswith("//") and not FN_RE.match(lines[i]):
+        if re.search(r"\b(?:debug_|prop_)?assert(?:_\w+)?[!(]|\bassert_\w+\s*\(", s) and not s.startswith("//") and not FN_RE.match(lines[i]):
             start, buf = i, [s]
             c = _clean(lines[i])
             bal = sum(c.count(x) for x in "({[") - sum(c.count(x) for x in ")}]")
