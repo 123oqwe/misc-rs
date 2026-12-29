@@ -128,7 +128,8 @@ def _has_patch_cases(ch):
             and isinstance(ch.get("cases"), list) and bool(ch.get("cases")))
 
 def _is_result_only_challenge(ch):
-    return isinstance(ch, dict) and not _has_script(ch) and not _has_patch_cases(ch)
+    return (isinstance(ch, dict) and not _has_script(ch) and not _has_patch_cases(ch)
+            and not any(str(ch.get(k) or "").strip() for k in ("patch", "bad", "red_says", "assertion", "cases")))
 
 def _trial_result_entry(card, ch):
     return _is_trial_card(card) and _is_result_only_challenge(ch)
@@ -560,6 +561,8 @@ def _trial_outcomes_errors(meta, outcomes, expected_head):
     skip = outcomes.get("skip")
     if skip is not None and skip != "trial challenges ok":
         errors.append(f"outcomes.skip 不是 trial challenges ok: {skip}")
+    if skip != "trial challenges ok" and outcomes.get("trial_challenges") is None:
+        errors.append("trial challenges 没有通过")
     failed = outcomes.get("trial_challenges")
     if failed is not None:
         if not isinstance(failed, list) or not failed:
@@ -593,11 +596,13 @@ def _trial_outcomes_errors(meta, outcomes, expected_head):
     return errors
 
 
-def verify_outcomes(selected, meta, outcomes, expected_head, expected=None, trial=False):
+def verify_outcomes(selected, meta, outcomes, expected_head, expected=None, trial=False, run_only=None):
     errors = []
+    if run_only is None:
+        run_only = trial
     if not isinstance(outcomes, dict):
         return ["outcomes 不是对象"]
-    if trial and (not isinstance(selected, list) or not selected):
+    if run_only and (not isinstance(selected, list) or not selected):
         return _trial_outcomes_errors(meta, outcomes, expected_head)
     if not isinstance(selected, list) or not selected:
         return ["没有选中的候选"]
@@ -925,8 +930,9 @@ def _is_new_test_path(rel):
     return False
 
 
-def _script_unused_new_tests(script_text, ch):
-    if not _TEST_RUNNER_BYTES_RE.search(_script_text_bytes(script_text)):
+def _script_unused_new_tests(script_text, ch, attached=()):
+    text = b"\n".join([_script_text_bytes(script_text)] + [_script_text_bytes(x) for x in (attached or [])])
+    if not _TEST_RUNNER_BYTES_RE.search(text):
         return []
     new_tests = ch.get("new_tests") if isinstance(ch, dict) else None
     if not isinstance(new_tests, list):
@@ -1024,19 +1030,24 @@ def _trial_challenge_names(challenges, manifest_chs):
 
 
 def _result_line_ok(line, token):
-    text = line.replace("`", "").strip()
-    if text.startswith("|") and text.endswith("|"):
-        text = text[1:-1].strip()
+    raw = line.replace("`", "").strip()
+    if raw.startswith("|") and raw.endswith("|"):
+        vals = [_result_line_ok(cell, token) for cell in raw.strip("|").split("|")]
+        if False in vals:
+            return False
+        return True if True in vals else None
+    text = raw
     for _ in range(3):
         text = re.sub(r"^>\s*", "", text)
+        text = re.sub(r"^#+\s*", "", text)
         text = re.sub(r"^[-*]\s*\[[ xX]\]\s*", "", text)
         text = re.sub(r"^\d+\.\s*", "", text)
         if text.startswith(("- ", "* ")):
             text = text[2:].strip()
     if text.startswith("**") and text.endswith("**"):
         text = text[2:-2].strip()
-    if text.startswith("**") and text.endswith("**"):
-        text = text[2:-2].strip()
+    elif len(text) >= 2 and text[0] in "*_" and text[-1] == text[0]:
+        text = text[1:-1].strip()
     pat = re.compile(r"^RESULT\s+" + re.escape(token) + r"(?:\s|:|$)")
     if not pat.search(text) and not re.match(r"^RESULT\s+" + re.escape(token) + r":", text):
         return None
@@ -1447,7 +1458,7 @@ def _script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
             data = _show_bytes(repo, check_sha, rel)
             if data is not None:
                 attached.append(data)
-    unused = _script_unused_new_tests(script_text, ch)
+    unused = _script_unused_new_tests(script_text, ch, attached)
     if unused:
         msg = f"{script_rel} never uses {unused[0]}"
         rec["message"] = msg
@@ -1790,6 +1801,9 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
                     outcomes["results"].append(rec)
                     return
                 files, changed_lines = _patch_files(patch_text)
+                git_files, _ = _git_patch_files(tree, patch_text)
+                if git_files:
+                    files = sorted(set(files or []) | set(git_files))
                 if not files or any(_is_test_file(f, card) for f in files):
                     rec["message"] = "补丁改了测试文件或看不出改了哪个文件"
                     outcomes["results"].append(rec)
@@ -2021,7 +2035,7 @@ def main(argv=None):
                 selected.append(cid)
                 expected[cid] = {"cases": ch.get("cases") or [], "assertion": ch.get("assertion") or "", "mode": "challenge"}
         errors += verify_checkout(manifest, meta["base"], a.head, outcomes.get("check"))
-        errors += verify_outcomes(selected, meta, outcomes, a.head, expected, trial=trial)
+        errors += verify_outcomes(selected, meta, outcomes, a.head, expected, trial=trial, run_only=run_only)
     else:
         errors = run_round(a.repo, a.card, a.base, a.head, a.check, a.outcomes, pr_body_text)
     for e in errors:
