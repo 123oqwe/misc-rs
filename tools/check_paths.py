@@ -332,9 +332,23 @@ def _no_block_comments(text):
         out.append(c); i += 1
     return "".join(out)
 def _code_mask(text):
-    t = _no_block_comments(text)
-    return re.sub(r'(?:br|r)(#*)".*?"\1|b"(?:\\.|[^"\\])*"|"(?:\\.|[^"\\])*"|b?\'(?:\\.|[^\'\\])\'',
-                  lambda m: re.sub(r"[^\n]", " ", m.group(0)), t, flags=re.S)
+    out, i, n = [], 0, len(text)
+    while i < n:
+        if text.startswith("//", i):
+            j = text.find("\n", i); i = n if j < 0 else j; continue
+        if text.startswith("/*", i):
+            depth = 1; out.append("  "); i += 2
+            while i < n and depth:
+                if text.startswith("/*", i): depth += 1; out.append("  "); i += 2
+                elif text.startswith("*/", i): depth -= 1; out.append("  "); i += 2
+                else: out.append("\n" if text[i] == "\n" else " "); i += 1
+            continue
+        c = text[i]; raw = (c == "r" and i + 1 < n and text[i + 1] in ('"', '#')) or (c == "b" and i + 1 < n and (text[i + 1] in ('"', "'") or text[i + 1] == "r"))
+        if c in ('"', "'") or raw:
+            j = _skip_lit(text, i); j = j if j > i else i + 1
+            out.append(re.sub(r"[^\n]", " ", text[i:j])); i = j; continue
+        out.append(c); i += 1
+    return "".join(out)
 
 def _attr_spans(lines):
     spans, i = {}, 0
@@ -387,11 +401,19 @@ _EXCLUDED_RETURN = {"Output", "Child", "Command", "TempDir", "PathBuf", "JoinHan
 _RAW_DECL_RE = re.compile(r'(?ms)^[ \t]*(?:(?:pub(?:\s*\([^)]*\))?\s+)?(?:const|static)\s+(?:mut\s+)?|let\s+(?:mut\s+)?)([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=\n]+)?=\s*(?=(?:br|r)(#*)")')
 _HELPER_LIT_RE = re.compile(r'(?:br|r)(#*)".*?"\1|b"(?:\\.|[^"\\])*"|"(?:\\.|[^"\\])*"|b?\'(?:\\.|[^\'\\])\'|\b(?:true|false)\b|(?<![A-Za-z0-9_])-?(?:0x[0-9a-fA-F_]+|0b[01_]+|0o[0-7_]+|[0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?)(?:u(?:8|16|32|64|128|size)|i(?:8|16|32|64|128|size)|f(?:32|64))?(?![A-Za-z0-9_])', re.S)
 def _return_excluded(lines_):
-    head = " ".join(lines_).split("{", 1)[0]; k = head.rfind("->")
+    head = " ".join(lines_); s0 = head.find("("); depth = 0; tail = head
+    if s0 >= 0:
+        i = s0
+        while i < len(head):
+            if head[i] == "(": depth += 1
+            elif head[i] == ")":
+                depth -= 1
+                if depth == 0: tail = head[i + 1:]; break
+            i += 1
+    tail = tail.split("{", 1)[0]; k = tail.find("->")
     if k < 0: return True
-    typ = head[k + 2:].split(" where ", 1)[0].strip()
-    m = re.match(r"(?:&\s*(?:'[A-Za-z_][A-Za-z0-9_]*\s+)?)?(?:mut\s+)?([A-Za-z_][A-Za-z0-9_:]*)", typ)
-    return typ in ("()", "") or bool(m and m.group(1).split("::")[-1] in _EXCLUDED_RETURN)
+    typ = tail[k + 2:].split(" where ", 1)[0].strip()
+    return typ in ("()", "") or bool(re.search(r"\b(?:" + "|".join(_EXCLUDED_RETURN) + r")\b(?!\s*=)", typ))
 def _hard_literals(lines_):
     text = _no_block_comments("\n".join(lines_)); toks = []; i = 0; n = len(text)
     while i < n:
@@ -423,13 +445,23 @@ def _helper_value_issues(ob, nb, allow_funcs, helper_funcs, mods_old, mods_new, 
     def cmap(blocks):
         return {n: {m.group(1) for _, ls, _ in segs for l in ls for m in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_]*)\b", l)} for n, segs in blocks.items()}
     oc, nc = cmap(ob), cmap(nb); tests = {n for n, segs in ob.items() if any(t for _, _, t in segs)}
-    active = tests - set(allow_funcs); shared = "/common/" in path or path.endswith("/common/mod.rs")
+    active = tests - set(allow_funcs); shared = "/common/" in path or not tests
     def bymod(blocks, mods):
         out = {}
         for n, segs in blocks.items():
             for st, ls, t in segs: out.setdefault((mods[st][0] if st < len(mods) else "", n), []).append((st, ls, t))
         return out
     obm, nbm = bymod(ob, mods_old), bymod(nb, mods_new)
+    def body_ok(name, mod, old_toks):
+        segs = nbm.get((mod, name)) or []
+        if not segs:
+            for (m2, n2), ss in nbm.items():
+                if n2 == name and m2 != mod: segs = ss; break
+        if not segs: return False
+        nt = [x for _, nl, x2 in segs if not x2 for x in _hard_literals(nl)]
+        if _subseq_seq(old_toks, nt): return True
+        # moved body to new helper called from the same root handled by caller
+        return False
     for (mod, name), segs in obm.items():
         if name in allow_funcs or name in tests: continue
         roots = {t for t in active if name in _reach({t}, oc, allow_funcs)}
@@ -440,35 +472,43 @@ def _helper_value_issues(ob, nb, allow_funcs, helper_funcs, mods_old, mods_new, 
             if name in helper_funcs and not re.search(r"\bassert\w*!|\bpanic!|\.unwrap_err\(", body): continue
             old_toks = _hard_literals(lines_)
             if not old_toks: continue
-            new_roots = set().union(*[_reach({r}, nc, allow_funcs) for r in roots]) if roots else set()
-            if shared and not roots: new_roots = {n for n, ss in nb.items() if any(not x for _, _, x in ss)}
-            if name in new_roots:
-                nt = [x for _, nl, x2 in nbm.get((mod, name), []) if not x2 for x in _hard_literals(nl)]
-                if not _subseq_seq(old_toks, nt): issues.append(f"line {st + 1}: helper literal changed or removed in {name}")
-            else:
-                cand = [_hard_literals(nl) for nn in new_roots for _, nl, x2 in nb.get(nn, []) if not x2 and not _return_excluded(nl)]
+            if not roots:
+                cand = [_hard_literals(nl) for nn, ss in nb.items() if nn not in tests for _, nl, x2 in ss if not x2 and not _return_excluded(nl)]
+                cand = cand + [_hard_literals(nl) for ss in nbm.values() for _, nl, x2 in ss if not x2]
                 if not any(_subseq_seq(old_toks, x) for x in cand): issues.append(f"line {st + 1}: helper literal changed or removed in {name}")
+                continue
+            bad = False
+            for r in roots:
+                nr = _reach({r}, nc, allow_funcs)
+                if name in nr and body_ok(name, mod, old_toks): continue
+                cand = [_hard_literals(nl) for nn in nr for _, nl, x2 in nb.get(nn, []) if not x2 and not _return_excluded(nl)]
+                if not any(_subseq_seq(old_toks, x) for x in cand): bad = True
+            if bad: issues.append(f"line {st + 1}: helper literal changed or removed in {name}")
     return issues
-def _raw_decl_issues(bl, al, mods_old, mods_new, ob, allow_funcs, helper_funcs):
-    def collect(lines, mods, blocks):
+def _raw_decl_issues(bl, al, mods_old, mods_new, ob, allow_funcs, helper_funcs, needed):
+    def collect(lines, mods):
         text = "\n".join(lines); out = collections.Counter(); fnr = _fn_blocks(lines)
         fr = [(st, st + len(ls), nm, tested, ls) for nm, ss in fnr.items() for st, ls, tested in ss]
         for m in _RAW_DECL_RE.finditer(text):
-            ln = text[:m.start()].count("\n"); row = next(((nm, tested, ls) for a, b, nm, tested, ls in fr if a <= ln < b), (None, False, []))
-            fn, tested, fls = row; j = _skip_lit(text, m.end()); val = text[m.end():j]; fbody = "\n".join(fls)
+            ln = text[:m.start()].count("\n"); fn, tested, fls = next(((nm, tested, ls) for a, b, nm, tested, ls in fr if a <= ln < b), (None, False, []))
+            j = _skip_lit(text, m.end()); val = text[m.end():j]; fbody = "\n".join(fls)
             has_a = bool(re.search(r"\bassert\w*!|\bpanic!|\.unwrap_err\(", fbody))
-            if fn and (fn in allow_funcs or (not tested and _return_excluded(fls) and not has_a) or (fn in helper_funcs and not tested and not has_a)): continue
+            if fn:
+                if fn in allow_funcs: continue
+                if not tested and (fn in helper_funcs and not has_a): continue
+                if not tested and (fn not in needed or _return_excluded(fls)): continue
             mod = mods[ln] if ln < len(mods) else ("", (), False)
-            if not _on(mod[1]): continue
-            out[(mod[0], fn, m.group(1), val)] += 1
+            nm = "" if fn else m.group(1)
+            for o in _on(mod[1]):
+                out[(o, mod[0], fn, nm, val)] += 1
         return out
-    old, new = collect(bl, mods_old, ob), collect(al, mods_new, {})
+    old, new = collect(bl, mods_old), collect(al, mods_new)
     issues = []
-    for (mod, fn, name, val), c in old.items():
-        if new[(mod, fn, name, val)] >= c: continue
-        same = any(m2 == mod and f2 == fn and n2 == name for m2, f2, n2, v2 in new)
-        if not same and sum(v for (m2, f2, n2, v2), v in new.items() if n2 == name and v2 == val) >= c: continue
-        issues.append(f"raw literal changed or removed in {name}: {val.splitlines()[0][:40]}")
+    for (o, mod, fn, name, val), c in old.items():
+        if new[(o, mod, fn, name, val)] >= c: continue
+        same = any(o2 == o and m2 == mod and f2 == fn and n2 == name for o2, m2, f2, n2, v2 in new)
+        if not same and sum(v for (o2, m2, f2, n2, v2), v in new.items() if o2 == o and n2 == name and v2 == val) >= c: continue
+        issues.append(f"raw literal changed or removed in {name or fn}: {val.splitlines()[0][:40]}")
     return issues
 
 def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False, strict_new=False, path="", skeleton=False, helper_funcs=()):
@@ -643,8 +683,13 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             top, mine = next((a, t) for a, ls, t in old_segs if a <= start < a + len(ls))
             if lost(top, fn, _lit_key(line), mine):
                 issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
+        tests = {n for n, segs in ob.items() if any(t for _, _, t in segs)}
+        active_t = tests - set(allow_funcs)
+        cm = {n: {m.group(1) for _, ls, _ in segs for l in ls for m in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_]*)\b", l)} for n, segs in ob.items()}
+        needed = set().union(*[_reach({t}, cm, allow_funcs) for t in active_t]) if active_t else set()
+        if not tests or "/common/" in path: needed = {n for n, ss in ob.items() if any(not t for _, _, t in ss)}
         issues.extend(_helper_value_issues(ob, nb, allow_funcs, helper_funcs, mods_old, mods_new, path))
-        issues.extend(_raw_decl_issues(bl, al, mods_old, mods_new, ob, allow_funcs, helper_funcs))
+        issues.extend(_raw_decl_issues(bl, al, mods_old, mods_new, ob, allow_funcs, helper_funcs, needed))
     old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs
                     for _, _, tested in segs if tested)
     new_attrs = sum(bool(re.match(r"\s*#\[(?:tokio::)?test\b", l)) for l in al)
