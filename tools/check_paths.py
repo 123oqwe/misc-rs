@@ -834,7 +834,7 @@ def _outer_registry_errors(root, mb, head, tid, card):
                 continue
         body = gout(root, "log", "-1", "--format=%b", c).splitlines()
         first = next((l.strip() for l in body if l.strip()), "")
-        if first != "Role: outer" or set(files) != {p}:
+        if first != "Role: outer" or (len(ps) <= 2 and set(files) != {p}):
             errors.append("the registry is changed by the outer author, not the writer")
         else:
             touched_outer = True

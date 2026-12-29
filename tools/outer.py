@@ -638,7 +638,15 @@ def _func_calls_and_marked(root):
     calls = []       # (caller rel, target symbol)
     for rel, text in texts:
         code = _strip_code(text, keep_strings=False)
+        imports = {}
+        for mm in re.finditer(r"\buse\s+([^;]+);", code):
+            parts = [x.strip() for x in mm.group(1).split("::")]
+            if len(parts) >= 2 and parts[-1].isidentifier() and parts[-1] != "*":
+                imports[parts[-1]] = parts[-2]
         for lineno, line in enumerate(code.splitlines(), 1):
+            for m in re.finditer(r"\b([a-z_][A-Za-z0-9_]*)\s*\(", line):
+                if m.group(1) in imports and (m.start() == 0 or line[m.start()-1] != ":"):
+                    calls.append((rel, f"{imports[m.group(1)]}::{m.group(1)}", lineno))
             for m in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_]*)::([a-z_][A-Za-z0-9_]*)\s*\(", line):
                 mod, fn = m.group(1), m.group(2)
                 prefix = line[:m.start()]
@@ -953,7 +961,7 @@ def scan_errors(root, reg, cards, merged):
         if rel in SQL_EXCEPTIONS:
             continue
         text = p.read_text(encoding="utf-8", errors="replace")
-        code = re.sub(r"\\\s*\n\s*", " ", _strip_code(text, keep_strings=True))
+        code = re.sub(r"\\\s*\n", " \n", _strip_code(text, keep_strings=True))
         for m in SQL_RE.finditer(code):
             if m.group(0).lstrip().upper().startswith("UPDATE") and not re.match(r"\s+(?:AS\s+\w+\s+)?SET\b", code[m.end():], re.I):
                 continue
