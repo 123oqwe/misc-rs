@@ -37,7 +37,7 @@
 | 文件 | 管什么 |
 |---|---|
 | `docs/tasks/*.json` | 任务卡，按领域分文件；格式以 `docs/tasks/SCHEMA.md` 为准 |
-| `docs/tasks/cross.json` | 领域 X 的卡（13 张）：golden 日志重放、运行时崩溃点、PRD 五例里的 SAFE-03（另外四例和内核的随机模拟在 `kernel.json`）、端到端验收 A1–A7、`evals/` 的题目和跑法、`nightly.yml`、门槛 G1 收口。只有测试和数据，`owns` 为空 |
+| `docs/tasks/cross.json` | 领域 X 的卡（见拓扑表）：golden 日志重放、运行时崩溃点、PRD 五例里的 SAFE-03（另外四例和内核的随机模拟在 `kernel.json`）、端到端验收 A1–A7、`evals/` 的题目和跑法、`nightly.yml`、门槛 G1 收口。只有测试和数据，`owns` 为空 |
 | `docs/tasks/frozen.json` | 冻结清单：每条 `{glob, by}` |
 | `docs/06-topology.md` 里的生成块 | `python3 -I tools/plan.py write` 生成：总览、各 phase 的波次、关键路径、冲突检查；只生成这一处，不生成别的文件。排工作顺序由 `tools/lane.sh` 和 `plan.py waves`、`plan.py next` 现算，不读生成的文件 |
 | `docs/05-runbook.md` | 一张卡从开工到合并的流程、卡住了怎么办 |

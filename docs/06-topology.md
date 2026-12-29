@@ -113,7 +113,7 @@
 | 2 | P0-G02 | Phase 0 第 2 个 PR：内核的全部类型和函数签名、手写的序列化和它的测试、内核的 AGENTS.md、include 内核源码的 spec | strong | L | `crates/agent-kernel/AGENTS.md`、`crates/agent-kernel/src/*.rs`、`crates/agent-kernel/src/decide/*.rs` 等 5 个 | P0-G01 | P0-G03 |
 | 3 | P0-G03 | Phase 0 第 3 个 PR：运行时的六个接口、上下文类型、Send 断言、真实现的 handles、guard、os 和 testkit、两个自测、include 运行时源码的 spec | strong | L | `crates/agent-runtime/src/*.rs`、`crates/agent-runtime/src/effects/*.rs`、`crates/agent-runtime/src/testkit/*.rs` 等 7 个 | P0-G02 | P0-G04 |
 | 4 | P0-G04 | Phase 0 第 4 个 PR：agent-std 和 agent-cli 的全部源码（桩和真实现）、资产文件、假模型服务器和它的自测、部署冒烟测试、include 这两个包的 spec | strong | L | `crates/agent-std/models.toml`、`crates/agent-std/profiles/default.toml`、`crates/agent-std/profiles/readonly.toml` 等 53 个 | P0-G03 | P0-G05 |
-| 5 | P0-G05 | Phase 0 第 5 个 PR：参考模型、向量和 golden、SSE 样板、向量运行器、任务卡和冻结清单、读任务卡的脚本、生成的拓扑文件、CODEOWNERS、include 它们的 spec | strong | L | `model/*`、`crates/agent-kernel/tests/common/mod.rs`、`crates/agent-kernel/tests/vectors_parse.rs` 等 120 个 | P0-G04 | P0-G06 |
+| 5 | P0-G05 | Phase 0 第 5 个 PR：参考模型、向量和 golden、SSE 样板、向量运行器、任务卡和冻结清单、读任务卡的脚本、生成的拓扑文件、CODEOWNERS、include 它们的 spec | strong | L | `model/*`、`crates/agent-kernel/tests/common/mod.rs`、`crates/agent-kernel/tests/vectors_parse.rs` 等 121 个 | P0-G04 | P0-G06 |
 | 6 | P0-G06 | Phase 0 第 6 个 PR：发布和安装（release.yml、两个安装脚本和说明、打包脚本），CI 的部署冒烟从这个 PR 起跑 | strong | L | `.github/workflows/release.yml`、`install/install.sh`、`install/install.ps1` 等 5 个 | P0-G05 | — |
 <!-- generated:end phase0 -->
 
@@ -387,5 +387,5 @@ Phase 3 不出任务卡（到 `P3-G01` 时再出）。下面是 `docs/tasks/phas
 | `needs_real` 写得对不对 | 只是声明（第 1.3 节）；对过引用图，没跑过测试 | 跑卡时红必须红、绿必须绿 |
 | 引用图 | 启发式扫描（第 1.2 节），Phase 1 起不再更新 | 不用核；以编译器为准 |
 | pi 的开关 | 按两个版本核过：本机 0.85.1（`pi --version`、`pi --help`、安装包里的文档和源码）和上游 1.9.0（tag `v1.9.0` 的文档）；执行机钉 1.9.0；没有真跑过一次 pi 会话 | `docs/05-runbook.md` 第 10 节：执行机装好后用一张内核卡试跑 |
-| `tools/lane.sh` 本身 | 没在真仓库上跑过；做过 `bash -n` 和 shellcheck；第 1、3、5、7、8、9 步的主要分支（乐观合并、main 红时停下等、旧的 Cubic 结果和重跑后的新一次尝试、必过检查缺一项、认别的卡和自己留的 `todo!()`；第 8 步只有无行内评论、重跑后等新一次尝试这一路）由 CI 的 `plan` 作业跑 `bash tools/lane_sim/run.sh` 覆盖（`tools/selftest.sh` 调它；`docs/00-assumptions.md` 6.22、6.28） | 执行机装好后先用一张 S 号的 cheap 卡试跑 |
+| `tools/lane.sh` 本身 | 已定：已在真仓库跑过，合了 200 个 PR；做过 `bash -n` 和 shellcheck；第 1、3、5、7、8、9 步的主要分支（乐观合并、main 红时停下等、旧的 Cubic 结果和重跑后的新一次尝试、必过检查缺一项、认别的卡和自己留的 `todo!()`；第 8 步只有无行内评论、重跑后等新一次尝试这一路）由 CI 的 `plan` 作业跑 `bash tools/lane_sim/run.sh` 覆盖（`tools/selftest.sh` 调它；`docs/00-assumptions.md` 6.22、6.28） | 执行机装好后先用一张 S 号的 cheap 卡试跑 |
 | strong 卡的占比 | 59.9%（第 4.0 节）；`docs/02-architecture.md` 第 16 节不另定比例，以第 4.0 节的表为准 | 不用核；哪几类卡是 `strong` 照第 16 节的规矩 |

@@ -17,7 +17,7 @@
 
 ## 决定
 
-**加 20 个库**，按批。写着“先过试验”的，用哪个照“不行怎么退”那张表的结论：
+**加 22 个库**，按批。写着“先过试验”的，用哪个照“不行怎么退”那张表的结论：
 
 | 批 | 库 | 干什么 | 自己写的话 |
 |---|---|---|---|
@@ -27,7 +27,7 @@
 | 1 | `axum 0.8.9`，只开 `http1`、`tokio` | 本机接口；控制台（批 4）也用它 | 几百行 |
 | 1 | `jiff 1.1.1` | 时区：告诉模型今天几号、限额几点恢复；批 3 的定时也用它 | 时区表每年都变，要自带一份 |
 | 1 | `ignore 0.4.35` | 判断 `.gitignore`：存档点、搜文件 | 规则容易写错，错了会把密钥文件搜出来 |
-| 1 | `reedline 0.53.0`；先过试验 T15 | 对话的输入行：粘贴多行算一条、你打字时后台来了消息不打乱 | 粘贴、中文光标、重画，各家终端都不一样。估 200–250 行 |
+| 1 | `crossterm 0.29.0`、`unicode-segmentation 1.14.0`、`unicode-width 0.2.3`；先过试验 T15 | 对话的输入行：粘贴多行算一条、你打字时后台来了消息不打乱 | 粘贴、中文光标、重画，各家终端都不一样。估 200–250 行；`reedline 0.53.0` 只留作可选对照 |
 | 1 | `fs4 1.1.1` | 只用它查磁盘还剩多少：留第一份存档点以前（批 1）、快满时不开新活（批 4） | Windows 上要写 `unsafe`，仓库不许 |
 | 2A | `similar 3.3.0` | 给人看改了什么 | 约 300 行，还要防超时 |
 | 2A | `encoding_rs 0.8.44` | 读 GBK 这类老编码的中文网页和文件 | 编码表很大，没必要自己抄一份 |
@@ -40,7 +40,8 @@
 | 3 | `hmac 0.13.0` | 验外部通知的签名 | 十几行，但写错了不报错，只会放行 |
 | 4 | `tokio-tungstenite 0.30.0`，只开 `handshake` | 飞书、企业微信、Slack、Discord 的长连接，四家共用一份 | 协议约 600 行，还要自己对付分片和心跳 |
 
-- 已经在锁文件里、改成直接依赖，不多带包：`base64`、`subtle`、`regex`、`sha2`、`nix`、`semver`、`futures-util`。`nix` 的特性补到 `process signal user fs resource term`，第 2A 批起再加 `sched mount`。`crossterm` 也是自己的直接依赖，读键、读密钥时关回显都用它，和选不选 `reedline` 无关：选了就和它用同一版，没选就用试验 T15 跑过的那一版。`rustls` 也在批 1 骨架改成直接依赖，给谨慎档的出网代理用；批 4 骨架再加 `tokio-rustls`、`aws-lc-rs`，给聊天平台的长连接和解文件用。
+- 新加的包：`crossterm 0.29.0`（MIT）、`unicode-segmentation 1.14.0`（MIT/Apache-2.0）、`unicode-width 0.2.3`（MIT/Apache-2.0），给输入行读键、按字素移动和算列宽；批 1 用，试验 T15 跑过。
+- 已经在锁文件里、改成直接依赖，不多带包：`base64`、`subtle`、`regex`、`sha2`、`nix`、`semver`、`futures-util`。`nix` 的特性补到 `process signal user fs resource term`，第 2A 批起再加 `sched mount`。`rustls` 也在批 1 骨架改成直接依赖，给谨慎档的出网代理用；批 4 骨架再加 `tokio-rustls`、`aws-lc-rs`，给聊天平台的长连接和解文件用。
 - 测试用：`proptest 1.12.0`，不进发布程序。
 - 前端五个文件直接放进仓库，记 sha256：`preact`、它的 hooks、`htm`、`@dagrejs/dagre`、`marked`（只用它拆词，不用它出 HTML）；试验 T13 不过，就换成拿这五个打好的一个文件。不要 Node，不设构建步骤。
 
@@ -67,14 +68,15 @@
 
 ## 理由和证据
 
-- 发布程序的外部包从 169 个变成约 270 个，锁文件从 226 变成约 340。最贵的三笔是输入行（22 个，全部目标合计 28 个）、登录授权（21 个）、网页转文字（20 个）；检索的 `rten` 另加 18 个，全是 Rust。**数是解析算出来的，没编译过。**
+- 输入行三库共 21 个包：从 `crossterm`、`unicode-segmentation`、`unicode-width 0.2.3` 三个，顺着 `tools/trial/line/Cargo.lock` 的 `dependencies` 找到底，去掉根 `Cargo.lock` 已有的包名，得 21 个：`convert_case crossterm crossterm_winapi derive_more derive_more-impl document-features linux-raw-sys litrs lock_api parking_lot parking_lot_core redox_syscall rustix scopeguard signal-hook signal-hook-mio unicode-segmentation unicode-width winapi winapi-i686-pc-windows-gnu winapi-x86_64-pc-windows-gnu`；加起来发布程序外部包约 270、锁文件约 340；登录授权约 21 个、网页转文字约 20 个、检索 rten 另加 18 个。试验 T15 锁文件不带 `reedline` 时 62 个、带 `reedline` 时 85 个（解析数，未编译）。
 - 新增的 C 代码只有 SQLite 一份。发布包本来就要编 C。
 - 其中 79 个新包逐个查过公告，只有 `chrono` 一条“停止维护”，不是漏洞。
 
 ## 代价和限制
 
 - SQLite 在两个 musl 目标和 Windows 上能不能编过，没试过。批 1 开工前先试（试验 T1，`P15-D01`）。
-- `reedline` 在 Windows 和 macOS 自带终端里粘贴对不对，只读过源码，没跑过。先试（试验 T15，`P15-D27`）。
+- 试验 T15 已跑：`reedline 0.53.0` 在 windows-2025 丢 Alt 码字符（见下表 T15），按卡面退路改用 `crossterm 0.29.0` 自己读键；`reedline` 保留可选特性 `try-reedline`，留着给人手动重跑，记录的失败以链接那次运行为准。真 Windows/macOS 终端手工粘贴还没试过。
+- 挑战 mixed 20 行（#402：合成表情、组合重音、全角标点、阿拉伯文、制表符混英文；换入一行全角标点 `他说：“好”——行…… → ✓ · 25°`；末行 7 个字素 `👩‍💻`、`é`、`م`、制表符、`！`、`全`、`x`，左移 7 次插「中」）：按卡面退路改用 `crossterm 0.29.0` 自己读键（`reedline 0.53.0` 在 windows-2025 把 Alt 码送来的字符以 `KeyEventKind::Release` 交来，`reedline` `enums.rs:1321` 拒绝 `Release`，组合重音和 `U+200D` 丢失，改在外层补不回来；诊断链接 https://github.com/123oqwe/openagent/actions/runs/52350130989 ）。自写读键规则（不碰终端 `keys.txt` 里每一行全走真的 `Keys::on`）：按下记字、时间、是否打进去的字（>U+FFFF 不入、带 `CONTROL` 的算非打进去的字；`CONTROL` 和 `ALT` 一起的（只在 Windows 算 AltGr）只收不是英文字母、数字的字，其余当快捷键跳过），同字连发只更新时间；松开先找同一个字、找不到再找不分大小写的记录，划掉不插入；没有，但还有 1 秒以内按下、而且是打进去的字、且不是英文字母的没松开的，划掉最早那个，不插入（先松上档键 `!`→`1`、`?`→`/`）；都没有才当 Alt 码收下；别处不清空记录。坏样本去掉 1 秒那条，`!`、`?` 两条都红。五个平台全部通过（`key_release_filter`、`key_paste_rules`、`line_builds_on_five_targets`、`thirty_pasted_lines_are_one_message`、`wide_characters_keep_the_cursor`、`challenge_mixed_unicode`、`woken_up_keeps_the_half_typed_text` 全过）：ubuntu-24.04 https://github.com/123oqwe/openagent/actions/runs/52452947451 、ubuntu-24.04-arm https://github.com/123oqwe/openagent/actions/runs/52452950466 、macos-15 https://github.com/123oqwe/openagent/actions/runs/52452953096 、macos-15-intel https://github.com/123oqwe/openagent/actions/runs/52456266571 、windows-2025 https://github.com/123oqwe/openagent/actions/runs/52452960623 。回车规则：按回车以前的 burst（10 毫秒内连按才攒，超过 10 毫秒重置）3 个以上且离上一个键不到 50 毫秒，或者回车后 15 毫秒里还有字，算换行；Alt 码的松开也算一个字；按着没松的键松开不算。`keys.txt` 里每一行都要过；默认编进去的包不含 `try-reedline`，锁文件里的包数含它。合成表情那行只比列数，各家终端画合成表情的宽度不一样，没逐个试；一行长过屏幕、折行以后的光标没试，由 P15-B38 做。P15-B38 的用例见 #409。 <!-- elision-ok -->
 - 走 `sqlx` 的 SQLite 库和 `rusqlite` 编不进同一个程序，这是读依赖声明得来的，试验 T1 里让 Cargo 真解一次。
 - 登录授权会带进九组重复版本，程序大一点。
 - `rmcp` 没有撤销令牌的函数，要自己补约 30 行。
@@ -91,9 +93,9 @@
 
 | 试验 | 先试 | 有一样不过，换什么 | 谁跑 | 结论 |
 |---|---|---|---|---|
-| T1 | `rusqlite 0.44.0`：五个目标编得过，程序多出来不超过 3 MB，边写边备份是完整的 | `rusqlite 0.43.0`，同样三条在五台机器上再跑一遍 | `P15-D01` | 还没跑 |
-| T15 | `reedline 0.53.0` | 不加它，用 `crossterm` 自己写读键，同样四段再试；五个平台用同一份 | `P15-D27` | 还没跑 |
-| T16 | 本机的 MCP 走 `rmcp`，一共六件 | 做不到的那几件自己写，同一条用例再试；`P15-C01` 照着写进 `link.rs` | `P15-D27` | 还没跑；写在 0033 |
+| T1 | `rusqlite 0.44.0`：五个目标编得过，程序多出来不超过 3 MB，边写边备份是完整的 | `rusqlite 0.43.0`，同样三条在五台机器上再跑一遍 | `P15-D01` | pick: rusqlite 0.44.0；五目标大小增量（字节）：macos-15 2015936、macos-15-intel 2042832、ubuntu-24.04 2361864、ubuntu-24.04-arm 2294776、windows-2025 1941504（均未 over budget；原 T1 运行量得）；五目标 `integrity_check=ok` 且 `pinned=copy_count`（备份边写边拷完整，writer_during>0）；`sqlx` 解不开：`sqlx-sqlite v0.8.0` 要 `libsqlite3-sys ^0.28.0`，`rusqlite v0.44.0` 带 `libsqlite3-sys v0.41.0`，Cargo 原话：`package libsqlite3-sys links to the native library sqlite3, but it conflicts with a previous package which links to sqlite3 as well` ；挑战 `challenge_wal_checkpoint_backup`（20 份钉住备份 + 20 份坏样本，ubuntu-24.04 https://github.com/123oqwe/openagent/actions/runs/52452974815 ）过 ；日志：钉住组 `done=20 moved=0`（只印不判）；没钉组 `done=20 moved=20` 后走完，副本混进了后写的行  |
+| T15 | `reedline 0.53.0` | 不加它，用 `crossterm` 自己写读键，同样四段再试；五个平台用同一份 | `P15-D27` | pick: crossterm 0.29.0 + unicode-segmentation 1.14.0 + unicode-width 0.2.3（自己写读键）；三个库许可证：crossterm MIT、unicode-segmentation MIT/Apache-2.0、unicode-width MIT/Apache-2.0；失败记录：`reedline 0.53.0` 在 windows-2025 的 `challenge_mixed_unicode` 不过。原 `reedline 0.53.0` 在 windows-2025 把 Alt 码送来的字符以 `KeyEventKind::Release` 交来，`reedline` 拒绝 `Release` 导致组合重音、`U+200D` 丢失（诊断见 https://github.com/123oqwe/openagent/actions/runs/52350130989 ），改在外层补不回来，按卡面退路换 `crossterm 0.29.0` 自己读键，见 #402；P15-B38 的用例见 #409；B-206 原来写的 `reedline` `PasteBurstHook` 由本行决定覆盖，P15-B38 照 `crossterm` 自己读键实现 Windows 粘贴连按；五台四段 + `challenge_mixed_unicode` + `key_release_filter` + `key_paste_rules` 全过（见代价和限制一节的运行链接）；Windows 只测了 `\r`（`\n` 归一成 `\r`）；默认编进去的包 62 个（不含可选对照 `reedline`）；锁文件里带着 `reedline` 时 85 个包；`serde_json` 没带进来 |
+| T16 | 本机的 MCP 走 `rmcp`，一共六件 | 做不到的那几件自己写，同一条用例再试；`P15-C01` 照着写进 `link.rs` | `P15-D27` | 六件结论见 ADR-0033 |
 | T19 | 两个小模型都真跑，依次看许可证、谁不过的平台少、分数、快慢 | 五个平台只选一个；选中的那个不过的平台（哪怕备选在那台能过），默认只按字找，另写一行 `off on: <编译目标>`，由 `P15-K06` 照着给默认。五台都不过，或者许可证两个都说不清：停下告诉 owner | `P15-K01` | 还没跑 |
 | T17 | `monty 1.7.0` | `rquickjs 0.15.0`：30 段样本先改写成同义的 JS，同样四样再跑 | `P15-D36` | 还没跑 |
 | T6 | `htmd 0.8.1` | `legible`，先测它的嵌套上限，同样 30 页再转一遍 | `P15-G05`，加库以前 | 还没跑 |

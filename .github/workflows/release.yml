@@ -80,6 +80,8 @@ jobs:
     permissions:
       contents: read
       actions: read
+      issues: read
+      statuses: read
     outputs:
       go: ${{ steps.fork.outputs.go }}
     steps:
@@ -103,14 +105,27 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: startsWith(github.ref, 'refs/tags/')
         with:
+          ref: main
           persist-credentials: false
+          fetch-depth: 0
+      - name: fetch this commit
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          if ! git fetch origin "$GITHUB_SHA"; then
+            echo "::error::cannot fetch commit $GITHUB_SHA: git fetch origin failed"
+            exit 1
+          fi
+          if ! git cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null; then
+            echo "::error::cannot fetch commit $GITHUB_SHA: not a commit after fetch"
+            exit 1
+          fi
       - name: tag matches workspace version
         if: startsWith(github.ref, 'refs/tags/')
         env:
           TAG: ${{ github.ref_name }}
         run: |
           # 读 [workspace.package] 这一节里的第一个 version = "..."。
-          version=$(awk -F'"' '/^\[/ { in_pkg = ($0 == "[workspace.package]") } in_pkg && /^version *=/ { print $2; exit }' Cargo.toml)
+          version=$(git show "$GITHUB_SHA:Cargo.toml" | awk -F'"' '/^\[/ { in_pkg = ($0 == "[workspace.package]") } in_pkg && /^version *=/ { print $2; exit }')
           if [ -z "$version" ]; then
             echo "::error::no version found in [workspace.package] of Cargo.toml"
             exit 1
@@ -128,9 +143,54 @@ jobs:
         run: |
           ok=$(gh run list --workflow ci.yml --branch main --event push --commit "$GITHUB_SHA" --json conclusion --jq '[.[] | select(.conclusion == "success")] | length')
           if [ "${ok:-0}" -lt 1 ]; then
+            # 补丁版只认 release/X.Y 分支上 push 触发的 ci.yml，且三个系统的全套都必须真跑过；PR 那遍不算。
+            branch=""
+            case "$GITHUB_REF_NAME" in
+              v*.*.*-*) ;;
+              v*.*.[1-9]*)
+                rest=${GITHUB_REF_NAME#v}
+                major=${rest%%.*}
+                rest=${rest#*.}
+                minor=${rest%%.*}
+                patch=${rest#*.}
+                case "$patch" in
+                  ''|*[!0-9]*) ;;
+                  *) [ "$patch" -gt 0 ] && branch="release/$major.$minor" ;;
+                esac
+                ;;
+            esac
+            if [ -n "$branch" ]; then
+              triggers_release=$(awk '/^on:/{f=1;next} /^[a-z]/{f=0} f && /release\//{n=1} END{print n+0}' .github/workflows/ci.yml 2>/dev/null || echo 0)
+              if [ "${triggers_release:-0}" -lt 1 ]; then
+                echo "::warning::ci.yml 不触发 $branch 的 push（on.push.branches 只有 main）：补丁版要求 release/X.Y push 触发的 ci.yml 三系统全套；等 P1-X49 把 release/** 加进 ci.yml 的 on.push.branches"
+              fi
+              run_id=$(gh run list --workflow ci.yml --branch "$branch" --event push --commit "$GITHUB_SHA" --json conclusion,databaseId --jq '[.[] | select(.conclusion == "success")][0].databaseId // empty')
+              if [ -n "$run_id" ]; then
+                systems=$(gh run view "$run_id" --repo "$GITHUB_REPOSITORY" --json jobs --jq '[.jobs[] | select((.name == "test ubuntu-24.04" or .name == "test macos-15" or .name == "test windows-2025") and .conclusion == "success")] | length')
+                if [ "${systems:-0}" -ge 3 ]; then
+                  ok=1
+                fi
+              fi
+            fi
+          fi
+          if [ "${ok:-0}" -lt 1 ]; then
             echo "::error::这个提交没有在 main 上通过 CI"
             exit 1
           fi
+      - name: fetch gate candidate
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          python3 -I tools/gate.py fetch-candidate --tag "$GITHUB_REF_NAME" --commit "$GITHUB_SHA"
+      - name: this commit passed the batch gate
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          python3 -I tools/gate.py release-check --tag "$GITHUB_REF_NAME" --commit "$GITHUB_SHA"
 
   build:
     name: build ${{ matrix.target }}

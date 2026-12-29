@@ -3,7 +3,7 @@
 > 范围：`agent-cli` 包，程序名 `openagent`：参数、三种运行方式（交互、一次性、`--json`）、退出码、输出的每一行、信号、批准、报错原文、`list`、`sessions`、`doctor` 里和配置有关的检查、MCP 测试服务器夹具。
 > 架构依据：`docs/02-architecture.md` 第 7 节（C1–C5、G6、G15、R0-5）、第 4 节 4.2（七个调用）、4.3（驱动循环）、第 5 节（名字表和配置）、第 15 节（验证方式）。
 > 命令行只是一个调用方：只用七个调用（`Runtime::start`、`Runtime::open`、`Runtime::list`、`Session::send`、`Session::resume`、`Session::cancel`、`Session::subscribe`），外加只读的 `Session::status` 和订阅流的两个只读取值 `UpdateStream::head()`、`UpdateStream::settled()`。不读日志文件，不碰 `Store`。
-> 平台相关的写法只在 `os_signals.rs` 里（X26）；别处碰路径、目录、shell，一律调 `agent_runtime::os` 的函数。
+> 平台相关的写法只在 `os_signals.rs`、`os_box.rs` 里（X26、P15-E01）；别处碰路径、目录、shell，一律调 `agent_runtime::os` 的函数。
 > 不输出颜色和光标控制码。给人看的英文原文都写在本文件里，测试逐字比。
 
 ## 0 一览 {#cli-overview}
@@ -21,6 +21,7 @@
 | `src/exit.rs` | `Exit::code` 是真的；`from_status`、`from_error` 待写 | P1-C02 |
 | `src/print.rs` | 五个函数待写 | P1-C03 |
 | `src/os_signals.rs` | 待写 | P1-C04 |
+| `src/os_box.rs` | 真实现：三个隐藏子命令（`__box-exec`、`__box-put`、`__reap`）自己实现 `exec`、`put`、`reap`，`reap` 只把标准输入读完 | P15-E01 |
 | `src/doctor_config.rs` | 桩：`checks()` 返回空清单，`configured_shell()` 返回 `None` | P1-C05 |
 | `src/errors.rs` | `Failure` 的两个方法、三张报错表（`config`、`runtime`、`reject`）待写 | P1-C08 |
 | `src/open.rs` | `Loaded`、`Opened` 是真的；`load`、`runtime`、`session` 待写 | P1-C09 |
@@ -68,7 +69,11 @@ use agent_cli::{args, doctor, run};
 
 /// 程序入口（第 7 节）：跑一次，按退出码表退出。
 fn main() -> ExitCode {
-    let parsed = args::utf8_args(std::env::args_os().skip(1)).and_then(|argv| args::parse(&argv));
+    let raw: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if let Some(exit) = agent_cli::os_box::run(&raw) {
+        return exit;
+    }
+    let parsed = args::utf8_args(raw).and_then(|argv| args::parse(&argv));
     let exit = match parsed {
         Ok(Parsed::Run(args)) => dispatch(args),
         Ok(Parsed::Print(text)) => {
@@ -113,6 +118,7 @@ pub mod feed;
 pub mod interactive;
 pub mod oneshot;
 pub mod open;
+pub mod os_box;
 pub mod os_signals;
 pub mod print;
 pub mod run;

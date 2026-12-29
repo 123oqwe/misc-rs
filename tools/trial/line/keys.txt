@@ -1,0 +1,36 @@
+按一下	0:P:a;80:R:a	a
+两个键叠着	0:P:a;60:P:b;90:R:a;140:R:b	ab
+三个键叠着	0:P:t;50:P:h;90:P:e;100:R:t;120:R:h;150:R:e	the
+先松上档键：!	0:P:!;90:R:1	!
+先松上档键：?	0:P:?;90:R:/	?
+A 松成 a	0:P:A;90:R:a	A
+按住连发	0:P:a;500:P:a;530:P:a;560:R:a	aaa
+按住 a 再按上档键连发 A，然后粘 é	0:P:a;500:P:A;530:R:A;1600:R:é	aAé
+切窗口丢了松开，过 2 秒粘 é	0:P:a;2000:R:é	aé
+粘贴 aéb	0:P:a;0:R:a;1:R:é;1:P:b;1:R:b	aéb
+粘贴 e + 重音 + 合成表情	0:P:e;0:R:e;0:R:́;1:P:👩;1:R:👩;1:R:‍;1:P:💻;1:R:💻	é👩‍💻
+按 Ctrl+V 以后立刻粘 é	0:C:v;5:R:é;90:R:v	é
+粘 éé	0:R:é;1:R:é	éé
+全 Alt 码粘贴：——回车——	0:R:—;10:R:—;20:P:Enter;25:R:Enter;30:R:—;40:R:—	——\n——
+全 Alt 码粘贴：→回车✓	0:R:→;10:P:Enter;15:R:Enter;20:R:✓	→\n✓
+隔 2 秒按回车照旧发送	0:P:a;5:R:a;10:P:b;15:R:b;20:P:c;25:R:c;2000:P:Enter;2005:R:Enter	abc
+按着 o 敲回车	0:P:o;90:P:Enter;100:R:o;160:R:Enter	o
+按着 o 敲回车、o 最后才松	0:P:o;90:P:Enter;100:R:Enter;160:R:o	o
+abc 后 20 毫秒回车再跟字	0:P:a;5:P:b;10:P:c;30:P:Enter;35:R:Enter;40:P:d	abc\nd
+abc 后 60 毫秒回车、后面没字	0:P:a;5:P:b;10:P:c;70:P:Enter;75:R:Enter	abc
+AltGr 打 @	0:A:@;50:R:@	@
+按住 a 粘 é	0:P:a;200:R:é;300:R:a	aé
+上档键松开成 é	0:P:2;90:R:é	2
+Ctrl+Alt+x 忽略	0:A:x;50:R:x	
+数字按住超过 1 秒再粘 é	0:P:2;1200:R:é	2é
+重音键连按上档键松开成 2	0:P:é;90:R:2	é
+重音字母松开成去重音 ASCII	0:P:é;90:R:e	é
+波兰文重音松开成 e	0:P:ę;90:R:e	ę
+数字按住过 1 秒再粘 é	0:P:2;2000:R:é	2é
+Ctrl 按下的 2 不算打进去的字	0:C:2;5:R:é;90:R:2	é
+Enter 后 5 毫秒来 Left	0:P:Enter;5:P:Left	
+Enter 后 5ms 来 Ctrl+C	0:P:Enter;5:C:c	
+Backspace 删除	0:P:a;5:R:a;10:P:Backspace	
+只来了 Ctrl 的松开	0:P:Enter;5:RC:c	
+Enter 后 5ms 来 Backspace 再打 x	0:P:Enter;5:P:Backspace;20:P:x	
+回车后 5ms 按 Ctrl+C、8ms 松开	0:P:Enter;5:C:c;8:R:c	

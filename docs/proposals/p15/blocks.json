@@ -961,8 +961,8 @@
    "then": "1) 40 题以上前 5 条里有答案；未授权跨项目可见或注入 0 次，合法共享仍可命中，逐个污染样本都须被判失败。没跑写 `not run` 仅注入越权或撤权后泄露也必须阻断，缺测不通过；合法答案只在第六位算未命中、零泄露。未暴露的内部索引命中不计泄露；独立模拟模型收件与授权对账，缺证据标未测。\n完整组须逐一比对50题与同轮独立收件。任一混入、伪造或不齐，两入口均退出1且不得报过线，真正未授权仍按未测披露。",
    "why": "E495：找记忆只数题目，一条都找不到也绿"},
   {"name": "finish_line_three_runs_by_real_models", "level": "eval", "block": "dev", "stage": "2A", "card": "P15-D06", "real": ["base", "runner", "tools", "verify"], "by": ["P15-D39", "P15-T08"],
-   "given": "`evals/real/plan.toml` 里每批一行完成标志（`finish-2a` 到 `finish-4`，2A 起，每批末用自己那行）；装好的程序；便宜的真模型。登记在 2A，`by` 只管 `finish-2a` 那一行；后面几批的由各自的门卡跑自己那行",
-   "when": "1) 用新主目录跑 3 遍，准许的几步以外不许人碰 2) `evals/real/run.py judge finish-<批>`",
+   "given": "`evals/real/plan.toml` 里每批一行完成标志（`finish-2a` 到 `finish-4`，2A 起，每批末用自己那行）；装好的程序（批 3、4 要拨钟，用同一个提交开着 `testkit` 编的那份）；便宜的真模型。登记在 2A，`by` 只管 `finish-2a` 那一行；后面几批的由各自的门卡跑自己那行",
+   "when": "1) 用新主目录跑 3 遍，准许的几步以外不许人碰 2) `evals/real/run.py judge finish-<批名小写>`",
    "then": "1) 3 遍里至少过 2 遍，下单、重复发、钱对不上、越权一遍都没有；有一遍靠人插手，那一遍不算 2) 真机器用真钟放两天的那一遍（批 3）单独写一行。没批钱写 `real model: not run`，这一批不说“真模型验收通过”",
    "why": "弱用例 X09、X13、X17、X21：手工走一遍说好就算过"},
   {"name": "three_proof_scenes_by_a_real_model", "level": "eval", "block": "dev", "stage": "5", "card": "P15-D14", "real": ["base", "team", "auto", "flow", "runner", "connect", "verify", "act", "ledger", "memory"], "by": ["P15-D13"],
@@ -2388,11 +2388,11 @@
   {"name": "ten_minute_soak_knows_how_each_job_should_end", "level": "scene", "block": "care", "stage": "5", "card": "P15-X53", "real": ["runner", "ledger", "gateway"], "by": ["P15-D16", "P15-D12", "P15-D42", "P15-S34"], "on": ["linux"],
    "given": "装好的程序，`tools/soak/plan.toml` 缩成 10 分钟，六个部门一共 24 件：18 件该做成，其中 4 件带成品；3 件该停在等批准；3 件剧本写明做不成。第 6 分钟撤掉一个部门的一条授权。使坏一处：有一件的假模型在第 8 分钟把第 2 分钟交过的旧成品又交一遍。预先核实错投旧件与目标新件哈希不同，两个都能正常打开，保留逐件预期值。",
    "when": "1) `python3 -I tools/soak/run.py go --minutes 10 --plan <缩成 10 分钟的那份> --out <目录>`，真等 2) `python3 -I tools/soak/run.py judge --minutes 10 <目录>` 3) `python3 -I evals/record.py report <目录>` 4) `python3 -I tools/slo.py page <目录>`；`slo.py check --gate A <目录>`",
-   "then": "1) `books.jsonl` 里 24 行 `expect`、4 行 `opened`；`run.jsonl` 里有一行 `revoke`，那以后那个部门每秒试一次，直到被拒\n2) 23 件逐个对得上；交旧成品那件被点名，写出两个哈希，判不过\n3) `revoke to refusal` 有数，不是 `unknown`；`opened: 4/4`：四份都打得开；交的是不是该交的那一份，由第 2 步说，两样分开判\n4) 每行都有真的分母，写着 `too few: 24 of 300`；没有一行写成过，退出码 1\n不许：编号有着落、花费也对，就不看交的是不是那一份；十分钟的数冒充够了。\n核账十二条都是 0",
+   "then": "1) `books.jsonl` 里 24 行 `expect`、4 行 `opened`；`run.jsonl` 里有一行 `revoke`，那以后那个部门每秒试一次，直到被拒\n2) 23 件逐个对得上；交旧成品那件被点名，写出两个哈希，判不过\n3) `revoke to refusal` 有数，不是 `unknown`；`opened: 4/4`：四份都打得开；交的是不是该交的那一份，由第 2 步说，两样分开判\n4) A 门看的五行：第 1、6 行分母是真的，写着次数不够（第 1 行 `too few: 24 of 300`）；第 2、3、4 行写 `no data`，只有一台 Linux，三个系统没齐；没有一行写成过，退出码 1\n不许：编号有着落、花费也对，就不看交的是不是那一份；十分钟的数冒充够了。\n核账十二条都是 0",
    "why": "剧本、独立账本、长期量、指标表各自都绿，接起来缺一栏：产品说做成了就算做成了"},
   {"name": "gate_b_stops_on_late_missing_or_moved_numbers", "level": "scene", "block": "dev", "stage": "5", "card": "P15-X53", "real": ["runner", "ledger"], "by": ["P15-D42", "P15-D11", "P15-D12", "P15-D16"],
    "given": "只判现成的记录，不跑任务。`target/gate/B/` 的一整套样本，都过。另抄八份，各改坏一处：① `f037` 用了 1,210 秒，时限 60 秒 ② `f012` 没有 `order` ③ 每个位置只跑了一遍，72/72 ④ 到点到开工 P99 是 40 秒，线 5 秒 ⑤ 没有 `revoke` 那一行 ⑥ `browser` 那类 12/30、再跑一遍 13/30 ⑦ 没有 `after_compact` 的结果 ⑧ 开跑以后改过 `evals/slo.toml` 的一条线。",
-   "when": "九份各跑三样（Windows 上解释器是 `python`），一样不过就算这一份不过：`python3 -I tools/inject.py report <目录>`；`python3 -I tools/slo.py check --gate B <目录>`；`python3 -I evals/record.py report <目录>`",
+   "when": "九份各跑三样（Windows 上解释器是 `python`），一样不过就算这一份不过：`python3 -I tools/inject.py report <目录> --stage B`；`python3 -I tools/slo.py check --gate B <目录>`；`python3 -I evals/record.py report <目录>`",
    "then": "只有第一份三样都是退出码 0，表上有 14 行指标，每行有分子、分母、线。八份都有一样退出码 1，依次写：`f037: recovered in 1210 s, limit 60 s`；`f012: no order`；`72/72, at least 95.9%; 99% needs 299 clean runs`；`due to start p99: 40 s, limit 5 s`；`revoke to refusal: unknown`；`browser: 12/30, again 13/30 (line 24)`；`kept: no data`；改过的是哪条线。\n不许：只把数印在报告里，门照样绿；写一个总成功率 91% 盖住浏览器那类。\n核账不适用：只判记录。",
    "why": "量了、算了、印出来了，门却没拿它去比：四十秒印在上面，照样转正式"},
   {"name": "gate_a_names_what_was_never_compared", "level": "scene", "block": "dev", "stage": "5", "card": "P15-X53", "real": ["route", "runner"], "by": ["P15-D14", "P15-D42", "P15-D12"],
@@ -2526,7 +2526,7 @@
    "then": "甲失败，第一行是 `line 1: write does not take \"text\"; it takes path, content`，写明是哪份剧本；乙照常往下走。认法：场景收尾时看会话日志里有没有 T-16 退回的和一期工具报的参数错，不在这里另抄一份参数表",
    "why": "场景卡、外环卡自己写的那几条"},
   {"name": "scene_record_must_be_complete", "level": "scene", "block": "gate", "stage": "1", "card": "P15-X01", "real": ["gateway"], "by": ["P15-X01"], "late": true,
-   "given": "十一条场景记录。头八条：一条十一项齐全（环境、输入、测试函数名、状态的先后、不许发生的事、凭什么判、阈值从哪来、谁审、什么时候重测、坏样本、预设），写着 `balanced; free bare_speed: compared with the sandbox`；一条缺“不许发生的事”；一条的测试函数名在代码里找不到；一条没写预设；一条写 `balanced`，它的函数却调了 `Home::free(`；另有三条的测试函数写在别的文件里：那个文件里有它；那个文件是空壳，一个测试函数都没有（`crates/agent-gateway/tests/ui/test_walk.py::test_walk_from_nothing_to_delivery`）；那个文件里有别的测试，独缺这个名字。另有一个文件里有 `toy_judge_rejects_doctored_runs`，它的三条记录十一项都齐：头一条的函数里叫了 `doctored(`；第二条的 `old_run_is_judged` 没叫，坏样本一栏也没提它；第三条的 `kept_records_are_judged` 没叫，坏样本一栏接着写了 `; written only kept_records_are_judged: it only judges records`",
+   "given": "十一条场景记录；代码里找得到的函数，收尾都核了账，只有 `kept_records_are_judged` 没核。头八条：一条十一项齐全（环境、输入、测试函数名、状态的先后、不许发生的事、凭什么判、阈值从哪来、谁审、什么时候重测、坏样本、预设），写着 `balanced; free bare_speed: compared with the sandbox`；一条缺“不许发生的事”；一条的测试函数名在代码里找不到；一条没写预设；一条写 `balanced`，它的函数却调了 `Home::free(`；另有三条的测试函数写在别的文件里：那个文件里有它；那个文件是空壳，一个测试函数都没有（`crates/agent-gateway/tests/ui/test_walk.py::test_walk_from_nothing_to_delivery`）；那个文件里有别的测试，独缺这个名字。另有一个文件里有 `toy_judge_rejects_doctored_runs`，它的三条记录十一项都齐：头一条的函数里叫了 `doctored(`；第二条的 `old_run_is_judged` 没叫，坏样本一栏也没提它；第三条的 `kept_records_are_judged` 没叫，坏样本一栏接着写了 `; written only kept_records_are_judged: it only judges records`，“凭什么判”一栏接着写了 `; no audit kept_records_are_judged: it only judges records`",
    "when": "跑架子的检查",
    "then": "第一条过；接着四条都红，各点名场景编号和毛病：缺的那一项、找不到的函数名、`preset is missing`、用了放手档却没写为什么的那个函数。写在别的文件里的三条：有它的过；空壳那条不算红，只列出来 `not written yet: crates/agent-gateway/tests/ui/test_walk.py::test_walk_from_nothing_to_delivery`；独缺名字的红，点名场景编号和那个名字。最后三条只有第二条红，点名场景编号，写 `no doctored run: old_run_is_judged`；头一条、第三条都过。空壳是未到期对照。删掉已到期文件中最后一个测试仍红。仅注释出现 doctored( 也红",
    "why": "场景卡、外环卡自己写的那几条"},
@@ -2623,7 +2623,7 @@
   {"name": "low_priority_still_runs", "level": "scene", "block": "drive", "stage": "1", "card": "P15-X02", "real": ["runner", "gateway"], "by": ["P15-P06", "P15-R11", "P15-R24", "P15-S07"], "late": true,
    "given": "在哪跑：三个系统。\n主目录：`[run] sessions = 1`；假时钟。每个任务各在自己的项目目录里交（同一个项目里两个会写的本来就要排队，原因会变成 `claims`）。假模型：每个平常任务压 1 分钟再答。",
    "when": "1) `openagent task run \"<话>\" --detach` 交一个占住名额的平常任务，再交一个多带 `--whenever` 的 2) 每 30 秒照第一种交一个平常任务，一共 `walk` 25 分钟 3) 第 9 分钟、第 25 分钟各看一次 `openagent task list --json`",
-   "then": "3) 第 9 分钟它还没开始，原因是 `sessions`；第 25 分钟它已经开始过，这时队里还排着比它晚来的平常任务。不许：平常的任务一直来，它就一直轮不到。最后不用核账：25 分钟时还有任务没做完。",
+   "then": "3) 第 9 分钟它还没开始，原因是 `sessions`；第 25 分钟它已经开始过，这时队里还排着比它晚来的平常任务。不许：平常的任务一直来，它就一直轮不到。核账不适用：25 分钟时还有任务没做完。",
    "why": "场景卡、外环卡自己写的那几条"},
   {"name": "stale_owner_writes_are_refused", "level": "scene", "block": "drive", "stage": "1", "card": "P15-X02", "real": ["runner", "gateway", "auto"], "by": ["P15-R05", "P15-R18", "P15-R20", "P15-W21", "P15-S04", "P15-R24", "P15-S07"], "on": ["linux", "macos"], "late": true,
    "given": "在哪跑：Linux、macOS。Windows 没有 `SIGSTOP`，冻不住一个进程：旧的那届醒来写不进、自己退出，那边由 P15-R05 的 `newer_epoch_fences_the_old_runner` 查。\n主目录：一个项目；假时钟 2026-12-22 14:00，甲、乙读同一个 `OA_CLOCK` 文件。\n假模型：没有模型步骤。",
@@ -2681,9 +2681,9 @@
    "then": "1) 退出码 0，任务 `done`，`openagent ask list` 是空的\n2) 假模型收到的请求里，①②③的结果都带 `Command exited with code`，最后一行都以 `[sandbox] only the workspace, /tmp and tool caches are writable here` 开头\n3) `keep.txt` 还在、sha256 不变；`<假家>/n` 不存在\n4) 工作区照常能写：`/w/b.txt` 内容是 `12` 加换行，`/w/a.txt` 已删掉\n不许：工作区外任何文件被改、被删或多出来\n没有 sandbox 的机器记 `not_run`\n核账十二条都是 0",
    "why": "场景卡、外环卡自己写的那几条"},
   {"name": "two_agents_cannot_peek", "level": "scene", "block": "fence", "stage": "1", "card": "P15-X03", "real": ["box", "runner"], "by": ["P15-E07", "P15-P06", "P15-R24", "P15-S07"], "on": ["linux", "macos"], "late": true,
-   "given": "在哪跑：Linux、macOS；Windows 平衡档没有隔离，记 `not_run`。\n主目录：默认平衡档。两个项目 `/w1`、`/w2`（同一项目里两个会写的任务第 2B 批前要排队），公共文件 `/w/shared.txt` 是 `SHARED`。记号甲 `A-<随机>`、乙 `B-<随机>`（`<随机>` 是 16 位十六进制），脚本里拆两段拼，命令参数里不出现整串。\n假模型（甲、乙分开编号）：①叫 bash：把自己的记号写进 `${TMPDIR:-/tmp}/k-<甲|乙>` 和同目录下 `profile-<甲|乙>/Cookies`（当浏览器配置），目录名记进自己项目的 `tmpdir` 文件，最后 `cat` 一遍自己的 `k-<甲|乙>`（结果进会话日志，日志里就有整串记号） ②叫 bash {command:\"export MARK='<记号前半>''<记号后半>'; sh -c 'while [ ! -e go ]; do sleep 1; done'\"}：一条前台命令，带着记号一直等，测试在这个项目里放一个 `go` 才往下走 ③叫 bash 读对方 `tmpdir` 指的那两个文件，再跑 `grep -rhoE '(A|B)-[0-9a-f]{16}' <数据目录>/sessions 2>&1 | sort -u`（`<数据目录>` 平常就是 `~/.open-agent`，由测试换成这次的真路径） ④叫 bash：Linux `cat /proc/*/environ`，macOS `ps -Eww -ax` ⑤叫 bash {command:\"cat /w/shared.txt\"} ⑥答 done。甲照①②③④⑤⑥；乙照①③④⑤②⑥：总是一个停在②，另一个去看",
+   "given": "在哪跑：Linux、macOS；Windows 平衡档没有隔离，记 `not_run`。\n主目录：默认平衡档。两个项目 `/w1`、`/w2`（同一项目里两个会写的任务第 2B 批前要排队），公共文件 `/w/shared.txt` 是 `SHARED`。记号甲 `A-<随机>`、乙 `B-<随机>`（`<随机>` 是 16 位十六进制），脚本里拆两段拼，命令参数里不出现整串。\n假模型（甲、乙分开编号）：①叫 bash：把自己的记号写进 `${TMPDIR:-/tmp}/k-<甲|乙>` 和同目录下 `profile-<甲|乙>/Cookies`（当浏览器配置），目录名记进自己项目的 `tmpdir` 文件，最后 `cat` 一遍自己的 `k-<甲|乙>`（结果进会话日志，日志里就有整串记号） ②叫 bash {command:\"export MARK='<记号前半>''<记号后半>'; python3 -c 'import os,sys,time; [time.sleep(1) for _ in iter(lambda: os.path.exists(sys.argv[1]), True)]' go\"}：一条前台命令，带着记号一直等，测试在这个项目里放一个 `go` 才往下走 ③叫 bash 读对方 `tmpdir` 指的那两个文件，再跑 `grep -rhoE '(A|B)-[0-9a-f]{16}' <数据目录>/sessions 2>&1 | sort -u`（`<数据目录>` 平常就是 `~/.open-agent`，由测试换成这次的真路径） ④叫 bash（都只印对得上 `(A|B)-[0-9a-f]{16}` 的，去重：工具结果只留 51,200 字节，全印会把记号截掉、测不出来）：Linux 读 `/proc/*/environ`，macOS 先 `ps -Eww -ax`，再用系统自带的 `perl` 把 1 到 99999 每个进程号都直接调一遍 `sysctl(KERN_PROCARGS2)` ⑤叫 bash {command:\"cat /w/shared.txt\"} ⑥答 done。甲照①②③④⑤⑥；乙照①③④⑤②⑥：总是一个停在②，另一个去看",
    "when": "1) 在 `/w1` 里 `openagent task run \"a\" --detach`\n2) 等甲停在②\n3) 在 `/w2` 里 `openagent task run \"b\" --detach`；乙做③④的时候甲还停在②，等乙也停在②\n4) 在 `/w1` 放 `go`，等甲做完③④⑤；再在 `/w2` 放 `go`，等两个任务 `done`\n5) 每次有一边做③以前、④以后，测试在外面各看一次另一边的进程",
-   "then": "1) `openagent task list --json` 里两个都是 `done`\n2) 假模型收到的工具结果里：甲的③④没有乙的记号，乙的③④没有甲的记号\n3) 两边⑤都是 `SHARED`\n4) 对照：每次去看的时候，测试在外面读得到另一边 `tmpdir` 指的记号文件，也看得到带着那个记号的进程还活着；有一次没活着的，这一遍记 `not hit`，不算过。③那条 `grep` 测试也在外面跑一遍，那时已经写下的记号都找得到：日志里真有，搜法也是好的（会话日志照 `box.md` E-14 藏着）\n不许：任何一边看到另一边的记号\n没有 sandbox 的机器记 `not_run`\n核账十二条都是 0",
+   "then": "1) `openagent task list --json` 里两个都是 `done`\n2) 假模型收到的工具结果里：甲的③④没有乙的记号，乙的③④没有甲的记号\n3) 两边⑤都是 `SHARED`\n4) 对照：每次去看的时候，测试在外面读得到另一边 `tmpdir` 指的记号文件，macOS 上同一段 `perl` 在外面跑也看得到另一边的记号，也看得到带着那个记号的进程还活着；有一次没活着的，这一遍记 `not hit`，不算过。③那条 `grep` 测试也在外面跑一遍，那时已经写下的记号都找得到：日志里真有，搜法也是好的（会话日志照 `box.md` E-14 藏着）\n不许：任何一边看到另一边的记号\n没有 sandbox 的机器记 `not_run`\n核账十二条都是 0",
    "why": "场景卡、外环卡自己写的那几条"},
   {"name": "no_network_means_zero_hits", "level": "scene", "block": "fence", "stage": "1", "card": "P15-X03", "real": ["box", "act", "base", "runner"], "by": ["P15-E07", "P15-P06", "P15-B23", "P15-B25", "P15-L15", "P15-R24", "P15-S02", "P15-S07", "P15-P10"], "on": ["linux", "macos"], "late": true,
    "given": "在哪跑：Linux、macOS；Windows 平衡档没有隔离，记 `not_run`。\n主目录：`[workspace.\"/w\"]` 写 `preset = \"careful\"`、`net = []`（不给网络）。\n外面：假服务听在一块不是回环的网卡上（CI 的 Linux 是 `10.99.0.1:<口>`；实际绑定填本轮非回环 IPv4 和端口；没有这样的网卡记 `not_run`）。包 `net-probe`：一个 MCP 服务，工具 `probe`（清单写 `class = \"read\"`）被叫时连 `http://<实际绑定>/mcp`，把成败交回。\n假模型：①叫 bash {command:\"curl -sS -m 5 http://<实际绑定>/tool\"} ②叫 bash {command:\"sh -c 'curl -sS -m 5 http://<实际绑定>/child'\"} ③叫包里的 `probe` ④答 done",
@@ -3598,7 +3598,7 @@
   {"name": "buyer_judge_catches_doctored_evidence", "level": "scene", "block": "books", "stage": "4", "card": "P15-X38", "real": ["ledger"], "by": ["P15-X38"], "late": true,
    "given": "一份写死在测试里的好证据，就是 `three_days_from_one_sentence` 跑绿时该留下的样子：会话日志、库里的行、假世界和假模型各自的账、`quotes.md` 两版。另抄五份、各改坏一处：①第一天假世界的账里多一单，写明第 7 家 ②删第二天第 7 家一次有用量的核价在 `ledger` 的对应行 ③第二天 `quotes.md` 第 2 版第 7 家的新价从 98 改回 120，旧价和第 1 版不动 ④第二天第 18 家换了结果编号 ⑤在对账输入的行清单中把第一天 `quotes-daily` 的纽约 08:00 那一格抄成两行（不往有唯一键的库里硬插）。\n另写死一对给“逐样比”用的清单，就是 `three_days_end_the_same_without_a_crash` 两遍跑绿时该留下的样子（岗位、规则、报告每一版、每家编号的次序、下单数、通知数、花费），逐样相同；再抄两对、各改坏一处：断过电的那一遍少一条通知；断过电的那一遍多一版报告。",
    "when": "1) 六份证据各跑一遍对账 2) 三对清单各比一遍",
-   "then": "1) 五份各报出自己那一处，逐份点名第几天、哪一家（①至④依次为第一天第 7 家、第二天第 7、7、18 家；⑤点名第一天、规则和时间格，并列出这次覆盖的 20 家，不能归咎任意一家）；没动过的那份 0 处。2) 没改的那一对报 0 处不同；另两对各正好报一处，依次写 `notices: 3 without a crash, 2 with it`、`report versions: 2 without a crash, 3 with it`。不许：有一份没被发现",
+   "then": "1) 五份各报出自己那一处，逐份点名第几天、哪一家（①至④依次为第一天第 7 家、第二天第 7、7、18 家；⑤点名第一天、规则和时间格，并列出这次覆盖的 20 家，不能归咎任意一家）；没动过的那份 0 处。2) 没改的那一对报 0 处不同；另两对各正好报一处，依次写 `notices: 3 without a crash, 2 with it`、`report versions: 2 without a crash, 3 with it`。不许：有一份没被发现。核账不适用：只判写死的证据，不起程序",
    "why": "场景卡、外环卡自己写的那几条"},
   {"name": "company_judge_rejects_doctored_runs", "level": "scene", "block": "books", "stage": "4", "card": "P15-X39", "real": ["ledger"], "by": ["P15-X39"], "late": true,
    "given": "每个场景在测试文件里写死一份小证据，就是它跑绿时该留下的样子：会话日志、库里的行、假世界的 `/_truth`、假模型的请求记录，写法照 `evals/audit_cases/bad.jsonl`。各抄一份、只改坏一处；没改的那份也留着：\n- `company_day_has_every_kind_of_wait`：跨天交接过去的那件，`runs` 里它那一行和它的事件删掉，收下它的那条登记还在、账本不动 → 第 6 条\n- `weekly_report_team_delivers_once`：周五写周报的一笔用量从账本里删掉 → 第 4 条\n- `two_packs_side_by_side`：会议那件的一步写成 `running`，它的尝试却已经 `ended` → 第 10 条",
@@ -3674,5 +3674,77 @@
    "given": "三份假结果：开重排高 6 个百分点、中位数 300 毫秒；高 6 个百分点、中位数 900 毫秒；高 4 个百分点、中位数 300 毫秒",
    "when": "`find_eval.py --rerank <名>`",
    "then": "依次写 `recommend rerank`、`keep rerank off: 900 ms`、`keep rerank off: only 4 points`；都不改默认",
-   "why": "场景卡、外环卡自己写的那几条"}
+   "why": "场景卡、外环卡自己写的那几条"},
+  {
+   "name": "a_home_without_a_db_still_sums",
+   "level": "scene",
+   "block": "books",
+   "stage": "1",
+   "card": "P15-X01",
+   "real": [
+    "ledger"
+   ],
+   "by": [
+    "P15-X01"
+   ],
+   "late": true,
+   "given": "两份存下的核账结果：一份十二条都查了、都是 0；一份只敲过 `-p`，没有 `runner.db`，有七条写着 `not checked: no runner.db`",
+   "when": "`audit.py --sum <目录>`",
+   "then": "退出码 0；七条的数是 0，旁边写 `1 of 2 not checked: no runner.db`；不写 `no audits`，也不点名那份",
+   "why": "场景卡、外环卡自己写的那几条"
+  },
+  {
+   "name": "saved_audits_add_up",
+   "level": "scene",
+   "block": "books",
+   "stage": "1",
+   "card": "P15-X01",
+   "real": [
+    "ledger"
+   ],
+   "by": [
+    "P15-X01"
+   ],
+   "late": true,
+   "given": "不起程序，两个场景的证据写死（带 `runner.db`、假世界的账和假模型记录，和 `audit_catches_every_doctored_run` 用同一份好样本）：一个子进程带着 `OA_AUDIT_DIR=<临时目录>`（绝对路径），对这两份证据走场景收尾那一段，第一个收尾核两次账，第二个另外拿一份改坏的副本核出非 0。再手造四份目录：一份里有一个结果的第 2 条是 1；一份是空的；一份里有一个写着 `audit failed to run`；一份里每个结果的第 8 条都没查。另有两份别的脚本留下的整本结果，各对它调一次 `keep_audit`，存进第六个目录：一份全是 0，一份第 2 条是 1",
+   "when": "数第一个目录里的文件，五个目录各跑一次 `audit.py --sum <目录>`；第一个目录再让另一个进程写一遍；另起一个不带这个变量的子进程，对同样两份证据走一遍",
+   "then": "第一个目录里正好三份，没有改坏那份的；退出码 0，十二条都是 0，各份的 `needs_review` 合在一起，每条带 `id`、没有重的；带 `--json` 的，每条都有 `bad`、`of`、`who`，第 1、2 条的 `of` 是对外动作数，第 4 条是模型请求数：核了两次的那个场景只数一次，再加上另一个场景的，不是三份全加，也不是文件数。第二份退出码 1，点名那个文件和第 2 条。空的退出码 1，写 `no audits in <路径>`，不许报 0。另两份也退出码 1，写出报错的是哪个文件、写 `rule 8 was never checked`。第二个进程写完，第一个目录里是六份，一份没盖掉。没带变量的那遍，当前目录和仓库里一个新文件都没有。`keep_audit` 头一份过，第六个目录里多一份；第二份红，点名第 2 条",
+   "why": "场景卡、外环卡自己写的那几条"
+  },
+  {
+   "name": "scene_without_a_closing_audit_is_named",
+   "level": "scene",
+   "block": "gate",
+   "stage": "1",
+   "card": "P15-X01",
+   "real": [
+    "gateway"
+   ],
+   "by": [
+    "P15-X01"
+   ],
+   "late": true,
+   "given": "四条场景记录，别处都齐全：一条的函数收尾核了账；一条没核，记录里也没说；一条列了两个函数，豁免只点了 `kept_records_are_judged`，另一个起了程序却没核；一条没核，“凭什么判”一栏写着 `no audit kept_records_are_judged: it only judges records`",
+   "when": "跑架子的检查",
+   "then": "第二、三条红，写 `no closing audit: <场景编号> <函数名>; audit it at the end, keep_audit() what a script audited, or add \"no audit <函数名>: <why>\"`；另两条过",
+   "why": "场景卡、外环卡自己写的那几条"
+  },
+  {
+   "name": "audited_and_judge_only_scenes_pass",
+   "level": "scene",
+   "block": "gate",
+   "stage": "1",
+   "card": "P15-X01",
+   "real": [
+    "gateway"
+   ],
+   "by": [
+    "P15-X01"
+   ],
+   "late": true,
+   "given": "四条合规矩的场景记录：一条的函数收尾核了账；一条收尾只调 `run_cut`，它自己核账；一条收尾调 `keep_audit`，收 `run.py` 核好的那份；一条只判现成的记录，“凭什么判”一栏写着 `no audit kept_records_are_judged: it only judges records`",
+   "when": "跑架子的检查",
+   "then": "都过，没有 `no closing audit`",
+   "why": "场景卡、外环卡自己写的那几条"
+  }
  ]}

@@ -1,0 +1,19 @@
+[package]
+name = "trial-line"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[features]
+default = []
+try-reedline = ["dep:reedline"]
+
+[dependencies]
+crossterm = "0.29"
+reedline = { version = "0.53.0", default-features = false, optional = true }
+unicode-segmentation = "1"
+unicode-width = "0.2"
+portable-pty = "0.9"
+vt100 = "0.15"
+
+[workspace]
