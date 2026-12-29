@@ -551,25 +551,32 @@ class OuterGateCase1To10(unittest.TestCase):
 
 
     def test_proof_history_ignores_fake_branch_merge_title(self):
+        def build(tmp, real_main):
+            es = [entry("a", card="P15-L09", on=["linux"], by=["P15-L08"])]
+            cards = outer_cards() + [mkcard("P15-L09", kind="outer", cases=[mkcase("a", where="outer")])]
+            root = outer_repo(tmp, es, cards, merged=[], branch="task/P15-L09")
+            write_results(root, "target/tdd/first/junit.json", results(root, {"a": "passed"}))
+            if not real_main:
+                write(root, "fake.txt", "1\n"); git(root, "add", ".")
+                git(root, "commit", "-m", "[P15-L08] 假装合过")
+            else:
+                git(root, "checkout", "main")
+                write(root, "real.txt", "1\n"); git(root, "add", ".")
+                git(root, "commit", "-m", "[P15-L08] 真合过")
+                git(root, "update-ref", "refs/remotes/origin/main", "main")
+            return root
         with tempfile.TemporaryDirectory() as tmp:
-            root = outer_repo(tmp, [entry("a", on=["linux"], by=["P15-L08"])], outer_cards(),
-                              merged=[], branch="task/P15-L09")
-            write(root, "fake.txt", "1\n")
-            git(root, "add", ".")
-            git(root, "commit", "-m", "[P15-L08] 假装合过")
-            m = outer_mod()
-            got, err = m["history_state"](root, main_only=True)
-            self.assertIsNone(err)
-            self.assertNotIn("P15-L08", got)
-            self.assertNotIn("P15-L08", m["history_at"](root, "HEAD"))
-            git(root, "checkout", "main")
-            write(root, "real.txt", "1\n")
-            git(root, "add", ".")
-            git(root, "commit", "-m", "[P15-L08] 真合过")
-            git(root, "update-ref", "refs/remotes/origin/main", "main")
-            got2, err2 = m["history_state"](root, main_only=True)
-            self.assertIsNone(err2)
-            self.assertIn("P15-L08", got2)
+            root = build(tmp, False)
+            r = run_outer(root, "proof", "--card", "P15-L09", "--first", "target/tdd/first")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            got = json.loads((root / "target/tdd/proof.json").read_text(encoding="utf-8"))
+            self.assertFalse(got["cases"]["a"].get("by_all_merged", False), got)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = build(tmp, True)
+            r = run_outer(root, "proof", "--card", "P15-L09", "--first", "target/tdd/first")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            got = json.loads((root / "target/tdd/proof.json").read_text(encoding="utf-8"))
+            self.assertTrue(got["cases"]["a"].get("by_all_merged", False), got)
 
 
 class OuterPlanAndWhenCase11To19(unittest.TestCase):
