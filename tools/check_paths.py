@@ -135,7 +135,7 @@ def _gives_value(lines):  # 有返回值，而且不是进程、文件夹这类�
     m = re.match(r"->\s*(.+?)\s*(?:\bwhere\b.*)?$", head)
     if not m or re.match(r"(?:(?:\w+::)*Result<\s*)?\(\)", m[1]):
         return False
-    made = r"(?:(?:std|tokio|io|tempfile)::[\w:]*|Result<|Option<|\(|&(?:'\w+ )?)*(?:Output|Child|Command|TempDir|PathBuf|Path|JoinHandle)\b"
+    made = r"(?:(?:std|tokio|io|tempfile)::[\w:]*|Result<|Option<|\(|&(?:'\w+ )?)*(?:Output|Child|" + ("Command|" if re.search(r"(?:std|tokio)::process::Command", "\n".join(lines)) else "") + r"TempDir|PathBuf|Path|JoinHandle)\b"
     return not re.match(made, m[1]) or bool(re.match(r"(?:(?:\w+::)*(?:Result|Option)<\s*)*\(", m[1])) and bool(re.search(r"\b(?:[iuf]\d+|[iu]size|bool|char|str|String|Value)\b", m[1]))
 
 def _value_return_type(segs_lines):
@@ -408,6 +408,8 @@ def _fn_blocks(lines):
         j, depth, saw = n, 0, False
         while j < len(lines):
             c = _clean(lines[j])
+            if not saw and ";" in c:
+                break
             depth += c.count("{") - c.count("}")
             saw = saw or "{" in c
             if saw and depth <= 0:
@@ -524,7 +526,7 @@ def scaffold_for(card, path):  # 卡的 `how.change` 在这个文件里点了名
         f, at = (x.get("file"), x.get("at")) if isinstance(x, dict) else (None, None)
         if isinstance(f, str) and isinstance(at, str) and fnmatch.fnmatchcase(path, f):
             for part in re.split(r"[、，,](?![^(]*\))", at):
-                m = re.match(r"\s*`?(?:pub(?:\([^)]*\))?\s+|async\s+|const\s+|fn\s+)*([A-Za-z_]\w*)", part)
+                m = re.match(r"\s*`?(?:(?:pub(?:\([^)]*\))?|async|const|fn|unsafe)\s+)*(?:[A-Za-z_]\w*::)*([A-Za-z_]\w*)", part)
                 if m and not at.strip().startswith("+"):
                     out.add(m[1])
     return out
@@ -603,8 +605,10 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
             if tested or not _gives_value(ls):
                 continue
             if name in scaffold and not blocked_named:  # 点了名的能改，`let` 里写死的数字和文字照旧不许动
-                kept = collections.Counter(_lit_key(l) for _, nl, _ in nb.get(name, []) for l in nl)
-                gone = collections.Counter(_lit_key(l) for l in ls if LET_LIT_RE.match(l)) - kept
+                old_lets = [l for l in ls if re.match(r"\s*let\b", l)]
+                new_lets = [l for _, nl, _ in nb.get(name, []) for l in nl if re.match(r"\s*let\b", l)]
+                kept = collections.Counter(_values(_words(["fn x() {"] + new_lets + ["}"])))
+                gone = collections.Counter(_values(_words(["fn x() {"] + old_lets + ["}"]))) - kept
                 issues += [f"line {n + 1}: let literal changed or removed: {k}" for k in gone]
                 continue
             for o in _on(mods_old[n][1]) or [""]:
