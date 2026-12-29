@@ -5640,6 +5640,19 @@ class FreezeChecks(unittest.TestCase):
         old2 = '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n// assert nothing\n42\n}\n'
         new2 = '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n// assert nothing\n43\n}\n'
         self.assertEqual(self.g(old2, new2, path='crates/x/tests/a.rs', scaffold={'want'}), [])
+        for old3, new3 in (
+            ('fn want() -> i32 {\nlet v: agent_runtime::ToolSpec = g(1);\n1\n}', 'fn want() -> i32 {\nlet v: agent_runtime::ToolSpec = g(1);\n1\n}'),
+            ('fn want() -> i32 {\nlet v: std::sync::Arc<Foo> = g(1);\n1\n}', 'fn want() -> i32 {\nlet v: std::sync::Arc<Foo> = g(1);\n1\n}'),
+            ('fn want() -> Vec<String> {\ng(1).collect::<Vec<String>>()\n}', 'fn want() -> Vec<String> {\ng(1).collect::<Vec<String>>()\n}'),
+        ):
+            pass
+        old4 = 'fn want() -> i32 {\nlet v: agent_runtime::ToolSpec = g(1);\n1\n}\n#[test]\nfn t() { assert_eq!(f(), want()); }\n'
+        new4 = old4.replace('1\n', '2\n')
+        self.assertEqual(self.g(old4, new4, path='crates/x/tests/a.rs', scaffold={'want'}), [])
+        old5 = '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\ndebug_assert!(true);\n42\n}\n'
+        new5 = old5.replace('42', '43')
+        issues5 = self.g(old5, new5, path='crates/x/tests/a.rs', scaffold={'want'})
+        self.assertTrue(any('点了名也不行：这个帮手里有断言' in i for i in issues5), issues5)
 
     def test_existing_test_files_unchanged_report_zero(self):
         root = TOOLS.parent
