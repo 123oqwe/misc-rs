@@ -748,7 +748,7 @@ def provenance_errors(nightly_text, release_text):
         for key, lines in suite_jobs:
             steps = _steps(lines)
             for si, step in enumerate(steps):
-                if not any(re.search(r"cargo nextest run --workspace --all-targets", l) for l in step):
+                if not _run_contains(step, "cargo nextest run --workspace --all-targets"):
                     continue
                 if any(re.match(r"^\s*(?:-\s+)?if:", l) for l in step):
                     errors.append(f"nightly.yml: {key} 的全套测试步骤带了 if: 只在一个系统上跑")
