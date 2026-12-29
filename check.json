@@ -1,7 +1,7 @@
 {
   "card": "P1-X56",
   "base": "2d1b51d9d0a995f94fe8a9655b0520fea0076523",
-  "head": "7c555578b737b59599c8f20aa6b602d990ee5949",
+  "head": "bf4d964961a742b9869eb761bddd71d17f9555d3",
   "patches": [
     {
       "id": "p1_one_system_ignores_commit",
