@@ -396,6 +396,10 @@ def _rule_dropped(root, mb, head, files):
 
 def _rule_test_sleep(root, mb, head, files):
     errors = []
+    shell_sleep = re.compile(
+        r"(?:^|[;&|({`!])\s*(?:(?:do|then|else)\s+)?"
+        r"(?:(?:time|nohup)\s+|timeout\s+\S+\s+|[A-Za-z_]\w*=\S*\s+)*sleep(?:\s|\(|$)"
+    )
     for path, added in files.items():
         is_test = (re.search(r"(^|/)tests?/", path) or "/src/testkit/" in path
                    or pathlib.PurePosixPath(path).name.startswith("test_"))
@@ -410,7 +414,7 @@ def _rule_test_sleep(root, mb, head, files):
         for line_no, line in added:
             code = code_lines[line_no - 1] if line_no - 1 < len(code_lines) else _strip_code(line, lang)
             if lang == "sh":
-                is_sleep = re.search(r"(?:^|[;&|({`!])\s*(?:(?:do|then|else)\s+)?sleep(?:\s|\(|$)", code)
+                is_sleep = shell_sleep.search(code)
             else:
                 is_sleep = re.search(r"\bsleep\s*\(", code)
             if not is_sleep:
