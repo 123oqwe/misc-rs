@@ -274,6 +274,27 @@ class CheckCodeTests(unittest.TestCase):
                           "fn f() {\n    let s = r#\"panic!(1);\n    sleep(1);\"#;\n    g();\n}\n")
             self.assertEqual(run_check(tmp).returncode, 0)
 
+
+    def test_extern_and_same_name_matching(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            body = "fn big() {\n" + "    let x = 1;\n" * 100 + "}\n"
+            commit_change(tmp, "crates/a/src/a.rs", 'extern "C" ' + body)
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("function too long", r.stdout + r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            base = ("struct A; struct B;\nimpl A {\n    fn f() {\n" + "        let x = 1;\n" * 99
+                    + "    }\n}\nimpl B {\n    fn f() {\n" + "        let y = 1;\n" * 99
+                    + "    }\n}\n")
+            commit_change(tmp, "crates/a/src/a.rs", base)
+            git(tmp, "checkout", "-b", "grow")
+            write(tmp, "crates/a/src/a.rs", base.replace("        let y = 1;\n", "        let y = 1;\n        let z = 2;\n", 1))
+            git(tmp, "add", "-A"); git(tmp, "commit", "-m", "grow")
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 1)
+
     def test_self_check_and_bad_args(self):
         chk = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "origin/main"],
                              cwd=ROOT, capture_output=True, text=True)
