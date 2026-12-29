@@ -777,7 +777,7 @@
      "given": "候选提交上的版本号已经是 `0.2.0`，门的别的条件都过了",
      "when": "跑 `tools/keep_sample.py --version 0.2.0`，再用这一版程序打开每一份旧样本",
      "then": "`tests/data/compat/v0.2.0/` 多一份样本；旧样本全打得开，条数和各自的 `counts.json` 相等；`openagent --version` 那一行以 `openagent 0.2.0 (` 开头，括号里照旧是系统、CPU、提交号；`README.md` 写着这一批以后多了什么"},
-    {"name": "clean_nights_need_no_notes", "kind": "benign", "where": "gate:4", "given": "两份候选。一份：从场景、断电作业头一次合进 `main` 的那个提交（P15-D03）到这次的候选，每晚都是绿的，`needs_review` 是空的，没有结论文件。另一份：有一晚红过，`needs_review` 有一条，结论文件写了修好它的提交、后来绿了的运行号，那一条写着没问题，文件头是这次的候选，抄的那一项一字不差", "when": "`gate.py` 第 4 步", "then": "两份都过。第一份不要求有结论文件；第二份在报告里印出那一晚和那一条的结论"}],
+    {"name": "clean_nights_need_no_notes", "kind": "benign", "where": "gate:4", "given": "两份候选。一份：从场景、断电作业头一次合进 `main` 的那个提交（P15-D03）到这次的候选，每晚都是绿的，中间有一夜没有新提交、整份没起，`needs_review` 是空的，没有结论文件。另一份：有一晚红过，`needs_review` 有一条，结论文件写了修好它的提交、后来绿了的运行号，那一条写着没问题，文件头是这次的候选，抄的那一项一字不差", "when": "`gate.py` 第 4 步", "then": "两份都过。第一份不要求有结论文件；第二份在报告里印出那一晚和那一条的结论"}],
    "red_cmd": "python3 -I tools/gate.py --selftest",
    "green_cmd": "python3 -I tools/gate.py --stage 1",
    "evidence": ["门的报告：每条绿没绿、在哪次运行", "`perf-full` 三遍取中位的那张表（`perf_diff.py` 印的）；慢了两成以上的，理由写在 `docs/perf/lines.toml` 这一批那一段", "变异测试没抓住的逐个写结论", "两个模型的通读意见和处理", "用装好的程序走“完成标志”的三遍记录", "`docs/gates/<批>-review-<第几次>.md`：阶段验收的结论，提交就是候选提交；没有它，`gate.py --stage` 不过", "候选版本的第 7 步体验与观测对照（UX01 UX02 UX03 UX07）和第 9 步到期 eval 清单，核运行号、摘要、失败与未跑原因。按《04》5.1、13.4 复核。另附 SP01 及 J01 J02 J03 的原始样本索引、负例与结论，未知和未获批逐项列明。核 job-v2 每个 selector 的实跑、原始记录与判据版本。重建 MG01 依赖闭包，过期片须已重跑。SP01 另核同组合并 P95、故障和单轮告警。安装包仅延后显示，首包不变、正文推迟。E31 到齐复核内存与磁盘退出行、SB07 两层报告、断电残留。"],
