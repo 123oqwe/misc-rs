@@ -227,46 +227,6 @@ def _py_functions(src):
     walk(tree.body, None)
     return out
 
-def _rust_functions(lines):
-    funcs = {}
-    i = 0
-    pat = re.compile(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>(]*>)?\s*\(")
-    while i < len(lines):
-        code = _strip_code(lines[i], "rs")
-        m = pat.search(code)
-        if not m:
-            i += 1
-            continue
-        name = m.group(1)
-        j, started, depth = i, False, 0
-        found = False
-        while j < len(lines):
-            c = _strip_code(lines[j], "rs")
-            start = m.end() if j == i else 0
-            for ch in c[start:]:
-                if ch == "{" and not started:
-                    started = True
-                    depth = 1
-                elif started and ch == "{":
-                    depth += 1
-                elif started and ch == "}":
-                    depth -= 1
-                    if depth == 0:
-                        funcs.setdefault(name, []).append((i, j, j - i + 1))
-                        i = j
-                        found = True
-                        break
-                elif ch == ";" and not started:
-                    break
-            if found:
-                break
-            if not started and c.rstrip().endswith(";"):
-                break
-            j += 1
-        i += 1
-    return funcs
-
-
 def _rust_test_lines(lines):
     marks = set()
     stack = []
@@ -449,7 +409,11 @@ def _rule_test_sleep(root, mb, head, files):
         code_lines = _strip_lines(lines, lang)
         for line_no, line in added:
             code = code_lines[line_no - 1] if line_no - 1 < len(code_lines) else _strip_code(line, lang)
-            if not re.search(r"\bsleep\s*\(", code):
+            if lang == "sh":
+                is_sleep = re.search(r"(?:^|[;&|]|\bdo\b|\bthen\b)\s*sleep\b", code)
+            else:
+                is_sleep = re.search(r"\bsleep\s*\(", code)
+            if not is_sleep:
                 continue
             prev = lines[line_no - 2] if line_no > 1 else ""
             if "等：" in _comment_text(prev, lang) or "等：" in _comment_text(line, lang):
