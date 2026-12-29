@@ -151,8 +151,8 @@ PL
 }
 
 trial_macos_rules() {
-  local profile="$TRIAL/rules.sb"
-  write_macos_profile "$profile" no
+  local profile="${1:-$TRIAL/rules.sb}"
+  [ -n "${1:-}" ] || write_macos_profile "$profile" no
   local cmds=(
     "read:/bin/cat /etc/hosts"
     "write-work:sh -c 'echo hi > f && cat f'"
@@ -404,8 +404,101 @@ PY
   if [ $? -eq 0 ]; then result trial_macos_sandbox_cost_per_command ok; else result trial_macos_sandbox_cost_per_command fail; fi
 }
 
+judge_daily() { [ "$1" -eq 0 ] && [ "$2" -eq 0 ]; }
+
+trial_macos_challenge_daily15() {
+  local profile="$TRIAL/challenge-rules.sb"
+  write_macos_profile "$profile" no
+  (cd "$WORK" && rm -rf pyuser wheelhouse && mkdir -p wheelhouse && python3 - <<'PY'
+import base64, hashlib, zipfile
+files = {
+ "oademo.py": b"VALUE = 1\n",
+ "oademo-0.1.dist-info/METADATA": b"Metadata-Version: 2.1\nName: oademo\nVersion: 0.1\n",
+ "oademo-0.1.dist-info/WHEEL": b"Wheel-Version: 1.0\nGenerator: hand\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+}
+rec = []
+for n, b in files.items():
+    h = base64.urlsafe_b64encode(hashlib.sha256(b).digest()).rstrip(b'=').decode()
+    rec.append(f"{n},sha256={h},{len(b)}\n")
+rec.append("oademo-0.1.dist-info/RECORD,,\n")
+with zipfile.ZipFile("wheelhouse/oademo-0.1-py3-none-any.whl", "w") as z:
+    for n, b in files.items(): z.writestr(n, b)
+    z.writestr("oademo-0.1.dist-info/RECORD", "".join(rec))
+PY
+  )
+  cat > "$WORK/pip_install_user.sh" <<'SH'
+#!/bin/sh
+BASE="$1"
+H="$2"
+rm -rf "$H"
+HOME="$H" python3 -m pip install --user --break-system-packages --disable-pip-version-check --no-index --find-links "$BASE/wheelhouse" --no-deps oademo
+SH
+  chmod +x "$WORK/pip_install_user.sh"
+  local cmds=(
+    "gitclone:sh -c 'rm -rf repo.git repo2 && git init -q --bare repo.git && git clone -q repo.git repo2 && test -d repo2/.git'"
+    "gitcommit:sh -c 'cd repo2 && echo hi-\$\$ > a && git add a && git -c user.email=a@b -c user.name=a commit -qm x'"
+    "make:sh -c 'rm -rf mkproj && mkdir mkproj && printf \"all:\\n\\t@echo ok\\n\" > mkproj/Makefile && make -s -C mkproj'"
+    "sshkey:sh -c 'rm -f id_ed25519 id_ed25519.pub && ssh-keygen -q -t ed25519 -N \"\" -f id_ed25519 && test -s id_ed25519'"
+    "tar:sh -c 'echo x > tf.txt && tar -czf tf.tgz tf.txt && rm -rf td && mkdir td && tar -xzf tf.tgz -C td && test -f td/tf.txt'"
+    "node:node -e 'console.log(1)'"
+    "npx:sh -c 'rm -rf npxproj && mkdir -p npxproj/node_modules/.bin && printf \"{\\\"name\\\":\\\"p\\\",\\\"version\\\":\\\"1.0.0\\\"}\\n\" > npxproj/package.json && printf \"#!/bin/sh\\necho npx-ok\\n\" > npxproj/node_modules/.bin/hello && chmod +x npxproj/node_modules/.bin/hello && cd npxproj && npx --no-install hello'"
+    "python:python3 -c 'print(1)'"
+    "grep:sh -c 'echo hello > gf.txt && grep -q hello gf.txt'"
+    "sed:sh -c 'echo hello > sf.txt && sed \"s/hello/hi/\" sf.txt > sf2.txt && mv sf2.txt sf.txt && grep -q hi sf.txt'"
+    "awk:awk 'BEGIN{print 1}'"
+    "find:sh -c 'echo x > ff.txt && find . -maxdepth 1 -name ff.txt | grep -q ff.txt'"
+    "diff:sh -c 'echo x > d1.txt && echo x > d2.txt && diff d1.txt d2.txt'"
+    "sort:sh -c 'printf \"b\\na\\n\" | sort > sort.out && printf \"a\\nb\\n\" > sort.exp && diff sort.out sort.exp'"
+    "pipuser:sh -c 'H=\"\$HOME/.oa-piphone\"; sh pip_install_user.sh \"\$PWD\" \"\$H\" && find \"\$H\" -name oademo.py | grep -q oademo.py'"
+  )
+  local entry label cmd direct_rc sand_rc ok=1
+  for entry in "${cmds[@]}"; do
+    label=${entry%%:*}; cmd=${entry#*:}
+    rm -rf "$H_REAL/.oa-piphone"
+    (cd "$WORK" && HOME="$H_REAL" bash -c "$cmd") >/dev/null 2>"$TRIAL/direct99.err"; direct_rc=$?
+    rm -rf "$H_REAL/.oa-piphone"
+    (cd "$WORK" && HOME="$H_REAL" macos_run "$profile" /bin/bash -c "$cmd") >/dev/null 2>"$TRIAL/sand99.err"; sand_rc=$?
+    echo "CHALLENGE daily $label direct=$direct_rc sandbox=$sand_rc"
+    if [ "$label" = pipuser ]; then
+      if [ "$direct_rc" -eq 0 ] && [ "$sand_rc" -ne 0 ] && grep -qE 'Operation not permitted|Permission denied|Read-only file system' "$TRIAL/sand99.err" && grep -qF "$H_REAL/.oa-piphone" "$TRIAL/sand99.err"; then echo "CHALLENGE daily $label expected=blocked ok"; else ok=0; echo "DETAIL challenge daily $label expected blocked err=$(tr '\n' ' ' < "$TRIAL/sand99.err")"; fi
+    elif ! judge_daily "$direct_rc" "$sand_rc"; then
+      ok=0
+      echo "DETAIL challenge daily $label direct_err=$(tr '\n' ' ' < "$TRIAL/direct99.err") sand_err=$(tr '\n' ' ' < "$TRIAL/sand99.err")"
+    fi
+  done
+  rm -f "$FAKEHOME/bad_a"
+  (cd "$WORK" && HOME="$H_REAL" /bin/sh -c "echo x > '$FAKEHOME/bad_a'") >/dev/null 2>&1; local bad_d=$?
+  rm -f "$FAKEHOME/bad_a"
+  (cd "$WORK" && HOME="$H_REAL" macos_run "$profile" /bin/sh -c "echo x > '$FAKEHOME/bad_a'") >/dev/null 2>&1; local bad_s=$?
+  judge_daily "$bad_d" "$bad_s"; local bad_judged=$?
+  if [ "$ok" -eq 1 ]; then result challenge_15_commands ok; else result challenge_15_commands fail; fi
+  if [ "$bad_d" -eq 0 ] && [ "$bad_s" -ne 0 ] && [ "$bad_judged" -ne 0 ]; then echo "SELFTEST challenge_15_commands bad=caught"; else echo "SELFTEST challenge_15_commands bad=missed"; result challenge_15_commands fail; fi
+  echo "CHALLENGE bad direct=$bad_d sandbox=$bad_s judged=$bad_judged"
+}
+
+trial_macos_challenge_mutation() {
+  local orig="$TRIAL/rules.sb" mut="$TRIAL/mut-rules.sb"
+  write_macos_profile "$orig" no
+  grep -vF '(deny file-write*)' "$orig" > "$mut"
+  rm -f "$FAKEHOME/mut_a" "$FAKEHOME/orig_a"
+  (HOME="$FAKEHOME" macos_run "$orig" /bin/sh -c "echo x > '$FAKEHOME/orig_a'") >/dev/null 2>&1; local orig_rc=$?
+  (HOME="$FAKEHOME" macos_run "$mut" /bin/sh -c "echo x > '$FAKEHOME/mut_a'") >/dev/null 2>&1; local mut_rc=$?
+  local orig_fail mut_fail
+  local orig_log="$TRIAL/mut-orig.log" mut_log="$TRIAL/mut-mut.log"
+  ( FAIL=0; trial_macos_rules "$orig"; exit "$FAIL" ) >"$orig_log" 2>&1; orig_fail=$?
+  ( FAIL=0; trial_macos_rules "$mut"; exit "$FAIL" ) >"$mut_log" 2>&1; mut_fail=$?
+  local hit=0; grep -q 'sandbox wrote fake home' "$mut_log" && hit=1
+  local caught=0
+  { [ "$orig_fail" -eq 0 ] && [ "$mut_fail" -ne 0 ] && [ "$hit" -eq 1 ]; } && caught=1
+  echo "CHALLENGE mutation orig_fail=$orig_fail mutated_fail=$mut_fail write_rc=$orig_rc/$mut_rc home_line=$hit caught=$caught"
+  echo "DETAIL mutation orig_log_tail"; tail -30 "$orig_log" | sed 's/^/MUTLOG: /'; echo "DETAIL mutation mut_log_tail"; tail -30 "$mut_log" | sed 's/^/MUTLOG: /'
+  if [ "$caught" -eq 1 ]; then result challenge_rule_mutation ok; echo "SELFTEST challenge_rule_mutation bad=caught"; else result challenge_rule_mutation fail; echo "SELFTEST challenge_rule_mutation bad=missed"; fi
+}
+
 run_macos() {
   trial_macos_rules
+  trial_macos_challenge_daily15
+  trial_macos_challenge_mutation
   trial_macos_ps
   trial_macos_kill_gpg
   trial_macos_cost
@@ -725,12 +818,32 @@ trial_locked() {
   if [ "$rc2" -eq 0 ]; then result trial_linux_bwrap_profile_is_enough ok; else result trial_linux_bwrap_profile_is_enough fail; fi
 }
 
+trial_linux_challenge_mutation() {
+  if ! ensure_linux_tools; then result challenge_rule_mutation fail; return; fi
+  local mut_opts=() skip=0 a
+  for a in "${BWRAP_OPTS[@]}"; do
+    if [ "$skip" -eq 1 ]; then skip=0; continue; fi
+    if [ "$a" = "--tmpfs" ]; then skip=1; continue; fi
+    mut_opts+=("$a")
+  done
+  local orig_fail mut_fail
+  local orig_log="$TRIAL/mut-linux-orig.log" mut_log="$TRIAL/mut-linux-mut.log"
+  ( FAIL=0; trial_linux_four_ways; exit "$FAIL" ) >"$orig_log" 2>&1; orig_fail=$?
+  ( FAIL=0; BWRAP_OPTS=("${mut_opts[@]}"); BWRAP=("${BWRAP_OPTS[@]}" --); trial_linux_four_ways; exit "$FAIL" ) >"$mut_log" 2>&1; mut_fail=$?
+  local hit=0; grep -q 'T3 hide_run .*file=0' "$mut_log" && hit=1
+  local caught=0
+  { [ "$orig_fail" -eq 0 ] && [ "$mut_fail" -ne 0 ] && [ "$hit" -eq 1 ]; } && caught=1
+  echo "CHALLENGE mutation linux orig_fail=$orig_fail mutated_fail=$mut_fail run_line=$hit caught=$caught"
+  echo "DETAIL mutation linux orig_log_tail"; tail -30 "$orig_log" | sed 's/^/MUTLOG: /'; echo "DETAIL mutation linux mut_log_tail"; tail -30 "$mut_log" | sed 's/^/MUTLOG: /'
+  if [ "$caught" -eq 1 ]; then result challenge_rule_mutation ok; echo "SELFTEST challenge_rule_mutation bad=caught"; else result challenge_rule_mutation fail; echo "SELFTEST challenge_rule_mutation bad=missed"; fi
+}
+
 if [ "$(uname -s)" = Darwin ]; then
   run_macos
 else
   case "${USERNS:-open}" in
     locked) trial_locked ;;
-    *) trial_linux_four_ways; trial_helper; trial_scope ;;
+    *) trial_linux_four_ways; trial_helper; trial_scope; trial_linux_challenge_mutation ;;
   esac
 fi
 exit "$FAIL"
