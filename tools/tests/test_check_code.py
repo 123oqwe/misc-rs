@@ -184,8 +184,33 @@ class CheckCodeTests(unittest.TestCase):
             self.assertEqual(run_check(tmp).returncode, 1)
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
-            commit_change(tmp, "tools/a.py", "# 长：每种事件一条\ndef f():\n" + "    x = 1\n" * 99 + "\n")
+            commit_change(tmp, "tools/a.py", "# 长：每种事件一条\ndef f():\n" + "    x = 1\n" * 100)
             self.assertEqual(run_check(tmp).returncode, 0)
+
+
+    def test_cubic_edge_cases(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "crates/a/src/a.rs", "fn f(x: &'static str) {\n    x.unwrap();\n}\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "crates/a/src/a.rs", "#[cfg(test)]\nuse std::fmt;\nfn f() {\n    x.unwrap();\n}\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/a.py", "try:\n    f()\nexcept Exception:\n    pass\n")
+            git(tmp, "checkout", "-b", "edit")
+            commit_change(tmp, "tools/a.py", "try:\n    f()\nexcept Exception:\n    pass  # 丢：无所谓\n")
+            self.assertEqual(run_check(tmp).returncode, 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "crates/a/src/a.rs", "fn f() {\n    let s = \"//\"; let _ = g();\n}\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "crates/a/tests/t.rs", "fn t() {\n    let s = \"等：\"; sleep(1);\n}\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
 
     def test_self_check_and_bad_args(self):
         chk = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "origin/main"],
