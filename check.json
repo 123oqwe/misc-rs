@@ -17,7 +17,7 @@
     {
       "id": "p2_release_skips_changed",
       "file": "tools/gate.py",
-      "line": 4391,
+      "line": 4243,
       "reject": false,
       "cases": [
         "release_needs_a_gate_on_this_commit"
@@ -72,7 +72,8 @@
       "assertion": "'step 5: coverage: no result' not found in 'step 5: coverage.json: listed but missing",
       "patch": "check/P1-X56/patches/challenges/ch3_nine_steps_range.patch",
       "passed": true,
-      "exit": 0
+      "exit": 0,
+      "line": 3437
     },
     {
       "id": "ch4_a_result_artifact",
