@@ -96,8 +96,8 @@ fn key_filter_checks() -> (bool, bool) {
     let parse = |s: &str| -> Vec<(u64, Event)> {
         s.split(';').filter(|x| !x.is_empty()).map(|tok| {
             let mut p = tok.splitn(3, ':'); let t: u64 = p.next().unwrap().parse().unwrap(); let k = p.next().unwrap(); let cs = p.next().unwrap();
-            let (code, kind) = if cs == "Enter" { (KeyCode::Enter, if k == "R" { Release } else { Press }) } else if cs == "Left" { (KeyCode::Left, if k == "R" { Release } else { Press }) } else if cs == "Backspace" { (KeyCode::Backspace, if k == "R" { Release } else { Press }) } else { (KeyCode::Char(cs.chars().next().unwrap()), if k == "R" { Release } else { Press }) };
-            (t, Event::Key(KeyEvent::new_with_kind(code, if k == "C" { KeyModifiers::CONTROL } else if k == "A" { KeyModifiers::CONTROL | KeyModifiers::ALT } else { KeyModifiers::empty() }, kind)))
+            let rel = k == "R" || k == "RC"; let (code, kind) = if cs == "Enter" { (KeyCode::Enter, if rel { Release } else { Press }) } else if cs == "Left" { (KeyCode::Left, if rel { Release } else { Press }) } else if cs == "Backspace" { (KeyCode::Backspace, if rel { Release } else { Press }) } else { (KeyCode::Char(cs.chars().next().unwrap()), if rel { Release } else { Press }) };
+            (t, Event::Key(KeyEvent::new_with_kind(code, if k == "C" || k == "RC" { KeyModifiers::CONTROL } else if k == "A" { KeyModifiers::CONTROL | KeyModifiers::ALT } else { KeyModifiers::empty() }, kind)))
         }).collect()
     };
     let mut ok = true; let mut bad_caught = true; let mut bad_runs = 0; let mut count = 0;
@@ -128,6 +128,7 @@ struct Keys {
     bad_paste: bool,
     bad_release: u8,
 }
+fn ctrl_shortcut(k: &crossterm::event::KeyEvent, windows: bool) -> bool { k.modifiers.contains(KeyModifiers::CONTROL) && !(windows && k.modifiers.contains(KeyModifiers::ALT) && matches!(k.code, KeyCode::Char(c) if !c.is_ascii_alphanumeric())) }
 impl Keys {
     fn new(windows: bool, bad_paste: bool) -> Self {
         Self { pressed: KeyFilter::default(), pending: std::collections::VecDeque::new(), burst: 0, pasting: false, last: None, windows, bad_paste, bad_release: 0 }
@@ -142,7 +143,7 @@ impl Keys {
             _ => return Act::Ignore,
         };
         let kind = match k.kind { KeyEventKind::Press => 0u8, KeyEventKind::Release => 1, KeyEventKind::Repeat => 2 };
-        if k.modifiers.contains(KeyModifiers::CONTROL) && !(self.windows && k.modifiers.contains(KeyModifiers::ALT) && matches!(k.code, KeyCode::Char(c) if !c.is_ascii_alphanumeric())) {
+        if ctrl_shortcut(&k, self.windows) {
             if let KeyCode::Char(c) = k.code {
                 if kind == 1 { let _ = self.pressed.release(c, now, self.bad_release); } else { let _ = self.pressed.press(c, now, true); }
             }
@@ -230,7 +231,7 @@ fn render(buf: &str, cur: usize) {
     write!(o, "\x1b[{};{}H", row + 1, col + 1).ok();
     o.flush().ok();
 }
-fn pending_has_press(pending: &std::collections::VecDeque<Event>, pressed: &KeyFilter, now: Instant, windows: bool) -> bool { let mut f = pressed.clone(); for e in pending.iter() { if let Event::Key(k) = e { let ctrl = k.modifiers.contains(KeyModifiers::CONTROL) && !(windows && k.modifiers.contains(KeyModifiers::ALT) && matches!(k.code, KeyCode::Char(c) if !c.is_ascii_alphanumeric())); if k.kind != KeyEventKind::Release { if ctrl { if let KeyCode::Char(c) = k.code { let _ = f.press(c, now, true); } } else if matches!(k.code, KeyCode::Char(_) | KeyCode::Tab | KeyCode::Enter) { return true; } } else if let KeyCode::Char(c) = k.code { if !c.is_ascii_alphabetic() && f.release(c, now, 0).is_some() { return true; } } } } false }
+fn pending_has_press(pending: &std::collections::VecDeque<Event>, pressed: &KeyFilter, now: Instant, windows: bool) -> bool { let mut f = pressed.clone(); for e in pending.iter() { if let Event::Key(k) = e { if ctrl_shortcut(k, windows) { if k.kind != KeyEventKind::Release { if let KeyCode::Char(c) = k.code { let _ = f.press(c, now, true); } } continue; } if k.kind != KeyEventKind::Release && matches!(k.code, KeyCode::Char(_) | KeyCode::Tab | KeyCode::Enter) { return true; } if k.kind == KeyEventKind::Release { if let KeyCode::Char(c) = k.code { if f.release(c, now, 0).is_some() { return true; } } } } } false }
 fn press_follows(pending: &mut std::collections::VecDeque<Event>, within: Duration, pressed: &KeyFilter, windows: bool) -> bool {
     let end = Instant::now() + within;
     loop {

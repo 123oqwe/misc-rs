@@ -68,7 +68,7 @@
 
 ## 理由和证据
 
-- 输入行三库共 21 个包（命令：解析 `tools/trial/line/Cargo.lock` 与根 `Cargo.lock` 的 `name` 去重，取前者有后者无，再去掉 reedline、portable-pty、vt100、trial-line 四个，得 21）；加起来发布程序外部包约 270、锁文件约 340；登录授权约 21 个、网页转文字约 20 个、检索 rten 另加 18 个。试验 T15 锁文件不带 `reedline` 时 62 个、带 `reedline` 时 85 个（解析数，未编译）。
+- 输入行三库共 21 个包：从 `crossterm`、`unicode-segmentation`、`unicode-width 0.2.3` 三个，顺着 `tools/trial/line/Cargo.lock` 的 `dependencies` 找到底，去掉根 `Cargo.lock` 已有的包名，得 21 个：`convert_case crossterm crossterm_winapi derive_more derive_more-impl document-features linux-raw-sys litrs lock_api parking_lot parking_lot_core redox_syscall rustix scopeguard signal-hook signal-hook-mio unicode-segmentation unicode-width winapi winapi-i686-pc-windows-gnu winapi-x86_64-pc-windows-gnu`；加起来发布程序外部包约 270、锁文件约 340；登录授权约 21 个、网页转文字约 20 个、检索 rten 另加 18 个。试验 T15 锁文件不带 `reedline` 时 62 个、带 `reedline` 时 85 个（解析数，未编译）。
 - 新增的 C 代码只有 SQLite 一份。发布包本来就要编 C。
 - 其中 79 个新包逐个查过公告，只有 `chrono` 一条“停止维护”，不是漏洞。
 
