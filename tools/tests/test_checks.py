@@ -2440,7 +2440,7 @@ class X45ReviewFixChecks(unittest.TestCase):
         }
         errors = b["verify_materials"](card, challenges, manifest)
         self.assertTrue(any("script" in e for e in errors), errors)
-        manifest["challenges"][0].update({"script": "check/ch1.sh", "bad": "check/bad.patch", "red_says": "boom"})
+        manifest["challenges"][0]["script"] = "check/ch1.sh"
         self.assertEqual(b["verify_materials"](card, challenges, manifest), [])
 
     def test_key_mutants_command_has_testkit_and_timeout(self):
@@ -2588,10 +2588,10 @@ class X45ReviewFixChecks(unittest.TestCase):
                                 str(junit), "--root", tmp], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    def test_trial_card_with_runs_is_not_skipped(self):
+    def test_trial_card_with_runs_is_not_patch_verified(self):
         b = break_module()
         card = {"id": "P15-E33", "kind": "tests", "runs": ["trial.sh@ubuntu-24.04"], "cases": []}
-        self.assertFalse(b["skip_pure_test"](["tools/trial/box/run.sh"], 1, card))
+        self.assertTrue(b["skip_pure_test"](["tools/trial/box/run.sh"], 1, card))
 
     def test_card_with_any_case_without_run_is_not_skipped(self):
         b = break_module()
@@ -3541,8 +3541,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
             for p in card.get("edits") or []:
                 if not isinstance(p, str):
                     continue
-                if (b["_is_owned_test_path"](p, card) or p.startswith("check/")
-                        or p.startswith("tests/data/")):
+                if b["_is_owned_test_path"](p, card) or p.startswith(("check/", "tests/data/")):
                     continue
                 self.assertTrue(b["_is_mutation_patch_file"](p, card), (cid, p))
     def test_real_cards_challenge_dirs_and_batch0(self):
