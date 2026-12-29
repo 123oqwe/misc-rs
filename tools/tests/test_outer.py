@@ -550,6 +550,28 @@ class OuterGateCase1To10(unittest.TestCase):
             self.assertTrue(callable(g.get("outer_eval_lines")))
 
 
+    def test_proof_history_ignores_fake_branch_merge_title(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = outer_repo(tmp, [entry("a", on=["linux"], by=["P15-L08"])], outer_cards(),
+                              merged=[], branch="task/P15-L09")
+            write(root, "fake.txt", "1\n")
+            git(root, "add", ".")
+            git(root, "commit", "-m", "[P15-L08] 假装合过")
+            m = outer_mod()
+            got, err = m["history_state"](root, main_only=True)
+            self.assertIsNone(err)
+            self.assertNotIn("P15-L08", got)
+            self.assertNotIn("P15-L08", m["history_at"](root, "HEAD"))
+            git(root, "checkout", "main")
+            write(root, "real.txt", "1\n")
+            git(root, "add", ".")
+            git(root, "commit", "-m", "[P15-L08] 真合过")
+            git(root, "update-ref", "refs/remotes/origin/main", "main")
+            got2, err2 = m["history_state"](root, main_only=True)
+            self.assertIsNone(err2)
+            self.assertIn("P15-L08", got2)
+
+
 class OuterPlanAndWhenCase11To19(unittest.TestCase):
     def test_waiting_on_an_unmerged_card_is_not_due(self):
         with tempfile.TemporaryDirectory() as tmp:
