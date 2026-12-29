@@ -199,7 +199,8 @@ class CheckCodeTests(unittest.TestCase):
                 write(tmp, "tools/check_paths.py", (SCRIPT.parent / "check_paths.py").read_text(encoding="utf-8"))
                 git(tmp, "add", "-A"); git(tmp, "commit", "-m", "base check_paths")
                 write(tmp, "tools/check_code.py", SCRIPT.read_text(encoding="utf-8"))
-                write(tmp, "tools/tests/test_check_code.py", (ROOT / "tools/tests/test_check_code.py").read_text(encoding="utf-8"))
+                src = (ROOT / "tools/tests/test_check_code.py").read_text(encoding="utf-8")
+                write(tmp, "tools/tests/test_check_code.py", src)
                 git(tmp, "add", "-A"); git(tmp, "commit", "-m", "add check_code")
                 r = subprocess.run([sys.executable, "-I", str(pathlib.Path(tmp) / "tools/check_code.py"),
                                     "--base", "HEAD^", "--head", "HEAD", "--root", tmp],
