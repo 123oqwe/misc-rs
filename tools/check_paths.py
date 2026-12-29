@@ -808,6 +808,8 @@ def _outer_registry_errors(root, mb, head, tid, card):
     if not isinstance(old, dict) or not isinstance(new, dict):
         return ["blocks.json: 顶层不是对象"], False
     touched_outer = False
+    added = []
+    added_by_name = {}
     for c in gout(root, "rev-list", "--reverse", f"{mb}..{head}").splitlines():
         ps = gout(root, "rev-list", "--parents", "-n1", c).split()
         files = gout(root, "diff-tree", "--no-commit-id", "--name-only", "-r", f"{c}^", c).splitlines()
@@ -830,8 +832,6 @@ def _outer_registry_errors(root, mb, head, tid, card):
     if len(old_entries) != len(new_entries):
         errors.append('the registry change may only add a card to "by"')
         return errors, False
-    added = []
-    added_by_name = {}
     for oe, ne in zip(old_entries, new_entries):
         if not isinstance(oe, dict) or not isinstance(ne, dict):
             errors.append('the registry change may only add a card to "by"')

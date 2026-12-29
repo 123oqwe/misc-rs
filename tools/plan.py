@@ -302,10 +302,14 @@ def registry_body_deps(root, cards, deps):
         return deps
     out = {k: list(v) for k, v in deps.items()}
     orig = {k: list(v) for k, v in deps.items()}
+    memo = {}
     def deep(i, seen=()):
+        if i in memo:
+            return memo[i]
         if i in seen:
             return 0
-        return 1 + max([deep(x, seen + (i,)) for x in orig.get(i, []) if x in orig] or [0])
+        memo[i] = 1 + max([deep(x, seen + (i,)) for x in orig.get(i, []) if x in orig] or [0])
+        return memo[i]
     for o in reg.get("outer") or []:
         if not isinstance(o, dict):
             continue
@@ -2171,10 +2175,14 @@ def cmd_next(P, a):
         return 1
     merged = {x for x in a.merged.split(",") if x}
     if a.from_git:
-        r = subprocess.run(["git", "log", "origin/main", "--format=%s"], cwd=P.root,
-                           capture_output=True, text=True)
+        try:
+            r = subprocess.run(["git", "log", "origin/main", "--format=%s"], cwd=P.root,
+                               capture_output=True, text=True)
+        except OSError as exc:
+            print(f"取不到 origin/main 的提交标题：{exc}", file=sys.stderr)
+            return 2
         if r.returncode != 0:
-            print("取不到 origin/main 的提交标题", file=sys.stderr)
+            print("取不到 origin/main 的提交标题" + (f"：{r.stderr.strip()}" if r.stderr.strip() else ""), file=sys.stderr)
             return 2
         log = r.stdout
         merged |= {m.group(1) for m in map(TITLE_RE.match, log.splitlines()) if m}

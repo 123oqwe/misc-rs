@@ -4,6 +4,7 @@
 只读登记（docs/tasks/blocks.json，缺时退到提案）和源码/记录，不改业务代码。
 """
 import argparse
+import ast
 import functools
 import fnmatch
 import json
@@ -13,6 +14,7 @@ import re
 import runpy
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 
 DEFAULT_ROOT = pathlib.Path(__file__).resolve().parent.parent
 ID_RE = re.compile(r"^(?:P[0-3]-[A-Z]\d\d|P15-[A-Z]\d\d)$")
@@ -256,7 +258,6 @@ def load_results(path, root):
         return None, None
     if p.suffix == ".xml":
         try:
-            import xml.etree.ElementTree as ET
             tests = []
             for tc in ET.parse(p).getroot().iter("testcase"):
                 cls = tc.get("classname", "")
@@ -999,9 +1000,14 @@ def scan_errors(root, reg, cards, merged):
     return errors, stub_errors
 
 
-def python_test_for(root, name):
-    """Find a Python test function in tests/, crates/, tools/tests/ using ast."""
-    import ast
+_PY_TEST_CACHE = {}
+
+
+def _python_test_index(root):
+    key = str(root)
+    if key in _PY_TEST_CACHE:
+        return _PY_TEST_CACHE[key]
+    idx = {}
     roots = [root / "tests", root / "crates", root / "tools" / "tests"]
     for base in roots:
         if not base.is_dir():
@@ -1014,20 +1020,20 @@ def python_test_for(root, name):
             def visit(node, cls=None):
                 for n in getattr(node, "body", []) or []:
                     if isinstance(n, ast.ClassDef):
-                        r = visit(n, n.name)
-                        if r:
-                            return r
+                        visit(n, n.name)
                     elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                        if n.name in (name, "test_" + name):
-                            return p, cls, n.name
-                        r = visit(n, cls)
-                        if r:
-                            return r
-                return None
-            r = visit(tree, None)
-            if r:
-                return r
-    return None
+                        nm = n.name[5:] if n.name.startswith("test_") else n.name
+                        idx.setdefault(nm, (p, cls, n.name))
+            visit(tree, None)
+    _PY_TEST_CACHE[key] = idx
+    return idx
+
+
+def python_test_for(root, name):
+    """Find a Python test function in tests/, crates/, tools/tests/ using ast."""
+    if not name:
+        return None
+    return _python_test_index(root).get(name)
 def python_is_browser(path):
     return "crates/agent-gateway/tests/ui/" in pathlib.Path(path).as_posix()
 
@@ -1412,7 +1418,8 @@ def cmd_gate(a, root):
     try:
         op = root / "target" / "outer" / f"outer-results-{system}.json"
         op.parent.mkdir(parents=True, exist_ok=True)
-        op.write_text(json.dumps({"system": system, "tests": list(LAST_GATE_TESTS.values())},
+        op.write_text(json.dumps({"system": system, "tests": [
+            {k: v for k, v in t.items() if not k.startswith("_")} for t in LAST_GATE_TESTS.values()]},
                                  ensure_ascii=False), encoding="utf-8")
     except OSError:
         pass
@@ -1507,7 +1514,7 @@ def cmd_filter(a, root):
         else:
             merged, err = history_state(root)
             if err:
-                print(err)
+                print(err, file=sys.stderr)
                 return 1
         judged, excluded = _judged_now(root, reg, cards, system, merged, getattr(a, "runner_os", None))
         print(f"登记 {len(entries)} 条，这一遍判 {len(judged)} 条，排除 {len(excluded)} 条", file=sys.stderr)
@@ -1644,11 +1651,12 @@ def _python_log_results(first_dir):
         except OSError:
             continue
         for line in text.splitlines():
-            mp = re.match(r"^test_?([A-Za-z_]\w*)\s+\.\.\.\s+ok\b", line)
+            mp = re.match(r"^test_?([A-Za-z_]\w*)\s*(?:\([^)]*\))?\s+\.\.\.\s+ok\b", line)
             if mp:
                 out.setdefault(mp.group(1), []).append(("passed", "", ""))
                 continue
-            mp2 = re.match(r"^PASSED\s+\S+::test_?([A-Za-z_]\w*)", line)
+            mp2 = re.match(r"^PASSED\s+\S+::test_?([A-Za-z_]\w*)", line) or \
+                re.match(r"^\S+::(?:\w+::)?test_?([A-Za-z_]\w*)\s+PASSED\b", line)
             if mp2:
                 out.setdefault(mp2.group(1), []).append(("passed", "", ""))
                 continue
@@ -1748,8 +1756,7 @@ def _trial_run_ok(root, name, body, run_spec="", card_runs=None):
     return all(one_ok(t) for t in targets)
 
 def cmd_single(a, root):
-    import runpy as _runpy
-    ct = _runpy.run_path(str(pathlib.Path(__file__).with_name("check_tdd.py")))
+    ct = runpy.run_path(str(pathlib.Path(__file__).with_name("check_tdd.py")))
     ct_gout = ct["gout"]
     card = ct["find_card"](root, a.card)
     if not isinstance(card, dict):
@@ -2315,7 +2322,7 @@ def cmd_report(a, root):
         if missing:
             desc += "; not green: " + fit("", missing)
         if len(desc) > 140:
-            desc = fit("", [desc])
+            desc = desc[:139] + "…"
         args = ["gh", "api", "--method", "POST", f"repos/{repo}/statuses/{sha}",
                 "-f", f"state={state}", "-f", f"context=block/{pid}", "-f", f"description={desc}"]
         if not a.dry_run:

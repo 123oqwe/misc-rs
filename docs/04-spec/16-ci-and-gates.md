@@ -1481,7 +1481,7 @@ jobs:
                 esac
                 case "$part" in
                   *python3*)
-                    (cd "$RUNNER_TEMP/first-tree" && bash -c "$part") >> "$GITHUB_WORKSPACE/target/tdd/first/python.log" 2>&1 || true
+                    (cd "$RUNNER_TEMP/first-tree" && bash -c "$part -v") >> "$GITHUB_WORKSPACE/target/tdd/first/python.log" 2>&1 || true
                     ;;
                 esac
               done

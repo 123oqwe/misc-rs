@@ -50,9 +50,6 @@ def first_ok(p, allowed, fixtures):
     return p in allowed or is_fixture(p, fixtures)
 def single_ok(card, changes):
     kind = card.get("kind")
-    gate_only = kind == "gate" and bool(changes) and all(
-        p.startswith(("docs/gates/", "tests/data/", "evals/evidence/"))
-        for files in changes for p in files)
     allowed, fixtures = p15_paths(card)
     raw_tests = {p for p in card.get("tests") or [] if isinstance(p, str)}
     for c in card.get("cases") or []:
