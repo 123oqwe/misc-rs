@@ -1025,14 +1025,20 @@ def _trial_challenge_names(challenges, manifest_chs):
 
 def _result_line_ok(line, token):
     text = line.replace("`", "").strip()
+    if text.startswith("|") and text.endswith("|"):
+        text = text[1:-1].strip()
+    for _ in range(3):
+        text = re.sub(r"^>\s*", "", text)
+        text = re.sub(r"^[-*]\s*\[[ xX]\]\s*", "", text)
+        text = re.sub(r"^\d+\.\s*", "", text)
+        if text.startswith(("- ", "* ")):
+            text = text[2:].strip()
     if text.startswith("**") and text.endswith("**"):
         text = text[2:-2].strip()
-    if text.startswith(("- ", "* ")):
-        text = text[2:].strip()
     if text.startswith("**") and text.endswith("**"):
         text = text[2:-2].strip()
-    pat = re.compile(r"RESULT\s+" + re.escape(token) + r"(?:\s|:|$)")
-    if not pat.search(text):
+    pat = re.compile(r"^RESULT\s+" + re.escape(token) + r"(?:\s|:|$)")
+    if not pat.search(text) and not re.match(r"^RESULT\s+" + re.escape(token) + r":", text):
         return None
     if text == f"RESULT {token} ok":
         return True
