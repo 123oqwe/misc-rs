@@ -5487,6 +5487,13 @@ class FreezeChecks(unittest.TestCase):
         ('顶上的 const 在叫', 'const W: i32 = want();\nconst fn want() -> i32 {\n42\n}\n#[test]\nfn t() {\nassert_eq!(f(), W);\n}\n', 'const W: i32 = want();\nconst fn want() -> i32 {\n43\n}\n#[test]\nfn t() {\nassert_eq!(f(), W);\n}\n', 1),
         ('块注释里有引号', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '/* it"s */\n#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', 0),
         ('减法照旧', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\na() - 1\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nb() - 1\n}\n', 0),
+        ('字符串里有 ; //', 'const E: &str = r#"a; // b"#;\n', 'const E: &str = r#"a; // c"#;\n', 1),
+        ('跨行的里头有 ; //', 'const E: &str = r#"let a = 1; // one\nlet b = 2;"#;\n', 'const E: &str = r#"let a = 1; // one\nlet b = 3;"#;\n', 1),
+        ('值后面的注释改了', 'const E: &\'static str = "a"; // x\n', 'const E: &\'static str = "a"; // y\n', 0),
+        ('返回 Result<(), E>', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Result<(), E> {\nw("a")\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Result<(), E> {\nw("b")\n}\n', 0),
+        ('返回 io::Result<()>', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> io::Result<()> {\nw("a")\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> io::Result<()> {\nw("b")\n}\n', 0),
+        ('叫的老帮手里碰巧有旧值', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn base() -> P {\nP { a: 2 }\n}\nfn want() -> P {\nP { b: 2, ..base() }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn base() -> P {\nP { a: 2 }\n}\nfn want() -> P {\nP { b: 9, ..base() }\n}\n', 1),
+        ('两个同名的一起包进 mod', '#[test]\nfn t() {\ng(A.name(), B.name());\n}\nimpl A {\nfn name(&self) -> &str {\n"a"\n}\n}\nimpl B {\nfn name(&self) -> &str {\n"b"\n}\n}\n', '#[test]\nfn t() {\ng(A.name(), B.name());\n}\nmod fakes {\nimpl A {\nfn name(&self) -> &str {\n"a"\n}\n}\nimpl B {\nfn name(&self) -> &str {\n"b"\n}\n}\n}\n', 0),
         ('common 里删掉的', 'pub fn want() -> i32 {\n42\n}\npub fn keep() -> i32 {\n1\n}\n', 'pub fn keep() -> i32 {\n1\n}\n', 0),
         ('换了名字改了值，别的测试的帮手里有旧值', '#[test]\nfn t() {\nlet w = want();\nassert_eq!(f(), w);\n}\n#[test]\nfn u() {\nother();\n}\nfn other() -> i32 {\n1\n}\nfn want() -> i32 {\n1\n}\n', '#[test]\nfn t() {\nlet w = got();\nassert_eq!(f(), w);\n}\n#[test]\nfn u() {\nother();\n}\nfn other() -> i32 {\n1\n}\nfn got() -> i32 {\n2\n}\n', 1),
         ('两个 mod 里的同名帮手，值对调', 'mod a {\nfn v() -> i32 {\n1\n}\n#[test]\nfn t() {\nf(v());\n}\n}\nmod b {\nfn v() -> i32 {\n2\n}\n#[test]\nfn u() {\nf(v());\n}\n}\n', 'mod a {\nfn v() -> i32 {\n2\n}\n#[test]\nfn t() {\nf(v());\n}\n}\nmod b {\nfn v() -> i32 {\n1\n}\n#[test]\nfn u() {\nf(v());\n}\n}\n', 1),
@@ -5497,6 +5504,15 @@ class FreezeChecks(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.g = staticmethod(runpy.run_path(str(TOOLS / "check_paths.py"))["growth_issues"])
+
+    def test_issue_examples(self):
+        for row in self.EXAMPLES:
+            name, old, new, red = row[:4]
+            kw = dict(row[4]) if len(row) > 4 else {}
+            if "scaffold" in kw: kw["scaffold"] = set(kw["scaffold"])
+            if "allow_funcs" in kw: kw["allow_funcs"] = set(kw["allow_funcs"])
+            issues = self.g(old, new, path="crates/x/tests/a.rs", **kw)
+            self.assertEqual(bool(issues), bool(red), (name, issues))
 
     def test_scaffold_for_parses_how_change(self):
         cp = runpy.run_path(str(TOOLS / "check_paths.py"))
@@ -5511,15 +5527,6 @@ class FreezeChecks(unittest.TestCase):
         self.assertEqual(cp["scaffold_for"](card, "crates/a/tests/b.rs"), {"globbed"})
         for name in ("check_paths.py", "check_tdd.py"):
             self.assertIn("scaffold=", (TOOLS / name).read_text(encoding="utf-8"))
-
-    def test_issue_examples(self):
-        for row in self.EXAMPLES:
-            name, old, new, red = row[:4]
-            kw = dict(row[4]) if len(row) > 4 else {}
-            if "scaffold" in kw: kw["scaffold"] = set(kw["scaffold"])
-            if "allow_funcs" in kw: kw["allow_funcs"] = set(kw["allow_funcs"])
-            issues = self.g(old, new, path="crates/x/tests/a.rs", **kw)
-            self.assertEqual(bool(issues), bool(red), (name, issues))
 
 
 if __name__ == "__main__":

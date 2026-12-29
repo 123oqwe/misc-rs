@@ -32,7 +32,8 @@ LET_LIT_RE = re.compile(
 DECL_RE = re.compile(r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:const|static)\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*:")
 
 def _lit_key(line):
-    return re.sub(r";\s*(?://.*)?$", ";", line.strip())
+    m = re.match(r"""((?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])[^']{0,8}'|'(?=\w)|[^"'])*?);\s*(?://.*)?$""", line.strip())
+    return m[1] + ";" if m else line.strip()  # 字符串里的 `; //` 不是注释
 
 def _plain(text):  # 原始字符串、跨行的字符串都换成一行写完的普通字符串，行数不变：下面的检查只用认一种写法
     out, i, owe = [], 0, 0
@@ -80,7 +81,7 @@ def _gives_value(lines):  # 有返回值，而且不是进程、文件夹这类�
                 head = head[k + 1:].lstrip()
                 break
     m = re.match(r"->\s*(.+?)\s*(?:\bwhere\b.*)?$", head)
-    return bool(m) and m[1] != "()" and not re.match(
+    return bool(m) and not re.match(r"(?:(?:\w+::)*Result<\s*)?\(\)", m[1]) and not re.match(
         r"(?:(?:std|tokio|io|tempfile)::[\w:]*|Result<|Option<|\(|&(?:'\w+ )?)*(?:Output|Child|Command|TempDir|PathBuf|Path|JoinHandle)\b", m[1])
 
 def _value_return_type(segs_lines):
@@ -463,6 +464,17 @@ def _subseq(old, new):
             return i
         pos += 1
     return None
+def scaffold_for(card, path):  # 卡的 `how.change` 在这个文件里点了名的老函数
+    out, how = set(), card.get("how") if isinstance(card, dict) else None
+    for x in (how.get("change") or [] if isinstance(how, dict) else []):
+        f, at = (x.get("file"), x.get("at")) if isinstance(x, dict) else (None, None)
+        if isinstance(f, str) and isinstance(at, str) and (f == path or f.endswith("*") and path.startswith(f[:-1])):
+            for part in re.split(r"[、，,](?![^(]*\))", at):
+                m = re.match(r"\s*`?(?:pub(?:\([^)]*\))?\s+|async\s+|const\s+|fn\s+)*([A-Za-z_]\w*)", part)
+                if m and not at.strip().startswith("+"):
+                    out.add(m[1])
+    return out
+
 def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False, strict_new=False, path="", skeleton=False, scaffold=()):
     issues = []
     os_file = path.rsplit("/", 1)[-1] == "os.rs" or path.rsplit("/", 1)[-1].startswith("os_")
@@ -675,14 +687,10 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                         gone = [p for p in given_old[o] if p[1] == name and p not in given_new[o]]
                         new_at = [v for p, v in given_new[o].items() if p[1] == name and p not in given_old[o]] or [v for p, v in given_new[o].items() if p[1] == name]
                         got = [new_at[min(gone.index(place), len(new_at) - 1)]] if new_at else []
-                    elif not tested_names:  # `common/` 里：删了也放行
-                        got = [want]
-                    else:  # 换了名字：每条叫过它的测试，现在新叫的帮手里要有一个装着原来的值
-                        us = users[name] - set(allow_funcs)
-                        if not us:
-                            got = [want] if any(_holds(body(c), want) for c in fresh_fns) else []
-                        else:
-                            got = [want] if all(any(_holds(body(c), want) for c in reach(new_calls, t) if c in fresh_fns) for t in us) else []
+                    elif not tested_names:  # `common/` 里：没有新帮手就是删了
+                        got = [body(c) for c in fresh_fns] or [want]
+                    else:  # 换了名字：每条叫过它的测试，现在叫的帮手里要有一个装着原来的值
+                        got = [want] if all(any(_holds(body(c), want) for c in reach(new_calls, t)) for t in users[name] - set(allow_funcs)) else []
                     if not any(_holds(v, want) for v in got):
                         issues.append(f"line {n + 1}: helper value changed or removed in {name}")
                         break
@@ -775,21 +783,6 @@ def replaces_for(card, path):
     return {r["test"].split("::", 1)[1].split("::")[-1]
             for r in card.get("replaces") or []
             if isinstance(r, dict) and isinstance(r.get("test"), str) and r["test"].startswith(path + "::")}
-
-def scaffold_for(card, path):
-    out = set(); how = card.get("how") if isinstance(card, dict) else None
-    if not isinstance(how, dict): return out
-    for x in how.get("change") or []:
-        if not isinstance(x, dict) or not isinstance(x.get("file"), str): continue
-        f = x["file"]
-        if f != path and not (f.endswith("*") and path.startswith(f[:-1])): continue
-        at = x.get("at")
-        if isinstance(at, str) and not at.startswith("+"):
-            for part in re.split(r"[、,;，]", at):
-                head = re.split(r"[(<\s]", part.strip())[0]
-                ms = re.findall(r"[A-Za-z_][A-Za-z0-9_]*", head)
-                if ms: out.add(ms[-1])
-    return out
 def _match_any(p, pats):
     for pat in pats:
         if not isinstance(pat, str):
