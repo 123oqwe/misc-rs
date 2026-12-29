@@ -999,7 +999,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="CI 结果核验与切换对照")
     sub = parser.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("jobs")
-    p.add_argument("--ref", default=None)
+    p.add_argument("--ref", default=os.environ.get("GITHUB_REF"))
     p.add_argument("--ci", required=True)
     p.add_argument("--event", required=True)
     p.add_argument("--os", required=True)

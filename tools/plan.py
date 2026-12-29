@@ -369,7 +369,8 @@ def _gate_evidence_ok(root, card):
             return False
     if stage == "2A":  # 不发版的那道门，`main` 照常合别的卡，不比包
         return True
-    at = run("log", "-1", "--format=%H", ref, "--", gate_file).stdout.strip()  # 只和写下结论那一刻比，后来合的不管
+    shas = run("log", "--format=%H", f"-SCommit: {m[1]}", ref, "--", gate_file).stdout.split()
+    at = shas[-1] if shas else run("log", "-1", "--format=%H", ref, "--", gate_file).stdout.strip()
     return run("diff", "--quiet", m[1], at, "--", "crates", "Cargo.toml", "Cargo.lock", "packs", "install").returncode == 0
 
 def p15_deps(cards_dict, outer_outer_by=True):

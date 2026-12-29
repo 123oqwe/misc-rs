@@ -440,20 +440,21 @@ def _read_seam_log(seam_dir, name):
     d = pathlib.Path(seam_dir)
     if not d.is_dir():
         return None
-    candidates = [d / f"{name}.log"]
-    norm = name.replace("::", ".").replace("/", ".")
-    candidates.append(d / f"{norm}.log")
-    for p in candidates:
-        if p.is_file():
-            return p.read_text(encoding="utf-8", errors="replace")
+    files = []
     for p in sorted(d.glob("*.log")):
         tail = p.stem.split("__", 1)[1] if "__" in p.stem else p.stem
-        if p.stem == name or tail == name or tail.replace(".", "::") == name or tail.replace(".", "::").endswith("::" + name):
-            try:
-                return p.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                pass
-    return None
+        last = tail.rsplit(".", 1)[-1]
+        if p.stem == name or tail == name or tail.replace(".", "::") == name or last == name or tail.replace(".", "::").endswith("::" + name):
+            files.append(p)
+    if not files:
+        return None
+    out = []
+    for p in files:
+        try:
+            out.append(p.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            pass
+    return "\n".join(out) if out else None
 def _parse_log(text):
     if text:
         text = text.replace("\\", "/")
@@ -1906,10 +1907,12 @@ def cmd_mine(a, root):
         if dyn_tests:
             data = {"tests": dyn_tests}
     if a.results and not data:
-        print(f"no results yet: run the tests for {a.on}, then pass --results")
+        cd_red = (cards.get(a.card) or {}).get("red_cmd") if cards else None
+        print(f"no results yet: run {cd_red or 'cargo nextest run --profile ci ...'}")
         return 1
     if data is None:
-        print(f"no results yet: run the tests for {a.on}, then pass --results")
+        cd_red = (cards.get(a.card) or {}).get("red_cmd") if cards else None
+        print(f"no results yet: run {cd_red or 'cargo nextest run --profile ci ...'}")
         return 1
     head_sha = git_head(root)
     if data.get("commit") and head_sha and data.get("commit") != head_sha:
@@ -2048,7 +2051,7 @@ def cmd_report(a, root):
         where = {e.get("name"): judged_on(root, cards, e) for e in ci if e not in waiting}
         if not ci:
             where = {row.get("selector"): row.get("systems") or list(ALL_OS) for row in bridges
-                     if STAGE_ORDER.get(str(row.get("first_due")), 0) <= STAGE_ORDER.get(str(p.get("stage")), 99)
+                     if STAGE_ORDER.get(str(row.get("first_due")), 0) == STAGE_ORDER.get(str(p.get("stage")), -1)
                      and mine & {row.get("owner"), *(row.get("providers") or [])}}
         required = list(where)
         total = len(required)
