@@ -6,6 +6,7 @@ fail-fast = false
 
 [profile.ci.junit]
 path = "junit.xml"
+store-success-output = true
 
 # openagent 被强杀以后不许有进程还拿着测试的管道。Windows 上没修之前会标 LEAK。
 [[profile.default.overrides]]
