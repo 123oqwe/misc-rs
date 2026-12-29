@@ -277,7 +277,7 @@ Phase 0 的骨架当时也是拆成六个串行小 PR。一个 PR 装下全部�
 
 先后：G01 → G02 和 G03 同时 → G04。以后每批一张骨架卡，一张卡一个 PR（见 7.3）。
 
-- 新库分批加：批 1 八个（`rusqlite getrandom landlock axum jiff ignore fs4 reedline`；`rusqlite` 用哪一版、`reedline` 加不加，照决定 0032 里试验 T1、T15 的结论；`crossterm` 总是加，是直接依赖），2A 九个（`similar encoding_rs htmd rmcp monty rten zip tar flate2`；`htmd`、`monty` 照试验 T6、T17 的结论），批 3 两个（`croner hmac`），批 4 一个（`tokio-tungstenite`）。理由：没用到的库先放进来，只会让每次编译变慢、多一份漏洞公告要看。
+- 新库分批加：批 1 十个（`rusqlite getrandom landlock axum jiff ignore fs4 crossterm unicode-segmentation unicode-width`；`rusqlite` 用哪一版照决定 0032 里试验 T1 的结论，后三个照试验 T15 的），2A 九个（`similar encoding_rs htmd rmcp monty rten zip tar flate2`；`htmd`、`monty` 照试验 T6、T17 的结论），批 3 两个（`croner hmac`），批 4 一个（`tokio-tungstenite`）。理由：没用到的库先放进来，只会让每次编译变慢、多一份漏洞公告要看。
 - 命令的类型文件 `agent-client/src/cmd/<对象>.rs` 归骨架卡。以后的批要加动作，由那一批的骨架卡加，普通卡不碰。理由：几十张卡都要加命令，各改各的会天天撞文件。
 
 每个骨架 PR 合并前要过的（**原子切换清单**）：
