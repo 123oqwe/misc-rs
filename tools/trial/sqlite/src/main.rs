@@ -114,13 +114,13 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
             let writer_h = std::thread::spawn(move || {
                 let w = Connection::open(&sp).unwrap();
                 w.execute_batch("PRAGMA wal_autocheckpoint=1; PRAGMA synchronous=NORMAL;").ok();
-                let mut n = 0u64;
+                let mut n = 0u64; let mut last_ck: i64 = 0;
                 while !s2.load(Ordering::Relaxed) {
                     if w.execute("INSERT INTO t(v) VALUES (?1)", [format!("live{n}")]).is_ok() {
                         let k = w2.fetch_add(1, Ordering::Relaxed) + 1;
                         if k % 200 == 0 {
                             match w.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))) {
-                                Ok((0, _, ck)) => { cp2.fetch_add(1, Ordering::Relaxed); if ck > 0 { cm2.fetch_add(1, Ordering::Relaxed); } }
+                                Ok((0, _, ck)) => { cp2.fetch_add(1, Ordering::Relaxed); if ck < last_ck { last_ck = 0; } if ck > last_ck { cm2.fetch_add(1, Ordering::Relaxed); } last_ck = ck; }
                                 Ok(_) => {}
                                 Err(_) => { ce2.store(true, Ordering::Relaxed); }
                             }
