@@ -11,6 +11,7 @@ mkdir -p "$WORK" "$FAKEHOME" "$TMPD"
 FAIL=0
 PS_OK=0
 PEEK_HIDDEN=0
+OWN_VISIBLE=0
 
 result() {
   local name="$1" status="$2"
@@ -143,6 +144,9 @@ PL
       "MARK=MINE python3 -c 'import time; time.sleep(300)' & p=\$!; sleep 0.2; python3 '$TRIAL/peek/peek.py' $outside \$p; kill \$p" 2>&1)
     pout=$(macos_run "$pf" /usr/bin/perl "$TRIAL/peek/probe.pl" "$outside" MARK=ONE 2>&1)
     echo "T2 peek rule=$rule $out perl=$(echo "$pout" | tr '\n' ' ')"
+    if [ "$rule" = b1 ] && grep -q '同隔离: 看到 MINE' <<<"$out"; then
+      OWN_VISIBLE=1
+    fi
     if [ "$rule" = b1 ] && grep -q '外: errno 1；' <<<"$out" && grep -q '同隔离: 看到 MINE' <<<"$out" && grep -Eq '^errno Operation not permitted$' <<<"$pout"; then
       PEEK_HIDDEN=1
     fi
@@ -339,7 +343,7 @@ SH
   fi
   kill "$sleeper" 2>/dev/null
   trial_macos_peek
-  if [ "$same_rc" -eq 0 ] && grep -q LISTEN <<<"$same_lsof"; then
+  if [ "$OWN_VISIBLE" -eq 1 ] && [ "$same_rc" -eq 0 ] && grep -q LISTEN <<<"$same_lsof"; then
     result trial_macos_own_session_stays_visible ok
   else
     fail_section trial_macos_own_session_stays_visible "same sandbox cannot see own port"

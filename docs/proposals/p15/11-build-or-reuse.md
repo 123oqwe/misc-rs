@@ -30,7 +30,7 @@
 | 能力包 | **用一部分** | 公开格式：`SKILL.md`、Claude Code 插件、Agent Plugins；`semver` | 清单、检查、装配、回退 | npm、pip 当包管理：要用户先装 Node 或 Python；别家的插件体系：插件是它的代码，进不了我们的程序 | 格式是公开的，换实现不换包 |
 | 脚本钩子和第三方入口 | 自己写 | 只借 Claude Code 钩子的用法 | 四个关口、超时、一行 JSON 的收发 | 动态库、WASM 插件：动态库要 `unsafe`；WASM 多一套运行时，脚本和 MCP 已经够用 | — |
 | 角色、命令、技能、提示词 | **用一部分** | `SKILL.md` 的公开格式 | 读法一期已有，这次修“一个值写成几行，后面几行丢了” | `serde_yaml`：已停更；整套 YAML 库：只用得到几个键 | 不够用就换 `saphyr-parser 0.4.1` |
-| 对话和命令行 | **用一部分** | `crossterm`（读键）、`unicode-segmentation`、`unicode-width` | 输入行；菜单、命令、收信、收工 | `rustyline`：Windows 上的许可证不在名单里，也不能从外面叫醒；`ratatui`：要改成全屏程序，丢掉终端自己的滚动和复制 | 试验 T15 里 `reedline 0.53.0` 在 Windows 上丢组合重音，已经换成自己写；再不行就逐行读，`LineInput` 的接口不变 |
+| 对话和命令行 | **用一部分** | `crossterm`（读键）、`unicode-segmentation`、`unicode-width` | 输入行；菜单、命令、收信、收工 | `rustyline`：Windows 上的许可证不在名单里，也不能从外面叫醒；`ratatui`：要改成全屏程序，丢掉终端自己的滚动和复制 | 试验 T15 里 `reedline 0.53.0` 在 Windows 上丢组合重音，已经换成用 `crossterm` 自己写；两种都不过时停下问 owner，`LineInput` 的接口不变 |
 | 会话日志 | 自己写 | 一期自己的代码 | 三个改动 | 把会话也放进 SQLite：一期的格式和测试全作废，换不来新能力 | — |
 | 使用说明 | 自己写 | — | 文档和一个测试 | 文档站：没人要，仓库里能看就行 | — |
 
