@@ -238,7 +238,7 @@ def _display_name(key, lines):
     return name_line
 
 
-def route_table(ci_text, event, os_true, variables):
+def route_table(ci_text, event, os_true, variables, ref=None):
     _, blocks = _job_blocks(ci_text)
     out = {}
     for key, lines in blocks:
@@ -255,7 +255,7 @@ def route_table(ci_text, event, os_true, variables):
         elif key == "mutants":
             runs = event == "pull_request"
         elif key == "block-status":
-            runs = event == "push"
+            runs = event == "push" and (ref is None or ref == "refs/heads/main")
         elif key in ("test-macos", "test-windows"):
             runs = event != "pull_request" or bool(os_true)
         out[name] = {"key": key, "runner": runner, "runs": runs}
@@ -807,7 +807,7 @@ def provenance_errors(nightly_text, release_text):
         for key, lines in suite_jobs:
             for step in _steps(lines):
                 if any(re.search(r"cargo nextest run --workspace --all-targets", l) for l in step):
-                    if any(re.match(r"^\s+if:", l) for l in step):
+                    if any(re.match(r"^\s*(?:-\s+)?if:", l) for l in step):
                         errors.append(f"nightly.yml: {key} 的全套测试步骤带了 if: 只在一个系统上跑")
         for platform in required:
             if not any(platform in _job_matrix_oses(v) for _, v in suite_jobs):
