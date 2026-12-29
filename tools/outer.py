@@ -1130,19 +1130,44 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
     piece_order = [p.get("id") for p in pieces if isinstance(p, dict) and p.get("id")]
     status = {"green": {}, "total": {}, "waits": {}}
     data = None
+    bad_results = False
     if results_path:
         data, err = load_results(results_path, root)
         if err:
             errors.append(err)
+            bad_results = True
+        exp_c, exp_t = git_head(root), git_tree(root)
         if data:
-            exp_c, exp_t = git_head(root), git_tree(root)
             if data.get("commit") and exp_c and data.get("commit") != exp_c:
                 errors.append(f"these results are for {str(data.get('commit'))[:7]}")
+                bad_results = True
             if data.get("tree") and exp_t and data.get("tree") != exp_t:
                 errors.append("results are from a different tree")
+                bad_results = True
             if data.get("system") and data.get("system") not in (system, None) and system not in ("nightly", "hand"):
                 if data.get("system") != system:
                     errors.append(f"results are for another system: {data.get('system')}")
+                    bad_results = True
+        rp = pathlib.Path(results_path)
+        if not rp.is_absolute():
+            rp = root / rp
+        if rp.is_dir():
+            for cp in sorted(rp.rglob("*.json")):
+                try:
+                    d = json.loads(cp.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if not isinstance(d, dict):
+                    continue
+                bad = any(k not in d or not d.get(k) for k in ("commit", "tree", "system"))
+                bad = bad or (exp_c and d.get("commit") != exp_c) or (exp_t and d.get("tree") != exp_t)
+                if d.get("system") and d.get("system") != system and system not in ("nightly", "hand"):
+                    bad = True
+                if bad:
+                    errors.append(f"results file {cp.name} does not match this run")
+                    bad_results = True
+        if bad_results:
+            data = None
     tests = {e.get("name"): matched_result(data, e.get("name"), root, case_files(cards.get(e.get("card")), e.get("name")))
              for e in entries if isinstance(e.get("name"), str)} if data else {}
     eval_out = eval_lines(root, merged)
@@ -1361,7 +1386,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
     entry_by_name = {e.get("name"): e for e in entries if isinstance(e, dict)}
     for nm, rs in tests.items():
         e = entry_by_name.get(nm)
-        if isinstance(rs, dict) and e is not None and outer_due(root, cards, e, system, merged, runner_os):
+        if isinstance(rs, dict) and e is not None and not bad_results and outer_due(root, cards, e, system, merged, runner_os):
             LAST_GATE_TESTS[nm] = dict(rs)
     if isinstance(data, dict):
         for row in _bridge_rows(root):
