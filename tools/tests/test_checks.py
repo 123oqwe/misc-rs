@@ -3526,7 +3526,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                 if not isinstance(p, str):
                     continue
                 if (b["_is_owned_test_path"](p, card) or p.startswith("check/")
-                        or b["_is_fixture_path"](p, card)):
+                        or p.startswith("tests/data/")):
                     continue
                 self.assertTrue(b["_is_mutation_patch_file"](p, card), (cid, p))
     def test_real_cards_challenge_dirs_and_batch0(self):
@@ -3572,7 +3572,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                          "tools/lane_sim/run.sh", "tools/check_paths.py", "tools/plan.py"):
                 if path in (card.get("owns") or []) or path in (card.get("edits") or []) or path in (card.get("creates") or []):
                     continue
-                self.assertFalse(b["_is_mutation_patch_file"](path, card, cs), (cid, path))
+                self.assertFalse(b["_is_fallback_product_path"](path, cs), (cid, path))
 
     def test_mutation_catches_non_string_reports_mismatch(self):
         b = break_module()

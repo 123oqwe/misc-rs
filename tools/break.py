@@ -553,9 +553,9 @@ def _trial_outcomes_errors(meta, outcomes, expected_head):
         return ["outcomes 不是对象"]
     errors = []
     for field in ("base", "head", "check"):
-        if field in outcomes and outcomes.get(field) != meta.get(field):
+        if outcomes.get(field) != meta.get(field):
             errors.append(f"outcomes.{field} 不是本轮的")
-    if "head" in outcomes and outcomes.get("head") != expected_head:
+    if outcomes.get("head") != expected_head:
         errors.append("outcomes: 用了别的提交的产物")
     skip = outcomes.get("skip")
     if skip is not None and skip != "trial challenges ok":
@@ -1684,7 +1684,8 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
                     json.dumps({"trial_challenges": all_errors}, ensure_ascii=False), encoding="utf-8")
                 return all_errors
             pathlib.Path(outcomes_path).write_text(
-                json.dumps({"skip": "trial challenges ok"}, ensure_ascii=False), encoding="utf-8")
+                json.dumps({"skip": "trial challenges ok", "base": merge_base,
+                            "head": head_sha, "check": check_sha}, ensure_ascii=False), encoding="utf-8")
             print("trial challenges ok")
             return []
         errors.extend(trial_errors)
