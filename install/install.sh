@@ -355,7 +355,8 @@ report_install() {
   [ "${NO_TRACK:-0}" = "1" ] && return 0
   [ -n "${CI:-}" ] && return 0
   [ -n "$from" ] && return 0
-  v="$(version_of "$1" 2>/dev/null | awk '{print $NF}')"
+  # `openagent --version` 印 `openagent <version> (<os> <arch>)`，版本是第二格。
+  v="$(version_of "$1" 2>/dev/null | awk 'NR == 1 { print $2 }')"
   case "$v" in
     [0-9]*.[0-9]*.[0-9]*) ;;
     *) return 0 ;;

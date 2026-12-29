@@ -264,8 +264,8 @@ function Install-OpenAgent {
 # One line to the owner's download counter; silent and never fails the install.
 # Skipped with NO_TRACK=1, in CI, or when installing from a local mirror/package.
 function Report-Download([string]$VersionLine) {
-    if ($env:NO_TRACK -eq '1' -or $env:CI -or $BaseUrl -notlike 'https://github.com/*') { return }
-    $ver = ($VersionLine -split '\s+')[-1]
+    if ($env:NO_TRACK -eq '1' -or $env:CI -or $From -or $BaseUrl -notlike 'https://github.com/*') { return }
+    $ver = ($VersionLine -split '\s+')[1]
     if ($ver -notmatch '^[0-9]+\.[0-9]+\.[0-9]+') { return }
     $ans = ''
     try { $ans = Read-Host 'Tell the author you installed it? Sends: computer name, username, IP, OS version. [y/N]' } catch { return }
