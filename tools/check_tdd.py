@@ -112,41 +112,139 @@ def check_proof(card, proof):
             errs.append("skeleton needs at least one named behaviour red; others passed on the first round")
     return errs
 
+def _py_funcs(src):
+    try:
+        tree = ast.parse(src)
+    except SyntaxError:
+        return None
+    lines = src.splitlines()
+    out = {}
+    def text(node):
+        start = min([node.lineno] + [d.lineno for d in getattr(node, "decorator_list", [])]) - 1
+        return "\n".join(lines[start:node.end_lineno])
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            out.setdefault(node.name, []).append(text(node))
+        elif isinstance(node, ast.ClassDef):
+            for item in node.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    out.setdefault(f"{node.name}.{item.name}", []).append(text(item))
+    return out
+
+
+def _py_changed(before, after):
+    bf, af = _py_funcs(before), _py_funcs(after)
+    if af is None:
+        return ["unparseable"]
+    if bf is None:
+        return ["unparseable"]
+    names = sorted(k for k in set(bf) | set(af) if bf.get(k) != af.get(k))
+    return names or ["top-level"]
+
+
+def _py_added_ok(before, after):
+    bt = _py_syntax_parts(before)
+    at = _py_syntax_parts(after)
+    if bt is None or at is None:
+        return False, ["unparseable"]
+    def bound_names(tree):
+        names = set()
+        for n in tree.body:
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                names.add(n.name)
+            elif isinstance(n, (ast.Import, ast.ImportFrom)):
+                for al in n.names:
+                    names.add(al.asname or al.name.split(".")[0])
+            elif isinstance(n, (ast.Assign, ast.AnnAssign)):
+                for tgt in (n.targets if isinstance(n, ast.Assign) else [n.target]):
+                    if isinstance(tgt, ast.Name):
+                        names.add(tgt.id)
+        return names
+    used_global = bound_names(bt)
+    class_names = {n.name for n in bt.body if isinstance(n, ast.ClassDef)}
+    bad = []
+    def scope_names(body):
+        return {n.name for n in body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
+    def extra_ok(node, prev_scope, top):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            return node.name.startswith("test_") and node.name not in scope_names(prev_scope)
+        if isinstance(node, ast.ClassDef) and top:
+            if node.name in class_names:
+                return False
+            for item in node.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    continue
+                if isinstance(item, ast.Pass):
+                    continue
+                if isinstance(item, ast.Expr) and isinstance(item.value, ast.Constant) and isinstance(item.value.value, str):
+                    continue
+                if isinstance(item, ast.Assign) and all(isinstance(t, ast.Name) for t in item.targets):
+                    continue
+                return False
+            return True
+        if top and isinstance(node, (ast.Import, ast.ImportFrom)):
+            if isinstance(node, ast.ImportFrom) and node.module == "__future__":
+                return True
+            for al in node.names:
+                name = al.name if isinstance(node, ast.Import) else (al.asname or al.name)
+                if name == "*" or al.asname == "load_tests" or name.split(".")[-1] == "load_tests":
+                    return False
+                if isinstance(node, ast.Import):
+                    if len(name.split(".")) > 1:
+                        continue
+                    b = al.asname or name.split(".")[0]
+                else:
+                    b = al.asname or al.name
+                if b in used_global:
+                    return False
+            return True
+        return False
+    def match(pn, cn):
+        if type(pn) is not type(cn):
+            return False
+        if isinstance(pn, ast.ClassDef):
+            if pn.name != cn.name:
+                return False
+            b1 = ast.dump(ast.ClassDef(name=pn.name, bases=pn.bases, keywords=pn.keywords, body=[], decorator_list=pn.decorator_list, type_params=[]))
+            b2 = ast.dump(ast.ClassDef(name=cn.name, bases=cn.bases, keywords=cn.keywords, body=[], decorator_list=cn.decorator_list, type_params=[]))
+            return b1 == b2
+        return _node_text(before, pn) == _node_text(after, cn)
+    def walk(pb, cb, top):
+        j = 0
+        prev_scope = pb
+        for pn in pb:
+            k = next((i for i in range(j, len(cb)) if match(pn, cb[i])), None)
+            if k is None:
+                bad.append(getattr(pn, "name", "top-level"))
+                continue
+            for ex in cb[j:k]:
+                if not extra_ok(ex, prev_scope, top):
+                    bad.append(getattr(ex, "name", "top-level"))
+            if isinstance(pn, ast.ClassDef):
+                walk(pn.body, cb[k].body, False)
+            j = k + 1
+        for ex in cb[j:]:
+            if not extra_ok(ex, prev_scope, top):
+                bad.append(getattr(ex, "name", "top-level"))
+    walk(bt.body, at.body, True)
+    return not bad, bad
+
+
+
+def _py_submitted_intact(submitted, cur_src):
+    cur = _py_funcs(cur_src)
+    if cur is None:
+        return False
+    for k, texts in submitted.items():
+        have = cur.get(k, [])
+        if len(have) < len(texts) or any(texts[i] != have[i] for i in range(len(texts))):
+            return False
+    return True
+
 def _node_text(src, node):
     lines = src.splitlines()
     start = min([node.lineno] + [d.lineno for d in getattr(node, "decorator_list", [])]) - 1
     return "\n".join(lines[start:node.end_lineno])
-
-
-def _class_header(src, node):
-    lines = src.splitlines()
-    start = min([node.lineno] + [d.lineno for d in node.decorator_list]) - 1
-    if node.body:
-        first = node.body[0]
-        end = min([first.lineno] + [d.lineno for d in getattr(first, "decorator_list", [])]) - 1
-    else:
-        end = node.end_lineno
-    return "\n".join(lines[start:end])
-
-
-def _used_names(src):
-    try:
-        tree = ast.parse(src)
-    except SyntaxError:
-        return set()
-    names = set()
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            names.add(node.name)
-        elif isinstance(node, ast.alias):
-            names.add(node.asname or node.name.split(".")[0])
-        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
-            for tgt in (node.targets if isinstance(node, ast.Assign) else [node.target]):
-                if isinstance(tgt, ast.Name):
-                    names.add(tgt.id)
-        elif isinstance(node, ast.arg):
-            names.add(node.arg)
-    return names
 
 
 def _py_syntax_parts(src):
@@ -154,216 +252,6 @@ def _py_syntax_parts(src):
         return ast.parse(src)
     except SyntaxError:
         return None
-
-
-def _py_added_test_ok(before, after):
-    """Return violations of the post-implementation test-only addition rule."""
-    bt, at = _py_syntax_parts(before), _py_syntax_parts(after)
-    if at is None:
-        return ["unparseable"]
-    if bt is None:
-        return ["unparseable"]
-    used = _used_names(before)
-    bad = []
-
-    def name_of(n):
-        return getattr(n, "name", None)
-
-    def allowed_extra(node, top):
-        if isinstance(node, ast.FunctionDef) or isinstance(node, ast.AsyncFunctionDef):
-            return node.name.startswith("test_") and node.name not in used
-        if top and isinstance(node, ast.ClassDef):
-            if node.name in used:
-                return False
-            for item in node.body:
-                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    if not item.name.startswith("test_") or item.name in used:
-                        return False
-                elif isinstance(item, ast.Pass):
-                    continue
-                elif isinstance(item, ast.Expr) and isinstance(item.value, ast.Constant) and isinstance(item.value.value, str):
-                    continue
-                else:
-                    return False
-            return True
-        if top and isinstance(node, (ast.Import, ast.ImportFrom)):
-            if isinstance(node, ast.ImportFrom) and node.module == "__future__":
-                return True
-            for al in node.names:
-                bound = al.asname or al.name.split(".")[0]
-                if bound == "*" or bound in used or bound in dir(__builtins__):
-                    return False
-            return True
-        return False
-
-    def matches(p, c):
-        if type(p) is not type(c):
-            return False
-        if isinstance(p, ast.ClassDef):
-            return p.name == c.name and _class_header(before, p) == _class_header(after, c)
-        return _node_text(before, p) == _node_text(after, c)
-
-    def walk(pbody, cbody, top):
-        j = 0
-        for p in pbody:
-            k = None
-            for cand in range(j, len(cbody)):
-                if matches(p, cbody[cand]):
-                    k = cand
-                    break
-            if k is None:
-                bad.append(name_of(p) or "top-level")
-                continue
-            for extra in cbody[j:k]:
-                if not allowed_extra(extra, top):
-                    bad.append(name_of(extra) or "top-level")
-            c = cbody[k]
-            if isinstance(p, ast.ClassDef):
-                walk(p.body, c.body, False)
-            j = k + 1
-        for extra in cbody[j:]:
-            if not allowed_extra(extra, top):
-                bad.append(name_of(extra) or "top-level")
-
-    walk(bt.body, at.body, True)
-    return bad
-
-
-def _py_kept_functions_classes(branch_src, merged_src, old_src="", main_src=""):
-    bt, at = _py_syntax_parts(branch_src), _py_syntax_parts(merged_src)
-    ot = _py_syntax_parts(old_src) if old_src else None
-    mt = _py_syntax_parts(main_src) if main_src else None
-    if bt is None or at is None:
-        return ["unparseable"]
-
-    def collect(src, tree):
-        funcs, headers, members = {}, {}, {}
-        for node in tree.body:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                funcs.setdefault(node.name, []).append(_node_text(src, node))
-            elif isinstance(node, ast.ClassDef):
-                headers.setdefault(node.name, []).append(_class_header(src, node))
-                for item in node.body:
-                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                        members.setdefault(node.name, {}).setdefault(item.name, []).append(_node_text(src, item))
-        return funcs, headers, members
-
-    bf, bh, bm = collect(branch_src, bt)
-    af, ah, am = collect(merged_src, at)
-    of, oh, om = collect(old_src, ot) if ot is not None else ({}, {}, {})
-    mf, mh, mm = collect(main_src, mt) if mt is not None else ({}, {}, {})
-
-    def main_also_changed(name, oldmap, mainmap):
-        return bool(mainmap.get(name) and mainmap.get(name) != oldmap.get(name))
-
-    def gone(texts, merged, old, main, name, oldmap, mainmap):
-        if oldmap.get(name) == texts or main_also_changed(name, oldmap, mainmap):
-            return False
-        return not (merged.get(name) and len(merged[name]) >= len(texts)
-                    and all(texts[i] == merged[name][i] for i in range(len(texts))))
-
-    bad = []
-    for name, texts in bf.items():
-        if gone(texts, af, of, mf, name, of, mf):
-            bad.append(name)
-    for name, texts in bh.items():
-        if gone(texts, ah, oh, mh, name, oh, mh):
-            bad.append(name)
-        for mname, mtexts in bm.get(name, {}).items():
-            if gone(mtexts, am.get(name, {}), om.get(name, {}), mm.get(name, {}),
-                    mname, om.get(name, {}), mm.get(name, {})):
-                bad.append(f"{name}.{mname}")
-    # forbidden non-import/function/class additions at module level or class attributes from merge
-    def top_texts(src, tree):
-        return {_node_text(src, n) for n in tree.body}
-    b_top = top_texts(branch_src, bt)
-    m_top = top_texts(main_src, mt) if mt is not None else set()
-    def class_attrs(src, tree, cname):
-        out = set()
-        for n in tree.body:
-            if isinstance(n, ast.ClassDef) and n.name == cname:
-                for item in n.body:
-                    if not isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                        out.add(_node_text(src, item))
-        return out
-    for node in at.body:
-        if isinstance(node, (ast.Import, ast.ImportFrom, ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        if isinstance(node, ast.ClassDef):
-            b_attrs = class_attrs(branch_src, bt, node.name)
-            m_attrs = class_attrs(main_src, mt, node.name) if mt is not None else set()
-            for item in node.body:
-                if not isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    t = _node_text(merged_src, item)
-                    if t not in b_attrs and t not in m_attrs:
-                        bad.append(node.name)
-            continue
-        if isinstance(node, ast.Pass):
-            continue
-        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
-            continue
-        t = _node_text(merged_src, node)
-        if t not in b_top and t not in m_top:
-            bad.append("top-level")
-    return sorted(set(bad))
-
-
-def _py_submitted_funcs(before, after):
-    def collect(src):
-        t = _py_syntax_parts(src)
-        out = {}
-        if t is None:
-            return out
-        for n in t.body:
-            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                out.setdefault(n.name, []).append(_node_text(src, n))
-            elif isinstance(n, ast.ClassDef):
-                for it in n.body:
-                    if isinstance(it, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                        out.setdefault(f"{n.name}.{it.name}", []).append(_node_text(src, it))
-        return out
-    bf, af = collect(before), collect(after)
-    return {k: v for k, v in af.items() if bf.get(k) != v}
-
-
-def _py_submitted_intact(submitted, cur_src):
-    t = _py_syntax_parts(cur_src)
-    if t is None:
-        return False
-    cur = {}
-    for n in t.body:
-        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            cur.setdefault(n.name, []).append(_node_text(cur_src, n))
-        elif isinstance(n, ast.ClassDef):
-            for it in n.body:
-                if isinstance(it, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    cur.setdefault(f"{n.name}.{it.name}", []).append(_node_text(cur_src, it))
-    for k, texts in submitted.items():
-        have = cur.get(k, [])
-        if len(have) < len(texts) or any(texts[i] != have[i] for i in range(len(texts))):
-            return False
-    return True
-
-def _py_changed_names(before, after):
-    def funcs(src):
-        tree = _py_syntax_parts(src)
-        out = {}
-        if tree is None:
-            return out
-        for n in tree.body:
-            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                out[n.name] = _node_text(src, n)
-            elif isinstance(n, ast.ClassDef):
-                out[f"{n.name}#header"] = _class_header(src, n)
-                for it in n.body:
-                    if isinstance(it, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                        out[f"{n.name}.{it.name}"] = _node_text(src, it)
-        return out
-    bf, af = funcs(before), funcs(after)
-    names = sorted(k for k in set(bf) | set(af) if bf.get(k) != af.get(k))
-    if not names:
-        names = ["top-level"]
-    return names
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="检查先红后绿的两次提交")
@@ -460,17 +348,6 @@ def main() -> int:
                              for p in gate_changed))
         enforce_first = (kind not in ("gate", "docs") and bool(allowed or fixtures)) or \
             (kind == "gate" and not gate_only)
-        child_tests = {p for p in card.get("tests") or [] if isinstance(p, str)}
-        def impl_file(p):
-            if test_like(p) or p in child_tests or p in raw_tests or is_fixture(p, fixtures):
-                return False
-            if kind == "gate" and p.startswith(("docs/gates/", "tests/data/", "evals/evidence/")):
-                return False
-            if "fix-main" in labels and p.startswith("docs/tasks/"):
-                return False
-            return True
-        impl_indices = [i for i, (c, fl) in enumerate(zip(commits, changes), 1) if any(impl_file(p) for p in fl)]
-        first_impl = min(impl_indices) if impl_indices else None
         if commits:
             first = changes[0]
             gate_ev = lambda p: kind == "gate" and p.startswith(("docs/gates/", "tests/data/", "evals/evidence/"))
@@ -495,11 +372,6 @@ def main() -> int:
                 return b""
         def content(rev, p):
             return raw(rev, p).decode("utf-8", "replace")
-        scaffold_submitted = {}
-        if commits and changes[0]:
-            for p in changes[0]:
-                if p.endswith(".py") and (test_like(p) or p in raw_tests):
-                    scaffold_submitted[p] = _py_submitted_funcs(content(commits[0] + "^", p), content(commits[0], p))
         first_frozen, first_lines = {}, {}
         submitted_tests, submitted_samples = {}, {}
         if commits:
@@ -524,75 +396,100 @@ def main() -> int:
                         added.extend(l.strip() for l in ft.splitlines()[j1:j2])
                 if added:
                     first_lines[p] = added
+        child_tests = {p for p in card.get("tests") or [] if isinstance(p, str)}
+        def impl_file(p):
+            if test_like(p) or p in child_tests or p in raw_tests or is_fixture(p, fixtures):
+                return False
+            if kind == "gate" and p.startswith(("docs/gates/", "tests/data/", "evals/evidence/")):
+                return False
+            if "fix-main" in labels and p.startswith("docs/tasks/"):
+                return False
+            return True
+        impl_indices = [i for i, (c, fl) in enumerate(zip(commits, changes), 1) if any(impl_file(p) for p in fl)]
+        first_impl = min(impl_indices) if impl_indices else None
+        guard_tests = {p for p in raw_tests if p.endswith((".py", ".sh"))}
+        pretest_funcs = {}
+        if first_impl and first_impl > 1:
+            pre_rev = commits[first_impl - 2]
+            for p in guard_tests:
+                pre_src = content(pre_rev, p)
+                base_src = content(mb, p)
+                if pre_src and p.endswith(".py"):
+                    af, bf = _py_funcs(pre_src), _py_funcs(base_src)
+                    if af is not None and bf is not None:
+                        pretest_funcs[p] = {k: v for k, v in af.items() if bf.get(k) != v}
         for idx, (c, files) in enumerate(zip(commits, changes), 1):
             prev = c + "^"
             parents = gout(root, "rev-list", "--parents", "-n1", c).split()
             is_merge = len(parents) > 2
             if is_merge:
-                for p in gout(root, "diff", "--name-only", parents[1], c).splitlines():
-                    if p not in raw_tests or not p.endswith((".py", ".sh")):
+                merge_files = gout(root, "diff", "--name-only", parents[1], c).splitlines()
+                for p in merge_files:
+                    if p not in guard_tests:
                         continue
-                    if len(parents) > 2:
-                        main_changed = False
-                        for other in parents[2:]:
-                            mbm = gout(root, "merge-base", parents[1], other).strip()
-                            if gout(root, "diff", "--name-only", mbm, other, "--", p).strip():
-                                main_changed = True
-                                break
-                        if main_changed:
-                            if p.endswith(".py"):
-                                mbm = gout(root, "merge-base", parents[1], parents[2]).strip()
-                                branch_src = content(parents[1], p)
-                                old_src = content(mbm, p)
-                                main_src = content(parents[2], p) if len(parents) > 2 else ""
-                                badnames = _py_kept_functions_classes(branch_src, content(c, p), old_src, main_src)
-                            else:
-                                mbm = gout(root, "merge-base", parents[1], parents[2]).strip()
-                                b_lines = content(parents[1], p).splitlines()
-                                o_lines = content(mbm, p).splitlines()
-                                added = []
-                                for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, [l.strip() for l in o_lines],
-                                                                                   [l.strip() for l in b_lines]).get_opcodes():
-                                    if tag in ("insert", "replace"):
-                                        added.extend(l.strip() for l in b_lines[j1:j2])
-                                m_lines = [l.strip() for l in content(c, p).splitlines()]
-                                badnames = [] if subseq(added, m_lines) is None else [p]
-                            if badnames:
-                                bad.append(f"第 {idx} 个提交 {c[:10]}: submitted test changed after the "
-                                           f"first implementation commit: {p} " + " ".join(badnames))
-                        elif raw(c, p) != raw(parents[1], p):
+                    other = parents[2] if len(parents) > 2 else None
+                    if other is None:
+                        continue
+                    mr = subprocess.run(["git", "merge-tree", "--write-tree", parents[1], other], cwd=root,
+                                        capture_output=True, text=True)
+                    if mr.returncode == 0:
+                        tree = mr.stdout.splitlines()[0].strip()
+                        try:
+                            expected = gbytes(root, "show", f"{tree}:{p}").decode("utf-8", "replace")
+                        except (RuntimeError, ValueError):
+                            expected = ""
+                        merged = raw(c, p).decode("utf-8", "replace")
+                        if merged != expected:
                             bad.append(f"第 {idx} 个提交 {c[:10]}: submitted test changed after the "
                                        f"first implementation commit: {p}")
+                    else:
+                        mbm = gout(root, "merge-base", parents[1], other).strip()
+                        allowed_lines = set(content(parents[1], p).splitlines()) | set(content(other, p).splitlines())
+                        merged_lines = content(c, p).splitlines()
+                        if any(l not in allowed_lines for l in merged_lines):
+                            bad.append(f"第 {idx} 个提交 {c[:10]}: submitted test changed after the "
+                                       f"first implementation commit: {p}")
+                        for side in (parents[1], other):
+                            bl = content(mbm, p).splitlines()
+                            sl = content(side, p).splitlines()
+                            added = []
+                            for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, bl, sl).get_opcodes():
+                                if tag in ("insert", "replace"):
+                                    added.extend(sl[j1:j2])
+                            if subseq(added, merged_lines) is not None:
+                                bad.append(f"第 {idx} 个提交 {c[:10]}: submitted test changed after the "
+                                           f"first implementation commit: {p}")
                 continue
             if first_impl is not None and idx >= first_impl:
-                explicit_tests = {p for p in card.get("tests") or [] if isinstance(p, str)}
-                guard_tests = set(raw_tests)
-                scaffold = {p for k in ("edits", "owns") for p in card.get(k) or [] if isinstance(p, str)}
-                tests_changed = [p for p in files if p in guard_tests and p.endswith((".py", ".sh"))
-                                 and not (p in base_files and p in scaffold and p not in explicit_tests)]
-                if tests_changed:
-                    test_commit = all(test_like(p) or p in raw_tests or is_fixture(p, fixtures)
-                                      for p in files)
-                    for p in tests_changed:
-                        if p in base_files and "test-change-ok" in labels:
-                            continue
-                        scaffold_old = p in base_files and p in scaffold and p not in explicit_tests
-                        if scaffold_old:
-                            sub = scaffold_submitted.get(p, {})
-                            if p in scaffold_submitted and not _py_submitted_intact(sub, content(c, p)):
-                                bad.append(f"第 {idx} 个提交 {c[:10]}: submitted test changed after the "
-                                           f"first implementation commit: {p} " + " ".join(sorted(sub)))
-                            continue
-                        if test_commit and p.endswith(".py"):
-                            prev_text = content(prev, p)
-                            why = [] if not prev_text.strip() else _py_added_test_ok(prev_text, content(c, p))
-                            if why:
+                for p in files:
+                    if p not in guard_tests:
+                        continue
+                    if p in base_files and "test-change-ok" in labels:
+                        continue
+                    scaffold = p in base_files and p in {
+                        q for k in ("edits", "owns") for q in card.get(k) or [] if isinstance(q, str)}
+                    if scaffold:
+                        old_lines = content(prev, p).splitlines()
+                        new_lines = content(c, p).splitlines()
+                        if not _py_submitted_intact(pretest_funcs.get(p, {}), content(c, p)) if p.endswith(".py") else False:
+                            bad.append(f"第 {idx} 个提交 {c[:10]}: submitted test changed after the "
+                                       f"first implementation commit: {p}")
+                        elif subseq(old_lines, new_lines) is not None:
+                            detail = _py_changed(content(prev, p), content(c, p)) if p.endswith(".py") else [p]
+                            bad.append(f"第 {idx} 个提交 {c[:10]}: submitted test changed after the "
+                                       f"first implementation commit: {p} " + " ".join(detail))
+                        continue
+                    test_only = all(test_like(q) or q in raw_tests or is_fixture(q, fixtures) for q in files)
+                    if p.endswith(".py") and test_only:
+                        if content(prev, p).strip():
+                            ok, why = _py_added_ok(content(prev, p), content(c, p))
+                            if not ok:
                                 bad.append(f"第 {idx} 个提交 {c[:10]}: submitted test changed after the "
                                            f"first implementation commit: {p} " + " ".join(why))
-                        else:
-                            detail = _py_changed_names(content(prev, p), content(c, p)) if p.endswith(".py") else ""
-                            bad.append(f"第 {idx} 个提交 {c[:10]}: submitted test changed after the "
-                                       f"first implementation commit: {p}" + (" " + " ".join(detail) if detail else ""))
+                    elif not test_only or p.endswith(".sh"):
+                        detail = _py_changed(content(prev, p), content(c, p)) if p.endswith(".py") else []
+                        bad.append(f"第 {idx} 个提交 {c[:10]}: submitted test changed after the "
+                                   f"first implementation commit: {p}" + (" " + " ".join(detail) if detail else ""))
             if not is_merge:
                 for p in files:
                     if test_like(p) or p in raw_tests:
