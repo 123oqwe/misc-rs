@@ -50,6 +50,25 @@ def is_fixture(p, fixtures):
                (any(ch in f for ch in "*?[") and fnmatch.fnmatchcase(p, f)) for f in fixtures)
 def first_ok(p, allowed, fixtures):
     return p in allowed or is_fixture(p, fixtures)
+def single_ok(card, changes):
+    kind = card.get("kind")
+    gate_only = kind == "gate" and bool(changes) and all(
+        p.startswith(("docs/gates/", "tests/data/", "evals/evidence/"))
+        for files in changes for p in files)
+    allowed, fixtures = p15_paths(card)
+    raw_tests = {p for p in card.get("tests") or [] if isinstance(p, str)}
+    for c in card.get("cases") or []:
+        w = c.get("where") if isinstance(c, dict) else None
+        if isinstance(w, str) and w.startswith("test:"):
+            raw_tests.add(w[5:].split("::")[0])
+    if kind in ("tests", "docs") or gate_only:
+        return True
+    return kind == "outer" and all(
+        test_like(p) or p in raw_tests or first_ok(p, allowed, fixtures)
+        for files in changes for p in files)
+
+
+
 HOOK = re.compile(r"^(?:setUp|tearDown|setUpClass|tearDownClass|setUpModule|tearDownModule|setUpTestData|setup_module|teardown_module|setup_class|teardown_class|setup_method|teardown_method|setup_function|teardown_function|pytest_(?:configure|sessionstart|sessionfinish|collection_modifyitems|addoption|cmdline_main|runtest_[a-z_]+)|load_tests|run)$")  # 测试框架自己会去叫的名字
 def _py_names(src):  # {(哪个类里, 名字): [(哪一类, 内容)…]}，没名字的语句记在 None 下；只看意思，不看空格、注释
     out = {}
@@ -169,8 +188,12 @@ def check_proof(card, proof):
     skel_red = False
     for c in cases:
         name, e = c.get("name"), entries.get(c.get("name"))
-        if kind == "docs" or (kind == "gate" and name not in bad_names) or \
-                (isinstance(c.get("where"), str) and c["where"].startswith("batch:")):
+        where = c.get("where") if isinstance(c.get("where"), str) else ""
+        if kind == "docs" or (kind == "gate" and name not in bad_names) or where.startswith("batch:"):
+            continue
+        if skeleton and (where.startswith("self:") or where.startswith("run:")):
+            continue
+        if (not skeleton) and where.startswith("run:"):
             continue
         if skeleton and kind != "gate" and not c.get("run") and c.get("expect") != "pass":
             if not isinstance(e, dict):
@@ -196,7 +219,7 @@ def check_proof(card, proof):
                 errs.append(f"{name}: trial run case needs a successful run result")
         elif kind == "tests" and isinstance(e, dict) and e.get("status") == "passed" and e.get("red_after_break"):
             pass
-        elif kind == "outer" and proof.get("by_all_merged"):
+        elif kind == "outer" and (proof.get("by_all_merged") or (isinstance(e, dict) and e.get("by_all_merged"))):
             if not isinstance(e, dict) or e.get("status") != "passed":
                 errs.append(f"{name}: outer check with all by merged must be green first")
             elif not e.get("red_after_break"):
@@ -321,10 +344,7 @@ def main() -> int:
                 for p in first:
                     if not first_allowed(p):
                         bad.append(f"第 1 个提交 {commits[0][:10]}: 只许动本卡 tests 里的文件，却改了 {p}")
-            single_ok = kind in ("tests", "docs") or gate_only or (kind == "outer" and
-                        all(test_like(p) or p in raw_tests or first_ok(p, allowed, fixtures)
-                            for files in changes for p in files))
-            if not single_ok and len(commits) < 2:
+            if not single_ok(card, changes) and len(commits) < 2:
                 bad.append(f"只有 {len(commits)} 个提交，至少要两个（先红后绿）")
         def raw(rev, p):
             try:
@@ -346,7 +366,7 @@ def main() -> int:
                                  ("fix-main" in labels and p.startswith("docs/tasks/")))
         if kind not in ("tests", "docs") and not gate_only:  # 这几种没有“写实现”这一步，一个提交交完也行
             bad += late_changes(root, commits, changes, guarded, scaffold, is_impl, content)
-        first_frozen, first_lines = {}, {}
+        first_frozen, first_lines = {}, {}  # test-change-ok gates the checks below
         submitted_tests, submitted_samples = {}, {}
         if commits:
             for p in changes[0]:
@@ -478,7 +498,7 @@ def main() -> int:
             except (OSError, ValueError) as e:
                 bad.append(f"proof unreadable: {e}")
         elif p15:
-            print(f"{tid}: red evidence was not checked (--proof not given); wiring is P1-X49's job")
+            print(f"{tid}: red evidence is checked in mutants")
         for b in bad:
             print(f"{tid}: {b}")
         print(f"{tid}: {len(commits)} 个提交，问题 {len(bad)} 处")

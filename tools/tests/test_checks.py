@@ -8758,10 +8758,18 @@ def break_module():
     return runpy.run_path(str(TOOLS / "break.py"))
 
 
-ORIGINAL_CI_NORMALIZED_SHA = "9c169c0126c6beab120e123d9f1691f434e5fb2e681654b4660994723d59ec08"
+ORIGINAL_CI_NORMALIZED_SHA = "b2f1eee407115dce6cf6840b84defe581b4b1e1e676acdc94cfc16847cb11ebc"
 
 
 class GateAndBreakChecks(unittest.TestCase):
+
+    def test_task_branch_tool_steps_all_have_gh_token(self):
+        ci = (TOOLS.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        tb = ci.split("  task-branch:", 1)[1].split("\n  model:", 1)[0]
+        for step in tb.split("\n      - "):
+            if "check_paths.py" in step or "check_tdd.py" in step:
+                self.assertIn("GH_TOKEN: ${{ github.token }}", step)
+
     def run_required(self, tmp, invariants, junit_xml):
         return ChecksTest.run_required(self, tmp, invariants, junit_xml)
 
@@ -10112,6 +10120,69 @@ class P15D27LeftChecks(unittest.TestCase):
         self.assertTrue(self._real_pick_strict(toml, lock, adr.replace("pick: crossterm 0.29.0", "pick: crossterm 0.29.00")))
         for crate, good, bad in (("unicode-segmentation", "1.14.0", "1.14.01"), ("crossterm", "0.29.0", "0.29.00"), ("unicode-width", "0.2.3", "0.2.30"), ("unicode-width", "0.2.3", "0.2.3-typo")):
             self.assertTrue(self._real_pick_strict(toml, lock, adr.replace(f"{crate} {good}", f"{crate} {bad}")))
+
+
+class X49LateGateTests(unittest.TestCase):
+    def _stage(self, tmp, outcome=None, readme=None):
+        h = object.__new__(X56BatchGateChecks)
+        info = h._build_raw_stage(tmp, "1")
+        root, sd = info["root"], info["stage_dir"]
+        h._write(root, "tools/outer.py", (TOOLS / "outer.py").read_text(encoding="utf-8"))
+        h._write(root, "docs/tasks/blocks.json", json.dumps({"outer": [
+            {"name": "test_one_real", "level": "eval", "card": "P15-X99", "stage": "1", "by": []}]}))
+        h._write(root, "docs/tasks/p15-1-cross.json", json.dumps({"tasks": [
+            {"id": "P15-X99", "stage": "1", "cases": [{"name": "test_one_real"}]}]}))
+        if outcome:
+            for sysname in ("linux", "macos", "windows"):
+                raw = sd / f"step1-{sysname}.raw.log"
+                raw.write_text(raw.read_text(encoding="utf-8") + f"        {outcome} [   0.100s] test_one_real\n", encoding="utf-8")
+            h._refresh_raw_artifacts(info)
+        if readme is not None:
+            (root / "README.md").write_text(f"Not checked with real models: {readme}\n", encoding="utf-8")
+        proc = h._run_stage(info, "1")
+        return proc, h._out(proc)
+
+    def test_failed_real_model_result_is_red_even_if_readme_says_not_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc, out = self._stage(tmp, outcome="FAIL", readme="test_one_real")
+            self.assertEqual(proc.returncode, 1, out)
+            self.assertIn("outer:P15-X99", out)
+
+    def test_passed_real_model_result_needs_no_readme_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc, out = self._stage(tmp, outcome="PASS", readme=None)
+            self.assertEqual(proc.returncode, 0, out)
+            self.assertNotIn("not disclosed", out)
+
+    def test_missing_real_model_result_needs_a_readme_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc, out = self._stage(tmp, outcome=None, readme=None)
+            self.assertEqual(proc.returncode, 1, out)
+            self.assertIn("outer:P15-X99", out)
+            self.assertIn("not disclosed in README", out)
+        with tempfile.TemporaryDirectory() as tmp:
+            proc, out = self._stage(tmp, outcome=None, readme="test_one_real")
+            self.assertEqual(proc.returncode, 0, out)
+
+    def test_stub_spellings_are_all_found(self):
+        cp = runpy.run_path(str(TOOLS / "check_paths.py"))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            subprocess.run(["git", "init", "-b", "main"], cwd=root, capture_output=True, check=True)
+            files = {
+                "crates/a/src/ok.rs": 'fn a() { stub! ( "P15-R12" ); }\n',
+                "crates/a/src/raw.rs": 'fn b() { stub!( r"P15-R13" ); }\n',
+                "crates/a/src/comment.rs": '// stub!("P15-R14")\nfn c() {}\n',
+                "crates/a/src/string.rs": 'fn d() { let _ = "stub!(\"P15-R15\")"; }\n',
+            }
+            for rel, text in files.items():
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text(text, encoding="utf-8")
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "add", "."], cwd=root, capture_output=True, check=True)
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "x"], cwd=root, capture_output=True, check=True)
+            got = cp["_rust_stub_cards"](root, "HEAD", {"P15-R12", "P15-R13", "P15-R14", "P15-R15"})
+            self.assertEqual(got, {"P15-R12", "P15-R13"})
+
 
 if __name__ == "__main__":
     unittest.main()
