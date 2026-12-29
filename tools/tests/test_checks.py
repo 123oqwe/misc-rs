@@ -5502,13 +5502,13 @@ class FreezeChecks(unittest.TestCase):
         cp = runpy.run_path(str(TOOLS / "check_paths.py"))
         card = {"how": {"change": [
             {"file": "crates/a/tests/a.rs", "at": "want", "to": "x"},
-            {"file": "crates/a/tests/*.rs", "at": "+new", "to": "x"},
+            {"file": "crates/a/tests/*", "at": "globbed", "to": "x"},
             {"file": "crates/a/tests/a.rs", "at": "loaded_inner、write_config", "to": "x"},
             {"file": "crates/a/tests/a.rs", "at": "write_config(dir: &Path)", "to": "x"},
         ]}}
         self.assertEqual(cp["scaffold_for"](card, "crates/a/tests/a.rs"),
-                         {"want", "loaded_inner", "write_config"})
-        self.assertEqual(cp["scaffold_for"](card, "crates/a/tests/b.rs"), {"new"})
+                         {"want", "globbed", "loaded_inner", "write_config"})
+        self.assertEqual(cp["scaffold_for"](card, "crates/a/tests/b.rs"), {"globbed"})
         for name in ("check_paths.py", "check_tdd.py"):
             self.assertIn("scaffold=", (TOOLS / name).read_text(encoding="utf-8"))
 

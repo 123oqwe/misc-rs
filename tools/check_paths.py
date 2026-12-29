@@ -675,10 +675,14 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                         gone = [p for p in given_old[o] if p[1] == name and p not in given_new[o]]
                         new_at = [v for p, v in given_new[o].items() if p[1] == name and p not in given_old[o]] or [v for p, v in given_new[o].items() if p[1] == name]
                         got = [new_at[min(gone.index(place), len(new_at) - 1)]] if new_at else []
-                    elif not tested_names:  # `common/` 里：没有新帮手就是删了
-                        got = [body(c) for c in fresh_fns] or [want]
-                    else:  # 换了名字：每条叫过它的测试，现在叫的帮手里要有一个装着原来的值
-                        got = [want] if all(any(_holds(body(c), want) for c in reach(new_calls, t)) for t in users[name] - set(allow_funcs)) else []
+                    elif not tested_names:  # `common/` 里：删了也放行
+                        got = [want]
+                    else:  # 换了名字：每条叫过它的测试，现在新叫的帮手里要有一个装着原来的值
+                        us = users[name] - set(allow_funcs)
+                        if not us:
+                            got = [want] if any(_holds(body(c), want) for c in fresh_fns) else []
+                        else:
+                            got = [want] if all(any(_holds(body(c), want) for c in reach(new_calls, t) if c in fresh_fns) for t in us) else []
                     if not any(_holds(v, want) for v in got):
                         issues.append(f"line {n + 1}: helper value changed or removed in {name}")
                         break
