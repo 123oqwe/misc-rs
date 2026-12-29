@@ -1972,7 +1972,7 @@ def cmd_proof(a, root):
                 if good_stub:
                     assertion, reason = out_f[:2000], ""
                 else:
-                    assertion, reason = "", f"stub {stubs[0] if stubs else '?'} not in by"
+                    assertion, reason = "", f"stub {sorted(stubs)[0] if stubs else '?'} not in by"
             elif str(a.card) in stub_cards(out_f):
                 assertion, reason = out_f[:2000], ""
             else:
