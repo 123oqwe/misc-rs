@@ -80,7 +80,7 @@ def branch_card(root):
         ref = os.environ.get("GITHUB_HEAD_REF") or ""
     m = re.fullmatch(r"task/((?:P[0-3]-[A-Z]\d\d|P15-[A-Z]\d\d))", ref.strip())
     return m.group(1) if m else None
-def history_state(root):
+def history_state(root, main_only=False):
     """返回 (merged_ids, error)。只认第一父链上真正编进去的卡；浅历史拒绝。"""
     rc, count, _ = git(root, "rev-list", "--count", "HEAD")
     n = int(count) if count.isdigit() else 0
@@ -101,7 +101,8 @@ def history_state(root):
             m = TITLE_RE.match(line)
             if m:
                 merged.add(m.group(1))
-    if rc == 0:
+    has_origin = git(root, "rev-parse", "--verify", "origin/main")[0] == 0
+    if rc == 0 and not (main_only and has_origin):
         collect(log)
     rc_mb, mb_sha, _ = git(root, "merge-base", "HEAD", "origin/main")
     if rc_mb == 0 and mb_sha.strip():
@@ -118,6 +119,7 @@ def history_state(root):
     return merged, None
 def history_at(root, sha):
     merged = set()
+    has_origin = git(root, "rev-parse", "--verify", "origin/main")[0] == 0
     ref = sha
     rc_mb, mb, _ = git(root, "merge-base", sha, "origin/main")
     if rc_mb == 0 and mb.strip():
@@ -128,12 +130,16 @@ def history_at(root, sha):
             m = TITLE_RE.match(line)
             if m:
                 merged.add(m.group(1))
-    rc2, out2, _ = git(root, "log", "--first-parent", "--format=%s", sha)
-    if rc2 == 0:
-        for line in out2.splitlines():
-            m = TITLE_RE.match(line)
-            if m:
-                merged.add(m.group(1))
+    if not has_origin:
+        rc2, out2, _ = git(root, "log", "--first-parent", "--format=%s", sha)
+        if rc2 == 0:
+            for line in out2.splitlines():
+                m = TITLE_RE.match(line)
+                if m:
+                    merged.add(m.group(1))
+    bc = branch_card(root)
+    if bc:
+        merged.add(bc)
     return merged
 def entry_lane(e):
     if e.get("level") == "eval":
@@ -1746,7 +1752,7 @@ def cmd_proof(a, root):
     entry_by_name = {}
     merged = set()
     if card.get("kind") == "outer":
-        merged, _err = history_state(root)
+        merged, _err = history_state(root, main_only=True)
         first_sha = None
         if getattr(a, "first", None) or first_dir is not None:
             first_sha = _first_commit_sha(root)
