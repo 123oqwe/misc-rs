@@ -188,7 +188,10 @@ class CheckCodeTests(unittest.TestCase):
             self.assertEqual(run_check(tmp).returncode, 0)
 
     def test_self_check_and_bad_args(self):
-        r = subprocess.run([sys.executable, "-I", str(SCRIPT), "--base", "origin/main", "--head", "HEAD",
+        chk = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "origin/main"],
+                             cwd=ROOT, capture_output=True, text=True)
+        base = "origin/main" if chk.returncode == 0 else "HEAD^1"
+        r = subprocess.run([sys.executable, "-I", str(SCRIPT), "--base", base, "--head", "HEAD",
                             "--root", str(ROOT)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         r2 = subprocess.run([sys.executable, "-I", str(SCRIPT), "--base", "no-such-ref", "--head", "HEAD",
