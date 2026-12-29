@@ -391,7 +391,15 @@ def _main_ci_green(root, card):
         print("cannot ask GitHub about main", file=sys.stderr)
         return False
     sha = shas[0]
-    repo = os.environ.get("GITHUB_REPOSITORY") or "123oqwe/openagent"
+    repo = os.environ.get("GITHUB_REPOSITORY")
+    if not repo:
+        rem = subprocess.run(["git", "remote", "get-url", "origin"], cwd=root, capture_output=True, text=True)
+        if rem.returncode != 0 or not rem.stdout.strip():
+            return True
+        m = re.search(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?$", rem.stdout.strip())
+        if not m:
+            return True
+        repo = m.group(1)
     try:
         g = subprocess.run(["gh", "run", "list", "-R", repo, "--workflow", "ci.yml", "--branch", "main",
                             "--event", "push", "--commit", sha, "--json", "status,conclusion", "--limit", "5"],
@@ -1782,7 +1790,7 @@ class Plan:
             before_p15 = len(self.errors)
             p15_basic_errors(self.p15_raw + list(self.batch0.values()), old_phase, self.errors)
             try:
-                reg = load_blocks(self.root)
+                reg = load_blocks(self.root) or {}
                 self.p15_deps = p15_deps(self.p15_all, outer_entries=(reg.get("outer") or []))
                 self.p15_deps = registry_body_deps(self.root, self.p15_all, self.p15_deps)
                 self.p15_behind = p15_behind(self.p15_all, self.p15_deps)
