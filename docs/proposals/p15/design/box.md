@@ -46,7 +46,7 @@
 | 写 `/tmp` | √ | √ | √ | E-12 |
 | `curl` 任意网址 | √ | √ | 新域名问一次 | E-63 |
 | `docker build`、`brew install`、`sudo`、`npm i -g`、`cargo install`、`git config --global`、带 GPG 签名的提交、macOS 上的 `swift build` | √ | 问一次（跑到隔离外面），可以选“这类以后都行” | 同左 | E-90 |
-| 写工作区外的文件，例如 `~/Documents/x` | √ | 问一次，点头就写进去（命令、写文件工具一样）；或写进 `rw` | 同左 | E-8、E-90、E-163 |
+| 写工作区外的文件，例如 `~/Documents/x`、`pip install --user`（装进家目录） | √ | 问一次，点头就写进去（命令、写文件工具一样）；或写进 `rw` | 同左 | E-8、E-90、E-163 |
 | 读私钥、云账号目录、我们自己的令牌 | √ | 不行，给出放行办法 | 不行 | E-14 |
 
 **怎么做**：从表里推出五条。
@@ -1070,7 +1070,12 @@ pub fn own(session: &SessionId, url: &str) -> bool;   // 这个地址是不是�
 **怎么做**
 
 - **T2**（`macos-15`）：用第 4 节的规则跑第 1 节的表，外加没查到文档的缓存目录、跨命令 `kill`、GPG 签名，和 `ps -Eww -ax`、直接调 `sysctl(KERN_PROCARGS2)` 看不看得到别的会话的环境变量。三种写法各跑一遍：①放行 `/bin/ps`、带 `no-sandbox` ②去掉那一行 ③E-26 现在的写法（五句规则加小 `ps`）。③两样都看不到，日常的 `ps -p $$` 还能用，才算过；③也挡不住，令牌改走转发口，不放环境变量。不通过：把失败的路径或系统服务一个一个补进 E-11、E-27，写明谁要的；补了还不行，停下告诉 owner，不靠 `outside`（E-91）。
+  - 2026-12-28 T2 实测（`macos-15`，运行见 PR #376 正文）：E-26 五句规则、E-27 名单、`PS_SCRIPT` 原样抄，`PATH` 最前放 `$TRIAL/psbin/ps`。日常表 read、write-work、write-tmp、git、cargo、npm、tls、venv、local-server、test 直接跑与隔离内退出码都是 0；写假家目录直接 0、隔离内 denied；未预置的 husky install、pip install、任意外网 curl、git ssh、docker build、brew、sudo、npm i -g、cargo install、git config --global、swift build 打印 SKIP 和原因；`/usr/bin/true` 50 遍中位大约 direct 2 ms、sandbox 10 ms、差约 8 ms；`/var/run/docker.sock` 规则写真实路径 `/private/var/run/docker.sock`。GPG 仓库放在能写目录，`GNUPGHOME` 在可写 TMPD，藏 `private-keys-v1.d`，只放行 gpg-agent socket：隔离内提交 works，私钥目录 refused；E-14 是否放宽仍待定。跨命令 kill 另一个 `sandbox-exec` 进程 refused（`Operation not permitted`）。
+  - T2 `peek.py` 表（同一运行；隔离外和隔离里被读的都是 `python3`）：规则 a、b、e26、m、o、r、bo、b1、ps-with、ps-without 中，`m`、`bo` 隔离外看到 ONE；其余八份隔离外读 `errno 1`；十份同隔离都看到 MINE。`ps -Eww -ax`：`ps-with` one=1；`ps-without` one=0 且 pid_rc=126（`/bin/sh: /bin/ps: Operation not permitted`）；`ps-b1` one=0，`ps -o pid= -p $$` rc=0，own=1678、pid=1678。正控：隔离外 `python3` 和 `/usr/bin/perl` 都读到 `MARK=ONE`（rc=0）；隔离外读跨隔离目标 `MARK=TWO`，`python3`、`/usr/bin/perl`、`lsof -p` 三样都 rc=0（走到目标进程）。
+  - T2 同隔离 `lsof` 端口三项（运行见 PR #376 正文）：直接跑 `lsof -nP -iTCP:49180 -sTCP:LISTEN` rc=0，输出含 `Python` 和 `(LISTEN)`；同一份 E-26 规则 `sandbox-exec` 里同样命令 rc=0，输出含 `Python` 和 `(LISTEN)`；第二个 `sandbox-exec` 查同一端口 rc=1，空输出（查不到），此之前隔离外查第一隔离里开的同一端口 rc=0、含 `LISTEN`。
+  - T2 跨隔离（同一份五句规则，另起 `sandbox-exec` 跑 `MARK=TWO` 的 `python3`，pid=1741）：当前隔离里 `python3` rc=1 hidden errno 1，`/usr/bin/perl` rc=1 hidden errno Operation not permitted，`lsof -p` rc=1 空输出；`kill` 该进程 refused（`Operation not permitted`）。
 - **T3**（`ubuntu-24.04`）：四种都跑：什么都不拦、只盖 socket 文件、再加 landlock、拦 `AF_UNIX`；加跑 Python 3.14 多进程和 `tsx`。“盖文件加 landlock”挡不住 `docker.sock` 或抽象 socket，或者弄坏工具：谨慎档改用 `seccompiler` 拦 `AF_UNIX`，平衡档写明没挡。另照 E-190 起一次，看内存真的限住、旁边的帮手还活着、整组杀得干净。另起一个不放开限制、只装 E-110 那份配置的作业，看隔离起不起得来、里面再开一层行不行；第二样不行，E-110 那句 `note` 会说。
+  - 2026-12-28 T3 实测（`ubuntu-24.04`，open 与 locked 运行见 PR #376 正文）：四种拦法四项结果：什么都不拦 file=0 abstract=0 python=0 tsx=0；只盖 `/run` 文件 socket ENOENT、abstract=0、python=0、tsx=0；真 landlock ABI 8（`Scope::AbstractUnixSocket`）文件 socket ENOENT、抽象 socket EPERM、python=0、tsx=0；真 seccomp 拦 `AF_UNIX` 自检 `inet ok unix EPERM`，Python 3.14 和 `tsx` 都失败（PermissionError / EPERM），故 E-33 保持不拦 `AF_UNIX`。helper 在 `target/trial/bin` 和 `/tmp/oa-helper` 都 rc=0，去掉 `--ro-bind` 后 `/tmp` 那份 rc=1（No such file or directory）。不套 `systemd-run` 分配 400 MiB 成功（eval 0）；`--scope -p Delegate=yes -p MemoryMax=64M -p MemorySwapMax=0` 被 OOM 杀 rc=137、oom_kill=1、journal_rc=0、journal_bytearray=0；按进程组 `kill -KILL -- -<pgid>` 后 2 秒内 leftovers=0、units=0；去掉 `Delegate=yes` 结果不稳定，见过 helper 报告的 rc=143 oom_kill=1 bytes=47（`SCOPE_HELPER signal=TERM oom_kill=1`）、rc=137 oom_kill=1 bytes=175（`SCOPE_HELPER rc=137 memmax=67108864 oom_kill=1`），也见过 rc=137 oom_kill=? bytes=0（helper 没来得及报），详情见 PR #376 正文。locked 作业装 AppArmor 配置前 bwrap rc=1（`bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted`），装后 rc=0，内层 bwrap `--unshare-user --ro-bind / / /bin/true` rc=0（外层带 `--unshare-net`）。
 - **T4**（同上）：三个隐藏子命令，程序放普通目录和 `/tmp`。不通过：换个地方放、换种挂法；再不行，单独出一个小程序，`BoxConfig.helper` 指它。
 - **退路也要过这八条**：`run.sh` 换成退路的写法再跑，全绿才合。补的路径、选的退路写进 E-11、E-26、E-27、E-32、E-33、E-190，结论写在这一节（后面的卡看不到 PR）。令牌改走转发口、平衡档不挡抽象 socket、CI 的机器上限不住、单独出一个小程序，都要动别的卡：停下告诉 owner，先改卡再开 P15-G01。“照实说限不住”（E-192）只留给用户自己的机器。
 - **T9**（第 3 批，P15-E25）：装 gVisor 跑第 7 节。不通过：到租的那台 Linux 上装，两条真跑的改成 `on: hand`；还不行，停下告诉 owner。
@@ -1159,3 +1164,4 @@ handles_per_24h = 10  # 打开的文件（Windows 是句柄）：最后一小时
 - E-229 的 Linux 那半没真跑过：`bwrap` 里 root 的文件显示成别人的，`ssh` 嫌不嫌 `/etc/ssh/ssh_config.d/` 里的主人不对，做 P15-E38 时在 Ubuntu 24.04、26.04 上各跑一次 `ssh -G github.com`；嫌的话，这一层另给 `GIT_SSH_COMMAND`，绕开系统那份配置。
 - 办公镜像没构建过，多大不知道。
 - E-201 那张变量表里，`npm`、`uv`、`pnpm`、`bun install`、`deno`（`DENO_DIR`）的都对过它们的文档；`pipx run`、`bunx` 下到哪文档没写，做 P15-C32 时各起一次看，不认的换一个变量。会话就开在家目录时，`npx` 会从 `work/conn/<名字>/` 一路往上找到 `~/node_modules`；真跑一次，找得到就在那个目录里放一份 `{}` 的 `package.json` 截住它。
+- 2026-12-28 E33 挑战（#402，`macos-15` 运行 52388095203、`ubuntu-24.04` 运行 52388099606）：`challenge_15_commands` 15 条日常命令在 macOS 直接与隔离都符合预期（pip --user 直接 0、隔离被拒已在此表记录），`challenge_rule_mutation` 去掉 `(deny file-write*)` 和 `--tmpfs /run` 后分别由写家目录、`/run` 文件 socket 变红抓到。
