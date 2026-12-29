@@ -121,7 +121,11 @@ def _node_text(src, node):
 def _class_header(src, node):
     lines = src.splitlines()
     start = min([node.lineno] + [d.lineno for d in node.decorator_list]) - 1
-    end = node.body[0].lineno - 1 if node.body else node.end_lineno
+    if node.body:
+        first = node.body[0]
+        end = min([first.lineno] + [d.lineno for d in getattr(first, "decorator_list", [])]) - 1
+    else:
+        end = node.end_lineno
     return "\n".join(lines[start:end])
 
 
@@ -136,8 +140,12 @@ def _used_names(src):
             names.add(node.name)
         elif isinstance(node, ast.alias):
             names.add(node.asname or node.name.split(".")[0])
-        elif isinstance(node, ast.Name):
-            names.add(node.id)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            for tgt in (node.targets if isinstance(node, ast.Assign) else [node.target]):
+                if isinstance(tgt, ast.Name):
+                    names.add(tgt.id)
+        elif isinstance(node, ast.arg):
+            names.add(node.arg)
     return names
 
 
@@ -221,11 +229,13 @@ def _py_added_test_ok(before, after):
     return bad
 
 
-def _py_kept_functions_classes(branch_src, merged_src, old_src=""):
+def _py_kept_functions_classes(branch_src, merged_src, old_src="", main_src=""):
     bt, at = _py_syntax_parts(branch_src), _py_syntax_parts(merged_src)
     ot = _py_syntax_parts(old_src) if old_src else None
+    mt = _py_syntax_parts(main_src) if main_src else None
     if bt is None or at is None:
         return ["unparseable"]
+
     def collect(src, tree):
         funcs, headers, members = {}, {}, {}
         for node in tree.body:
@@ -233,38 +243,56 @@ def _py_kept_functions_classes(branch_src, merged_src, old_src=""):
                 funcs.setdefault(node.name, []).append(_node_text(src, node))
             elif isinstance(node, ast.ClassDef):
                 headers.setdefault(node.name, []).append(_class_header(src, node))
-                members.setdefault(node.name, {}).setdefault("__methods__", [])
                 for item in node.body:
                     if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                        members[node.name].setdefault(item.name, []).append(_node_text(src, item))
+                        members.setdefault(node.name, {}).setdefault(item.name, []).append(_node_text(src, item))
         return funcs, headers, members
+
     bf, bh, bm = collect(branch_src, bt)
     af, ah, am = collect(merged_src, at)
-    if ot is not None:
-        of, oh, om = collect(old_src, ot)
-    else:
-        of, oh, om = {}, {}, {}
+    of, oh, om = collect(old_src, ot) if ot is not None else ({}, {}, {})
+    mf, mh, mm = collect(main_src, mt) if mt is not None else ({}, {}, {})
+
+    def main_also_changed(name, oldmap, mainmap):
+        return bool(mainmap.get(name) and mainmap.get(name) != oldmap.get(name))
+
+    def gone(texts, merged, old, main, name, oldmap, mainmap):
+        if oldmap.get(name) == texts or main_also_changed(name, oldmap, mainmap):
+            return False
+        return not (merged.get(name) and len(merged[name]) >= len(texts)
+                    and all(texts[i] == merged[name][i] for i in range(len(texts))))
+
     bad = []
     for name, texts in bf.items():
-        if of.get(name) == texts:
-            continue
-        if not all(af.get(name) and texts[i] == af[name][i] for i in range(len(texts)) if i < len(af.get(name, []))):
+        if gone(texts, af, of, mf, name, of, mf):
             bad.append(name)
     for name, texts in bh.items():
-        if oh.get(name) == texts:
-            continue
-        if not all(ah.get(name) and texts[i] == ah[name][i] for i in range(len(texts)) if i < len(ah.get(name, []))):
+        if gone(texts, ah, oh, mh, name, oh, mh):
             bad.append(name)
         for mname, mtexts in bm.get(name, {}).items():
-            if not isinstance(mtexts, list):
-                continue
-            if om.get(name, {}).get(mname) == mtexts:
-                continue
-            if not all(am.get(name, {}).get(mname) and mtexts[i] == am[name][mname][i]
-                       for i in range(len(mtexts)) if i < len(am.get(name, {}).get(mname, []))):
+            if gone(mtexts, am.get(name, {}), om.get(name, {}), mm.get(name, {}),
+                    mname, om.get(name, {}), mm.get(name, {})):
                 bad.append(f"{name}.{mname}")
-    return bad
-
+    # forbidden non-import/function/class additions at module level or class attributes from merge
+    branch_bad = {(type(n).__name__, _node_text(branch_src, n)) for n in bt.body}
+    for node in at.body:
+        if isinstance(node, (ast.Import, ast.ImportFrom, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if isinstance(node, ast.ClassDef):
+                for item in node.body:
+                    if not isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        t = _node_text(merged_src, item)
+                        if ("class_attr", t) not in {(a, b) for a, b in branch_bad}:
+                            # only flag attributes not coming from branch/main class
+                            if not any(_node_text(main_src, x) == t for x in ast.walk(mt)) if mt is not None else True:
+                                bad.append(node.name)
+            continue
+        if isinstance(node, (ast.Pass, ast.Expr)):
+            continue
+        t = _node_text(merged_src, node)
+        if not any(t == _node_text(branch_src, n) for n in bt.body) and \
+                not (mt is not None and any(t == _node_text(main_src, n) for n in mt.body)):
+            bad.append("top-level")
+    return sorted(set(bad))
 
 def _py_changed_names(before, after):
     def funcs(src):
@@ -461,11 +489,19 @@ def main() -> int:
                                 mbm = gout(root, "merge-base", parents[1], parents[2]).strip()
                                 branch_src = content(parents[1], p)
                                 old_src = content(mbm, p)
-                                badnames = _py_kept_functions_classes(branch_src, content(c, p), old_src)
+                                main_src = content(parents[2], p) if len(parents) > 2 else ""
+                                badnames = _py_kept_functions_classes(branch_src, content(c, p), old_src, main_src)
                             else:
-                                b_lines = [l.strip() for l in content(parents[1], p).splitlines()]
+                                mbm = gout(root, "merge-base", parents[1], parents[2]).strip()
+                                b_lines = content(parents[1], p).splitlines()
+                                o_lines = content(mbm, p).splitlines()
+                                added = []
+                                for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, [l.strip() for l in o_lines],
+                                                                                   [l.strip() for l in b_lines]).get_opcodes():
+                                    if tag in ("insert", "replace"):
+                                        added.extend(l.strip() for l in b_lines[j1:j2])
                                 m_lines = [l.strip() for l in content(c, p).splitlines()]
-                                badnames = [] if subseq(b_lines, m_lines) is None else [p]
+                                badnames = [] if subseq(added, m_lines) is None else [p]
                             if badnames:
                                 bad.append(f"第 {idx} 个提交 {c[:10]}: submitted test changed after the "
                                            f"first implementation commit: {p} " + " ".join(badnames))
@@ -474,8 +510,11 @@ def main() -> int:
                                        f"first implementation commit: {p}")
                 continue
             if first_impl is not None and idx >= first_impl:
-                guard_tests = {p for p in card.get("tests") or [] if isinstance(p, str)}
-                tests_changed = [p for p in files if p in guard_tests and p.endswith((".py", ".sh"))]
+                explicit_tests = {p for p in card.get("tests") or [] if isinstance(p, str)}
+                guard_tests = set(raw_tests)
+                scaffold = {p for k in ("edits", "owns") for p in card.get(k) or [] if isinstance(p, str)}
+                tests_changed = [p for p in files if p in guard_tests and p.endswith((".py", ".sh"))
+                                 and not (p in base_files and p in scaffold and p not in explicit_tests)]
                 if tests_changed:
                     test_commit = all(test_like(p) or p in raw_tests or is_fixture(p, fixtures)
                                       for p in files)
