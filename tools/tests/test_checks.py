@@ -5462,6 +5462,8 @@ class P15D27ChallengeChecks(unittest.TestCase):
                     mv = max(vers, key=lambda v: tuple(int(x) for x in v.split('.')))
                     if f"{name} {mv}" not in t15:
                         errors.append(f"ADR T15 must write {name} {mv}")
+                    if not re.search(re.escape(name) + " " + re.escape(mv) + r"(?![0-9.])", t15):
+                        errors.append(f"ADR T15 must write full version {name} {mv}")
         return errors
 
     def _both_failed_errors(self, results, line):
