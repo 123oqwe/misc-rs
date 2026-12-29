@@ -20,7 +20,7 @@ import tomllib
 
 PACKAGES = ("agent-cli", "agent-std", "agent-runtime")
 BIG = {"offline", "clippy", "mutants", "test ubuntu-24.04"}
-SMALL = {"fmt", "deny", "rails", "docs", "plan", "model", "changes", "cubic-review", "task-branch"}
+SMALL = {"fmt", "deny", "rails", "docs", "plan", "model", "changes", "cubic-review", "task-branch", "block-status"}
 MAC, WIN = "test macos-15", "test windows-2025"
 SKIP_PARITY = {"task-branch", "cubic-review", "mutants"}
 JOBS_PARITY = BIG | SMALL | {MAC, WIN}

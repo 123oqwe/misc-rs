@@ -248,6 +248,16 @@ def blocks_errors(root, cards, deps):
     for cid, ids in sorted(members.items()):
         if len(ids) > 1:
             errors.append(f"{cid} is in two blocks: {', '.join(map(str, ids))}")
+    for cid in sorted(members):
+        if cid not in cards:
+            errors.append(f"unknown card {cid} in blocks")
+    for cid in sorted(no_block):
+        if cid not in cards:
+            errors.append(f"unknown card {cid} in no_block")
+    for o in outer:
+        for b in o.get("by") or []:
+            if b not in cards:
+                errors.append(f"unknown card {b} in by")
     blocked = set(members)
     for cid, c in cards.items():
         if not cid.startswith("P15-") or cid.startswith("P15-G"):

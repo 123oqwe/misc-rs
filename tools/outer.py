@@ -1110,7 +1110,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
         if base_by:
             break
     added_by_seen = set()
-
+    bc_gate = branch_card(root)
     for e in entries:
         name = e.get("name")
         if not isinstance(name, str):
@@ -1118,7 +1118,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
         lane = entry_lane(e)
         by = [b for b in (e.get("by") or []) if isinstance(b, str)]
         missing = [b for b in by if b not in merged]
-        if name in base_by and name not in added_by_seen and branch_card(root):
+        if name in base_by and name not in added_by_seen and bc_gate:
             added_by_seen.add(name)
             extra = [b for b in by if b not in base_by[name]]
             if extra:
@@ -1410,7 +1410,7 @@ def cmd_due(a, root):
     reg = load_registry(root)
     cards = load_cards(root)
     due = [e.get("name") for e in reg.get("outer", [])
-           if isinstance(e, dict) and outer_due(root, cards, e, system, merged)]
+           if isinstance(e, dict) and outer_due(root, cards, e, system, merged, getattr(a, "runner_os", None))]
     for n in due:
         print(n)
     return 0
