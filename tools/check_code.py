@@ -410,7 +410,7 @@ def _rule_test_sleep(root, mb, head, files):
         for line_no, line in added:
             code = code_lines[line_no - 1] if line_no - 1 < len(code_lines) else _strip_code(line, lang)
             if lang == "sh":
-                is_sleep = re.search(r"(?:^|[;&|({]|\b(?:do|then|else)\b)\s*sleep(?:\s|\(|$)", code)
+                is_sleep = re.search(r"(?:^|[;&|({`!])\s*(?:(?:do|then|else)\s+)?sleep(?:\s|\(|$)", code)
             else:
                 is_sleep = re.search(r"\bsleep\s*\(", code)
             if not is_sleep:
