@@ -219,7 +219,7 @@
 六份短文档，加一份“怎么自己加东西”。文档里的每条命令都拿真的参数解析过一遍，对不上就红。
 
 - **怎么做**：第 13.5 节 使用说明（第 4 批） {#base-13-5}。全部自己写。要写的：文档和一个测试。
-- **在哪测**：`linux`。2 个测试文件，12 个用例：正常 8、出错 2、不许误伤 2。
+- **在哪测**：`linux`。2 个测试文件，13 个用例：正常 8、出错 2、不许误伤 3。
 - **先失败的**，如：`made_up_command_is_named`、`firewall_recipe_only_asks`。
 - **不许误伤**，如：`placeholders_and_output_are_skipped`、`firewall_recipe_leaves_normal_calls_alone`。
 - **做完的标准**：
