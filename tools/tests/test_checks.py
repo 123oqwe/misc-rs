@@ -2425,6 +2425,54 @@ class P15GuardChecks(unittest.TestCase):
             self.assertEqual(r.returncode, 1, out)
             self.assertIn("test_run.sh", out)
 
+    def test_python_followup_test_commit_and_merge_main(self):
+        old = ("import unittest\n\nclass Old(unittest.TestCase):\n"
+               "    def test_old(self):\n        self.assertTrue(True)\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            card = self.card("P15-A02", tests=["tools/tests/test_old.py"],
+                             edits=["tools/tests/test_old.py"], owns=["tools/fake.py"],
+                             cases=[mkcase("new_case")])
+            self.mk_repo(tmp, {"tools/tests/test_old.py": old}, [card])
+            first = old + "\n    def test_a(self):\n        self.assertTrue(True)\n"
+            write(tmp, "tools/tests/test_old.py", first)
+            self.commit(tmp)
+            second = "import os\n" + first + "\n    def test_b(self):\n        self.assertTrue(True)\n"
+            write(tmp, "tools/tests/test_old.py", second)
+            self.commit(tmp)
+            write(tmp, "tools/fake.py", "impl\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", card["id"])
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            card = self.card("P15-A02", tests=["tools/tests/test_old.py"],
+                             edits=["tools/tests/test_old.py"], owns=["tools/fake.py"],
+                             cases=[mkcase("new_case")])
+            self.mk_repo(tmp, {"tools/tests/test_old.py": old}, [card])
+            write(tmp, "tools/tests/test_old.py", old + "\n    def test_a(self):\n        self.assertTrue(True)\n")
+            self.commit(tmp)
+            git(tmp, "checkout", "main")
+            write(tmp, "tools/tests/test_old.py", "import os\n" + old)
+            self.commit(tmp)
+            git(tmp, "checkout", "task/P15-A02")
+            git(tmp, "merge", "--no-edit", "main")
+            write(tmp, "tools/fake.py", "impl\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", card["id"])
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        sh_old = "echo old\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            card = self.card("P15-A02", tests=["tools/tests/test_run.sh"],
+                             owns=["tools/fake.py"], cases=[mkcase("new_case")])
+            self.mk_repo(tmp, {"tools/tests/test_run.sh": sh_old}, [card])
+            write(tmp, "tools/tests/test_run.sh", sh_old + "echo check1\n")
+            self.commit(tmp)
+            write(tmp, "tools/tests/test_run.sh", sh_old + "echo check1\necho check2\n")
+            self.commit(tmp)
+            write(tmp, "tools/fake.py", "impl\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", card["id"])
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
 
 
 def real_cards():

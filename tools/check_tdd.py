@@ -122,29 +122,42 @@ def _py_parts(src):
     try:
         tree = ast.parse(src)
     except SyntaxError:
-        return {}, (), set()
-    funcs, tops, tests = {}, [], set()
+        return {}, (), set(), {}
+    funcs, tops, tests, classes = {}, [], set(), {}
+    counts = {}
+    lines = src.splitlines()
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             funcs[node.name] = _node_text(src, node)
             if node.name.startswith("test_"):
                 tests.add(node.name)
         elif isinstance(node, ast.ClassDef):
+            occ = counts.get(node.name, 0)
+            counts[node.name] = occ + 1
+            start = min([node.lineno] + [d.lineno for d in node.decorator_list]) - 1
+            head_end = (node.body[0].lineno - 1) if node.body else node.end_lineno
+            header = "\n".join(lines[start:head_end])
+            extra, methods = [], []
             for item in node.body:
                 if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     key = f"{node.name}.{item.name}"
                     funcs[key] = _node_text(src, item)
+                    methods.append(item.name)
                     if item.name.startswith("test_"):
                         tests.add(key)
+                else:
+                    extra.append(_node_text(src, item))
+            classes[f"{node.name}#{occ}"] = (header, tuple(extra), tuple(methods))
         else:
             tops.append(_node_text(src, node))
-    return funcs, tuple(tops), tests
+    return funcs, tuple(tops), tests, classes
 
 
 def _py_changed_names(before, after):
-    bf, bt, _ = _py_parts(before)
-    af, at, _ = _py_parts(after)
+    bf, bt, _, bc = _py_parts(before)
+    af, at, _, ac = _py_parts(after)
     names = sorted(k for k in set(bf) | set(af) if bf.get(k) != af.get(k))
+    names += [k.split("#", 1)[0] for k in sorted(set(bc) | set(ac)) if bc.get(k) != ac.get(k)]
     if bt != at:
         names.append("top-level")
     return names
@@ -170,7 +183,7 @@ def main() -> int:
         p15 = tid.startswith("P15-")
         mb = gout(root, "merge-base", base, head).strip()
         rev_base = mb
-        commits = gout(root, "rev-list", "--reverse", f"{rev_base}..{head}").split()
+        commits = gout(root, "rev-list", "--reverse", f"{rev_base}..{head}", "--not", base).split()
         def files_of(c):
             ps = gout(root, "rev-list", "--parents", "-n1", c).split()
             if len(ps) > 2:
@@ -269,7 +282,7 @@ def main() -> int:
         def content(rev, p):
             return raw(rev, p).decode("utf-8", "replace")
         first_frozen, first_lines = {}, {}
-        first_py_funcs, first_py_top = {}, {}
+        first_py_funcs, first_py_top, first_py_classes = {}, {}, {}
         first_shell_blocks, first_byte = {}, {}
         submitted_tests, submitted_samples = {}, {}
         if commits:
@@ -294,11 +307,13 @@ def main() -> int:
                         added.extend(l.strip() for l in ft.splitlines()[j1:j2])
                 if added:
                     first_lines[p] = added
-                if p.endswith((".py", ".sh")) and p not in base_files:
+                if p.endswith(".sh"):
+                    first_byte[p] = raw(commits[0], p)
+                elif p.endswith(".py") and p not in base_files:
                     first_byte[p] = raw(commits[0], p)
                 if p.endswith(".py") and p in base_files:
-                    cf, ct, _ = _py_parts(ft)
-                    pf, _, _ = _py_parts(bt)
+                    cf, ct, _, cc = _py_parts(ft)
+                    pf, _, _, _ = _py_parts(bt)
                     frozen = {k: v for k, v in cf.items() if pf.get(k) != v}
                     classes = {k.split(".", 1)[0] for k in frozen if "." in k}
                     for cls in classes:
@@ -309,18 +324,10 @@ def main() -> int:
                     if frozen:
                         first_py_funcs[p] = frozen
                     first_py_top[p] = ct
-                if p.endswith(".sh") and p in base_files:
-                    bl = [l.strip() for l in bt.splitlines()]
-                    fl = [l.strip() for l in ft.splitlines()]
-                    sm2 = difflib.SequenceMatcher(None, bl, fl)
-                    blocks = []
-                    for tag, i1, i2, j1, j2 in sm2.get_opcodes():
-                        if tag in ("insert", "replace") and j1 < j2:
-                            blocks.append(fl[j1:j2])
-                    if blocks:
-                        first_shell_blocks[p] = blocks
+                    first_py_classes[p] = cc
         def test_only(files):
             return bool(files) and all(test_like(p) or p in raw_tests or is_fixture(p, fixtures) for p in files)
+        impl_started = False
         for idx, (c, files) in enumerate(zip(commits, changes), 1):
             prev = c + "^"
             is_merge = len(gout(root, "rev-list", "--parents", "-n1", c).split()) > 2
@@ -349,44 +356,68 @@ def main() -> int:
             if is_merge:
                 continue
             tcommit = test_only(files)
+            if idx > 1 and tcommit and impl_started:
+                for p in files:
+                    if p.endswith((".py", ".sh")) and (test_like(p) or p in raw_tests):
+                        bad.append(f"第 {idx} 个提交 {c[:10]}: test changed after implementation started: {p}")
+            elif idx > 1 and tcommit:
+                for p in files:
+                    if p in first_byte:
+                        first_byte[p] = raw(c, p)
+                    if p in first_py_classes:
+                        pf, _, _, _ = _py_parts(content(prev, p))
+                        cf, ct, _, cc = _py_parts(content(c, p))
+                        frozen = first_py_funcs.setdefault(p, {})
+                        for k, v in cf.items():
+                            if k not in frozen and pf.get(k) != v:
+                                frozen[k] = v
+                        for cls in {k.split(".", 1)[0] for k in frozen if "." in k}:
+                            for setup in ("setUp", "setUpClass"):
+                                key = f"{cls}.{setup}"
+                                if key in cf and key not in frozen and key not in pf:
+                                    frozen[key] = cf[key]
+                        old_top = first_py_top[p]
+                        pos = 0
+                        for chunk in old_top:
+                            try:
+                                pos = list(ct).index(chunk, pos) + 1
+                            except ValueError:
+                                pos = -1
+                                break
+                        if pos >= 0:
+                            first_py_top[p] = ct
+                        old_cls = first_py_classes[p]
+                        first_py_classes[p] = {
+                            k: (v[0], v[1], tuple(cc.get(k, ("", (), ()))[2]))
+                            for k, v in old_cls.items()
+                            if k in cc and cc[k][0] == v[0] and cc[k][1] == v[1]
+                        } if set(old_cls) <= set(cc) else old_cls
             if idx > 1 and not tcommit:
+                impl_started = True
                 for p in files:
                     if p.endswith(".py") and (test_like(p) or p in raw_tests):
-                        _, _, old_tests = _py_parts(content(prev, p))
-                        _, _, new_tests = _py_parts(content(c, p))
+                        _, _, old_tests, _ = _py_parts(content(prev, p))
+                        _, _, new_tests, _ = _py_parts(content(c, p))
                         for name in sorted(new_tests - old_tests):
                             bad.append(f"第 {idx} 个提交 {c[:10]}: new test added in implementation commit: {p} {name}")
             for p in files:
-                if idx > 1 and p in first_byte:
-                    if tcommit:
-                        first_byte[p] = raw(c, p)
-                    elif raw(c, p) != first_byte[p]:
+                if idx > 1 and p in first_byte and not (tcommit and not impl_started):
+                    if raw(c, p) != first_byte[p]:
                         names = _py_changed_names(content(prev, p), content(c, p)) if p.endswith(".py") else []
                         bad.append(f"第 {idx} 个提交 {c[:10]}: submitted test changed after the first commit: {p}"
                                    + (" " + " ".join(names) if names else ""))
-                if idx > 1 and p in first_py_funcs:
-                    cf, ct, _ = _py_parts(content(c, p))
-                    for name, frozen_text in first_py_funcs[p].items():
+                if idx > 1 and p in first_py_funcs or (idx > 1 and p in first_py_classes and p in files):
+                    cf, ct, _, cc = _py_parts(content(c, p))
+                    for name, frozen_text in first_py_funcs.get(p, {}).items():
                         if cf.get(name) != frozen_text:
                             bad.append(f"第 {idx} 个提交 {c[:10]}: submitted test changed after the first commit: {p} {name}")
-                    if ct != first_py_top[p]:
+                    if ct != first_py_top.get(p, ct):
                         bad.append(f"第 {idx} 个提交 {c[:10]}: submitted test changed after the first commit: {p} top-level")
-                if idx > 1 and p in first_shell_blocks:
-                    cur_lines = [l.strip() for l in content(c, p).splitlines()]
-                    pos = 0
-                    ok = True
-                    for block in first_shell_blocks[p]:
-                        found = -1
-                        for k in range(pos, len(cur_lines) - len(block) + 1):
-                            if cur_lines[k:k + len(block)] == block:
-                                found = k
-                                break
-                        if found < 0:
-                            ok = False
-                            break
-                        pos = found + len(block)
-                    if not ok:
-                        bad.append(f"第 {idx} 个提交 {c[:10]}: submitted test changed after the first commit: {p}")
+                    if p in first_py_classes and cc != first_py_classes[p]:
+                        changed = sorted(set(cc) | set(first_py_classes[p]))
+                        changed = [k.split("#", 1)[0] for k in changed if cc.get(k) != first_py_classes[p].get(k)]
+                        bad.append(f"第 {idx} 个提交 {c[:10]}: submitted test changed after the first commit: {p} "
+                                   + (" ".join(changed) or "class"))
                 if idx > 1 and p in first_frozen:
                     cur = fn_blocks(content(c, p).splitlines())
                     for (name, i), lines in first_frozen[p].items():
@@ -413,8 +444,13 @@ def main() -> int:
                                            p.endswith((".py", ".sh")), p not in base_files, path=p,
                                            skeleton=str(card.get("id", "")).startswith("P15-G")):
                     bad.append(f"第 {idx} 个提交 {c[:10]}: {p}: {issue}")
-        if first_frozen or first_lines:
-            for p in sorted(set(first_frozen) | set(first_lines)):
+        old_base = (commits[0] + "^") if commits else mb
+        base_changed = set(gout(root, "diff", "--name-only", old_base, base).splitlines())
+        if first_frozen or first_lines or first_byte or first_py_funcs or first_py_classes:
+            for p in sorted(set(first_frozen) | set(first_lines) | set(first_byte) |
+                            set(first_py_funcs) | set(first_py_classes)):
+                if p in base_changed:
+                    continue
                 cur_text = content(head, p)
                 cur = fn_blocks(cur_text.splitlines())
                 if p in first_frozen:
@@ -422,31 +458,30 @@ def main() -> int:
                         segs = cur.get(name, [])
                         if not any([l.strip() for l in s[1]] == lines for s in segs):
                             bad.append(f"head {head[:10]}: submitted test changed after the first commit: {p} {name}")
-                if p in first_lines and p not in first_shell_blocks and subseq(first_lines[p], [l.strip() for l in cur_text.splitlines()]) is not None:
+                if p in first_lines and p not in first_byte and subseq(first_lines[p], [l.strip() for l in cur_text.splitlines()]) is not None:
                     bad.append(f"head {head[:10]}: submitted test line changed after the first commit: {p}")
-                if p in first_shell_blocks:
-                    cur_lines = [l.strip() for l in cur_text.splitlines()]
-                    pos = 0
-                    for block in first_shell_blocks[p]:
-                        found = next((k for k in range(pos, len(cur_lines) - len(block) + 1)
-                                      if cur_lines[k:k + len(block)] == block), -1)
-                        if found < 0:
-                            bad.append(f"head {head[:10]}: submitted test changed after the first commit: {p}")
-                            break
-                        pos = found + len(block)
         for p in sorted(first_byte):
+            if p in base_changed:
+                continue
             if raw(head, p) != first_byte[p]:
                 names = _py_changed_names(first_byte[p].decode("utf-8", "replace"),
                                           raw(head, p).decode("utf-8", "replace")) if p.endswith(".py") else []
                 bad.append(f"head {head[:10]}: submitted test changed after the first commit: {p}"
                            + (" " + " ".join(names) if names else ""))
-        for p in sorted(first_py_funcs):
-            cf, ct, _ = _py_parts(content(head, p))
-            for name, frozen_text in first_py_funcs[p].items():
+        for p in sorted(set(first_py_funcs) | set(first_py_classes)):
+            if p in base_changed:
+                continue
+            cf, ct, _, cc = _py_parts(content(head, p))
+            for name, frozen_text in first_py_funcs.get(p, {}).items():
                 if cf.get(name) != frozen_text:
                     bad.append(f"head {head[:10]}: submitted test changed after the first commit: {p} {name}")
-            if ct != first_py_top[p]:
+            if ct != first_py_top.get(p, ct):
                 bad.append(f"head {head[:10]}: submitted test changed after the first commit: {p} top-level")
+            if p in first_py_classes and cc != first_py_classes[p]:
+                changed = sorted(set(cc) | set(first_py_classes[p]))
+                changed = [k.split("#", 1)[0] for k in changed if cc.get(k) != first_py_classes[p].get(k)]
+                bad.append(f"head {head[:10]}: submitted test changed after the first commit: {p} "
+                           + (" ".join(changed) or "class"))
         for p in sorted(submitted_tests):
             if p in base_files and "test-change-ok" in labels:
                 continue
