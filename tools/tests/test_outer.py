@@ -2309,5 +2309,38 @@ class X49LateGateTests(unittest.TestCase):
 
 
 
+
+class X49Round3Checks(unittest.TestCase):
+    def test_history_state_ignores_branch_titles_but_keeps_branch_card(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "r"
+            root.mkdir()
+            _write(root, "docs/tasks/blocks.json", json.dumps({"outer": []}))
+            _git(root, "init", "-b", "main")
+            _git(root, "add", ".")
+            _git(root, "commit", "-m", "[P15-K01] main")
+            _git(root, "checkout", "-b", "task/P15-K07")
+            _git(root, "commit", "--allow-empty", "-m", "[P15-K07] work")
+            _git(root, "commit", "--allow-empty", "-m", "[P15-K06] fake")
+            mod = _load(OUTER)
+            merged, err = mod["history_state"](root)
+            self.assertIsNone(err)
+            self.assertEqual(merged, {"P15-K01", "P15-K07"})
+
+    def test_single_json_result_missing_metadata_is_red(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            es = [entry("a", by=["P15-L07"])]
+            root = outer_repo(tmp, es, outer_cards(), merged=["P15-L07"], branch="task/P15-L07")
+            p = root / "target/outer/results-linux.json"
+            make_red(root, "a")
+            data = json.loads(p.read_text(encoding="utf-8"))
+            for k in ("commit", "tree", "system"):
+                data.pop(k, None)
+            p.write_text(json.dumps(data), encoding="utf-8")
+            r = run_outer(root, "gate", "--results", str(p))
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("results-linux.json has no", out)
+
 if __name__ == "__main__":
     unittest.main()
