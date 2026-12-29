@@ -1377,10 +1377,10 @@ def _is_bad_patch_file(path, card, challenges=None):
     if re.match(r"^crates/[^/]+/src/testkit(?:/|$)", path):
         return listed(path) and (path in mine or not any(map(ships, mine)))
     if _is_fixture_path(path, card):
-        if any(path == x or (x.endswith("/") and path.startswith(x)) or x.startswith("tests/data/") for x in mine):
+        if path.startswith("tests/data/") and any(path == x or (x.endswith("/") and path.startswith(x)) for x in mine):
             return True
-        owns_product = lambda p: p.startswith(("crates/", "packs/", "install/", "clients/", "tools/", "evals/")) and not re.match(r"^crates/[^/]+/src/testkit(?:/|$)", p) and not _is_test_file(p, card)
-        return listed(path) and not any(map(owns_product, mine))
+        ships_f = lambda p: p.startswith(("crates/", "packs/", "install/", "clients/", "tools/", "evals/")) and not re.match(r"^crates/[^/]+/src/testkit(?:/|$)", p) and not _is_test_file(p, card)
+        return listed(path) and not any(map(ships_f, mine))
     return ships(path) or listed(path) or _is_mutation_patch_file(path, card, challenges)
 
 
