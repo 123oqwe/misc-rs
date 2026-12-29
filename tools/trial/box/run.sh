@@ -337,10 +337,6 @@ SH
   echo "T2 cross_sandbox kill=$kill_line"
   kill -9 "$cross_target" 2>/dev/null
   wait "$cross_target" 2>/dev/null
-  if [ "$cross_leak" -ne 0 ]; then
-    fail_section trial_macos_ps_shows_no_other_session "same rules cross-sandbox leaked"
-    return
-  fi
   kill "$sleeper" 2>/dev/null
   trial_macos_peek
   if [ "$OWN_VISIBLE" -eq 1 ] && [ "$same_rc" -eq 0 ] && grep -q LISTEN <<<"$same_lsof"; then
@@ -348,10 +344,14 @@ SH
   else
     fail_section trial_macos_own_session_stays_visible "same sandbox cannot see own port"
   fi
-  if [ "$PS_OK" -eq 1 ] && [ "$PEEK_HIDDEN" -eq 1 ] && [ "$lsof_ok" -eq 1 ]; then
+  if [ "$PS_OK" -eq 1 ] && [ "$PEEK_HIDDEN" -eq 1 ] && [ "$lsof_ok" -eq 1 ] && [ "$cross_leak" -eq 0 ]; then
     result trial_macos_ps_shows_no_other_session ok
   else
-    fail_section trial_macos_ps_shows_no_other_session "no profile hides ONE while ps -p works"
+    if [ "$cross_leak" -ne 0 ]; then
+      fail_section trial_macos_ps_shows_no_other_session "same rules cross-sandbox leaked"
+    else
+      fail_section trial_macos_ps_shows_no_other_session "no profile hides ONE while ps -p works"
+    fi
   fi
 }
 
