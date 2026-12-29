@@ -54,7 +54,7 @@ def _plain(text):  # 原始字符串、跨行的字符串都换成一行写完�
     return "".join(out)
 
 VALUE_RE = re.compile(r"""(?P<skip>//.*|\.\s*expect(?:_err)?\s*\(\s*"(?:\\.|[^"\\])*"|(?<![.])\.\d+)|b?"(?:\\.|[^"\\])*"|b?'(?:\\.|[^'\\])[^']{0,8}'"""
-                      r"""|\b(?:true|false)\b|(?<![\w])\d[\w]*(?:\.\d[\w]*)?""")
+                      r"""|\b(?:true|false)\b|(?<![\w.])-?\d[\w]*(?:\.\d[\w]*)?""")
 
 def _values(lines):  # 函数体里写死的值，按次序；注释、`expect` 的说明、`.0` 这种不算
     body = "\n".join(lines).partition("{")[2]
@@ -66,7 +66,17 @@ def _holds(new, old):  # old 按次序都在 new 里，中间可以多
 
 def _gives_value(lines):  # 有返回值，而且不是进程、文件夹这类东西
     head = " ".join(lines).partition("{")[0]
-    m = re.search(r".*\)\s*->\s*(.+?)(?:\bwhere\b.*)?$", head)
+    i = head.find("(")
+    if i < 0: return False
+    depth = 0; j = i
+    while j < len(head):
+        if head[j] == "(": depth += 1
+        elif head[j] == ")":
+            depth -= 1
+            if depth == 0: break
+        j += 1
+    tail = head[j + 1:] if j < len(head) else ""
+    m = re.match(r"\s*->\s*(.+?)(?:\bwhere\b.*)?$", tail)
     return bool(m) and m[1].strip() != "()" and not re.match(
         r"(?:(?:std|tokio|io|tempfile)::[\w:]*|Result<|Option<|\(|&(?:'\w+ )?)*(?:Output|Child|Command|TempDir|PathBuf|Path|JoinHandle)\b", m[1].strip())
 
@@ -654,10 +664,11 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                     want, inner = given_old[o][place], [c for c in new_calls.get(name, ()) if not any(t for _, _, t in nb[c])]
                     if place in given_new[o]:
                         got = [given_new[o][place]]
-                        if not got[0] and len(inner) == 1:  # 函数体整个挪进了另一个帮手
+                        if len(inner) == 1 and not _holds(got[0], want):  # 函数体整个挪进了另一个帮手
                             got = [_values(x) for _, x, _ in nb[inner[0]]]
-                    elif name in nb:  # 搬走了
-                        got = [v for (_, x), v in given_new[o].items() if x == name]
+                    elif name in nb:  # 搬走了：只比新出现的位置
+                        old_places = set(given_old[o])
+                        got = [v for (pl, x), v in given_new[o].items() if x == name and pl not in old_places] or [given_new[o].get(place, [])]
                     else:  # 换了名字：每条叫过它的测试，现在叫的帮手里要有一个装着原来的值；`common/` 里没有测试，删了还有人叫就编译不过
                         got = [want] if all(any(_holds(_values(x), want) for c in reach(new_calls, t) for _, x, tt in nb.get(c, []) if not tt)
                                             for t in users[name] - set(allow_funcs)) else []
