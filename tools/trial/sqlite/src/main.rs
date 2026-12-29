@@ -114,7 +114,7 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
             let writer_h = std::thread::spawn(move || {
                 let w = Connection::open(&sp).unwrap();
                 w.execute_batch("PRAGMA wal_autocheckpoint=1; PRAGMA synchronous=NORMAL;").ok();
-                fn file_hash(p: &str) -> u64 { use std::hash::{Hash, Hasher}; let mut h = std::collections::hash_map::DefaultHasher::new(); std::fs::read(p).unwrap_or_default().hash(&mut h); h.finish() }
+                fn file_hash(p: &std::path::Path) -> u64 { use std::hash::{Hash, Hasher}; let mut h = std::collections::hash_map::DefaultHasher::new(); std::fs::read(p).unwrap_or_default().hash(&mut h); h.finish() }
                 let mut prev_hash = file_hash(&sp);
                 let mut n = 0u64;
                 while !s2.load(Ordering::Relaxed) {
