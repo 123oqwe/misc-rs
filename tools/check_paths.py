@@ -72,17 +72,23 @@ def _values(lines):  # 函数体里写死的值，按次序；每个值带着它
     body = "\n".join(lines).partition("{")[2]
     body = body[:body.rfind("}")] if "}" in body else body
     out, ids, head = [], itertools.count(), ""
-    unit = lambda pos: (next(ids), (re.compile(r"\s*(?:let\s+(?:mut\s+)?)?\*?(\w+)").match(body, pos) or ["", ""])[1])
+    start, lets, pinned = {}, set(), False
+    def unit(pos):
+        u = (next(ids), frozenset({(re.compile(r"\s*(?:let\s+(?:mut\s+)?)?\*?(\w+)").match(body, pos) or ["", ""])[1]}))
+        start[u] = pos
+        if re.compile(r"\s*let\b").match(body, pos): lets.add(u)
+        return u
     stack = [["block", unit(0), None]]  # [哪种括号, 现在在哪个单元, 分支 `=>` 前面用 `|` 隔开的那一样]
     for m in TOKEN_RE.finditer(body):
         s, top = m.group(0), stack[-1]
+        pinned = pinned and s not in (";", "}")
         if m.group("skip") is not None:
             continue
         if s in ("match", "if", "while"):
             head = s
             if s != "match": stack.append(["cond", unit(m.end()), None])
-        elif s == "return":
-            top[1] = None
+        elif s == "return":  # 直接交出去的，也算返回的值
+            pinned = True
         elif s == "=>":
             if top[0] == "cond": stack.pop()
             stack[-1][2] = None
@@ -111,13 +117,26 @@ def _values(lines):  # 函数体里写死的值，按次序；每个值带着它
         elif m.group("field") and top[0] == "fields":
             top[1] = unit(m.start())
         elif m.group("val"):
-            out.append((s, tuple(u for _, *two in stack for u in two if u)))
-    tail = stack[0][1]  # 最后那句就是返回的值，不算能新加的
-    return [(v, tuple(u for u in where if u != tail)) for v, where in out]
+            out.append((s, () if pinned else tuple(u for _, *two in stack for u in two if u)))
+    tail = stack[0][1]  # 最后那句就是返回的值，它和它用到的变量都不算能新加的
+    last, swap = body[start[tail]:] if tail else "", {}
+    def field(at, end):  # 返回的那句里，这个变量是不是整个当一个字段的值：是就给字段名
+        deep = 0
+        for k in range(at - 1, -1, -1):
+            deep += (last[k] in ")}]") - (last[k] in "({[")
+            if deep < 0:
+                break
+        m = re.search(r"[{,]\s*(?:(\w+)\s*:\s*)?$", last[:at])
+        return (m[1] or last[at:end]) if deep < 0 and last[k] == "{" and m and re.match(r"\s*[,}]", last[end:]) else None
+    for u in lets:
+        (name,), used = u[1], [m.span() for m in re.finditer(rf"(?<![\w.]){next(iter(u[1])) or '$^'}\b(?!\s*:)", last)]
+        got = [field(*s) for s in used]
+        swap[u] = None if None in got else (u[0], frozenset({name, *got}))  # 直接拿来返回的，不算新加；只喂给字段的，那个字段也得是新的
+    return [(v, tuple(w for u in where if u != tail and (w := swap.get(u, u)))) for v, where in out]
 
 def _holds(new, old, names=()):  # 把整个新加的单元逐个拿掉（动老变量的不算新加），剩下的要和原来一模一样
     want, left = [v for v, _ in old], list(new)
-    for u in dict.fromkeys(u for _, where in new for u in where if u[1] not in names):
+    for u in dict.fromkeys(u for _, where in new for u in where if not u[1] & set(names)):
         rest = [x for x in left if u not in x[1]]
         it = iter([v for v, _ in rest])
         if all(v in it for v in want):
@@ -596,13 +615,15 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
             place = (mods_old[n][0], name); used = users[place]
             if near_old and not (name in outer and (kind(place[0]) or name) in outer) and not used and not re.match(r"\s*pub\b", ls[0]):  # `pub` 的，别的文件会叫
                 continue
-            if tested or not _gives_value(ls) or not _values(ls) or name in scaffold and not any(re.search(r"\bassert|\bpanic!", l) for l in ls):
+            if tested or not _gives_value(ls) or name in scaffold and not any(re.search(r"\bassert|\bpanic!", l) for l in ls):
                 continue
             names = set(re.findall(r"\blet\s+(?:mut\s+)?(\w+)", "\n".join(ls)))
             old_body = "\n".join(ls)
             names |= set(re.findall(r"(?<![:\w])([a-z_]\w*)\s*:(?!:)", old_body))
             for o in _on(mods_old[n][1]) or [""]:
                 want, body = given_old[o][place], lambda c: [x for _, l, t in nb[c] if not t for x in _values(l)]
+                if not want and place not in given_new[o]:  # 本来就没有写死的值，搬走、改名都不管；还在原处的，不许变出值来
+                    continue
                 if place in given_new[o]:
                     own = given_new[o][place]
                     inner = {f[1] for t in near_new for f in near_new[t]} & set(fresh_fns) & set(re.findall(r"\w+", " ".join(x for _, l, _ in nb[name] for x in l)))
@@ -619,7 +640,7 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
                 else:  # `common/` 里的、顶上的 `const` 叫的：有返回值一样的新帮手，就当是它换了名；没有就是删了
                     tail = lambda l: re.sub(r"\s+", "", " ".join(l).partition("{")[0].rpartition("->")[2])
                     got = [body(c) for c in fresh_fns if any(tail(l) == tail(ls) for _, l, _ in nb[c])] or [want]
-                for t in used if got else ():  # 每条不再叫它的测试，新叫的帮手里、或者自己新写的值里，要有原来的
+                for t in used if got and want else ():  # 每条不再叫它的测试，新叫的帮手里、或者自己新写的值里，要有原来的
                     now = tests[t] and near_new[tests[t]]
                     if now is None or place in now or place not in direct[t] or " for " in place[0] and not any(f[1] == name for f in now):  # 整个假东西都不用了，不算
                         continue
