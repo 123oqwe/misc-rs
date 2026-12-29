@@ -88,13 +88,34 @@ def _shell_sub_end(line, start):
     return len(line)
 
 
-# 长：shell 词法扫描器，单引号/双引号/命令替换要一起看
-def _shell_has_sleep(line):
-    end = len(line)
+def _shell_sleep_arg(line, i, stop):
+    while i < stop and line[i] in " \t":
+        i += 1
+    if i < stop and line[i] == "(":
+        i += 1
+        while i < stop and line[i] in " \t":
+            i += 1
+    if i >= stop:
+        return False
+    if line[i] in "0123456789.$":
+        return True
+    if line[i] in ("'", '"'):
+        quote = line[i]
+        j = line.find(quote, i + 1, stop)
+        if j < 0:
+            return False
+        k = i + 1
+        while k < j and line[k] in " \t":
+            k += 1
+        return k < j and line[k] in "0123456789.$"
+    return False
 
-    # 长：shell 词法扫描递归处理命令替换
+
+def _shell_has_sleep(line):
+    exempt = ("echo", "printf", "grep", "sed", "awk", "cat")
+
     def scan(start, stop):
-        i, command = start, True
+        i, first = start, None
         while i < stop:
             c = line[i]
             if c == "#":
@@ -150,73 +171,30 @@ def _shell_has_sleep(line):
                     return True
                 i = j
                 continue
-            if c in ";&|({!":
-                command = True
+            if c in ";&|(){}":
+                first = None
                 i += 1
                 continue
-            if c in " \t\r\n":
+            if c in " \t\r\n<>":
                 i += 1
-                continue
-            if command:
-                m = re.match(r"[0-9]*(?:>>?|<)", line[i:stop])
-                if m:
-                    i += m.end()
-                    while i < stop and line[i] in " \t":
-                        i += 1
-                    while i < stop and line[i] not in " \t\r\n;&|(){}<>!":
-                        i += 1
-                    continue
-            if c in ")}><":
-                command = False
-                i += 1
-                continue
-            if not command:
-                while i < stop:
-                    if line[i] == "\\":
-                        i += 2
-                        continue
-                    if line[i] in " \t\r\n;&|(){}<>!":
-                        break
-                    i += 1
                 continue
             start_word = i
-            while i < stop:
+            while i < stop and line[i] not in " \t\r\n;&|(){}<!\"'`":
                 if line[i] == "\\":
                     i += 2
                     continue
-                if line[i] in " \t\r\n;&|(){}<>!":
-                    break
                 i += 1
             word = line[start_word:i]
-            if word in ("time", "nohup", "do", "then", "else"):
+            if not word:
+                i += 1
                 continue
-            if word == "timeout":
-                while i < stop:
-                    while i < stop and line[i] in " \t":
-                        i += 1
-                    if i >= stop or line[i] != "-":
-                        break
-                    opt_start = i
-                    while i < stop and line[i] not in " \t\r\n;&|(){}<>!":
-                        i += 1
-                    if line[opt_start:i] in ("-s", "-k", "--signal", "--kill-after"):
-                        while i < stop and line[i] in " \t":
-                            i += 1
-                        while i < stop and line[i] not in " \t\r\n;&|(){}<>!":
-                            i += 1
-                while i < stop and line[i] in " \t":
-                    i += 1
-                while i < stop and line[i] not in " \t\r\n;&|(){}<>!":
-                    i += 1
-                continue
-            if re.match(r"^[A-Za-z_]\w*=", word):
-                continue
-            if word == "sleep" and (i >= stop or line[i] in " \t\r\n("):
+            if first is None:
+                first = word
+            if word == "sleep" and first not in exempt and _shell_sleep_arg(line, i, stop):
                 return True
-            command = False
         return False
 
-    return scan(0, end)
+    return scan(0, len(line))
 
 
 def _strip_code(line, lang):
