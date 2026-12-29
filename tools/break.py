@@ -561,7 +561,9 @@ def _trial_outcomes_errors(meta, outcomes, expected_head):
     skip = outcomes.get("skip")
     if skip is not None and skip != "trial challenges ok":
         errors.append(f"outcomes.skip 不是 trial challenges ok: {skip}")
-    if skip != "trial challenges ok" and outcomes.get("trial_challenges") is None:
+    if outcomes.get("results") is not None:
+        errors.append("trial outcomes 不该带 results")
+    if skip != "trial challenges ok":
         errors.append("trial challenges 没有通过")
     failed = outcomes.get("trial_challenges")
     if failed is not None:
@@ -931,7 +933,7 @@ def _is_new_test_path(rel):
 
 
 def _script_unused_new_tests(script_text, ch, attached=()):
-    text = b"\n".join([_script_text_bytes(script_text)] + [_script_text_bytes(x) for x in (attached or [])])
+    text = _script_text_bytes(script_text)
     if not _TEST_RUNNER_BYTES_RE.search(text):
         return []
     new_tests = ch.get("new_tests") if isinstance(ch, dict) else None
@@ -943,8 +945,7 @@ def _script_unused_new_tests(script_text, ch, attached=()):
 
 
 def _script_new_tests_ok(script_text, attached_texts, ch, repo, check_sha, head_sha):
-    text = b"\n".join([_script_text_bytes(script_text)] +
-                       [_script_text_bytes(x) for x in (attached_texts or [])])
+    text = _script_text_bytes(script_text)
     if not _TEST_RUNNER_BYTES_RE.search(text):
         return True
     new_tests = ch.get("new_tests")

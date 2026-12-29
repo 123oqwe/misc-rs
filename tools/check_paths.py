@@ -496,7 +496,7 @@ def _assert_stmts(lines):
     out, i = [], 0
     while i < len(lines):
         s = lines[i].strip()
-        if re.search(r"\b(?:debug_|prop_)?assert(?:_\w+)?[!(]|\bassert_\w+\s*\(", s) and not s.startswith("//") and not FN_RE.match(lines[i]):
+        if re.search(r"\b(?:debug_|prop_)?assert(?:_\w+)?\s*[!(]|\bassert_\w+\s*\(", s) and not s.startswith("//") and not FN_RE.match(lines[i]):
             start, buf = i, [s]
             c = _clean(lines[i])
             bal = sum(c.count(x) for x in "({[") - sum(c.count(x) for x in ")}]")
