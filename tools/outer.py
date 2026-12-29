@@ -661,7 +661,6 @@ def _func_calls_and_marked(root):
                 calls.append((rel, f"{mod}::{fn}", lineno))
     return marked, calls
 
-
 def _caller_short(caller_rel):
     parts = caller_rel.split("/")
     if "src" in parts:
@@ -735,15 +734,16 @@ def _collect_markers_from_texts(texts, seams=None):
             ident = m.group(1)
             rec(seams.get(ident, ident), enclosing(m.start()), m.start(), asyn=True)
     return out
-
 def _uses_target(caller_text, caller_rel, marker):
     caller_crate = caller_rel.split("/")[1] if caller_rel.startswith("crates/") else ""
     if caller_crate and caller_crate == marker.get("crate"):
         return True
+    crate_norm = marker.get("crate", "").replace("-", "_")
+    if crate_norm and re.search(rf"\b{re.escape(crate_norm)}\s*::", caller_text):
+        return True
     uses = re.findall(r'\buse\s+([^;]+);', caller_text)
     if not uses:
         return False
-    crate_norm = marker.get("crate", "").replace("-", "_")
     for u in uses:
         if crate_norm and crate_norm in u:
             return True
@@ -751,7 +751,6 @@ def _uses_target(caller_text, caller_rel, marker):
             if re.search(rf"\b{re.escape(mod)}\b", u):
                 return True
     return False
-
 def _call_matches_marker(mod, fn, caller_rel, caller_text, marker):
     if fn != marker.get("fn"):
         return False
@@ -1040,7 +1039,7 @@ def python_is_browser(path):
     return "crates/agent-gateway/tests/ui/" in pathlib.Path(path).as_posix()
 
 def run_python_test(root, path, cls, func, system, name=None):
-    if python_is_browser(path) and system != "linux":
+    if python_is_browser(path) and system not in ("linux", "nightly"):
         return None, "judged on linux"
     try:
         text = pathlib.Path(path).read_text(encoding="utf-8", errors="replace")
@@ -2049,7 +2048,8 @@ def cmd_report(a, root):
         where = {e.get("name"): judged_on(root, cards, e) for e in ci if e not in waiting}
         if not ci:
             where = {row.get("selector"): row.get("systems") or list(ALL_OS) for row in bridges
-                     if mine & {row.get("owner"), *(row.get("providers") or [])}}
+                     if STAGE_ORDER.get(str(row.get("first_due")), 0) <= STAGE_ORDER.get(str(p.get("stage")), 99)
+                     and mine & {row.get("owner"), *(row.get("providers") or [])}}
         required = list(where)
         total = len(required)
         if total == 0:
