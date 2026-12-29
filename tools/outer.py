@@ -31,13 +31,11 @@ SQL_EXCEPTIONS = {"crates/agent-runner/src/task/scrub.rs", "crates/agent-runner/
 SKIP_LINE_RE = re.compile(r"(?m)^\s*skipped:\s*no\b")
 FAKE_OK = re.compile(r"(^|::)(model|provider|world|clock|time|os_service|guard)(::|$)")
 
-
 def load_json(path):
     try:
         return json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-
 
 def registry_path(root):
     for rel in ("docs/tasks/blocks.json", "docs/proposals/p15/blocks.json"):
@@ -45,7 +43,6 @@ def registry_path(root):
         if p.is_file():
             return p
     return None
-
 
 def load_registry(root):
     p = registry_path(root)
@@ -57,7 +54,6 @@ def load_registry(root):
     for k, d in (("outer", []), ("blocks", []), ("pieces", []), ("no_block", []), ("areas", {}), ("tables", {})):
         data.setdefault(k, d)
     return data
-
 
 def load_cards(root):
     cards = {}
@@ -75,21 +71,17 @@ def load_cards(root):
                 cards[t["id"]] = t
     return cards
 
-
 def git(root, *args):
     r = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace")
     return r.returncode, r.stdout.strip(), r.stderr.strip()
-
 
 def git_head(root):
     rc, out, _ = git(root, "rev-parse", "HEAD")
     return out if rc == 0 else ""
 
-
 def git_tree(root):
     rc, out, _ = git(root, "rev-parse", "HEAD^{tree}")
     return out if rc == 0 else ""
-
 
 def branch_card(root):
     rc, out, _ = git(root, "rev-parse", "--abbrev-ref", "HEAD")
@@ -98,7 +90,6 @@ def branch_card(root):
         ref = os.environ.get("GITHUB_HEAD_REF") or ""
     m = re.fullmatch(r"task/((?:P[0-3]-[A-Z]\d\d|P15-[A-Z]\d\d))", ref.strip())
     return m.group(1) if m else None
-
 
 def history_state(root):
     """返回 (merged_ids, error)。只认第一父链上真正编进去的卡；浅历史拒绝。"""
@@ -138,7 +129,6 @@ def history_state(root):
         merged.add(bc)
     return merged, None
 
-
 def history_at(root, sha):
     merged = set()
     ref = sha
@@ -159,7 +149,6 @@ def history_at(root, sha):
                 merged.add(m.group(1))
     return merged
 
-
 def entry_lane(e):
     if e.get("level") == "eval":
         return "eval"
@@ -172,7 +161,6 @@ def entry_lane(e):
         return "ci"
     return "ci"
 
-
 def entry_systems(e, cards):
     on = e.get("on") or []
     if on:
@@ -180,6 +168,30 @@ def entry_systems(e, cards):
     card = cards.get(e.get("card"))
     oses = [x for x in ((card or {}).get("os") or []) if x in ALL_OS]
     return oses or ["linux"]
+
+
+def outer_due(root, cards, e, system, merged, runner_os=None):
+    """One shared rule for whether an outer check is due in this run."""
+    lane = entry_lane(e)
+    by_done = all(b in merged for b in e.get("by") or [])
+    if lane == "ci":
+        systems = entry_systems(e, cards)
+        if system == "nightly":
+            if runner_os and runner_os not in systems:
+                return False
+        elif system not in systems:
+            return False
+        if not by_done:
+            return False
+        py = python_test_for(root, e.get("name"))
+        if py is not None and python_is_browser(py[0]) and system not in ("linux", "nightly"):
+            return False
+        return True
+    if lane == "nightly":
+        return system == "nightly" and by_done
+    if lane == "hand":
+        return system == "hand" and by_done
+    return False
 
 
 def piece_id(e):
@@ -1418,9 +1430,10 @@ def cmd_gate(a, root):
     try:
         op = root / "target" / "outer" / f"outer-results-{system}.json"
         op.parent.mkdir(parents=True, exist_ok=True)
-        op.write_text(json.dumps({"system": system, "tests": [
-            {k: v for k, v in t.items() if not k.startswith("_")} for t in LAST_GATE_TESTS.values()]},
-                                 ensure_ascii=False), encoding="utf-8")
+        op.write_text(json.dumps({"system": system, "tests": list(LAST_GATE_TESTS.values())},
+                                 ensure_ascii=False,
+                                 default=lambda o: sorted(o) if isinstance(o, (set, frozenset)) else str(o)),
+                      encoding="utf-8")
     except OSError:
         pass
     for line in errors:
@@ -1441,14 +1454,8 @@ def cmd_due(a, root):
             return 1
     reg = load_registry(root)
     cards = load_cards(root)
-    due = []
-    for e in reg.get("outer", []):
-        if not isinstance(e, dict) or entry_lane(e) != "ci":
-            continue
-        if system not in entry_systems(e, cards):
-            continue
-        if all(b in merged for b in e.get("by") or []):
-            due.append(e.get("name"))
+    due = [e.get("name") for e in reg.get("outer", [])
+           if isinstance(e, dict) and outer_due(root, cards, e, system, merged)]
     for n in due:
         print(n)
     return 0
@@ -1460,22 +1467,7 @@ def _judged_now(root, reg, cards, system, merged, runner_os=None):
         if not isinstance(e, dict) or not isinstance(e.get("name"), str):
             continue
         name = e.get("name")
-        lane = entry_lane(e)
-        ok = False
-        systems_e = entry_systems(e, cards)
-        if lane == "ci" and (system in systems_e or system == "nightly"):
-            if system == "nightly" and runner_os and runner_os not in systems_e:
-                ok = False
-            elif all(b in merged for b in (e.get("by") or [])):
-                py = python_test_for(root, name)
-                if py is not None and python_is_browser(py[0]) and system not in ("linux", "nightly"):
-                    ok = False
-                else:
-                    ok = True
-        elif lane == "nightly" and system == "nightly":
-            ok = all(b in merged for b in (e.get("by") or []))
-        elif lane == "hand" and system == "hand":
-            ok = all(b in merged for b in (e.get("by") or []))
+        ok = outer_due(root, cards, e, system, merged, runner_os)
         if ok:
             judged.append(name)
         else:
