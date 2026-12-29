@@ -88,7 +88,7 @@ def _strip_code(line, lang):
             out.append(c)
             i += 1
             continue
-        if c == '"':
+        if c == '"' or (lang != "rs" and c == "'"):
             quote = c
             i += 1
             continue
@@ -98,6 +98,46 @@ def _strip_code(line, lang):
 
 
 def _strip_lines(lines, lang):
+    if lang == "rs":
+        out, block = [], 0
+        for line in lines:
+            res, quote, i = [], None, 0
+            while i < len(line):
+                if block:
+                    if line.startswith("/*", i):
+                        block += 1; i += 2
+                    elif line.startswith("*/", i):
+                        block -= 1; i += 2
+                    else:
+                        i += 1
+                    continue
+                c = line[i]
+                if quote:
+                    if c == "\\" and i + 1 < len(line):
+                        i += 2
+                    else:
+                        if c == quote:
+                            quote = None
+                        i += 1
+                    continue
+                if line.startswith("//", i):
+                    break
+                if line.startswith("/*", i):
+                    block += 1; i += 2
+                    continue
+                if c == "'":
+                    m = re.match(r"'(?:\\.|[^'\\])'", line[i:])
+                    if m:
+                        i += m.end()
+                        continue
+                    res.append(c); i += 1
+                    continue
+                if c == '"':
+                    quote = c; i += 1
+                    continue
+                res.append(c); i += 1
+            out.append("".join(res))
+        return out
     if lang != "py":
         return [_strip_code(line, lang) for line in lines]
     out, triple = [], None
@@ -218,8 +258,9 @@ def _rust_test_lines(lines):
     marks = set()
     stack = []
     pending = 0
+    stripped = _strip_lines(lines, "rs")
     for i, raw in enumerate(lines):
-        code = _strip_code(raw, "rs")
+        code = stripped[i]
         if "#[cfg(test)]" in code:
             pending += 1
         in_test = any(stack) or pending > 0
@@ -247,9 +288,11 @@ def _rule_function_len(root, mb, head, files):
             continue
         new_lines = new.splitlines()
         if path.endswith(".rs"):
-            new_funcs = {k: [(s, len(ls)) for s, ls, _t in v] for k, v in CP["_fn_blocks"](new_lines).items()}
-            old_funcs = {k: [(s, len(ls)) for s, ls, _t in v]
-                         for k, v in CP["_fn_blocks"](old.splitlines()).items()} if old is not None else {}
+            new_blocks = CP["_fn_blocks"](_strip_lines(new_lines, "rs"))
+            new_funcs = {k: [(s, len(ls)) for s, ls, _t in v] for k, v in new_blocks.items()}
+            old_blocks = (CP["_fn_blocks"](_strip_lines(old.splitlines(), "rs"))
+                          if old is not None else {})
+            old_funcs = {k: [(s, len(ls)) for s, ls, _t in v] for k, v in old_blocks.items()}
             mark = "// 长："
         else:
             new_funcs = {str(k): [(s, ln) for s, _e, ln in v] for k, v in _py_functions(new).items()}
@@ -304,18 +347,19 @@ def _rule_line_width(root, mb, head, files, removed):
 def _rule_crash(root, mb, head, files):
     errors = []
     pats = (("unwrap(", r"\bunwrap\s*\("), ("expect(", r"\bexpect\s*\("),
-            ("panic!", r"\bpanic!\s*\("), ("unreachable!", r"\bunreachable!\s*\("))
+            ("panic!", r"\bpanic!\s*[\(\[\{]"), ("unreachable!", r"\bunreachable!\s*[\(\[\{]"))
     for path, added in files.items():
         if not path.startswith("crates/") or "/src/" not in path or "/src/testkit/" in path or not path.endswith(".rs"):
             continue
         new = _show(root, head, path) or ""
         lines = new.splitlines()
+        code_lines = _strip_lines(lines, "rs")
         test_lines = _rust_test_lines(lines)
         for line_no, line in added:
             idx = line_no - 1
             if idx in test_lines:
                 continue
-            code = _strip_code(line, "rs")
+            code = code_lines[idx] if idx < len(code_lines) else _strip_code(line, "rs")
             hit = next((name for name, pat in pats if re.search(pat, code)), None)
             if not hit:
                 continue
