@@ -1,20 +1,15 @@
-# Manual G1 checks. Never a required check; run only with workflow_dispatch.
-# provider-live calls real model APIs and spends money. It reads G1_ANTHROPIC_API_KEY and
-# G1_DEEPSEEK_API_KEY from the g1-manual environment secrets and uploads recorded SSE streams.
-# The origin repository stores no API keys: to run this, use your own keys. In your own fork,
-# create the g1-manual environment with your G1_ANTHROPIC_API_KEY and G1_DEEPSEEK_API_KEY
-# secrets (adding required reviewers is recommended); never put keys in the origin repository.
-# Distinct environment-secret names prevent fallback to the nightly repository DEEPSEEK_API_KEY
-# when `environment:` is removed or the env is missing.
+# Manual checks, workflow_dispatch only. provider-live reads G1_* keys from the g1-manual
+# environment and spends money; the origin repository stores no API keys.
 name: manual
-
 on:
   workflow_dispatch:
     inputs:
       job:
-        description: 'Job to run: both, provider-live, rails-g1, compat-gen, perf-full, evals-scenarios, or trial'
+        description: 'Job to run: none, batch, both, provider-live, rails-g1, compat-gen, perf-full, evals-scenarios, or trial'
         type: choice
         options:
+          - none
+          - batch
           - both
           - provider-live
           - rails-g1
@@ -23,6 +18,20 @@ on:
           - evals-scenarios
           - trial
         default: both
+      batch:
+        description: 'Batch gate to run on this commit: 1, 2A, 2B, 3, 4, A, B, or none'
+        type: choice
+        options:
+          - none
+          - '1'
+          - 2A
+          - 2B
+          - '3'
+          - '4'
+          - A
+          - B
+        required: false
+        default: 'none'
       trial:
         description: 'Trial script under tools/trial/'
         type: string
@@ -51,17 +60,15 @@ on:
 
 permissions:
   contents: read
-
 env:
   CARGO_TERM_COLOR: never
-
 defaults:
   run:
     shell: bash
-
 jobs:
+
   provider-live:
-    if: ${{ inputs.job == 'both' || inputs.job == 'provider-live' }}
+    if: ${{ (inputs.job == 'both' || inputs.job == 'provider-live') && (inputs.batch == '' || inputs.batch == 'none') && github.ref == 'refs/heads/main' }}
     environment: g1-manual
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -103,7 +110,7 @@ jobs:
           retention-days: 14
 
   evals-scenarios:
-    if: ${{ inputs.job == 'evals-scenarios' }}
+    if: ${{ inputs.job == 'evals-scenarios' && (inputs.batch == '' || inputs.batch == 'none') && github.ref == 'refs/heads/main' }}
     environment: g1-manual
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -205,7 +212,7 @@ jobs:
           retention-days: 14
 
   compat-gen:
-    if: ${{ inputs.job == 'compat-gen' }}
+    if: ${{ inputs.job == 'compat-gen' && (inputs.batch == '' || inputs.batch == 'none') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -240,7 +247,7 @@ jobs:
           if-no-files-found: error
 
   perf-full:
-    if: ${{ inputs.job == 'perf-full' }}
+    if: ${{ inputs.job == 'perf-full' && (inputs.batch == '' || inputs.batch == 'none') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -270,7 +277,7 @@ jobs:
           { echo '```'; grep -E '^PERF' perf.txt || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   rails-g1:
-    if: ${{ inputs.job == 'both' || inputs.job == 'rails-g1' }}
+    if: ${{ (inputs.job == 'both' || inputs.job == 'rails-g1') && (inputs.batch == '' || inputs.batch == 'none') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -290,8 +297,279 @@ jobs:
       - name: check_rails.sh --gate g1
         run: sh tools/check_rails.sh --gate g1
 
+  batch-input:
+    if: ${{ always() && ((inputs.job == 'batch' && (inputs.batch == '' || inputs.batch == 'none')) || (inputs.batch != '' && inputs.batch != 'none' && inputs.job != '' && inputs.job != 'none' && inputs.job != 'batch' && inputs.job != 'both')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: job and inputs.batch must agree
+        if: always()
+        env:
+          JOB: ${{ inputs.job }}
+          BATCH: ${{ inputs.batch }}
+        run: |
+          if [ "$JOB" = "batch" ]; then
+            echo "::error::job=batch needs inputs.batch: choose 1, 2A, 2B, 3, 4, A or B, or set job=none"
+          else
+            echo "::error::batch=$BATCH cannot run with job=$JOB: choose job=batch (or job=none) for a batch gate; single jobs need batch=none"
+          fi
+          exit 1
+
+  batch-systems:
+    if: ${{ !cancelled() && inputs.batch != '' && inputs.batch != 'none' && (inputs.job == '' || inputs.job == 'none' || inputs.job == 'batch' || inputs.job == 'both') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, system: linux }
+          - { os: macos-15, system: macos }
+          - { os: windows-2025, system: windows }
+    env:
+      BATCH: ${{ inputs.batch }}
+      SYSTEM: ${{ matrix.system }}
+      OA_AUDIT_DIR: ${{ github.workspace }}/target/audit/${{ inputs.batch }}/${{ matrix.system }}
+      OA_CUT_ALL: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: free disk space
+        if: always() && runner.os == 'Linux'
+        run: sudo rm -r -f /usr/local/lib/android /usr/share/dotnet
+      - name: toolchain
+        if: always()
+        run: channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml) && test -n "$channel" && rustup toolchain install "$channel" --profile minimal && rustup run "$channel" rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: step 1 integration tests (J14 test_j14_os05 test_j14_os06 test_j14_ux04)
+        if: always()
+        run: mkdir -p "$OA_AUDIT_DIR" && python3 -I tools/gate.py record --step 1 --name "step1-$SYSTEM" --note "system=$SYSTEM" --need Cargo.toml:P15-G01 -- env -u DEEPSEEK_API_KEY -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u G1_DEEPSEEK_API_KEY -u G1_ANTHROPIC_API_KEY -u GH_TOKEN -u GITHUB_TOKEN cargo nextest run --workspace --all-targets --locked --no-tests=fail --no-fail-fast --status-level all --no-capture --success-output final
+      - name: step 1 python scenes
+        if: always() && runner.os == 'Linux'
+        run: python3 -I tools/gate.py record --step 1 --name step1-python -- sh -c "for f in \$(python3 -I tools/gate.py due-python --stage \"\$BATCH\"); do case \"\$f\" in *tests/ui/*) python3 -m pytest -v \"\$f\" || exit 1 ;; *) python3 -m unittest -v \"\$f\" || exit 1 ;; esac; done"
+      - name: upload step 1 evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: "gate-${{ inputs.batch }}-step1-${{ matrix.system }}"
+          path: |
+            target/gate/${{ inputs.batch }}/step1-${{ matrix.system }}.*
+            target/gate/${{ inputs.batch }}/step1-python.*
+          if-no-files-found: warn
+          retention-days: "30"
+      - name: upload step 1 audit evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with: { name: "gate-${{ inputs.batch }}-audit-${{ matrix.system }}", path: "target/audit/${{ inputs.batch }}", if-no-files-found: warn, retention-days: 30 }
+
+  batch-cheap:
+    if: ${{ !cancelled() && inputs.batch != '' && inputs.batch != 'none' && (inputs.job == '' || inputs.job == 'none' || inputs.job == 'batch' || inputs.job == 'both') }}
+    needs: [batch-systems]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      statuses: read
+    env:
+      BATCH: ${{ inputs.batch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: free disk space
+        if: always()
+        run: sudo rm -r -f /usr/local/lib/android /usr/share/dotnet
+      - name: toolchain
+        if: always()
+        run: channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml) && test -n "$channel" && rustup toolchain install "$channel" --profile minimal && (rustup component add llvm-tools-preview --toolchain "$channel" || rustup component add llvm-tools --toolchain "$channel") && rustup run "$channel" rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-llvm-cov@0.6.21
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: "gate-${{ inputs.batch }}-step1-*", path: "target/gate/${{ inputs.batch }}", merge-multiple: true, if-no-files-found: warn }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: "gate-${{ inputs.batch }}-audit-*", path: "target/audit/${{ inputs.batch }}", merge-multiple: true, if-no-files-found: warn }
+      - name: step 2 extension drill
+        if: always()
+        run: python3 -I tools/gate.py record --step 2 --name step2 --drill
+      - name: upload step 2 evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with: { name: "gate-${{ inputs.batch }}-step2", path: "target/gate/${{ inputs.batch }}/step2.*", if-no-files-found: "warn", retention-days: "30" }
+      - name: step 3 usability gate
+        if: always()
+        run: python3 -I tools/gate.py record --step 3 --name step3-usability --need tools/outer.py:P15-X05 -- python3 -I tools/outer.py mine P15-X05
+      - name: step 3 asks gate
+        if: always()
+        run: python3 -I tools/gate.py record --step 3 --name step3-asks --due-from 2A --need evals/asks.py:P15-D43 -- python3 -I evals/asks.py gate --stage "$BATCH"
+      - name: upload step 3 evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with: { name: "gate-${{ inputs.batch }}-step3", path: "target/gate/${{ inputs.batch }}/step3-*", if-no-files-found: "warn", retention-days: "30" }
+      - name: step 4 audit
+        if: always()
+        run: python3 -I tools/gate.py record --step 4 --name step4-audit --need evals/audit.py:P15-X01 --need "target/audit/$BATCH:P15-X01" --split -- python3 -I evals/audit.py --sum "target/audit/$BATCH" --json
+      - name: step 4 fault list
+        if: always()
+        run: python3 -I tools/gate.py record --step 4 --name step4-inject --need tools/inject.py:P15-D03 -- python3 -I tools/inject.py check --stage "$BATCH"
+      - name: upload step 4 evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with: { name: "gate-${{ inputs.batch }}-step4", path: "target/gate/${{ inputs.batch }}/step4-*", if-no-files-found: "warn", retention-days: "30" }
+      - name: step 5 coverage
+        if: always()
+        run: python3 -I tools/gate.py record --step 5 --name step5-coverage --note raw=step5-coverage.raw.json -- cargo llvm-cov --workspace --all-targets --json --output-path "target/gate/$BATCH/step5-coverage.raw.json"
+      - name: upload step 5 evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with: { name: "gate-${{ inputs.batch }}-step5", path: "target/gate/${{ inputs.batch }}/step5-*", if-no-files-found: "warn", retention-days: "30" }
+      - name: step 6 mutant diff base
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I tools/gate.py record --step 6 --name step6-base --last-segment
+      - name: upload step 6 diff base
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with: { name: "gate-${{ inputs.batch }}-step6-base", path: "target/gate/${{ inputs.batch }}/step6.diff", if-no-files-found: "warn", retention-days: "30" }
+      - name: cheap steps check
+        if: always()
+        run: python3 -I tools/gate.py cheap-steps --stage "$BATCH"
+
+  batch-mutants:
+    if: ${{ !cancelled() && needs.batch-cheap.result == 'success' && inputs.batch != '' && inputs.batch != 'none' && (inputs.job == '' || inputs.job == 'none' || inputs.job == 'batch' || inputs.job == 'both') }}
+    needs: [batch-systems, batch-cheap]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { i: 1 }
+          - { i: 2 }
+          - { i: 3 }
+          - { i: 4 }
+          - { i: 5 }
+          - { i: 6 }
+          - { i: 7 }
+          - { i: 8 }
+    env: { BATCH: "${{ inputs.batch }}", MATRIX_I: "${{ matrix.i }}", GH_REPO: "${{ github.repository }}" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: free disk space
+        if: always() && runner.os == 'Linux'
+        run: sudo rm -r -f /usr/local/lib/android /usr/share/dotnet
+      - name: toolchain
+        if: always()
+        run: channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml) && test -n "$channel" && rustup toolchain install "$channel" --profile minimal && rustup run "$channel" rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-mutants@27.1.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: "gate-${{ inputs.batch }}-step6-base", path: "target/gate/${{ inputs.batch }}", merge-multiple: true, if-no-files-found: warn }
+      - name: step 6 mutants in diff one shard
+        if: always()
+        run: i="$MATRIX_I"; n=$((i-1)); python3 -I tools/gate.py record --step 6 --name "step6-shard-$n" --timeout 110m --note "outcomes=mutants-shard-$n/mutants.out/outcomes.json" -- env -u GH_TOKEN -u GITHUB_TOKEN cargo mutants --in-diff "target/gate/$BATCH/step6.diff" --timeout 60 --baseline=skip --caught --test-workspace=true --shard "$n/8" -o "target/gate/$BATCH/mutants-shard-$n"
+      - name: upload step 6 shard evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with: { name: "gate-${{ inputs.batch }}-mutants-${{ matrix.i }}", path: "target/gate/${{ inputs.batch }}/step6.diff\ntarget/gate/${{ inputs.batch }}/step6-shard-*\ntarget/gate/${{ inputs.batch }}/mutants-shard-*/mutants.out/outcomes.json", if-no-files-found: warn, retention-days: 30 }
+
+  batch:
+    if: ${{ !cancelled() && needs.batch-cheap.result == 'success' && inputs.batch != '' && inputs.batch != 'none' && (inputs.job == '' || inputs.job == 'none' || inputs.job == 'batch' || inputs.job == 'both') }}
+    needs: [batch-systems, batch-cheap, batch-mutants]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    permissions:
+      contents: read
+      actions: read
+    env:
+      BATCH: ${{ inputs.batch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: free disk space
+        if: always()
+        run: sudo rm -r -f /usr/local/lib/android /usr/share/dotnet
+      - name: toolchain
+        if: always()
+        run: channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml) && test -n "$channel" && rustup toolchain install "$channel" --profile minimal && rustup run "$channel" rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: "gate-${{ inputs.batch }}-step*", path: "target/gate/${{ inputs.batch }}", merge-multiple: true, if-no-files-found: warn }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: "gate-${{ inputs.batch }}-mutants-*", path: "target/gate/${{ inputs.batch }}", merge-multiple: true, if-no-files-found: warn }
+      - name: step 7 perf three runs
+        if: always()
+        timeout-minutes: 150
+        run: python3 -I tools/gate.py record --step 7 --name step7-perf --repeat 3 -- env OA_PERF=full cargo nextest run --release --locked -p agent-std -p agent-runtime -p agent-cli --features agent-runtime/testkit --test perf --no-capture --no-fail-fast
+      - name: upload step 7 evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with: { name: "gate-${{ inputs.batch }}-step7", path: "target/gate/${{ inputs.batch }}/step7-*", if-no-files-found: "warn", retention-days: "30" }
+      - name: build openagent for step 9
+        if: always()
+        run: cargo build --release --locked -p agent-cli
+      - name: copy verdicts
+        if: always()
+        run: if [ -f "docs/gates/$BATCH-verdicts.json" ]; then cp "docs/gates/$BATCH-verdicts.json" "target/gate/$BATCH/verdicts.json"; fi
+      - name: build testkit openagent for step 9
+        if: always()
+        run: case "$BATCH" in 3|4) cargo build --release --locked -p agent-cli --features testkit --target-dir target/testkit;; esac
+      - name: step 9 fake model finish
+        if: always() && inputs.batch != 'A' && inputs.batch != 'B'
+        run: L="${BATCH/2A/2a}"; L="${L/2B/2b}"; BIN=target/release/openagent; case "$BATCH" in 3|4) BIN=target/testkit/release/openagent;; esac; python3 -I tools/gate.py record --step 9 --name step9-fake --need evals/real/run.py:P15-D44 -- python3 -I evals/real/run.py fake "finish-$L" "target/finish/$L" --bin "$BIN"
+      - name: step 9 finish
+        if: always() && inputs.batch != 'A' && inputs.batch != 'B'
+        run: L="${BATCH/2A/2a}"; L="${L/2B/2b}"; python3 -I tools/gate.py record --step 9 --name "step9-finish-$BATCH" --need evals/real/run.py:P15-D44 -- python3 -I evals/real/run.py judge "finish-$L" "target/finish/$L"
+      - name: step 9 judge all
+        if: always()
+        run: S="$BATCH"; case "$S" in A|B) S=5;; esac; python3 -I tools/gate.py record --step 9 --name step9-judge-all --need evals/batch.py:P15-D05 -- python3 -I evals/batch.py judge --all --stage "$S" --json "target/gate/$BATCH/judge-all.json"
+      - name: step 9 regression not run
+        if: always()
+        run: python3 -I tools/gate.py record --step 9 --name step9-regression --not-run --note suite=regression
+      - name: step 9 j16 not run
+        if: always()
+        run: python3 -I tools/gate.py record --step 9 --name step9-j16 --not-run
+      - name: upload step 9 evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with: { name: "gate-${{ inputs.batch }}", path: "target/gate/${{ inputs.batch }}/", if-no-files-found: "warn", retention-days: "30" }
+      - name: record artifact id
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 -I tools/gate.py artifact-id --stage "$BATCH" --run "$GITHUB_RUN_ID" && python3 -I tools/gate.py --stage "$BATCH"
+      - name: upload artifact mapping
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: "gate-${{ inputs.batch }}-artifacts", path: "target/gate/${{ inputs.batch }}/artifacts.json", if-no-files-found: warn, retention-days: 30 }
+
   trial:
-    if: ${{ inputs.job == 'trial' }}
+    if: ${{ inputs.job == 'trial' && (inputs.batch == '' || inputs.batch == 'none') }}
     uses: ./.github/workflows/trial.yml
     with:
       script: ${{ inputs.trial }}
