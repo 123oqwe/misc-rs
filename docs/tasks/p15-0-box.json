@@ -12,7 +12,7 @@
    "what": "`__box-exec`、`__box-put`、`__reap` 先只原样转起；`main.rs` 解析参数前先认隐藏子命令",
    "owns": ["crates/agent-cli/src/os_box.rs"],
    "edits": ["crates/agent-cli/src/main.rs", "crates/agent-cli/src/lib.rs"],
-   "tests": ["crates/agent-cli/tests/box/main.rs"],
+   "tests": ["crates/agent-cli/tests/box/main.rs", "crates/agent-cli/tests/box/os_box_trial.rs"],
    "after": ["P1-X48", "P15-D01"],
    "covers": ["ENV-03"],
    "read": ["box-17", "box-5"],

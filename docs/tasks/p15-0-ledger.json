@@ -3,12 +3,12 @@
   "tasks": [
     {
       "id": "P15-L92",
-      "title": "修 #407：五条固定等待测试与 cancel_kills 的等法",
+      "title": "修 #407：五条测试的等法与 store_put 证据",
       "stage": "0",
       "kind": "fix",
       "tier": "light",
       "size": "S",
-      "what": "修 #407：按 issue 最后一次更正的五条固定等待测试和 cancel_kills（共六条）逐条改等法或量法，断言和期望值一个字不动；每条都证明弄坏对应产品处会红，三个系统各连跑 20 遍不红。",
+      "what": "修 #407：按 #407 最后一张表改五条测试（含 cancel_kills）的等法，并把要看 OA_PERF 的 store_put_blob_vs_count 证据附上；断言和期望值一个字不动。",
       "owns": [],
       "edits": [
         "crates/agent-std/tests/env_local.rs",
@@ -16,54 +16,73 @@
         "crates/agent-std/tests/perf.rs",
         "crates/agent-cli/tests/box/os_box_trial.rs"
       ],
-      "tests": [
-        "crates/agent-std/tests/env_local.rs",
-        "crates/agent-std/tests/mutation_gap_310.rs",
-        "crates/agent-std/tests/perf.rs",
-        "crates/agent-cli/tests/box/os_box_trial.rs"
-      ],
+      "tests": [],
       "os": ["linux", "macos", "windows"],
       "read": ["06-5"],
       "after": [],
       "covers": [],
       "contract": {
-        "accept": "五条固定等待测试和 cancel_kills（共六条）按 #407 最后一张表改完，断言和期望值一个字不动；每条弄坏对应产品处都红，三系统各连跑 20 遍一次不红",
+        "accept": "五条测试按 #407 最后一张表改完，好产品绿，弄坏对应产品处红在原断言上，断言和期望值一个字不动；store_put_blob_vs_count 的证据满足三系统 20 遍",
         "reject": "删断言、放宽期望值、滤掉错误输出、照 17e9d513 带进滤行比法或靠反复重跑遮住偶发红",
-        "groups": [[1, 2, 3]],
+        "groups": [[1, 2, 3, 4, 5]],
         "bad_samples": []
       },
       "cases": [
         {
-          "name": "fixed_sleep_tests_wait_for_events",
+          "name": "boundary_exit_keeps_code",
           "kind": "ok",
-          "where": "test:crates/agent-std/tests/env_local.rs",
-          "given": "按 #407 最后一张表：boundary_exit_keeps_code 把 timeout_ms 4000→10000、sleep 4500→10500；cancel_drains_queued_chunks_into_capture 命令改 yes | head -c 20000; echo x > ready.txt; sleep 5 并等 ready.txt（等 owner 点头）；background_killed 用 (sleep 1 & echo up > up.txt; wait; echo late > late.txt) & while [ ! -f up.txt ]; do :; done; echo started（等 owner 点头）；store_put_blob_vs_count 同样 500 次量三轮、每轮新开会话、取三个比值中位数比 2.0（等 owner 点头）；reap_waits_for_stdin_eof 先写满管道再断言；cancel_kills 命令换 sleep 5 & echo start; wait（owner 已点头）",
-          "when": "按六条各自改完的等法或量法跑对应测试",
-          "then": "六条都按表改，断言和期望值一个字未动；好产品通过；boundary_exit_keeps_code 按表放大固定上限，其它按表等事件或取三轮中位数"
-        },
-        {
-          "name": "changed_tests_catch_product_breaks",
-          "kind": "ok",
+          "expect": "pass",
           "rule": ["06-5"],
           "where": "test:crates/agent-std/tests/env_local.rs",
-          "given": "六条改完各弄坏对应产品处：boundary_exit_keeps_code 删掉截止以后那次 try_wait_leader；cancel_drains_queued_chunks_into_capture 在 drain_after_stop 里不做 capture.push；background_killed 和 cancel_kills 在退出、取消以后不杀整棵进程树；store_put_blob_vs_count 让每次 put_blob 多扫一遍目录；reap_waits_for_stdin_eof 对应弄坏读 stdin 后退出的那处",
-          "when": "各跑对应的一条测试",
-          "then": "六条对应测试必须红，且红在原断言上，不是超时或编译错误"
+          "given": "按 #407 最后一张表：boundary_exit_keeps_code 的 timeout_ms 4000→10000、sleep 4500→10500；另弄坏产品处：删掉截止以后那次 `try_wait_leader`",
+          "when": "先跑好产品，再跑弄坏后的产品",
+          "then": "好产品绿，弄坏的红在原来的断言上，断言和期望值一个字没动"
         },
         {
-          "name": "twenty_runs_stay_green_on_three_systems",
+          "name": "cancel_drains_queued_chunks_into_capture",
           "kind": "ok",
+          "expect": "pass",
+          "rule": ["06-5"],
+          "where": "test:crates/agent-std/tests/mutation_gap_310.rs",
+          "given": "按 #407 最后一张表：接收端照旧一块都不收；命令改 yes | head -c 20000; echo x > ready.txt; sleep 5，等 ready.txt 最多 10 秒再取消（等 owner 点头）；另弄坏产品处：`drain_after_stop` 里不做 `capture.push`",
+          "when": "先跑好产品，再跑弄坏后的产品",
+          "then": "好产品绿，弄坏的红在原来的断言上，断言和期望值一个字没动"
+        },
+        {
+          "name": "background_killed",
+          "kind": "ok",
+          "expect": "pass",
           "rule": ["06-5"],
           "where": "test:crates/agent-std/tests/env_local.rs",
-          "given": "改完后的六条测试，在 linux、macos、windows 各连跑 20 遍",
-          "when": "统计 60 遍结果",
-          "then": "一次都不红；运行链接贴进 PR"
+          "given": "按 #407 最后一张表：等 2 秒那句不动；命令改 (sleep 1 & echo up > up.txt; wait; echo late > late.txt) & while [ ! -f up.txt ]; do :; done; echo started（等 owner 点头）；另弄坏产品处：领头进程退出以后不杀整棵进程树",
+          "when": "先跑好产品，再跑弄坏后的产品",
+          "then": "好产品绿，弄坏的红在原来的断言上，断言和期望值一个字没动"
+        },
+        {
+          "name": "cancel_kills",
+          "kind": "ok",
+          "expect": "pass",
+          "rule": ["06-5"],
+          "where": "test:crates/agent-std/tests/env_local.rs",
+          "given": "owner 已点头：命令只换 sleep 5 & echo start; wait；另弄坏产品处：取消以后不杀整棵进程树",
+          "when": "先跑好产品，再跑弄坏后的产品",
+          "then": "好产品绿，弄坏的红在原来的断言上，断言和期望值一个字没动"
+        },
+        {
+          "name": "reap_waits_for_stdin_eof",
+          "kind": "ok",
+          "expect": "pass",
+          "rule": ["06-5"],
+          "where": "test:crates/agent-cli/tests/box/os_box_trial.rs",
+          "given": "按 #407 原文：先写进去 1 MiB 再断言；另弄坏产品处：读一点就提前退出",
+          "when": "先跑好产品，再跑弄坏后的产品",
+          "then": "好产品绿，弄坏的红在原来的断言上，断言和期望值一个字没动"
         }
       ],
       "red_cmd": "cargo nextest run --workspace --locked",
       "green_cmd": "cargo nextest run --workspace --locked",
       "how": {
-        "say": "修掉五条固定等待测试和 cancel_kills 的问题，按表改等法或量法，三个系统都不偶发红。",
+        "say": "按 #407 最后一张表改五条测试的等法，并附上要 OA_PERF 的 store_put 证据。",
         "use": [],
         "change": [
           {"file": "crates/agent-std/tests/env_local.rs", "at": "boundary_exit_keeps_code", "to": "按 #407 最后一张表把 timeout_ms 4000→10000、std::thread::sleep 4500→10500，保留固定上限的放大；断言和期望值不动"},
@@ -75,12 +94,12 @@
         ],
         "write": [],
         "steps": [
-          {"do": "按 `crates/agent-std/tests/env_local.rs`、`crates/agent-std/tests/mutation_gap_310.rs`、`crates/agent-std/tests/perf.rs`、`crates/agent-cli/tests/box/os_box_trial.rs` 的六条测试逐条改等法或量法；等 owner 点头的三条先在 notes 标明。", "green": ["fixed_sleep_tests_wait_for_events", "changed_tests_catch_product_breaks", "twenty_runs_stay_green_on_three_systems"]}
+          {"do": "按 `crates/agent-std/tests/env_local.rs`、`crates/agent-std/tests/mutation_gap_310.rs`、`crates/agent-cli/tests/box/os_box_trial.rs` 改五条测试的等法；`store_put_blob_vs_count` 的证据另附。", "green": ["boundary_exit_keeps_code", "cancel_drains_queued_chunks_into_capture", "background_killed", "cancel_kills", "reap_waits_for_stdin_eof"]}
         ],
-        "red": "先使 `fixed_sleep_tests_wait_for_events` 红：六条原测试按固定毫秒等或量法不对，慢机器会误红或漏抓；弄坏对应产品处后 `changed_tests_catch_product_breaks` 逐条必须红。"
+        "red": "先看它红的是 `boundary_exit_keeps_code`：删掉截止以后那次 `try_wait_leader`，它要红在原来的断言上。"
       },
-      "evidence": ["六条各自改前/改后行为证据；弄坏对应产品处时每条变红的运行链接；三个系统各连跑 20 遍的运行链接"],
-      "notes": "照 #407 最后一条评论（12-29 15:21Z）那张表登记：`17e9d513` 和原“修法”第 1 条都作废，不带滤行比法。只准改点名的六条（五条固定等待测试和 cancel_kills），断言和期望值一个字不动；cancel_drains_queued_chunks_into_capture、background_killed、store_put_blob_vs_count 三条标着等 owner 点头，owner 点头以后才许动；cancel_kills 命令换 sleep 5 & echo start; wait 是 owner 12-29 已点头的；boundary_exit_keeps_code 按表保留放大固定上限。每条都要有弄坏对应产品处变红的证据，三个系统各连跑 20 遍一次不红。"
+      "evidence": ["五条各条的好产品绿、弄坏对应产品处变红的运行链接", "`store_put_blob_vs_count` 要设 `OA_PERF` 才真跑，进不了这套红绿：弄坏那一遍变红的运行链接、好的 20 遍的链接", "三个系统各连跑 20 遍的运行链接"],
+      "notes": "照 #407 最后一条评论（12-29 15:21Z）那张表登记：`17e9d513` 和原“修法”第 1 条都作废，不带滤行比法。没有产品代码要改，但要分两次提交，例如先改 `agent-std` 那三个文件，再改 `os_box_trial.rs`。只准改点名的五条测试，断言和期望值一个字不动；cancel_drains_queued_chunks_into_capture、background_killed、store_put_blob_vs_count 三条标着等 owner 点头，owner 点头以后才许动；cancel_kills 命令换 sleep 5 & echo start; wait 是 owner 12-29 已点头的；boundary_exit_keeps_code 按表保留放大固定上限。"
     },
     {
       "id": "P15-L93",
