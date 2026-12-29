@@ -416,7 +416,7 @@ def _fn_blocks(lines):
                 break
             j += 1
         end = min(j, len(lines) - 1)
-        above = next((k + 1 for k in range(n - 1, max(0, n - 4) - 1, -1) if lines[k].startswith("}") or lines[k].strip() == "}"), max(0, n - 4))
+        above = next((k + 1 for k in range(n - 1, max(0, n - 4) - 1, -1) if lines[k].strip().endswith("}")), max(0, n - 4))
         tested = any(re.match(r"\s*#\[(?:tokio::)?test\b", lines[k]) for k in range(above, n))  # 上一个函数的不算
         blocks.setdefault(m.group(1), []).append((n, lines[n:end + 1], tested))
         n = end + 1
@@ -527,7 +527,7 @@ def scaffold_for(card, path):  # 卡的 `how.change` 在这个文件里点了名
         if isinstance(f, str) and isinstance(at, str) and fnmatch.fnmatchcase(path, f):
             for part in re.split(r"[、，,](?![^(]*\))", at):
                 m = re.match(r"\s*`?(?:(?:pub(?:\([^)]*\))?|async|const|fn|unsafe)\s+)*(?:[A-Za-z_]\w*::)*([A-Za-z_]\w*)", part)
-                if m and not at.strip().startswith("+"):
+                if m and not part.strip().startswith("+"):
                     out.add(m[1])
     return out
 
