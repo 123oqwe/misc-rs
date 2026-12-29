@@ -81,7 +81,7 @@ def _values(lines):  # 函数体里写死的值，按次序；每个值带着它
         if s in ("match", "if", "while"):
             head = s
             if s != "match": stack.append(["cond", unit(m.end()), None])
-        elif s == "return" and len(stack) == 1:
+        elif s == "return":
             top[1] = None
         elif s == "=>":
             if top[0] == "cond": stack.pop()
@@ -542,7 +542,7 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
     def uses(text):  # 点到的函数和类型，还有 `.x`、`::x` 点到的方法；和帮手同名的局部变量、字段名不算
         own = " ".join(a or b or c or d for a, b, c, d in re.findall(r"\blet\s+(?:mut\s+)?(\w+)|\blet\s*\(([^)]*)\)|\|([^|\n]*)\||\bfor\s+(\w+)\s+in\b", text))
         own = set(re.findall(r"\w+", own)) | set(re.findall(r"(\w+)\s*:(?!:)", text.partition("{")[0]))
-        free = {w for w, end in re.findall(r"(?<![\w.])([A-Za-z_]\w*)\b(?!\s*:(?!:))\s*(\(|::)?", text) if end or w not in own}
+        free = {w for w, end in re.findall(r"(?:(?<![\w.])|(?<=\.\.))([A-Za-z_]\w*)\b(?!\s*:(?!:))\s*(\(|::)?", text) if end or w not in own}
         return free, set(re.findall(r"(?:\.|::)\s*(\w+)", text))
     def near(blocks, where, stop=()):  # 每条测试 -> 它一路叫到的函数；`stop` 里的不往下找
         words, tests, named = collections.defaultdict(lambda: (set(), set())), set(), collections.defaultdict(set)
@@ -599,6 +599,8 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
             if tested or not _gives_value(ls) or not _values(ls) or name in scaffold and not any(re.search(r"\bassert|\bpanic!", l) for l in ls):
                 continue
             names = set(re.findall(r"\blet\s+(?:mut\s+)?(\w+)", "\n".join(ls)))
+            old_body = "\n".join(ls)
+            names |= set(re.findall(r"(?<![:\w])([a-z_]\w*)\s*:(?!:)", old_body))
             for o in _on(mods_old[n][1]) or [""]:
                 want, body = given_old[o][place], lambda c: [x for _, l, t in nb[c] if not t for x in _values(l)]
                 if place in given_new[o]:
