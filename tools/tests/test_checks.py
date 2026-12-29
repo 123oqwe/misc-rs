@@ -5460,7 +5460,7 @@ class FreezeChecks(unittest.TestCase):
         ('搬进 mod 顺手改值', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nmod m {\nfn want() -> i32 {\n43\n}\n}\n', 1),
         ('换名字又改值', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), got());\n}\nfn got() -> i32 {\n43\n}\n', 1),
         ('别的测试的帮手里有旧值', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\n#[test]\nfn u() {\nother();\n}\nfn want() -> i32 {\n1\n}\nfn other() -> i32 {\n1\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), got());\n}\n#[test]\nfn u() {\nother();\n}\nfn got() -> i32 {\n2\n}\nfn other() -> i32 {\n1\n}\n', 1),
-        ('改变量名', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet a = f(1);\na + 2\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet b = f(1);\nb + 2\n}\n', 0),
+        ('改变量名', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet a = f(1);\na + 2\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet b = f(1);\nb + 2\n}\n', 1),
         ('改注释', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n// 7\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n// 8\n42\n}\n', 0),
         ('中间多一句', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1, b: 2 }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1, c: 9, b: 2 }\n}\n', 0),
         ('加新帮手', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\nfn more() -> i32 {\n9\n}\n', 0),
@@ -5474,7 +5474,7 @@ class FreezeChecks(unittest.TestCase):
         ('没有返回值', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() {\nw("a");\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() {\nw("b");\n}\n', 0),
         ('没人叫的删掉', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\nfn dead() -> i32 {\n7\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', 0),
         ('没人叫的改掉', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\nfn dead() -> i32 {\n7\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\nfn dead() -> i32 {\n8\n}\n', 0),
-        ('pair().0 换写法', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\npair().0\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\npair_first()\n}\n', 0),
+        ('pair().0 换写法', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\npair().0\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\npair_first()\n}\n', 1),
         ('Output 是别的意思', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> impl Future<Output = i32> {\nasync { 42 }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> impl Future<Output = i32> {\nasync { 43 }\n}\n', 1),
         ('参数里有箭头', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want(f: fn() -> PathBuf) -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want(f: fn() -> PathBuf) -> i32 {\n43\n}\n', 1),
         ('只有 replaces 的在叫', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n43\n}\n', 0, {'allow_funcs': ('t',)}),
@@ -5506,7 +5506,7 @@ class FreezeChecks(unittest.TestCase):
         ('common 里换名没改值', 'pub fn want() -> i32 {\n42\n}\n', 'pub fn got() -> i32 {\n42\n}\n', 0),
         ('顶上的 const 在叫', 'const W: i32 = want();\nconst fn want() -> i32 {\n42\n}\n#[test]\nfn t() {\nassert_eq!(f(), W);\n}\n', 'const W: i32 = want();\nconst fn want() -> i32 {\n43\n}\n#[test]\nfn t() {\nassert_eq!(f(), W);\n}\n', 1),
         ('块注释里有引号', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '/* it"s */\n#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', 0),
-        ('减法照旧', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\na() - 1\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nb() - 1\n}\n', 0),
+        ('减法照旧', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\na() - 1\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nb() - 1\n}\n', 1),
         ('字符串里有 ; //', 'const E: &str = r#"a; // b"#;\n', 'const E: &str = r#"a; // c"#;\n', 1),
         ('跨行的里头有 ; //', 'const E: &str = r#"let a = 1; // one\nlet b = 2;"#;\n', 'const E: &str = r#"let a = 1; // one\nlet b = 3;"#;\n', 1),
         ('值后面的注释改了', 'const E: &\'static str = "a"; // x\n', 'const E: &\'static str = "a"; // y\n', 0),
@@ -5565,22 +5565,22 @@ class FreezeChecks(unittest.TestCase):
         ('前面加叹号', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> bool {\ntrue\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> bool {\n!true\n}\n', 1),
         ('范围变成含尾', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<u32> {\n(0..5).collect()\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<u32> {\n(0..=5).collect()\n}\n', 1),
         ('减一变加一', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet a = f();\na - 1\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet a = f();\na + 1\n}\n', 1),
-        ('match 新加一个分支', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k() {\nK::A => 1,\nK::B => 2,\n}\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k() {\nK::A => 1,\nK::C => 3,\nK::B => 2,\n}\n}\n', 0),
+        ('match 新加一个分支', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k() {\nK::A => 1,\nK::B => 2,\n}\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k() {\nK::A => 1,\nK::C => 3,\nK::B => 2,\n}\n}\n', 1),
         ('match 老分支改值', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k() {\nK::A => 1,\nK::B => 2,\n}\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k() {\nK::A => 1,\nK::B => 3,\n}\n}\n', 1),
         ('how.change 点名的帮手，不再叫另一个', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> S {\ncode()\n}\nfn code() -> S {\nS::Code { p: "test" }\n}\n#[test]\nfn u() {\ng(code());\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> S {\nbuild(S::Code { p: "test" })\n}\nfn code() -> S {\nS::Code { p: "test" }\n}\n#[test]\nfn u() {\ng(code());\n}\n', 0, {'scaffold': {'want'}}),
-        ('新加一句，记下最后一个', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet mut n = 0;\nfor x in f() {\nn += 1;\n}\nn\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet mut n = 0;\nlet mut last = Value::Null;\nfor x in f() {\nn += 1;\nlast = x["type"].clone();\n}\nassert_eq!(last, "Settled");\nn\n}\n', 0),
-        ('新加一个分支，老的在 else 里', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> S {\nlet a = Fake::Error("no");\nmk(a)\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> S {\nlet a = if ask && name == "read" {\nFake::Info(1)\n} else {\nFake::Error("no")\n};\nmk(a)\n}\n', 0),
+        ('新加一句，记下最后一个', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet mut n = 0;\nfor x in f() {\nn += 1;\n}\nn\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet mut n = 0;\nlet mut last = Value::Null;\nfor x in f() {\nn += 1;\nlast = x["type"].clone();\n}\nassert_eq!(last, "Settled");\nn\n}\n', 1),
+        ('新加一个分支，老的在 else 里', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> S {\nlet a = Fake::Error("no");\nmk(a)\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> S {\nlet a = if ask && name == "read" {\nFake::Info(1)\n} else {\nFake::Error("no")\n};\nmk(a)\n}\n', 1),
         ('老变量再加一', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet a = 42;\na\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet a = 42;\nlet a = a + 1;\na\n}\n', 1),
         ('老变量再塞一个', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<i32> {\nlet mut v = vec![1];\nv\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<i32> {\nlet mut v = vec![1];\nv.push(2);\nv\n}\n', 1),
         ('返回的那句加一', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet a = 42;\na\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet a = 42;\na + 1\n}\n', 1),
         ('前面直接 return', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nreturn 43;\n42\n}\n', 1),
         ('光一对大括号里换掉', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet _old = 42;\n{ 43 }\n}\n', 1),
-        ('老分支多认一个名字', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k() {\n"a" => 1,\n_ => 2,\n}\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k() {\n"a" | "b" => 1,\n_ => 2,\n}\n}\n', 0),
+        ('老分支多认一个名字', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k() {\n"a" => 1,\n_ => 2,\n}\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k() {\n"a" | "b" => 1,\n_ => 2,\n}\n}\n', 1),
         ('老分支换了值，老值挪给新分支', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k() {\nK::A => 1,\nK::B => 2,\n}\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k() {\nK::A => 1,\nK::B => 3,\nK::Z => 2,\n}\n}\n', 1),
         ('带条件的分支改值', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k() {\nK::A if z == 1 => 2,\n_ => 3,\n}\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k() {\nK::A if z == 1 => 4,\n_ => 3,\n}\n}\n', 1),
         ('两个点后面叫的帮手', '#[test]\nfn t() {\ng(P { a: 1, ..want() });\n}\nfn want() -> P {\nP { a: 0 }\n}\n', '#[test]\nfn t() {\ng(P { a: 1, ..want() });\n}\nfn want() -> P {\nP { a: 9 }\n}\n', 1),
         ('换成新变量返回', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet new = 43;\nlet _old = 42;\nnew\n}\n', 1),
-        ('先存变量再返回，值没动', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet x = 42;\nx\n}\n', 0),
+        ('先存变量再返回，值没动', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet x = 42;\nx\n}\n', 1),
         ('新分支里 return', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nif true {\nreturn 43;\n}\n42\n}\n', 1),
         ('老字段 None 变 Some', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1, b: None }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1, b: Some(2) }\n}\n', 1),
         ('老字段空 vec 变有', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1, b: vec![] }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1, b: vec![2] }\n}\n', 1),
@@ -5589,8 +5589,8 @@ class FreezeChecks(unittest.TestCase):
         ('整个是空', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<i32> {\nVec::new()\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<i32> {\nvec![1]\n}\n', 1),
         ('没写死值的帮手换叫别的', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> S {\nother()\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> S {\nother2()\n}\nfn other2() -> S {\nS { a: 1 }\n}\n', 0),
         ('没写死值的帮手改名', '#[test]\nfn t() {\nlet w = want();\ng(w);\n}\nfn want() -> S {\nmk(x)\n}\n', '#[test]\nfn t() {\nlet w = got();\ng(w);\n}\nfn got() -> S {\nmk(x)\n}\n', 0),
-        ('新字段的值从上面一行来', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1 }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nlet mut s = reg();\nlet c = mk(2);\nP { a: 1, c }\n}\n', 0),
-        ('新字段另起名字', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1 }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nlet x = 2;\nP { a: 1, c: x }\n}\n', 0),
+        ('新字段的值从上面一行来', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1 }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nlet mut s = reg();\nlet c = mk(2);\nP { a: 1, c }\n}\n', 1),
+        ('新字段另起名字', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1 }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nlet x = 2;\nP { a: 1, c: x }\n}\n', 1),
         ('老字段换成新变量', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1 }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nlet x = 2;\nlet _old = 1;\nP { a: x }\n}\n', 1),
         ('老字段换成同名变量', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1 }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nlet a = 2;\nlet _old = 1;\nP { a }\n}\n', 1),
         ('清单里塞进新变量', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<i32> {\nvec![1, 2]\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<i32> {\nlet x = 3;\nvec![1, 2, x]\n}\n', 1),
@@ -5607,6 +5607,40 @@ class FreezeChecks(unittest.TestCase):
         ('两个 mod 里的同名帮手，值对调', 'mod a {\nfn v() -> i32 {\n1\n}\n#[test]\nfn t() {\nf(v());\n}\n}\nmod b {\nfn v() -> i32 {\n2\n}\n#[test]\nfn u() {\nf(v());\n}\n}\n', 'mod a {\nfn v() -> i32 {\n2\n}\n#[test]\nfn t() {\nf(v());\n}\n}\nmod b {\nfn v() -> i32 {\n1\n}\n#[test]\nfn u() {\nf(v());\n}\n}\n', 1),
         ('字符', "#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> char {\n'a'\n}\n", "#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> char {\n'b'\n}\n", 1),
         ('引号字符后面还有值', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> (char, i32) {\n(\'"\', 1)\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> (char, i32) {\n(\'"\', 2)\n}\n', 1),
+        ('新变量里塞东西', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<i32> {\nvec![42]\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<i32> {\nlet mut v = vec![42];\nv.push(43);\nv\n}\n', 1),
+        ('新变量加一', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet mut x = 42;\nx += 1;\nx\n}\n', 1),
+        ('新变量改字段', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1 }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nlet mut p = P { a: 1 };\np.a = got();\np\n}\n', 1),
+        ('for 里改老变量', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<i32> {\nlet mut v = vec![1];\nv\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<i32> {\nlet mut v = vec![1];\nfor x in &mut v {\n*x = got();\n}\nv\n}\n', 1),
+        ('if 里改老变量', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nlet mut p = P { a: 1 };\np\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nlet mut p = P { a: 1 };\nif on() {\np.a = got();\n}\np\n}\n', 1),
+        ('交给别的函数改', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<i32> {\nlet mut v = vec![1];\nv\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<i32> {\nlet mut v = vec![1];\nadd(&mut v);\nv\n}\n', 1),
+        ('转两道手', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet _old = 42;\nlet a = 43;\nlet b = a;\nb\n}\n', 1),
+        ('拆开的 let', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet _old = 42;\nlet (new,) = (43,);\nnew\n}\n', 1),
+        ('老的留着，改叫新帮手', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet _old = 42;\ngot()\n}\nfn got() -> i32 {\n43\n}\n', 1),
+        ('return 新帮手', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nreturn got();\n42\n}\nfn got() -> i32 {\n43\n}\n', 1),
+        ('小于改大于', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> bool {\na() < 5\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> bool {\na() > 5\n}\n', 1),
+        ('并且改或者', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> bool {\na(1) && b()\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> bool {\na(1) || b()\n}\n', 1),
+        ('取反', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> bool {\nok(1)\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> bool {\n!ok(1)\n}\n', 1),
+        ('元组下标', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\npair(1).0\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\npair(1).1\n}\n', 1),
+        ('秒改毫秒', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Duration {\nDuration::from_secs(5)\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Duration {\nDuration::from_millis(5)\n}\n', 1),
+        ('左移改右移', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n1 << 3\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n1 >> 3\n}\n', 1),
+        ('最前面加一个什么都认的分支', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k {\nK::A => 1,\nK::B => 2,\n}\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k {\n_ if true => 3,\nK::A => 1,\nK::B => 2,\n}\n}\n', 1),
+        ('分支加在老的前面', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k {\nK::A => 1,\n_ => 2,\n}\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k {\nK::B => 3,\nK::A => 1,\n_ => 2,\n}\n}\n', 1),
+        ('分支加在通配前面', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k {\nK::A => 1,\n_ => 2,\n}\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k {\nK::A => 1,\nK::B => 3,\n_ => 2,\n}\n}\n', 1),
+        ('分支加在最后', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k {\nK::A => 1,\nK::B => 2,\n}\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k {\nK::A => 1,\nK::B => 2,\nK::C => 3,\n}\n}\n', 0),
+        ('最后加两个带括号的分支', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k {\nK::A => 1,\nK::B => {\n2\n}\n}\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch k {\nK::A => 1,\nK::B => {\n2\n}\nK::C => {\nlog(9);\n3\n}\nK::D => 4,\n}\n}\n', 0),
+        ('盖掉默认值', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1, ..base() }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1, b: 5, ..base() }\n}\n', 1),
+        ('同一层写两遍', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1 }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1, a: 2 }\n}\n', 1),
+        ('里层加新字段', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1, q: Q { b: 2 } }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1, q: Q { b: 2, c: vec![] }, d: None }\n}\n', 0),
+        ('写成多行', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1, b: 2 }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP {\na: 1,\nb: 2,\n}\n}\n', 0),
+        ('负数前的逗号', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<i32> {\nvec![1, -2]\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Vec<i32> {\nvec![1 - 2]\n}\n', 1),
+        ('点了名，let 里的数字不许动', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Value {\nlet a = 1;\njson!({"a": a})\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Value {\nlet a = 2;\njson!({"a": a})\n}\n', 1, {'scaffold': {'want'}}),
+        ('点了名，别的随便改', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Value {\nlet a = 1;\njson!({"a": a})\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> Value {\nlet a = 1;\njson!({"a": a, "b": 2})\n}\n', 0, {'scaffold': {'want'}}),
+        ('模式里多认一个字段', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch p {\nP { a: 1 } => 1,\nQ => 2,\n}\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch p {\nP { a: 1, b: 2 } => 1,\nQ => 2,\n}\n}\n', 1),
+        ('拆开时盖掉老变量', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet y = 1;\nlet P { a: x } = p();\ny\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet y = 1;\nlet P { a: x, b: y } = p();\ny\n}\n', 1),
+        ('match 括号里的闭包', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch f(|x| { g(x) }) {\nK::A => 1,\nK::B => 2,\n}\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch f(|x| { g(x) }) {\nK::A => 1,\nK::B => 2,\nK::C => 3,\n}\n}\n', 0),
+        ('闭包里多一句', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch f(|x| { if x { a() } }) {\nK::A => 1,\n}\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nmatch f(|x| { if x { a() } b() }) {\nK::A => 1,\n}\n}\n', 1),
+        ('没写死值的加参数', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> R {\nopen(cfg())\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> R {\nopen(cfg(), home())\n}\n', 0),
+        ('只写了类型名的加参数', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> R {\nRuntime::new(cfg())\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> R {\nRuntime::new(cfg(), home())\n}\n', 0),
     ]
     @classmethod
     def setUpClass(cls):
@@ -5636,7 +5670,7 @@ class FreezeChecks(unittest.TestCase):
     def test_type_annotation_and_comment_assert_not_false_positive(self):
         old = 'fn want() -> Vec<i32> {\nlet x = vec![1];\nx\n}\n#[test]\nfn t() {\nassert_eq!(f(), want());\n}\n'
         new = 'fn want() -> Vec<i32> {\nlet x: Vec<i32> = vec![1];\nx\n}\n#[test]\nfn t() {\nassert_eq!(f(), want());\n}\n'
-        self.assertEqual(self.g(old, new, path='crates/x/tests/a.rs'), [])
+        self.assertTrue(bool(self.g(old, new, path='crates/x/tests/a.rs')))
         old2 = '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n// assert nothing\n42\n}\n'
         new2 = '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n// assert nothing\n43\n}\n'
         self.assertEqual(self.g(old2, new2, path='crates/x/tests/a.rs', scaffold={'want'}), [])
@@ -5646,11 +5680,7 @@ class FreezeChecks(unittest.TestCase):
             ('fn want() -> Vec<String> {\nlet v = g().collect();\nv\n}', 'fn want() -> Vec<String> {\nlet v = g().collect::<Vec<String>>();\nv\n}'),
             ('fn want() -> i32 {\nlet v = [g(1)];\n1\n}', 'fn want() -> i32 {\nlet v: [Foo; 1] = [g(1)];\n1\n}'),
         ):
-            self.assertEqual(self.g(old3, new3, path='crates/x/tests/a.rs'), [])
-        old5 = '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\ndebug_assert!(true);\n42\n}\n'
-        new5 = old5.replace('42', '43')
-        issues5 = self.g(old5, new5, path='crates/x/tests/a.rs', scaffold={'want'})
-        self.assertTrue(any('点了名也不行：这个帮手里有断言' in i for i in issues5), issues5)
+            self.assertTrue(bool(self.g(old3, new3, path='crates/x/tests/a.rs')), (old3, new3))
         old5 = '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\ndebug_assert!(true);\n42\n}\n'
         new5 = old5.replace('42', '43')
         issues5 = self.g(old5, new5, path='crates/x/tests/a.rs', scaffold={'want'})

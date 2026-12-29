@@ -63,91 +63,64 @@ def _plain(text):  # 原始字符串、跨行的字符串都换成一行写完�
         i = j
     return re.sub(r'(?m)^([ \t]*(?:let|const|static|pub)\b[^\n;{"]*=)[ \t]*\n[ \t]*(b?"(?:\\.|[^"\\\n])*"[ \t]*;[^\n]*)', r"\1 \2\n", "".join(out))  # 值折到下一行的，接回来
 
-TOKEN_RE = re.compile(r"""(?P<skip>//[^\n]*|/\*.*?\*/|\.\s*expect(?:_err)?\s*\(\s*"(?:\\.|[^"\\])*"\s*\)|(?<![.])\.\d+|\blet\s+(?:mut\s+)?\w+\s*:\s*(?:[^;=\[]|\[[^\]]*\])+|::<[^;{}]*?>)"""
-                      r"""|(?P<val>b?"(?:\\.|[^"\\])*"|b?'(?:\\[^']{1,8}|[^'\\])'|!?\b(?:true|false)\b|\bnull\b|\b(?:[A-Z]\w*::)*[A-Z]\w*\b(?!\s*::)"""
-                      r"""|\.\.=|(?:[-+*/%]\s*)?(?<!\w)\d\w*(?:\.\d\w*)?)"""
-                      r"""|(?P<field>(?<![:\w])[a-z_]\w*\s*:(?!:))|\b(?:match|if|while|return)\b|=>|\|+|[(){}\[\],;]""", re.S)
+WORD_RE = re.compile(r"""//[^\n]*|/\*.*?\*/|b?"(?:\\.|[^"\\])*"|b?'(?:\\[^']{1,8}|[^'\\])'|\w+|::|=>|\.\.|[^\s\w]""", re.S)
+VALUE_RE = re.compile(r"""b?["']|\d|[A-Z]|(?:true|false|null)$""")
+UNIT_IDS = itertools.count()
 
-def _values(lines):  # 函数体里写死的值，按次序；每个值带着它在哪几个能整个新加的东西里：具名字段、match 分支、一句话、if 的条件和分支
+def _words(lines):
+    """函数体拆成一个个词，注释、换行、行尾逗号、`expect` 的说明不算。每个词带着它在哪几个“能整个新加”的东西里。
+    能整个新加的只有两样：结构体里的新字段（同一层没有同名的、也没有 `..`），`match` 最后面的新分支。"""
     body = "\n".join(lines).partition("{")[2]
-    body = body[:body.rfind("}")] if "}" in body else body
-    out, ids, head = [], itertools.count(), ""
-    start, lets, branch, pinned = {}, set(), set(), False
-    def unit(pos):
-        u = (next(ids), frozenset({(re.compile(r"\s*(?:let\s+(?:mut\s+)?)?\*?(\w+)").match(body, pos) or ["", ""])[1]}))
-        start[u] = pos
-        if re.compile(r"\s*let\b").match(body, pos): lets.add(u)
-        return u
-    stack = [["block", unit(0), None]]  # [哪种括号, 现在在哪个单元, 分支 `=>` 前面用 `|` 隔开的那一样]
-    for m in TOKEN_RE.finditer(body):
-        s, top = m.group(0), stack[-1]
-        pinned = pinned and s not in (";", "}")
-        if m.group("skip") is not None:
+    body = re.sub(r'(\.\s*expect(?:_err)?\s*\()\s*"(?:\\.|[^"\\])*"\s*\)', r"\1)", body[:body.rfind("}")] if "}" in body else body)
+    words = [w for w in WORD_RE.findall(body) if not w.startswith(("//", "/*"))]
+    out, stack, pending = [], [["block", None, {}, []]], 0  # 每层：[哪种括号, 现在在哪个单元, 见过的字段名, 这层的单元]
+    for k, w in enumerate(words):
+        top, after = stack[-1], words[k + 1:k + 3]
+        if w in ")]}":
+            shut = stack.pop() if len(stack) > 1 else top
+            top = stack[-1]
+            if shut[0] == "{" and (".." in shut[2] or after[:1] and after[0] in ("=", "=>", "|", "if")):  # 有 `..别的`，加字段就是盖掉它给的值；模式里加字段，认的东西就变了
+                dead = set(shut[3])
+                out = [(x, tuple(u for u in where if u not in dead)) for x, where in out]
+        if w == "," and top[0] in ("{", "match") or w == "," and after[:1] and after[0] in ")]":
+            if top[0] in ("{", "match"):
+                top[1] = None
             continue
-        if s in ("match", "if", "while"):
-            head = s
-            if s != "match":
-                stack.append(["cond", unit(m.end()), None]); branch.add(stack[-1][1])
-        elif s == "return":  # 直接交出去的，也算返回的值
-            pinned = True
-        elif s == "=>":
-            if top[0] == "cond": stack.pop()
-            stack[-1][2] = None
-        elif s == "|":
-            if top[2]: top[2] = unit(m.end())
-        elif s in ("(", "["):
-            stack.append(["list", None, None])
-        elif s == "{":
-            before = body[:m.start()].rstrip()
-            if top[0] == "cond": stack.pop()
-            if head == "match": kind = "match"
-            elif top[0] == "cond" or re.search(r"(?:\)|\belse|=>|\||\b(?:loop|async|move|unsafe)|\bin\b[^;{}]*)$", before): kind = "block"
-            else: kind = "fields"  # 结构体、JSON、光一对大括号：里面的字段才算
-            stack.append([kind, None if kind == "fields" else unit(m.end()), unit(m.end()) if kind == "match" else None]); head = ""
-            if kind == "block": branch.add(stack[-1][1])
-        elif s in (")", "]", "}"):
-            shut = stack.pop()[0] if len(stack) > 1 else ""
-            if s == "}" and (stack[-1][0] == "match" or stack[-1][0] == "block" and shut in ("block", "match")
-                             and re.match(r"\s*(?!else\b)[\w*#]", body[m.end():m.end() + 200])):  # `for {}`、`if {}` 后面不用分号，下一句另算
-                stack[-1][1] = unit(m.end())
-                if stack[-1][0] == "match": stack[-1][2] = unit(m.end())
-        elif s == ";" and top[0] == "block" or s == "," and top[0] == "match":
-            top[1] = unit(m.end())
-            if s == ",": top[2] = unit(m.end())
-        elif s == "," and top[0] == "fields":
+        starts = top[1] is None and k and words[k - 1] in "{,}"
+        if top[0] == "{" and w == "..":
+            top[2][".."] = True
+        elif top[0] == "{" and starts and after[:1] == [":"] and w.isidentifier() and w not in top[2]:
+            top[1] = (next(UNIT_IDS), None); top[2][w] = True; top[3].append(top[1])
+        elif top[0] == "match" and starts and w != "}":
+            top[1] = (next(UNIT_IDS), top[2].setdefault("match", next(UNIT_IDS))); top[3].append(top[1])
+        out.append((w, tuple(u for u in (s[1] for s in stack) if u)))
+        if w == "match":
+            pending = len(stack)
+        elif w in "([{":
+            arms = w == "{" and pending == len(stack)
+            stack.append(["match" if arms else w, None, {}, []])
+            pending = 0 if arms else pending
+        elif w == "}" and top[0] == "match":  # `=> { … }` 后面可以没有逗号
             top[1] = None
-        elif m.group("field") and top[0] == "fields":
-            top[1] = unit(m.start())
-            out.append((re.sub(r"\s", "", s), tuple(u for _, *two in stack for u in two if u)))
-        elif m.group("val"):
-            out.append((s, () if pinned else tuple(u for _, *two in stack for u in two if u)))
-    tail = stack[0][1]  # 最后那句就是返回的值，它和它用到的变量都不算能新加的
-    last, swap = body[start[tail]:] if tail else "", {}
-    def field(at, end):  # 返回的那句里，这个变量是不是整个当一个字段的值：是就给字段名
-        deep = 0
-        for k in range(at - 1, -1, -1):
-            deep += (last[k] in ")}]") - (last[k] in "({[")
-            if deep < 0:
-                break
-        m = re.search(r"[{,]\s*(?:(\w+)\s*:\s*)?$", last[:at])
-        return (m[1] or last[at:end]) if deep < 0 and last[k] == "{" and m and re.match(r"\s*[,}]", last[end:]) else None
-    for u in lets:
-        (name,), used = u[1], [m.span() for m in re.finditer(rf"(?<![\w.]){next(iter(u[1])) or '$^'}\b(?!\s*:)", last)]
-        got = [field(*s) for s in used]
-        swap[u] = None if None in got else (u[0], frozenset({name, *got}))  # 直接拿来返回的，不算新加；只喂给字段的，那个字段也得是新的
-    return [(v, tuple(w for u in where if u != tail and not (tail and u in branch and start[u] > start[tail]) and (w := swap.get(u, u)))) for v, where in out]
+    return out
 
-def _holds(new, old, names=()):  # 把整个新加的单元逐个拿掉（动老变量的不算新加），剩下的要和原来一模一样
-    want, left = [v for v, _ in old], list(new)
-    for u in dict.fromkeys(u for _, where in new for u in where if not u[1] & set(names)):
+def _values(words):
+    return [w for (w, _), (after, _) in zip(words, words[1:] + [("", ())]) if VALUE_RE.match(w) and after != "::"]
+
+def _holds(new, old):
+    """拿掉整个新加的字段和 `match` 最后面的新分支，剩下的要和原来一字不差。"""
+    want, left, kept = [w for w, _ in old], list(new), set()
+    units = list(dict.fromkeys(u for _, where in new for u in where))
+    for u in sorted(units, key=lambda u: -u[0]):  # 从后往前拿；分支后面还有老分支的，不拿
+        if u[1] in kept:
+            continue
         rest = [x for x in left if u not in x[1]]
-        it = iter([v for v, _ in rest])
-        if all(v in it for v in want):
+        it = iter([w for w, _ in rest])
+        if all(w in it for w in want):
             left = rest
-    return [v for v, _ in left] == want
-
-def _same(new, old):
-    return [v for v, _ in new] == [v for v, _ in old]
+        elif u[1]:
+            kept.add(u[1])
+    return [w for w, _ in left] == want
 
 def _gives_value(lines):  # 有返回值，而且不是进程、文件夹这类东西
     head = " ".join(lines).partition("{")[0]
@@ -597,7 +570,7 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
         out = {o: collections.defaultdict(list) for o in (*OSES, "")}
         for name, segs in blocks.items():
             for n, ls, tested in segs:
-                vals = _values(ls)
+                vals = _words(ls)
                 for o in () if tested else (*_on(where[n][1]), ""):
                     out[o][(where[n][0], name)] += vals
         return out
@@ -627,21 +600,23 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
             has_assert = lambda text: "assert" in text or bool(re.search(r"\bpanic!", text))
             blocked_named = name in scaffold and (has_assert(clean(ls))
                                                  or any(has_assert(clean(nl)) for _, nl, _ in nb.get(name, [])))
-            if tested or not _gives_value(ls) or name in scaffold and not blocked_named:
+            if tested or not _gives_value(ls):
                 continue
-            names = set(re.findall(r"\blet\s+(?:mut\s+)?(\w+)", "\n".join(ls)))
-            old_body = "\n".join(ls)
-            names |= set(re.findall(r"(?<![:\w])([a-z_]\w*)\s*:(?!:)", old_body))
+            if name in scaffold and not blocked_named:  # 点了名的能改，`let` 里写死的数字和文字照旧不许动
+                kept = collections.Counter(_lit_key(l) for _, nl, _ in nb.get(name, []) for l in nl)
+                gone = collections.Counter(_lit_key(l) for l in ls if LET_LIT_RE.match(l)) - kept
+                issues += [f"line {n + 1}: let literal changed or removed: {k}" for k in gone]
+                continue
             for o in _on(mods_old[n][1]) or [""]:
-                want, body = given_old[o][place], lambda c: [x for _, l, t in nb[c] if not t for x in _values(l)]
-                if not want and place not in given_new[o]:  # 本来就没有写死的值，搬走、改名都不管；还在原处的，不许变出值来
+                want, body = given_old[o][place], lambda c: [x for _, l, t in nb[c] if not t for x in _words(l)]
+                if not _values(want) and not _values(given_new[o].get(place, [])):  # 本来就没有写死的值，搬走、改名都不管；还在原处的，不许变出值来
                     continue
                 if place in given_new[o]:
                     own = given_new[o][place]
                     inner = {f[1] for t in near_new for f in near_new[t]} & set(fresh_fns) & set(re.findall(r"\w+", " ".join(x for _, l, _ in nb[name] for x in l)))
                     got = [own]
                     for c in inner:  # 函数体挪进了新帮手：外壳里除了叫它的那句，别的值照样要对得上
-                        rest = _values([re.sub(rf"\b{c}\s*\((?:[^()]|\([^()]*\))*\)", "", "\n".join(l)) for _, l, _ in nb[name]])
+                        rest = _words([re.sub(rf"\b{c}\s*\((?:[^()]|\([^()]*\))*\)", "", "\n".join(l)) for _, l, _ in nb[name]])
                         got += [body(c) + rest, rest + body(c)]
                 elif name in nb:  # 搬走了：只认新冒出来的，几个一起搬的按次序对
                     gone = [p for p in given_old[o] if p[1] == name and p not in given_new[o]]
@@ -652,19 +627,19 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
                 else:  # `common/` 里的、顶上的 `const` 叫的：有返回值一样的新帮手，就当是它换了名；没有就是删了
                     tail = lambda l: re.sub(r"\s+", "", " ".join(l).partition("{")[0].rpartition("->")[2])
                     got = [body(c) for c in fresh_fns if any(tail(l) == tail(ls) for _, l, _ in nb[c])] or [want]
-                for t in used if got and {v for v, _ in want} - {"None", "Some", "Ok", "Err"} else ():  # 每条不再叫它的测试，新叫的帮手里、或者自己新写的值里，要有原来的
+                for t in used if got and set(_values(want)) - {"None", "Some", "Ok", "Err"} else ():  # 每条不再叫它的测试，新叫的帮手里、或者自己新写的值里，要有原来的
                     now = tests[t] and near_new[tests[t]]
                     if now is None or place in now or place not in direct[t] or " for " in place[0] and not any(f[1] == name for f in now):  # 整个假东西都不用了，不算
                         continue
-                    mine = lambda blocks, where, at: [x for m, l, _ in blocks[at[1]] if where[m][0] == at[0] for x, _ in _values(l)]
+                    mine = lambda blocks, where, at: [x for m, l, _ in blocks[at[1]] if where[m][0] == at[0] for x in _values(_words(l))]
                     was, now_own = collections.Counter(mine(ob, mods_old, t)), collections.Counter(mine(nb, mods_new, tests[t]))
-                    if not any(_holds(said_new[f], want, names) if f not in near_old[t] else _same(said_new[f], want) for f in now) and collections.Counter(v for v, _ in want) - (now_own - was):
+                    if not any(_holds(said_new[f], want) for f in now) and collections.Counter(_values(want)) - (now_own - was):
                         got = []
-                if not any(_holds(v, want, names) for v in got):
+                if not any(_holds(v, want) for v in got):
                     if blocked_named:
                         issues.append(f"line {n + 1}: 点了名也不行：这个帮手里有断言或 `panic!`，改它走 owner 准许")
                     else:
-                        issues.append(f"line {n + 1}: helper value changed or removed in {name}（卡的 how.change 点了名的才许改）")
+                        issues.append(f"line {n + 1}: helper value changed or removed in {name}（没点名的帮手只许给结构体加新字段、在 match 最后加新分支；要改别的，先写进卡的 how.change）")
                     break
     return issues
 
