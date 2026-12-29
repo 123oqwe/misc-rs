@@ -517,6 +517,20 @@ class OuterGateCase1To10(unittest.TestCase):
                 self.assertNotIn("0 of 0", joined)
                 if count < 6:
                     self.assertIn(f"test_bridge_{bridge[count]}", joined)
+            log.write_text("", encoding="utf-8")
+            skipped = [{"name": n, "status": "skipped", "output": ""}
+                       for n in [f"b{i}" for i in range(9)] + [f"g{i}" for i in range(5)]
+                       + [f"p{i}" for i in range(3)] + [f"test_bridge_{n}" for n in bridge]]
+            for _sys in ("linux", "macos", "windows"):
+                write_results(root, f"target/outer/results/results-{_sys}.json",
+                              results(root, skipped, system=_sys))
+            r = run_outer(root, "report", "--results", str(root / "target/outer/results"),
+                          "--sha", head(root), env=env)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            out = log.read_text(encoding="utf-8")
+            self.assertIn("block/books-1", out)
+            self.assertIn("state=pending", out)
+            self.assertIn("0 of 9", out)
 
     def test_real_model_checks_never_hold_a_pr(self):
         with tempfile.TemporaryDirectory() as tmp:
