@@ -5285,6 +5285,33 @@ class X56BatchGateChecks(unittest.TestCase):
             self.assertIn("drill: summary JSON says pass but raw output failed", out)
             self.assertIn("jobs: summary JSON says pass but raw output failed", out)
 
+    def test_g1_manual_jobs_only_on_main_ref(self):
+        manual = (TOOLS.parent / ".github/workflows/manual.yml").read_text(encoding="utf-8")
+        lines = manual.splitlines()
+        starts = [(i, l[2:-1]) for i, l in enumerate(lines)
+                  if re.match(r"^  [a-z0-9-]+:\s*$", l)]
+        blocks = {}
+        for pos, (start, name) in enumerate(starts):
+            end = starts[pos + 1][0] if pos + 1 < len(starts) else len(lines)
+            blocks[name] = "\n".join(lines[start:end])
+
+        def missing(blocks):
+            bad = []
+            for name, body in blocks.items():
+                if "environment: g1-manual" not in body:
+                    continue
+                if_line = next((l for l in body.splitlines() if re.match(r"^    if:", l)), "")
+                if "github.ref == 'refs/heads/main'" not in if_line:
+                    bad.append(name)
+            return bad
+
+        self.assertEqual([], missing(blocks))
+        self.assertTrue({"provider-live", "evals-scenarios"} <= set(blocks))
+        mutated = dict(blocks)
+        for name in ("provider-live", "evals-scenarios"):
+            mutated[name] = mutated[name].replace(" && github.ref == 'refs/heads/main'", "")
+        self.assertEqual(sorted(missing(mutated)), ["evals-scenarios", "provider-live"])
+
     def test_manual_paid_jobs_restored_and_drill_table_single_source(self):
         manual = self._yaml_text("manual.yml")
         lines = manual.splitlines()
