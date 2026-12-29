@@ -2244,5 +2244,70 @@ class X49ReviewFollowupTests(unittest.TestCase):
             self.assertEqual(bad_sys.returncode, 1, bad_sys.stdout + bad_sys.stderr)
             self.assertIn("these results are for another system", bad_sys.stdout + bad_sys.stderr)
 
+class X49LateGateTests(unittest.TestCase):
+    def _stage(self, tmp, outcome=None, readme=None):
+        tc = _load(TOOLS / "tests" / "test_checks.py")
+        h = object.__new__(tc["X56BatchGateChecks"])
+        info = h._build_raw_stage(tmp, "1")
+        root, sd = info["root"], info["stage_dir"]
+        h._write(root, "tools/outer.py", (TOOLS / "outer.py").read_text(encoding="utf-8"))
+        h._write(root, "docs/tasks/_p15-scenes.json", json.dumps({"scenes": []}))
+        h._write(root, "docs/tasks/blocks.json", json.dumps({"outer": [
+            {"name": "test_one_real", "level": "eval", "card": "P15-X99", "stage": "1", "by": []}]}))
+        h._write(root, "docs/tasks/p15-1-cross.json", json.dumps({"tasks": [
+            {"id": "P15-X99", "stage": "1", "cases": [{"name": "test_one_real"}]}]}))
+        if outcome:
+            for sysname in ("linux", "macos", "windows"):
+                raw = sd / f"step1-{sysname}.raw.log"
+                raw.write_text(raw.read_text(encoding="utf-8") + f"        {outcome} [   0.100s] test_one_real\n", encoding="utf-8")
+            h._refresh_raw_artifacts(info)
+        if readme is not None:
+            (root / "README.md").write_text(f"Not checked with real models: {readme}\n", encoding="utf-8")
+        proc = h._run_stage(info, "1")
+        return proc, h._out(proc)
+
+    def test_failed_real_model_result_is_red_even_if_readme_says_not_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc, out = self._stage(tmp, outcome="FAIL", readme="test_one_real")
+            self.assertEqual(proc.returncode, 1, out)
+            self.assertIn("outer:P15-X99", out)
+
+    def test_passed_real_model_result_needs_no_readme_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc, out = self._stage(tmp, outcome="PASS", readme=None)
+            self.assertEqual(proc.returncode, 0, out)
+            self.assertNotIn("not disclosed", out)
+
+    def test_missing_real_model_result_needs_a_readme_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc, out = self._stage(tmp, outcome=None, readme=None)
+            self.assertEqual(proc.returncode, 1, out)
+            self.assertIn("outer:P15-X99", out)
+            self.assertIn("not disclosed in README", out)
+        with tempfile.TemporaryDirectory() as tmp:
+            proc, out = self._stage(tmp, outcome=None, readme="test_one_real")
+            self.assertEqual(proc.returncode, 0, out)
+
+    def test_stub_spellings_are_all_found(self):
+        cp = runpy.run_path(str(TOOLS / "check_paths.py"))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            subprocess.run(["git", "init", "-b", "main"], cwd=root, capture_output=True, check=True)
+            files = {
+                "crates/a/src/ok.rs": 'fn a() { stub! ( "P15-R12" ); }\n',
+                "crates/a/src/raw.rs": 'fn b() { stub!( r"P15-R13" ); }\n',
+                "crates/a/src/comment.rs": '// stub!("P15-R14")\nfn c() {}\n',
+                "crates/a/src/string.rs": 'fn d() { let _ = "stub!(\"P15-R15\")"; }\n',
+            }
+            for rel, text in files.items():
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text(text, encoding="utf-8")
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "add", "."], cwd=root, capture_output=True, check=True)
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "x"], cwd=root, capture_output=True, check=True)
+            got = cp["_rust_stub_cards"](root, "HEAD", {"P15-R12", "P15-R13", "P15-R14", "P15-R15"})
+            self.assertEqual(got, {"P15-R12", "P15-R13"})
+
+
+
 if __name__ == "__main__":
     unittest.main()

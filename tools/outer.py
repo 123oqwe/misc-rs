@@ -80,63 +80,54 @@ def branch_card(root):
         ref = os.environ.get("GITHUB_HEAD_REF") or ""
     m = re.fullmatch(r"task/((?:P[0-3]-[A-Z]\d\d|P15-[A-Z]\d\d))", ref.strip())
     return m.group(1) if m else None
+def _history_titles(root, sha):
+    merged = set()
+    has_origin = git(root, "rev-parse", "--verify", "origin/main")[0] == 0
+    has_main = git(root, "rev-parse", "--verify", "main")[0] == 0
+    base_ref = "origin/main" if has_origin else ("main" if has_main else None)
+    if base_ref:
+        rc_b, bout, _ = git(root, "rev-list", "--first-parent", base_ref)
+        base_shas = set(bout.split()) if rc_b == 0 else set()
+        rc, out, _ = git(root, "log", "--first-parent", "--format=%H%x00%s", sha)
+        if rc == 0:
+            for line in out.splitlines():
+                if "\x00" not in line:
+                    continue
+                h, subj = line.split("\x00", 1)
+                if h in base_shas:
+                    m = TITLE_RE.match(subj)
+                    if m:
+                        merged.add(m.group(1))
+    else:
+        rc, out, _ = git(root, "log", "--first-parent", "--format=%s", sha)
+        if rc == 0:
+            for line in out.splitlines():
+                m = TITLE_RE.match(line)
+                if m:
+                    merged.add(m.group(1))
+    if has_origin and not base_shas:
+        rc_rem, remotes, _ = git(root, "remote")
+        if rc_rem == 0 and "origin" in remotes.split():
+            return set(), "取不到 origin/main"
+    return merged, None
 def history_state(root, main_only=False):
     """返回 (merged_ids, error)。只认第一父链上真正编进去的卡；浅历史拒绝。"""
     rc, count, _ = git(root, "rev-list", "--count", "HEAD")
     n = int(count) if count.isdigit() else 0
     rc_sh, shallow, _ = git(root, "rev-parse", "--is-shallow-repository")
-    if n == 0:
-        return set(), "git history is cut off; set fetch-depth: 0"
-    if shallow.strip() == "true":
+    if n == 0 or shallow.strip() == "true":
         return set(), "git history is cut off; set fetch-depth: 0"
     if n == 1 and load_registry(root).get("outer") and not branch_card(root):
         return set(), "git history is cut off; set fetch-depth: 0"
-    _, parents, _ = git(root, "rev-list", "--parents", "-n", "1", "HEAD")
-    parts = parents.split()
-    base = parts[1] if len(parts) > 2 else "HEAD"
-    rc, log, _ = git(root, "log", "--first-parent", "--format=%s", base)
-    merged = set()
-    def collect(log_text):
-        for line in log_text.splitlines():
-            m = TITLE_RE.match(line)
-            if m:
-                merged.add(m.group(1))
-    has_origin = git(root, "rev-parse", "--verify", "origin/main")[0] == 0
-    if rc == 0 and not has_origin:
-        collect(log)
-    rc_mb, mb_sha, _ = git(root, "merge-base", "HEAD", "origin/main")
-    if rc_mb == 0 and mb_sha.strip():
-        rc2, log2, _ = git(root, "log", "--first-parent", "--format=%s", mb_sha.strip())
-        if rc2 == 0:
-            collect(log2)
-    else:
-        rc_rem, remotes, _ = git(root, "remote")
-        if rc_rem == 0 and "origin" in remotes.split():
-            return set(), "取不到 origin/main"
+    merged, err = _history_titles(root, "HEAD")
+    if err:
+        return set(), err
     bc = branch_card(root)
     if bc:
         merged.add(bc)
     return merged, None
 def history_at(root, sha):
-    merged = set()
-    has_origin = git(root, "rev-parse", "--verify", "origin/main")[0] == 0
-    ref = sha
-    rc_mb, mb, _ = git(root, "merge-base", sha, "origin/main")
-    if rc_mb == 0 and mb.strip():
-        ref = mb.strip()
-    rc, out, _ = git(root, "log", "--first-parent", "--format=%s", ref)
-    if rc == 0:
-        for line in out.splitlines():
-            m = TITLE_RE.match(line)
-            if m:
-                merged.add(m.group(1))
-    if not has_origin:
-        rc2, out2, _ = git(root, "log", "--first-parent", "--format=%s", sha)
-        if rc2 == 0:
-            for line in out2.splitlines():
-                m = TITLE_RE.match(line)
-                if m:
-                    merged.add(m.group(1))
+    merged, _ = _history_titles(root, sha)
     return merged
 def entry_lane(e):
     if e.get("level") == "eval":
@@ -368,6 +359,10 @@ def load_results(path, root):
     data = load_json(p)
     if not isinstance(data, dict):
         return None, f"unreadable results file: {p}"
+    if p.suffix == ".json":
+        miss = next((k for k in ("commit", "tree", "system") if not data.get(k)), None)
+        if miss:
+            return None, f"results file {p.name} has no {miss}"
     return data, None
 _TEST_FILE_CACHE = {}
 def _test_file_index(root):
@@ -1221,7 +1216,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
                     said = stub_cards(chk.get("output"), _read_seam_log(seam_dir, name))
                     errors.extend(f"no stub {z} in this run" for z in extra if chk.get("status") != "failed" or z not in said)
         pid = piece_id(e)
-        if lane == "ci" and judged_here(root, cards, e, system, runner_os):
+        if judged_here(root, cards, e, system, runner_os):
             status["total"][pid] = status["total"].get(pid, 0) + 1
         if lane == "eval":
             continue
