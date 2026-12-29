@@ -98,6 +98,14 @@ def _shell_sleep_arg(line, i, stop):
         if line.startswith("--", i):
             i += 2
             continue
+        if i < stop and line[i] in "<>":
+            while i < stop and line[i] in "<>":
+                i += 1
+            while i < stop and line[i] in " \t":
+                i += 1
+            while i < stop and line[i] not in " \t\r\n;&|(){}<>!":
+                i += 1
+            continue
         break
     if i < stop and (line[i] == "`" or line.startswith("$(", i)):
         return True
