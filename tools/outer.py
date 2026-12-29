@@ -1596,17 +1596,26 @@ def _trial_run_ok(root, name, body, run_spec="", card_runs=None):
                 continue
             if "trial" not in name_run.lower() and not path_run.endswith("trial.yml"):
                 continue
+            base, _, rest = target.partition("@")
+            sys_t, _, flags = rest.partition("+")
+            try:
+                arts = subprocess.run(["gh", "api", f"repos/{repo}/actions/runs/{run_id}/artifacts"],
+                                      capture_output=True, text=True, timeout=30)
+                if arts.returncode != 0 or f"trial-{base}-{sys_t}-" not in (arts.stdout or ""):
+                    continue
+            except Exception:
+                continue
             if sha != head:
-                base = target.split("@", 1)[0]
-                path = base if (pathlib.Path(root) / base).exists() else f"tools/trial/{base}"
-                if subprocess.run(["git", "diff", "--quiet", sha, head, "--", path], cwd=root).returncode != 0:
+                paths = [base if (pathlib.Path(root) / base).exists() else f"tools/trial/{base}",
+                         "crates", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/trial.yml"]
+                if subprocess.run(["git", "diff", "--quiet", sha, head, "--", *paths], cwd=root).returncode != 0:
                     continue
             try:
                 logs = subprocess.run(["gh", "run", "view", str(run_id), "--repo", repo, "--log"],
                                       capture_output=True, text=True, timeout=120)
             except Exception:
                 continue
-            if logs.returncode == 0 and f"RESULT {name} ok" in (logs.stdout or ""):
+            if logs.returncode == 0 and f"RESULT {name} ok" in (logs.stdout or "") and (not flags or flags in logs.stdout):
                 return True
         return False
     return all(one_ok(t) for t in targets)
