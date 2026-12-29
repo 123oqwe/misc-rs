@@ -125,6 +125,8 @@ def _cmd_is_sleep(word):
     return word.rsplit("/", 1)[-1] == "sleep"
 
 
+# 只管照平常写法写的 sleep：引号外的 sleep <时长>，带常见前缀、重定向、
+# 命令替换的也算。故意拐弯的写法（把名字拆开、用变量拼、eval）不管，靠看代码的人。
 # 长：shell 词法扫描器，处理引号、命令替换与前缀包装
 def _shell_has_sleep(line):
     exempt = ("echo", "printf", "grep", "sed", "awk", "cat")
