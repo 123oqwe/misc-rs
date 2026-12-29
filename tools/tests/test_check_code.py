@@ -46,17 +46,22 @@ class CheckCodeTests(unittest.TestCase):
             make_repo(tmp)
             commit_change(tmp, "crates/a/src/a.rs", "fn ok() {\n" + "    let x = 1;\n" * 98 + "}\n")
             self.assertEqual(run_check(tmp).returncode, 0)
+
+    def test_function_length_2(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
             commit_change(tmp, "crates/a/src/a.rs", "fn big() {\n" + "    let x = 1;\n" * 99 + "}\n")
             r = run_check(tmp)
             self.assertEqual(r.returncode, 1)
             self.assertIn("crates/a/src/a.rs:", r.stdout + r.stderr)
+
+    def test_function_length_3(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
             text = "// 长：每种事件一条\nfn big() {\n" + "    let x = 1;\n" * 99 + "}\n"
             commit_change(tmp, "crates/a/src/a.rs", text)
             self.assertEqual(run_check(tmp).returncode, 0)
+
 
     def test_old_long_function_only_red_when_grows(self):
         body = "fn big() {\n" + "    let x = 1;\n" * 99 + "}\n"
@@ -68,6 +73,9 @@ class CheckCodeTests(unittest.TestCase):
             write(tmp, "crates/a/src/a.rs", body.replace("}\n", "    let y = 2;\n}\n", 1))
             git(tmp, "add", "-A"); git(tmp, "commit", "-m", "grow")
             self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_old_long_function_only_red_when_grows_2(self):
+        body = "fn big() {\n" + "    let x = 1;\n" * 99 + "}\n"
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
             git(tmp, "checkout", "main")
@@ -76,17 +84,22 @@ class CheckCodeTests(unittest.TestCase):
             commit_change(tmp, "crates/a/src/b.rs", "fn small() {}\n")
             self.assertEqual(run_check(tmp).returncode, 0)
 
+
     def test_file_length(self):
         for ext in ("rs", "py", "sh"):
             with tempfile.TemporaryDirectory() as tmp:
                 make_repo(tmp)
                 commit_change(tmp, f"tools/new.{ext}", "x\n" * 1001)
                 self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_file_length_2(self):
         for rel in ("docs/new.md", "docs/tasks/new.json", "tools/new.txt"):
             with tempfile.TemporaryDirectory() as tmp:
                 make_repo(tmp)
                 commit_change(tmp, rel, "x\n" * 1001)
                 self.assertEqual(run_check(tmp).returncode, 0)
+
+    def test_file_length_3(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
             git(tmp, "checkout", "main")
@@ -94,6 +107,7 @@ class CheckCodeTests(unittest.TestCase):
             git(tmp, "checkout", "-b", "grow")
             commit_change(tmp, "tools/old.rs", "x\n" * 1002)
             self.assertEqual(run_check(tmp).returncode, 1)
+
 
     def test_line_width(self):
         for ext in ("rs", "py", "sh"):
@@ -105,6 +119,8 @@ class CheckCodeTests(unittest.TestCase):
                 make_repo(tmp)
                 commit_change(tmp, f"tools/a.{ext}", "x" * 121 + "\n")
                 self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_line_width_2(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
             git(tmp, "checkout", "main")
@@ -113,22 +129,29 @@ class CheckCodeTests(unittest.TestCase):
             commit_change(tmp, "tools/a.py", "x = \"" + "a" * 129 + "b\"\n")
             self.assertEqual(run_check(tmp).returncode, 0)
 
+
     def test_crash_prone_in_product(self):
         for bad in ("x.unwrap()", "x.expect(\"no\")", "panic!(\"x\")", "unreachable!()"):
             with tempfile.TemporaryDirectory() as tmp:
                 make_repo(tmp)
                 commit_change(tmp, "crates/a/src/a.rs", f"fn f() {{\n    {bad};\n}}\n")
                 self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_crash_prone_in_product_2(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
             text = "fn f() {\n    // 走不到：上面已经检查过\n    x.unwrap();\n}\n"
             commit_change(tmp, "crates/a/src/a.rs", text)
             self.assertEqual(run_check(tmp).returncode, 0)
+
+    def test_crash_prone_in_product_3(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
             text = "#[cfg(test)]\nmod tests {\n    fn f() {\n        x.unwrap();\n    }\n}\n"
             commit_change(tmp, "crates/a/src/a.rs", text)
             self.assertEqual(run_check(tmp).returncode, 0)
+
+    def test_crash_prone_in_product_4(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
             git(tmp, "checkout", "main")
@@ -137,38 +160,51 @@ class CheckCodeTests(unittest.TestCase):
             commit_change(tmp, "crates/a/src/b.rs", "fn g() {}\n")
             self.assertEqual(run_check(tmp).returncode, 0)
 
+
     def test_dropped_errors(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
             commit_change(tmp, "crates/a/src/a.rs", "fn f() {\n    let _ = g();\n}\n")
             self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_dropped_errors_2(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
             text = "fn f() {\n    // 丢：清理失败不影响结果\n    let _ = g();\n}\n"
             commit_change(tmp, "crates/a/src/a.rs", text)
             self.assertEqual(run_check(tmp).returncode, 0)
+
+    def test_dropped_errors_3(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
             commit_change(tmp, "tools/a.py", "try:\n    f()\nexcept Exception:\n    pass\n")
             self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_dropped_errors_4(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
             commit_change(tmp, "tools/a.py", "try:\n    f()\nexcept Exception:  # 丢：读不到就跳过\n    pass\n")
             self.assertEqual(run_check(tmp).returncode, 0)
+
 
     def test_test_sleep(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
             commit_change(tmp, "crates/a/tests/t.rs", "fn t() {\n    sleep(1);\n}\n")
             self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_test_sleep_2(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
             commit_change(tmp, "crates/a/tests/t.rs", "fn t() {\n    // 等：等后台写完\n    sleep(1);\n}\n")
             self.assertEqual(run_check(tmp).returncode, 0)
+
+    def test_test_sleep_3(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
             commit_change(tmp, "crates/a/src/a.rs", "fn t() {\n    sleep(1);\n}\n")
             self.assertEqual(run_check(tmp).returncode, 0)
+
 
 
     def test_lifetime_and_python_functions(self):
@@ -178,14 +214,19 @@ class CheckCodeTests(unittest.TestCase):
                 make_repo(tmp)
                 commit_change(tmp, "crates/a/src/a.rs", head + "    let x = 1;\n" * 99 + "}\n")
                 self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_lifetime_and_python_functions_2(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
             commit_change(tmp, "tools/a.py", "def f():\n" + "    x = 1\n" * 100)
             self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_lifetime_and_python_functions_3(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
             commit_change(tmp, "tools/a.py", "# 长：每种事件一条\ndef f():\n" + "    x = 1\n" * 100)
             self.assertEqual(run_check(tmp).returncode, 0)
+
 
 
     def test_cubic_edge_cases(self):
