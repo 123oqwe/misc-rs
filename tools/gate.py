@@ -2000,15 +2000,14 @@ def _entries_state(entries, fn, paths=None):
 def _scene_due_cases(root, stage):
     path = pathlib.Path(root) / "docs" / "tasks" / "_p15-scenes.json"
     if not path.is_file():
-        scenes = []
-    else:
-        try:
-            doc = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return None
-        scenes = doc.get("scenes") if isinstance(doc, dict) else doc
-        if not isinstance(scenes, list):
-            return None
+        return None
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    scenes = doc.get("scenes") if isinstance(doc, dict) else doc
+    if not isinstance(scenes, list):
+        return None
     current = STAGE_RANK.get(stage)
     if current is None:
         return None
@@ -2090,8 +2089,7 @@ def _scene_due_cases(root, stage):
             elif other_os:
                 excluded[sysname].append(sid)
     if (pathlib.Path(root) / "docs/tasks/blocks.json").is_file():
-        op = pathlib.Path(__file__).resolve().with_name("outer.py")
-        runpy.run_path(str(op))["add_due_eval"](root, stage, result, ids, real_model, cases_meta)
+        runpy.run_path(str(pathlib.Path(__file__).resolve().with_name("outer.py")))["add_due_eval"](root, stage, result, ids, real_model, cases_meta)
     return {"due": result, "scene_ids": ids, "not_due": not_due, "not_applicable": excluded, "real_model": real_model, "cases": cases_meta}
 def _progressive_raw_states(text):
     out = {}
@@ -4772,8 +4770,6 @@ def selftest_command(argv):
     return subprocess.run([sys.executable, "-I", str(tests), *selectors], cwd=root).returncode
 
 def outer_eval_lines(root, merged=None):
-    bp = pathlib.Path(root) / "docs/tasks/blocks.json"
-    if bp.is_file() and not isinstance(json.loads(bp.read_text(encoding="utf-8")), dict): raise ValueError("blocks.json is not an object")
     return runpy.run_path(str(pathlib.Path(__file__).with_name("outer.py")))["eval_lines"](root, merged)
 def main(argv=None):
     raw = list(sys.argv[1:] if argv is None else argv)
@@ -4890,8 +4886,11 @@ def main(argv=None):
         expected = json.loads(pathlib.Path(a.expected).read_text(encoding="utf-8")) if a.expected else None
         errors = check_jobs_run(ci, a.event, a.os == "true", a.sha, results, expected, a.pure_test, getattr(a, "ref", None))
         try:
-            ev = outer_eval_lines(pathlib.Path(getattr(a, "root", ".")), None); print("\n".join(ev)) if ev else None
-        except Exception as exc: errors.append(f"outer eval lines: {exc}")
+            ev = outer_eval_lines(pathlib.Path(getattr(a, "root", ".")), None)
+            if ev:
+                print("\n".join(ev))
+        except Exception as exc:
+            errors.append(f"outer eval lines: {exc}")
     elif a.cmd == "routes":
         ci = pathlib.Path(a.ci).read_text(encoding="utf-8")
         variables = json.loads(pathlib.Path(a.vars).read_text(encoding="utf-8"))

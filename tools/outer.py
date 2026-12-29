@@ -303,6 +303,9 @@ def add_due_eval(root, stage, result, ids, real_model, cases_meta):
 
 def eval_lines(root, merged=None):
     root = pathlib.Path(root)
+    bp = root / "docs/tasks/blocks.json"
+    if bp.is_file() and not isinstance(json.loads(bp.read_text(encoding="utf-8")), dict):
+        raise ValueError("blocks.json is not an object")
     reg = load_registry(root)
     out = []
     for e in reg.get("outer", []):
