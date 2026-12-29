@@ -260,6 +260,19 @@ class CheckCodeTests(unittest.TestCase):
             make_repo(tmp)
             commit_change(tmp, "crates/a/src/a.rs", "fn f() {\n    panic!{1};\n}\n")
             self.assertEqual(run_check(tmp).returncode, 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/test_x.py", "def t():\n    sleep(1)\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "sleep(1)\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "crates/a/src/a.rs",
+                          "fn f() {\n    let s = r#\"panic!(1);\n    sleep(1);\"#;\n    g();\n}\n")
+            self.assertEqual(run_check(tmp).returncode, 0)
 
     def test_self_check_and_bad_args(self):
         chk = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "origin/main"],
