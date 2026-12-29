@@ -10,6 +10,7 @@
     python3 -I tools/gate.py provenance --nightly FILE --release FILE
     python3 -I tools/gate.py digest COMMIT [--root DIR]
     python3 -I tools/gate.py --stage STAGE [--root DIR]
+    python3 -I tools/gate.py --selftest [SELECTOR ...]
     python3 -I tools/gate.py release-check --tag TAG --commit SHA [--root DIR] [--repo OWNER/REPO]
     python3 -I tools/gate.py fetch-candidate --tag TAG [--root DIR] [--repo OWNER/REPO]
 前几条只读文件；--stage、release-check 和 fetch-candidate 会调用 gh 接口核对
@@ -17,7 +18,10 @@
 """
 import argparse
 import collections
+import datetime
 import hashlib
+import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -25,6 +29,7 @@ import re
 import subprocess
 import sys
 import tomllib
+import zipfile
 PACKAGES = ("agent-cli", "agent-std", "agent-runtime")
 BIG = {"offline", "clippy", "mutants", "test ubuntu-24.04"}
 SMALL = {"fmt", "deny", "rails", "docs", "plan", "model", "changes", "cubic-review", "task-branch"}
@@ -966,6 +971,19 @@ GATE_STAGE_BY_VERSION = {
     (0, 5): "4",
     (1, 0): "A",
 }
+GATE_SELFTEST_CLASSES = ("GateAndBreakChecks", "X56BatchGateChecks")
+def _parse_tag(tag):
+    m = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)(?:-.*)?", tag or "")
+    return tuple(int(x) for x in m.groups()) if m else None
+def gate_stage_for_tag(tag):
+    parsed = _parse_tag(tag)
+    if parsed is None:
+        return None
+    major, minor = parsed[0], parsed[1]
+    stage = GATE_STAGE_BY_VERSION.get((major, minor))
+    if (major, minor) == (1, 0):
+        stage = "A" if "-" in tag else "B"
+    return stage
 def report_step_errors(text, label):
     errors = []
     found = []
@@ -997,7 +1015,6 @@ def _bootstrap_module(root):
     key = str(path.resolve())
     if key in _BOOTSTRAP_CACHE:
         return _BOOTSTRAP_CACHE[key]
-    import importlib.util
     try:
         spec = importlib.util.spec_from_file_location("p15_bootstrap", path)
         mod = importlib.util.module_from_spec(spec)
@@ -1727,16 +1744,7 @@ def _validate_judge(doc, stage, candidate, label, root=None):
     return errors
 def _due_scenes(root, stage):
     info = _scene_due_cases(root, stage)
-    if info is None:
-        return None
-    out = {}
-    for sysname in ("linux", "macos", "windows"):
-        ids = []
-        for sid, _fn in info["due"].get(sysname, []):
-            if sid not in ids:
-                ids.append(sid)
-        out[sysname] = ids
-    return out
+    return None if info is None else info["scene_ids"]
 def _parse_slowdown(value):
     if isinstance(value, bool) or value is None:
         return None
@@ -1984,6 +1992,7 @@ def _scene_due_cases(root, stage):
     def rank(value):
         return STAGE_RANK.get(str(value or ""))
     result = {"linux": [], "macos": [], "windows": []}
+    ids = {"linux": [], "macos": [], "windows": []}
     excluded = {"linux": [], "macos": [], "windows": []}
     real_model = {"linux": set(), "macos": set(), "windows": set()}
     cases_meta = {}
@@ -2039,9 +2048,11 @@ def _scene_due_cases(root, stage):
                     real_model[sysname].add((sid, fn))
             if cases:
                 result[sysname].extend(cases)
+                if sid not in ids[sysname]:
+                    ids[sysname].append(sid)
             elif other_os:
                 excluded[sysname].append(sid)
-    return {"due": result, "not_due": not_due, "not_applicable": excluded,
+    return {"due": result, "scene_ids": ids, "not_due": not_due, "not_applicable": excluded,
             "real_model": real_model, "cases": cases_meta}
 def _progressive_raw_states(text):
     out = {}
@@ -2084,20 +2095,34 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
     errors = []
     not_due = []
     test_status = {"linux": {}, "macos": {}, "windows": {}}
-    test_entries = {"linux": [], "macos": [], "windows": []}
-    python_status = {}
-    python_entries = []
     prog_status = {"linux": {}, "macos": {}, "windows": {}}
     ca_marker = {"linux": {}, "macos": {}, "windows": {}}
+    pending_gate = []
     if not stage_dir.is_dir():
         return docs, errors, not_due, test_status
     if (pathlib.Path(root) / "docs" / "proposals" / "p15").is_dir() and _bootstrap_module(root) is None:
         errors.append((1, "bootstrap manifest unreadable"))
     if (pathlib.Path(root) / "docs" / "proposals" / "p15").is_dir() and progressive_manifest(root) is None:
         errors.append((1, "progressive manifest unreadable"))
-    def add_raw_errors(step, msgs):
-        for msg in msgs:
-            errors.append((step, msg))
+    ctx = {"docs": docs, "errors": errors, "not_due": not_due, "test_status": test_status,
+           "prog": prog_status, "ca": ca_marker, "pending_gate": pending_gate}
+    _ev_step1(root, stage_dir, stage, candidate, ctx)
+    _ev_step2(root, stage, stage_dir, candidate, ctx)
+    _ev_step3(stage, stage_dir, candidate, ctx)
+    _ev_step4(stage_dir, candidate, ctx)
+    _ev_step5(stage_dir, candidate, ctx)
+    _ev_step6(root, stage, stage_dir, candidate, ctx)
+    _ev_step7(root, stage, stage_dir, candidate, ctx)
+    _ev_step9(root, stage, stage_dir, candidate, ctx)
+    _ev_pending_gate(stage, ctx)
+    return docs, errors, not_due, test_status
+def _ev_step1(root, stage_dir, stage, candidate, ctx):
+    docs, errors = ctx["docs"], ctx["errors"]
+    not_due, test_status = ctx["not_due"], ctx["test_status"]
+    prog_status, ca_marker, pending_gate = ctx["prog"], ctx["ca"], ctx["pending_gate"]
+    python_status = {}
+    python_entries = []
+    test_entries = {"linux": [], "macos": [], "windows": []}
     # step 1: raw logs + meta per system
     scene_info = _scene_due_cases(root, stage)
     pending_gate = []
@@ -2139,14 +2164,14 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
                 else:
                     ptext, _pnames = _meta_raw_text(stage_dir, pmeta, "step1-python.raw.log")
                     if ptext is None or (not ptext.strip() and py_due):
-                        add_raw_errors(1, ["python: raw output missing"])
+                        errors.append((1, "python: raw output missing"))
                         python_status = {"__error__": "fail"}
                     elif ptext.strip():
                         python_status, python_entries = _parse_test_log_entries(ptext)
                         if pmeta.get("exit_code") != 0:
                             python_status["__error__"] = "fail"
             elif py_due:
-                add_raw_errors(1, ["python: no result"])
+                errors.append((1, "python: no result"))
         prog_status[sysname] = _progressive_raw_states(raw_text)
         ca_marker[sysname] = _ca_marker_states(raw_text)
         if not statuses:
@@ -2238,6 +2263,8 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
             "not_run": not_run_entries,
             "tests": {k: v for k, v in statuses.items() if "::" not in k},
         }, raw_text)
+def _ev_step2(root, stage, stage_dir, candidate, ctx):
+    docs, errors = ctx["docs"], ctx["errors"]
     # step 2 drill
     mpath = stage_dir / "step2.meta.json"
     if mpath.is_file():
@@ -2289,6 +2316,9 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
                 docs["drill.json"] = ({"commit": candidate, "run": meta.get("run"),
                                        "result": result, "message": msg,
                                        "crates_changed": changed if verified else -1}, raw_text)
+def _ev_step3(stage, stage_dir, candidate, ctx):
+    docs, errors = ctx["docs"], ctx["errors"]
+    not_due = ctx["not_due"]
     # step 3 usability and asks
     usab_meta_path = stage_dir / "step3-usability.meta.json"
     asks_meta_path = stage_dir / "step3-asks.meta.json"
@@ -2349,6 +2379,8 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
                 "gates": {"usability": usab_state, "asks": asks_state},
                 "message": asks_msg,
             }, "")
+def _ev_step4(stage_dir, candidate, ctx):
+    docs, errors = ctx["docs"], ctx["errors"]
     # step 4 audit + inject
     audit_meta_path = stage_dir / "step4-audit.meta.json"
     inject_meta_path = stage_dir / "step4-inject.meta.json"
@@ -2413,6 +2445,8 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
             "message": audit_msg or ("" if faults_state == "pass" else f"faults: {faults_state}"),
             "counts": counts, "faults": faults_state,
         }, "")
+def _ev_step5(stage_dir, candidate, ctx):
+    docs, errors = ctx["docs"], ctx["errors"]
     # step 5 coverage
     cov_meta_path = stage_dir / "step5-coverage.meta.json"
     if cov_meta_path.is_file():
@@ -2443,6 +2477,8 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
             "result": "pass" if files > 0 and not msg else "fail",
             "message": msg, "files": files,
         }, "")
+def _ev_step6(root, stage, stage_dir, candidate, ctx):
+    docs, errors = ctx["docs"], ctx["errors"]
     # step 6 mutants 8 shards (cargo-mutants --shard 0/8 .. 7/8)
     shard_metas = [stage_dir / f"step6-shard-{i}.meta.json" for i in range(0, 8)]
     if any(p.is_file() for p in shard_metas):
@@ -2529,6 +2565,8 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
             "message": "; ".join(mut_msgs)[-1500:],
             "survivors": survivors,
         }, "")
+def _ev_step7(root, stage, stage_dir, candidate, ctx):
+    docs, errors = ctx["docs"], ctx["errors"]
     # step 7 perf 3 runs
     perf_metas = [stage_dir / f"step7-perf-{i}.meta.json" for i in range(1, 4)]
     if any(p.is_file() for p in perf_metas):
@@ -2682,6 +2720,10 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
             "ux": ux,
             "observations": observations,
         }, "")
+def _ev_step9(root, stage, stage_dir, candidate, ctx):
+    docs, errors = ctx["docs"], ctx["errors"]
+    test_status = ctx["test_status"]
+    prog_status, ca_marker = ctx["prog"], ctx["ca"]
     # step 9 finish, judge-all, regression, jobs from raw step1 tests
     finish_metas = []
     for i in (1, 2, 3):
@@ -2753,13 +2795,13 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
     fake_ok = True
     fake_msg = ""
     if not fake_meta.is_file():
-        add_raw_errors(9, ["fake: no result"])
+        errors.append((9, "fake: no result"))
         fake_ok = False
         fake_msg = "fake: no result"
     else:
         meta = _meta_load(fake_meta)
         if not isinstance(meta, dict):
-            add_raw_errors(9, ["cannot read step9-fake.meta.json"])
+            errors.append((9, "cannot read step9-fake.meta.json"))
             fake_ok = False
             fake_msg = "cannot read step9-fake.meta.json"
         elif not _meta_common(meta, candidate, 9, "fake run", errors):
@@ -2768,13 +2810,13 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
         if fake_ok:
             raw_text, _ = _meta_raw_text(stage_dir, meta, "step9-fake.raw.log")
             if raw_text is None or not raw_text.strip():
-                add_raw_errors(9, [f"finish-{stage}: fake run: raw output missing"])
+                errors.append((9, f"finish-{stage}: fake run: raw output missing"))
                 fake_ok = False
                 fake_msg = "fake run: raw output missing"
             elif meta.get("exit_code") != 0 or not fin_run_pass(raw_text):
                 fake_ok = False
                 fake_msg = f"finish-{stage}: runs did not all pass"
-                add_raw_errors(9, [fake_msg])
+                errors.append((9, fake_msg))
     finish_key = f"finish-{stage}.json"
     cur_doc = docs.get(finish_key, ({}, ""))[0]
     if finish_key in docs and (not fake_ok or not isinstance(cur_doc, dict)
@@ -3069,6 +3111,9 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
                               "commit": candidate, "package": package, "criteria": criteria, "step": "9"})
         docs["jobs.json"] = ({"commit": candidate, "package": package, "criteria": criteria,
                               "jobs": jobs_rows}, "")
+def _ev_pending_gate(stage, ctx):
+    docs, errors = ctx["docs"], ctx["errors"]
+    pending_gate = ctx["pending_gate"]
     if pending_gate and isinstance(docs.get("linux.json"), tuple):
         linux_doc = docs["linux.json"][0]
         scenes = linux_doc.setdefault("scenes", {})
@@ -3100,7 +3145,6 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
             if state != "pass":
                 linux_doc["result"] = "fail"
                 errors.append((1, f"{sid}: gate:{num} is not pass"))
-    return docs, errors, not_due, test_status
 def _raw_row_passed(row):
     if "schema" in row or any(key in row for key in ("grader", "task_version", "mode", "tools", "budget")):
         if "schema" not in row:
@@ -3180,7 +3224,6 @@ def _no_mutants_messages():
         if not path.is_file():
             continue
         try:
-            import importlib.util
             spec = importlib.util.spec_from_file_location("p15_break_messages", str(path))
             mod = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(mod)
@@ -3706,8 +3749,6 @@ def _stage_result_errors(root, stage):
         ok = False
         if zdata is not None and hashlib.sha256(zdata).hexdigest() == hexd:
             try:
-                import io
-                import zipfile
                 with zipfile.ZipFile(io.BytesIO(zdata)) as zf:
                     members = []
                     for info in zf.infolist():
@@ -4263,14 +4304,12 @@ def release_errors(root, tag, commit, repo=None):
     root = pathlib.Path(root)
     repo = repo or _repo_name(root)
     errors = []
-    m = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)(?:-.*)?", tag or "")
-    if not m:
+    parsed = _parse_tag(tag)
+    if parsed is None:
         return [f"bad tag {tag}"]
-    major, minor, patch = (int(x) for x in m.groups())
+    major, minor, patch = parsed
     version = f"{major}.{minor}.{patch}"
-    stage = GATE_STAGE_BY_VERSION.get((major, minor))
-    if (major, minor) == (1, 0):
-        stage = "A" if "-" in tag else "B"
+    stage = gate_stage_for_tag(tag)
     if stage is None:
         if (major, minor) == (0, 1):
             return errors
@@ -4354,7 +4393,6 @@ DRILL_FILES = {
     "4": ("P15-X30", "tests/consumer/tests/channel_4.rs"),
 }
 def _utc_now():
-    import datetime
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 def _parse_duration_seconds(value):
     if value in (None, ""):
@@ -4547,21 +4585,6 @@ def record_command(args):
         command = ["cargo", "nextest", "run", "--manifest-path", "tests/consumer/Cargo.toml"]
         for test in tests:
             command += ["--test", test]
-    if args.prev_tag:
-        sha = commit or "HEAD"
-        proc = subprocess.run(["git", "describe", "--tags", "--abbrev=0", sha],
-                              capture_output=True, text=True)
-        if proc.returncode != 0 or not proc.stdout.strip():
-            print("没有上一批标签，等 P15-X06")
-            return 0
-        prev = proc.stdout.strip().splitlines()[-1]
-        diff = subprocess.run(["git", "diff", "--no-color", "--unified=0", f"{prev}...HEAD"],
-                              capture_output=True)
-        if diff.returncode != 0:
-            print("没有可比较的上一批标签，等 P15-X06")
-            return 0
-        stage_dir.mkdir(parents=True, exist_ok=True)
-        (stage_dir / "step6.diff").write_bytes(diff.stdout)
     if args.last_segment:
         target = commit or "HEAD"
         last_end, err = _last_nightly_segment(".", target)
@@ -4619,17 +4642,6 @@ def record_command(args):
         return 2
     timeout_seconds = _parse_duration_seconds(args.timeout)
     token_map = {"dir": str(stage_dir).replace("\\", "/"), "batch": batch}
-    if args.shards and args.shards > 0:
-        from concurrent.futures import ThreadPoolExecutor
-        def run_shard(i):
-            tm = dict(token_map)
-            tm["i"] = i
-            tm["shard"] = i
-            return _run_recorded(command, stage_dir, f"{name}-shard-{i}", args.step,
-                                 commit, run_id, timeout_seconds, notes, tm)
-        with ThreadPoolExecutor(max_workers=max(1, min(args.shards, 8))) as pool:
-            list(pool.map(run_shard, range(0, args.shards)))
-        return 0
     if args.repeat and args.repeat > 1:
         for i in range(1, args.repeat + 1):
             tm = dict(token_map)
@@ -4762,8 +4774,18 @@ def cheap_steps_errors(root, stage):
 def _print_errors(errors):
     for e in errors:
         print(e)
+def selftest_command(argv):
+    selectors = list(argv) or list(GATE_SELFTEST_CLASSES)
+    root = pathlib.Path(__file__).resolve().parent.parent
+    tests = root / "tools" / "tests" / "test_checks.py"
+    if not tests.is_file():
+        print(f"selftest: no {tests}", file=sys.stderr)
+        return 1
+    return subprocess.run([sys.executable, "-I", str(tests), *selectors], cwd=root).returncode
 def main(argv=None):
     raw = list(sys.argv[1:] if argv is None else argv)
+    if raw and raw[0] == "--selftest":
+        return selftest_command(raw[1:])
     if raw and (raw[0] == "--stage" or raw[0] == "stage"):
         sp = argparse.ArgumentParser(description="批门九步核验")
         if raw[0] == "stage":
@@ -4833,10 +4855,8 @@ def main(argv=None):
     p.add_argument("--authorized", choices=["true", "false"], default=None)
     p.add_argument("--disclosed", choices=["true", "false"], default=None)
     p.add_argument("--note", action="append", default=[])
-    p.add_argument("--shards", type=int, default=0)
     p.add_argument("--repeat", type=int, default=0)
     p.add_argument("--timeout", default="")
-    p.add_argument("--prev-tag", action="store_true")
     p.add_argument("--last-segment", action="store_true")
     p.add_argument("--drill", action="store_true")
     p.add_argument("command", nargs=argparse.REMAINDER)
@@ -4899,12 +4919,12 @@ def main(argv=None):
     elif a.cmd == "fetch-candidate":
         if a.repo:
             set_repo_override(a.repo)
-        m = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)(?:-.*)?", a.tag or "")
+        parsed = _parse_tag(a.tag)
         errors = []
-        if not m:
+        if parsed is None:
             errors.append(f"bad tag {a.tag}")
         else:
-            stage = GATE_STAGE_BY_VERSION.get((int(m.group(1)), int(m.group(2))))
+            stage = gate_stage_for_tag(a.tag)
             if stage is not None:
                 cand, _ = _gate_candidate(a.root, stage)
                 if cand:

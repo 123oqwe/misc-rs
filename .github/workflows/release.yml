@@ -376,7 +376,6 @@ jobs:
       - name: merge
         run: |
           mkdir dist
-          shopt -s nullglob
           for d in pkgs/pkg-*; do
             cp "$d"/openagent-* dist/
             cat "$d/SHA256SUMS" >> dist/SHA256SUMS.all

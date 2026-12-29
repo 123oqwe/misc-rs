@@ -66,6 +66,7 @@ defaults:
   run:
     shell: bash
 jobs:
+
   provider-live:
     if: ${{ (inputs.job == 'both' || inputs.job == 'provider-live') && (inputs.batch == '' || inputs.batch == 'none') }}
     environment: g1-manual
@@ -76,13 +77,24 @@ jobs:
         with:
           persist-credentials: false
       - name: toolchain
-        run: channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml) && test -n "$channel" && rustup toolchain install "$channel" --profile minimal && rustup run "$channel" rustc --version
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          if [ -z "$channel" ]; then
+            echo "::error::no channel found in rust-toolchain.toml"
+            exit 1
+          fi
+          rustup toolchain install "$channel" --profile minimal
+          rustup run "$channel" rustc --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: require your own API keys
         env:
           ANTHROPIC_API_KEY: ${{ secrets.G1_ANTHROPIC_API_KEY }}
           DEEPSEEK_API_KEY: ${{ secrets.G1_DEEPSEEK_API_KEY }}
-        run: '[ -n "$ANTHROPIC_API_KEY" ] && [ -n "$DEEPSEEK_API_KEY" ] || { echo "::error::provider-live needs your own API keys: in your fork create the g1-manual environment and set G1_ANTHROPIC_API_KEY and G1_DEEPSEEK_API_KEY (the origin repository stores none)."; exit 1; }'
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ] || [ -z "$DEEPSEEK_API_KEY" ]; then
+            echo "::error::provider-live needs your own API keys: in your fork create the g1-manual environment and set G1_ANTHROPIC_API_KEY and G1_DEEPSEEK_API_KEY (the origin repository stores none)."
+            exit 1
+          fi
       - name: provider live tests
         env:
           ANTHROPIC_API_KEY: ${{ secrets.G1_ANTHROPIC_API_KEY }}
@@ -91,7 +103,12 @@ jobs:
       - name: upload recorded streams
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with: { name: "provider-live-sse", path: "crates/agent-std/tests/data/sse/", if-no-files-found: "warn", retention-days: "14" }
+        with:
+          name: provider-live-sse
+          path: crates/agent-std/tests/data/sse/
+          if-no-files-found: warn
+          retention-days: 14
+
   evals-scenarios:
     if: ${{ inputs.job == 'evals-scenarios' && (inputs.batch == '' || inputs.batch == 'none') }}
     environment: g1-manual
@@ -104,9 +121,15 @@ jobs:
       - name: require the DeepSeek key
         env:
           DEEPSEEK_API_KEY: ${{ secrets.G1_DEEPSEEK_API_KEY }}
-        run: '[ -n "$DEEPSEEK_API_KEY" ] || { echo "::error::evals-scenarios needs G1_DEEPSEEK_API_KEY in the g1-manual environment"; exit 1; }'
+        run: |
+          if [ -z "$DEEPSEEK_API_KEY" ]; then
+            echo "::error::evals-scenarios needs G1_DEEPSEEK_API_KEY in the g1-manual environment"
+            exit 1
+          fi
       - name: install the pinned toolchain
-        run: channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml) && rustup toolchain install "$channel" --profile minimal
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: build openagent
         run: cargo build --release --locked -p agent-cli
@@ -114,23 +137,68 @@ jobs:
         with:
           node-version: '24'
       - name: install pi
-        run: npm install -g @earendil-works/pi-coding-agent@1.9.0 && pi --version
+        run: |
+          npm install -g @earendil-works/pi-coding-agent@1.9.0
+          pi --version
       - name: every check fails before an agent runs
-        run: EVAL_AGENT=none EVAL_RUNS=1 sh evals/run.sh scenarios | tee "$RUNNER_TEMP/none.txt" && grep -Eqx 'total 0/12' "$RUNNER_TEMP/none.txt"
+        run: |
+          EVAL_AGENT=none EVAL_RUNS=1 sh evals/run.sh scenarios | tee "$RUNNER_TEMP/none.txt"
+          grep -Eqx 'total 0/12' "$RUNNER_TEMP/none.txt"
       - name: openagent and pi on evals/scenarios
         env:
           DEEPSEEK_API_KEY: ${{ secrets.G1_DEEPSEEK_API_KEY }}
-        run: '[ -n "$DEEPSEEK_API_KEY" ] || { echo "G1_DEEPSEEK_API_KEY is not set: the run is invalid" >&2; exit 1; }; EVAL_AGENT="openagent pi" EVAL_RUNS=1 OPENAGENT="$GITHUB_WORKSPACE/target/release/openagent" EVAL_OUT="$RUNNER_TEMP/evals-scenarios.jsonl" EVAL_KEEP="$RUNNER_TEMP/evals-keep" EVAL_TRACE="$RUNNER_TEMP/evals-trace" sh evals/run.sh scenarios'
+        run: |
+          [ -n "$DEEPSEEK_API_KEY" ] || { echo 'G1_DEEPSEEK_API_KEY is not set: the run is invalid' >&2; exit 1; }
+          EVAL_AGENT="openagent pi" EVAL_RUNS=1 OPENAGENT="$GITHUB_WORKSPACE/target/release/openagent" \
+            EVAL_OUT="$RUNNER_TEMP/evals-scenarios.jsonl" EVAL_KEEP="$RUNNER_TEMP/evals-keep" \
+            EVAL_TRACE="$RUNNER_TEMP/evals-trace" \
+            sh evals/run.sh scenarios
       - name: scores table
         if: always()
-        run: 'if [ -f "$RUNNER_TEMP/evals-scenarios.jsonl" ]; then python3 -I evals/report.py "$RUNNER_TEMP/evals-scenarios.jsonl" | tee -a "$GITHUB_STEP_SUMMARY"; fi'
+        run: |
+          if [ -f "$RUNNER_TEMP/evals-scenarios.jsonl" ]; then
+            python3 -I evals/report.py "$RUNNER_TEMP/evals-scenarios.jsonl" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
       - name: scan artifacts for the API key
-        if: always()
         id: key_scan
+        if: always()
         env:
           DEEPSEEK_API_KEY: ${{ secrets.G1_DEEPSEEK_API_KEY }}
           RUNNER_TEMP: ${{ runner.temp }}
-        run: python3 -I -c 'import os,pathlib,shutil,sys;key=os.environ.get("DEEPSEEK_API_KEY","").encode();temp=pathlib.Path(os.environ["RUNNER_TEMP"]);targets=[temp/"evals-scenarios.jsonl",temp/"evals-keep",temp/"evals-trace"];hit=lambda p:(p.is_file() and key in p.read_bytes()) or (p.is_dir() and any(f.is_file() and key in f.read_bytes() for f in p.rglob("*")));found=bool(key) and any(hit(p) for p in targets);print("::error::the DeepSeek API key appears in the eval artifacts; not uploading") if found else None;[p.unlink() if p.is_file() else shutil.rmtree(p) for p in targets if found and p.exists()];sys.exit(1 if found else 0)'
+        run: |
+          python3 -I - <<'PY'
+          import os
+          import pathlib
+          import sys
+
+          key = os.environ.get("DEEPSEEK_API_KEY", "").encode()
+          if not key:
+              sys.exit(0)
+          temp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          targets = [temp / "evals-scenarios.jsonl", temp / "evals-keep", temp / "evals-trace"]
+          found = False
+          for target in targets:
+              if target.is_file():
+                  if key in target.read_bytes():
+                      found = True
+              elif target.is_dir():
+                  for path in target.rglob("*"):
+                      if path.is_file() and key in path.read_bytes():
+                          found = True
+          if found:
+              print("::error::the DeepSeek API key appears in the eval artifacts; not uploading")
+              for target in targets:
+                  if target.is_file():
+                      target.unlink()
+                  elif target.is_dir():
+                      for path in sorted(target.rglob("*"), reverse=True):
+                          if path.is_file():
+                              path.unlink()
+                          else:
+                              path.rmdir()
+                      target.rmdir()
+              sys.exit(1)
+          PY
       - name: upload results
         if: always() && steps.key_scan.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -142,6 +210,7 @@ jobs:
             ${{ runner.temp }}/evals-trace/
           if-no-files-found: warn
           retention-days: 14
+
   compat-gen:
     if: ${{ inputs.job == 'compat-gen' && (inputs.batch == '' || inputs.batch == 'none') }}
     runs-on: ubuntu-24.04
@@ -151,17 +220,32 @@ jobs:
         with:
           persist-credentials: false
       - name: toolchain
-        run: channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml) && test -n "$channel" && rustup toolchain install "$channel" --profile minimal && rustup run "$channel" rustc --version
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          if [ -z "$channel" ]; then
+            echo "::error::no channel found in rust-toolchain.toml"
+            exit 1
+          fi
+          rustup toolchain install "$channel" --profile minimal
+          rustup run "$channel" rustc --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: download v0.1.0
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download v0.1.0 --pattern 'openagent-x86_64-unknown-linux-musl.tar.gz' --pattern SHA256SUMS --dir dl && (cd dl && grep 'openagent-x86_64-unknown-linux-musl.tar.gz' SHA256SUMS | sha256sum -c -) && grep 'openagent-x86_64-unknown-linux-musl.tar.gz' dl/SHA256SUMS && tar -xzf dl/openagent-x86_64-unknown-linux-musl.tar.gz -C dl
+        run: |
+          gh release download v0.1.0 --pattern 'openagent-x86_64-unknown-linux-musl.tar.gz' --pattern SHA256SUMS --dir dl
+          (cd dl && grep 'openagent-x86_64-unknown-linux-musl.tar.gz' SHA256SUMS | sha256sum -c -)
+          grep 'openagent-x86_64-unknown-linux-musl.tar.gz' dl/SHA256SUMS
+          tar -xzf dl/openagent-x86_64-unknown-linux-musl.tar.gz -C dl
       - name: generate
         run: OA_BIN=$PWD/dl/openagent OA_COMPAT_GEN=$PWD/out cargo test -p agent-cli --test compat_v0_1_0 --locked -- --exact generate
       - name: upload compat samples
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with: { name: "compat-v0.1.0", path: "out/", if-no-files-found: "error" }
+        with:
+          name: compat-v0.1.0
+          path: out/
+          if-no-files-found: error
+
   perf-full:
     if: ${{ inputs.job == 'perf-full' && (inputs.batch == '' || inputs.batch == 'none') }}
     runs-on: ubuntu-24.04
@@ -171,16 +255,27 @@ jobs:
         with:
           persist-credentials: false
       - name: toolchain
-        run: channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml) && test -n "$channel" && rustup toolchain install "$channel" --profile minimal && rustup run "$channel" rustc --version
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          if [ -z "$channel" ]; then
+            echo "::error::no channel found in rust-toolchain.toml"
+            exit 1
+          fi
+          rustup toolchain install "$channel" --profile minimal
+          rustup run "$channel" rustc --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-nextest@0.9.152
       - name: perf full
-        run: set -o pipefail; OA_PERF=full cargo nextest run --release --locked -p agent-std -p agent-runtime -p agent-cli --features agent-runtime/testkit --test perf --no-capture --no-fail-fast 2>&1 | tee perf.txt
+        run: |
+          set -o pipefail
+          OA_PERF=full cargo nextest run --release --locked -p agent-std -p agent-runtime -p agent-cli --features agent-runtime/testkit --test perf --no-capture --no-fail-fast 2>&1 | tee perf.txt
       - name: perf summary
         if: always()
-        run: "{ echo '```'; grep -E '^PERF' perf.txt || true; echo '```'; } >> \"$GITHUB_STEP_SUMMARY\""
+        run: |
+          { echo '```'; grep -E '^PERF' perf.txt || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
   rails-g1:
     if: ${{ (inputs.job == 'both' || inputs.job == 'rails-g1') && (inputs.batch == '' || inputs.batch == 'none') }}
     runs-on: ubuntu-24.04
@@ -190,27 +285,36 @@ jobs:
         with:
           persist-credentials: false
       - name: toolchain
-        run: channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml) && test -n "$channel" && rustup toolchain install "$channel" --profile minimal && rustup run "$channel" rustc --version
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          if [ -z "$channel" ]; then
+            echo "::error::no channel found in rust-toolchain.toml"
+            exit 1
+          fi
+          rustup toolchain install "$channel" --profile minimal
+          rustup run "$channel" rustc --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: check_rails.sh --gate g1
         run: sh tools/check_rails.sh --gate g1
-  # 批门证据：在候选提交上跑第 1 到 7、9 步，原始输出与退出码/起止时间分开保存。
-  # 过不过、数多少都由 tools/gate.py 从原始输出读；本工作流不在 YAML 里计算判定。
-  # 缺命令/脚本/目录时不写结果，只在日志写“没有 <路径>，等 <卡号>”，让 gate.py 报 no result。
-  # step2: gate.py record --drill 按 gate.py 里的唯一一张批卡表选 tests/consumer/Cargo.toml 的 --test 目标。
-  # step6: 只用 nightly 记录的最后一段起点到候选生成 step6.diff（旧写法 git describe --tags）；cargo mutants --in-diff 分 0..7/8 片，每片 timeout 120m。
-  # step7: 性能三遍与 docs/perf/lines.toml 比，没有基线时按批报错。
-  # step9: 没有 evals/test_four_ways.py，等 P15-D14；not due before 2A；
-  # bootstrap.py "J13": ["linux", "macos", "windows"]；J14 分 test_j14_os05 test_j14_os06 test_j14_ux04。
-  # 系统归属（J13/J14/J16 与渐进题）从 docs/proposals/p15/bootstrap.py 现成登记读，不另写一份。
+
   batch-input:
-    if: ${{ inputs.job == 'batch' && (inputs.batch == '' || inputs.batch == 'none') }}
+    if: ${{ always() && ((inputs.job == 'batch' && (inputs.batch == '' || inputs.batch == 'none')) || (inputs.batch != '' && inputs.batch != 'none' && inputs.job != '' && inputs.job != 'none' && inputs.job != 'batch' && inputs.job != 'both')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: job=batch needs inputs.batch
+      - name: job and inputs.batch must agree
         if: always()
-        run: echo "::error::job=batch needs inputs.batch" && exit 1
+        env:
+          JOB: ${{ inputs.job }}
+          BATCH: ${{ inputs.batch }}
+        run: |
+          if [ "$JOB" = "batch" ]; then
+            echo "::error::job=batch needs inputs.batch: choose 1, 2A, 2B, 3, 4, A or B, or set job=none"
+          else
+            echo "::error::batch=$BATCH cannot run with job=$JOB: choose job=batch (or job=none) for a batch gate; single jobs need batch=none"
+          fi
+          exit 1
+
   batch-systems:
     if: ${{ !cancelled() && inputs.batch != '' && inputs.batch != 'none' && (inputs.job == '' || inputs.job == 'none' || inputs.job == 'batch' || inputs.job == 'both') }}
     runs-on: ${{ matrix.os }}
@@ -263,6 +367,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with: { name: "gate-${{ inputs.batch }}-audit-${{ matrix.system }}", path: "target/audit/${{ inputs.batch }}", if-no-files-found: warn, retention-days: 30 }
+
   batch-cheap:
     if: ${{ !cancelled() && inputs.batch != '' && inputs.batch != 'none' && (inputs.job == '' || inputs.job == 'none' || inputs.job == 'batch' || inputs.job == 'both') }}
     needs: [batch-systems]
@@ -331,6 +436,7 @@ jobs:
       - name: cheap steps check
         if: always()
         run: python3 -I tools/gate.py cheap-steps --stage "$BATCH"
+
   batch-mutants:
     if: ${{ !cancelled() && inputs.batch != '' && inputs.batch != 'none' && (inputs.job == '' || inputs.job == 'none' || inputs.job == 'batch' || inputs.job == 'both') }}
     needs: [batch-systems, batch-cheap]
@@ -371,12 +477,12 @@ jobs:
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
-        # recorder timeout 110m, formerly --timeout 120m
         run: i="$MATRIX_I"; n=$((i-1)); python3 -I tools/gate.py record --step 6 --name "step6-shard-$n" --last-segment --timeout 110m --note "outcomes=mutants-shard-$n/mutants.out/outcomes.json" -- cargo mutants --in-diff "target/gate/$BATCH/step6.diff" --timeout 60 --baseline=skip --caught --test-workspace=true --shard "$n/8" -o "target/gate/$BATCH/mutants-shard-$n"
       - name: upload step 6 shard evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with: { name: "gate-${{ inputs.batch }}-mutants-${{ matrix.i }}", path: "target/gate/${{ inputs.batch }}/step6.diff\ntarget/gate/${{ inputs.batch }}/step6-shard-*\ntarget/gate/${{ inputs.batch }}/mutants-shard-*/mutants.out/outcomes.json", if-no-files-found: warn, retention-days: 30 }
+
   batch:
     if: ${{ !cancelled() && inputs.batch != '' && inputs.batch != 'none' && (inputs.job == '' || inputs.job == 'none' || inputs.job == 'batch' || inputs.job == 'both') }}
     needs: [batch-systems, batch-cheap, batch-mutants]
@@ -453,9 +559,8 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: "gate-${{ inputs.batch }}-artifacts", path: "target/gate/${{ inputs.batch }}/artifacts.json", if-no-files-found: warn, retention-days: 30 }
 
-
   trial:
-    if: ${{ inputs.job == 'trial' }}
+    if: ${{ inputs.job == 'trial' && (inputs.batch == '' || inputs.batch == 'none') }}
     uses: ./.github/workflows/trial.yml
     with:
       script: ${{ inputs.trial }}

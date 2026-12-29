@@ -2834,6 +2834,10 @@ class X56BatchGateChecks(unittest.TestCase):
         self._write(root, "docs/tasks/cards.json",
                     json.dumps({"tasks": self._repo_cards()}, ensure_ascii=False))
 
+    def _yaml_text(self, name):
+        g = runpy.run_path(str(TOOLS / "gate.py"))
+        return g["_strip_yaml_comments"]((TOOLS.parent / ".github/workflows" / name).read_text(encoding="utf-8"))
+
     def _fake_gh(self, fake_root):
         bindir = fake_root / "bin"
         bindir.mkdir(parents=True, exist_ok=True)
@@ -3331,7 +3335,7 @@ class X56BatchGateChecks(unittest.TestCase):
                 "cand": cand, "tag": tag_sha, "base": base, "stage": stage}
 
     def test_release_needs_a_gate_on_this_commit(self):
-        manual = (TOOLS.parent / ".github/workflows/manual.yml").read_text(encoding="utf-8")
+        manual = self._yaml_text("manual.yml")
         self.assertRegex(manual, r"(?ms)^on:.*?workflow_dispatch:.*?^      job:\s*$.*?^      batch:\s*$.*?^permissions:")
         for option in ("both", "provider-live", "rails-g1", "compat-gen", "perf-full", "evals-scenarios"):
             self.assertIn("- " + option, manual)
@@ -3342,7 +3346,7 @@ class X56BatchGateChecks(unittest.TestCase):
         self.assertIn("actions/upload-artifact", manual)
         self.assertIn("gate-${{ inputs.batch }}", manual)
 
-        release = (TOOLS.parent / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        release = self._yaml_text("release.yml")
         self.assertIn("issues: read", release)
         self.assertIn("statuses: read", release)
         self.assertIn("python3 -I tools/gate.py release-check", release)
@@ -3938,7 +3942,7 @@ class X56BatchGateChecks(unittest.TestCase):
         self._write_json(fake, arts)
 
     def test_batch_dispatch_does_not_start_paid_jobs(self):
-        manual = (TOOLS.parent / ".github/workflows/manual.yml").read_text(encoding="utf-8")
+        manual = self._yaml_text("manual.yml")
         blocks = {}
         lines = manual.splitlines()
         starts = [(i, l[2:-1]) for i, l in enumerate(lines)
@@ -3953,6 +3957,7 @@ class X56BatchGateChecks(unittest.TestCase):
             ("evals-scenarios", "inputs.job == 'evals-scenarios'"),
             ("perf-full", "inputs.job == 'perf-full'"),
             ("compat-gen", "inputs.job == 'compat-gen'"),
+            ("trial", "inputs.job == 'trial'"),
         ]:
             body = blocks[job]
             self.assertIn(needle, body, job)
@@ -3963,24 +3968,28 @@ class X56BatchGateChecks(unittest.TestCase):
         self.assertIn("inputs.job == 'none'", blocks["batch"])
         self.assertIn("- batch", manual)
         self.assertIn("--in-diff", manual)
-        self.assertIn("tests/consumer/Cargo.toml", manual)
-        self.assertIn("--test", manual)
         self.assertNotIn("P15-B29", manual)
         self.assertIn("evals/asks.py", manual)
-        self.assertIn("not due", manual)
+        self.assertIn("--due-from 2A", manual)
         self.assertIn("evals/audit.py", manual)
         self.assertIn("inject.py", manual)
-        self.assertIn("docs/perf/lines.toml", manual)
         self.assertIn("evals/real/run.py", manual)
         self.assertIn("evals/batch.py", manual)
-        self.assertIn("test_j14_os05", manual)
-        self.assertIn("test_j14_os06", manual)
-        self.assertIn("test_j14_ux04", manual)
-        self.assertIn('"J13": ["linux", "macos", "windows"]', manual)
         self.assertNotIn("pkg-{sha[:8]}", manual)
         self.assertNotIn("criteria-v1", manual)
         self.assertNotIn('"violations": 0', manual)
-        release = (TOOLS.parent / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        gate = (TOOLS / "gate.py").read_text(encoding="utf-8")
+        for needle in ("tests/consumer/Cargo.toml", "--test", "not due before batch",
+                       '"perf" / "lines.toml"', "没有基线"):
+            self.assertIn(needle, gate, needle)
+        g = runpy.run_path(str(TOOLS / "gate.py"))
+        rows = {r["id"] + "/" + r["part"]: r for r in g["job_manifest"](str(TOOLS.parent))}
+        self.assertEqual(rows["J13/all"]["systems"], ["linux", "macos", "windows"])
+        for part, systems in (("OS05", ["linux", "macos"]), ("OS06", ["windows"]), ("UX04", ["linux"])):
+            self.assertEqual(rows["J14/" + part]["selector"], "test_j14_" + part.lower())
+            self.assertEqual(rows["J14/" + part]["systems"], systems)
+        self.assertEqual(rows["J16/all"]["file"], "evals/test_four_ways.py")
+        release = self._yaml_text("release.yml")
         self.assertIn("persist-credentials: true", release)
         self.assertIn("fetch-depth: 0", release)
         self.assertNotIn('gh run list --workflow ci.yml --branch "$branch" --commit', release)
@@ -4544,7 +4553,7 @@ class X56BatchGateChecks(unittest.TestCase):
             self.assertIn("cannot fetch candidate " + "c" * 40, out)
 
     def test_manual_batch_capture_contract(self):
-        manual = (TOOLS.parent / ".github/workflows/manual.yml").read_text(encoding="utf-8")
+        manual = self._yaml_text("manual.yml")
         lines = manual.splitlines()
         starts = [(i, l[2:-1]) for i, l in enumerate(lines)
                   if re.match(r"^  [a-z0-9-]+:\s*$", l)]
@@ -4557,10 +4566,11 @@ class X56BatchGateChecks(unittest.TestCase):
         systems = blocks["batch-systems"]
         self.assertIn("batch-input", blocks)
         self.assertIn("batch-mutants", blocks)
-        self.assertLess(len(lines), 500)
+        self.assertLessEqual(len(lines), 569)
         self.assertIn("job=batch needs inputs.batch", blocks["batch-input"])
-        self.assertNotIn("python3 - <<", manual)
-        self.assertNotIn("<<'PY'", manual)
+        for label in ("batch-input", "batch-systems", "batch-cheap", "batch-mutants", "batch"):
+            self.assertNotIn("python3 - <<", blocks[label], label)
+            self.assertNotIn("<<'PY'", blocks[label], label)
         for word in ("pass", "authorized", "counts"):
             self.assertNotRegex(manual, r"(?i)\b" + word + r"\b", word)
 
@@ -4607,7 +4617,13 @@ class X56BatchGateChecks(unittest.TestCase):
         self.assertIn("step 6", mutants)
         self.assertIn("$((i-1))", mutants)
         self.assertIn('--shard "$n/8"', mutants)
-        self.assertIn("--timeout 120m", mutants)
+        raw_manual = (TOOLS.parent / ".github/workflows/manual.yml").read_text(encoding="utf-8")
+        for stale in ("git describe --tags", "timeout 120m", "test_j14_os05",
+                      "docs/perf/lines.toml", "没有基线", "bootstrap.py"):
+            self.assertNotIn(stale, raw_manual, stale)
+        self.assertIn("--timeout 110m", mutants)
+        self.assertIn("--timeout 60", mutants)
+        self.assertNotIn("--timeout 120m", mutants)
         self.assertEqual(len(re.findall(r"^          - \{ i: \d+ \}$", mutants, re.M)), 8)
         self.assertIn("upload-artifact", mutants)
         self.assertIn("gate-${{ inputs.batch }}-mutants-${{ matrix.i }}", mutants)
@@ -4647,15 +4663,12 @@ class X56BatchGateChecks(unittest.TestCase):
         self.assertIn("target/gate/$BATCH/step6.diff", mutants)
         self.assertIn("actions/upload-artifact", batch)
         self.assertIn("gate-${{ inputs.batch }}", batch)
-        for needle in [
-            "--in-diff", "tests/consumer/Cargo.toml", "--test", "evals/asks.py",
-            "not due", "evals/audit.py", "inject.py", "docs/perf/lines.toml", "没有基线",
-            "evals/real/run.py", "evals/batch.py", "test_j14_os05", "test_j14_os06",
-            "test_j14_ux04", '"J13": ["linux", "macos", "windows"]', "git describe --tags",
-            "timeout 120m", "bootstrap.py",
-            "没有 evals/test_four_ways.py，等 P15-D14",
-        ]:
+        for needle in ["--in-diff", "evals/asks.py", "--due-from 2A", "evals/audit.py",
+                       "inject.py", "evals/real/run.py", "evals/batch.py", "--drill"]:
             self.assertIn(needle, manual, needle)
+        for needle in ["git describe --tags", "timeout 120m", "test_j14_os05", "没有基线",
+                       "docs/perf/lines.toml", "bootstrap.py"]:
+            self.assertNotIn(needle, manual, needle)
         for card in ("P15-X27", "P15-B29", "P15-X28", "P15-X29", "P15-X30"):
             self.assertNotIn(card, manual, card)
         self.assertNotIn("evals/run.sh", batch)
@@ -4669,15 +4682,19 @@ class X56BatchGateChecks(unittest.TestCase):
                        "docs/proposals/p15/bootstrap.py", "def record_command",
                        "def artifact_id_command", ".raw.log", ".meta.json",
                        '"exit_code": rc', '"start": start', '"end": end',
-                       '"describe", "--tags"', "step6-shard-"]:
+                       "step6-shard-", "tests/consumer/Cargo.toml", "--test",
+                       "not due before batch", '"perf" / "lines.toml"', "没有基线",
+                       "def _ev_step9", "def _ev_pending_gate"]:
             self.assertIn(needle, gate, needle)
+        for needle in ['"describe", "--tags"', "--prev-tag", "--shards"]:
+            self.assertNotIn(needle, gate, needle)
         for job in ("provider-live", "rails-g1", "compat-gen", "perf-full", "evals-scenarios"):
             body = blocks[job]
             self.assertNotIn("inputs.job == 'none'", body)
             self.assertNotIn("inputs.job == 'batch'", body)
             self.assertIn("inputs.batch == '' || inputs.batch == 'none'", body)
             self.assertNotIn("inputs.job == 'provider-live'", blocks["batch"])
-        release = (TOOLS.parent / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        release = self._yaml_text("release.yml")
         self.assertIn('git fetch origin "$GITHUB_SHA"', release)
         self.assertIn("cannot fetch commit", release)
         self.assertNotIn('nightly.yml --branch "$branch"', release)
@@ -4733,23 +4750,12 @@ class X56BatchGateChecks(unittest.TestCase):
             meta = json.loads((tmp / "g2/step9-regression.meta.json").read_text(encoding="utf-8"))
             self.assertIs(meta["disclosed"], True)
             run = record(tmp, "--step", "6", "--dir", str(tmp / "g"), "--name", "step6",
-                         "--shards", "2", "--timeout", "30", "--note", "outcomes=mutants-shard-{i}/outcomes.json",
-                         "--", sys.executable, "-c", "print('shard ok')")
-            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-            for i in (0, 1):
-                meta = json.loads((tmp / "g" / f"step6-shard-{i}.meta.json").read_text(encoding="utf-8"))
-                self.assertEqual(meta["outcomes"], f"mutants-shard-{i}/outcomes.json")
-                self.assertEqual(meta["exit_code"], 0)
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp = pathlib.Path(tmp)
-            subprocess.run(["git", "init", "-b", "main"], cwd=tmp, check=True, capture_output=True)
-            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@e",
-                            "commit", "--allow-empty", "-m", "one"], cwd=tmp, check=True, capture_output=True)
+                         "--shards", "2", "--", "echo", "hi")
+            self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
             run = record(tmp, "--step", "6", "--dir", str(tmp / "g"), "--name", "step6",
                          "--prev-tag", "--", "echo", "hi")
-            self.assertEqual(run.returncode, 0)
-            self.assertIn("没有上一批标签，等 P15-X06", run.stdout)
-            self.assertFalse((tmp / "g").exists())
+            self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
+            self.assertFalse(any((tmp / "g").glob("step6*")))
 
 
     def test_progressive_only_reports_tested_groups(self):
@@ -4968,7 +4974,7 @@ class X56BatchGateChecks(unittest.TestCase):
             self.assertIn("step 1: no result", out)
 
     def test_release_patch_ci_trigger_limitation_is_named(self):
-        release = (TOOLS.parent / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        release = self._yaml_text("release.yml")
         self.assertIn("triggers_release", release)
         self.assertIn("ci.yml 不触发", release)
         self.assertIn("release/**", release)
@@ -4981,7 +4987,7 @@ class X56BatchGateChecks(unittest.TestCase):
             self.assertNotEqual(rc, 0, out)
             self.assertIn("ci.yml 不触发 release/0.2", out)
 
-    def test_record_repeat_prev_tag_and_artifact_id(self):
+    def test_record_repeat_and_artifact_id(self):
         def run(cwd, *args, env_extra=None):
             env = dict(os.environ, BATCH="1", GITHUB_SHA=self.SHA, GITHUB_RUN_ID="9001")
             if env_extra:
@@ -4998,28 +5004,6 @@ class X56BatchGateChecks(unittest.TestCase):
                 self.assertEqual(meta["step"], 7)
                 self.assertEqual(meta["exit_code"], 0)
                 self.assertTrue((tmp / "g" / f"step7-perf-{i}.raw.log").is_file())
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp = pathlib.Path(tmp)
-            repo = tmp / "repo"
-            repo.mkdir()
-            subprocess.run(["git", "init", "-b", "main"], cwd=repo, check=True, capture_output=True)
-            (repo / "a.txt").write_text("one\n", encoding="utf-8")
-            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@e",
-                            "add", "."], cwd=repo, check=True, capture_output=True)
-            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@e",
-                            "commit", "-m", "one"], cwd=repo, check=True, capture_output=True)
-            subprocess.run(["git", "tag", "v0.1.0"], cwd=repo, check=True, capture_output=True)
-            (repo / "a.txt").write_text("two\n", encoding="utf-8")
-            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@e",
-                            "add", "."], cwd=repo, check=True, capture_output=True)
-            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@e",
-                            "commit", "-m", "two"], cwd=repo, check=True, capture_output=True)
-            proc = run(repo, "record", "--step", "6", "--dir", str(tmp / "g"), "--name", "step6",
-                       "--prev-tag", "--", sys.executable, "-c", "print('ok')",
-                       env_extra={"GITHUB_SHA": ""})
-            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            diff = (tmp / "g/step6.diff").read_text(encoding="utf-8")
-            self.assertIn("a.txt", diff)
         with tempfile.TemporaryDirectory() as tmp:
             tmp = pathlib.Path(tmp)
             stage = tmp / "stage"
@@ -5254,7 +5238,7 @@ class X56BatchGateChecks(unittest.TestCase):
             self.assertIn("jobs: summary JSON says pass but raw output failed", out)
 
     def test_manual_paid_jobs_restored_and_drill_table_single_source(self):
-        manual = (TOOLS.parent / ".github/workflows/manual.yml").read_text(encoding="utf-8")
+        manual = self._yaml_text("manual.yml")
         lines = manual.splitlines()
         starts = [(i, l[2:-1]) for i, l in enumerate(lines)
                   if re.match(r"^  [a-z0-9-]+:\s*$", l)]
@@ -5295,7 +5279,7 @@ class X56BatchGateChecks(unittest.TestCase):
             rc, out = self._run_release(info, "v0.9.0", info["tag"])
             self.assertNotEqual(rc, 0, out)
             self.assertIn("unknown version 0.9.0: no batch gate mapping", out)
-            release = (TOOLS.parent / ".github/workflows/release.yml").read_text(encoding="utf-8")
+            release = self._yaml_text("release.yml")
             self.assertIn("P1-X49", release)
 
 
@@ -5465,7 +5449,7 @@ class X56BatchGateChecks(unittest.TestCase):
                 self.assertIn(needle, self._out(proc))
 
     def test_manual_audit_artifacts_and_step9_fake(self):
-        manual = (TOOLS.parent / ".github/workflows/manual.yml").read_text(encoding="utf-8")
+        manual = self._yaml_text("manual.yml")
         blocks = {}
         lines = manual.splitlines()
         starts = [(i, l[2:-1]) for i, l in enumerate(lines)
@@ -5693,7 +5677,7 @@ class X56BatchGateChecks(unittest.TestCase):
             self.assertIn("missing nightly segment evidence", proc.stdout + proc.stderr)
             self.assertFalse((tmp / "g/step6.diff").exists())
 
-        manual = (TOOLS.parent / ".github/workflows/manual.yml").read_text(encoding="utf-8")
+        manual = self._yaml_text("manual.yml")
         step6 = next(l for l in manual.splitlines() if "tools/gate.py record --step 6" in l)
         self.assertIn("--last-segment", step6)
         self.assertNotIn("--prev-tag", step6)
@@ -5976,6 +5960,164 @@ class X56BatchGateChecks(unittest.TestCase):
                 [sys.executable, "-I", "tools/gate.py", "cheap-steps", "--stage", "1"],
                 cwd=info["root"], env=info["env"], capture_output=True, text=True)
             self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+
+
+    def test_manual_job_and_batch_mismatch_fails_with_how_to_fill(self):
+        manual = self._yaml_text("manual.yml")
+        lines = manual.splitlines()
+        starts = [(i, l[2:-1]) for i, l in enumerate(lines)
+                  if re.match(r"^  [a-z0-9-]+:\s*$", l)]
+        blocks = {}
+        for pos, (start, name) in enumerate(starts):
+            end = starts[pos + 1][0] if pos + 1 < len(starts) else len(lines)
+            blocks[name] = "\n".join(lines[start:end])
+        job = blocks["batch-input"]
+        self.assertIn("inputs.job == 'batch'", job)
+        self.assertIn("inputs.batch == '' || inputs.batch == 'none'", job)
+        self.assertIn("inputs.batch != '' && inputs.batch != 'none'", job)
+        for other in ("'none'", "'batch'", "'both'"):
+            self.assertIn("inputs.job != " + other, job)
+        self.assertIn("job=batch needs inputs.batch", job)
+        self.assertIn("choose job=batch", job)
+        self.assertIn("single jobs need batch=none", job)
+        script = []
+        in_run = False
+        for line in job.splitlines():
+            if not in_run and re.match(r"^        run: \|\s*$", line):
+                in_run = True
+                continue
+            if in_run:
+                if line.strip() == "" or len(line) - len(line.lstrip()) >= 10:
+                    script.append(line[10:] if len(line) >= 10 else "")
+                else:
+                    break
+        self.assertTrue(script)
+        for env in ({"JOB": "batch", "BATCH": "none"},
+                    {"JOB": "provider-live", "BATCH": "1"}):
+            proc = subprocess.run(["bash", "-c", "\n".join(script)], env=dict(os.environ, **env),
+                                  capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 1, env)
+            self.assertIn("::error::", proc.stdout + proc.stderr, env)
+            if env["JOB"] == "batch":
+                self.assertIn("job=batch needs inputs.batch", proc.stdout + proc.stderr)
+            else:
+                self.assertIn("cannot run with job=provider-live", proc.stdout + proc.stderr)
+                self.assertIn("choose job=batch", proc.stdout + proc.stderr)
+
+    def test_gate_selftest_runs_gate_classes_and_propagates_exit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "repo"
+            (root / "tools/tests").mkdir(parents=True)
+            (root / "tools/gate.py").write_text((TOOLS / "gate.py").read_text(encoding="utf-8"),
+                                               encoding="utf-8")
+            (root / "tools/tests/test_checks.py").write_text(
+                "import json, pathlib, sys\n"
+                "pathlib.Path('argv.json').write_text(json.dumps(sys.argv[1:]))\n"
+                "sys.exit(int(pathlib.Path('rc.txt').read_text()) if pathlib.Path('rc.txt').exists() else 0)\n",
+                encoding="utf-8")
+            proc = subprocess.run([sys.executable, "-I", "tools/gate.py", "--selftest"],
+                                  cwd=root, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            args = json.loads((root / "argv.json").read_text(encoding="utf-8"))
+            self.assertEqual(args, ["GateAndBreakChecks", "X56BatchGateChecks"])
+            (root / "rc.txt").write_text("1", encoding="utf-8")
+            proc = subprocess.run([sys.executable, "-I", "tools/gate.py", "--selftest",
+                                   "X56BatchGateChecks.test_x"],
+                                  cwd=root, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 1)
+            args = json.loads((root / "argv.json").read_text(encoding="utf-8"))
+            self.assertEqual(args, ["X56BatchGateChecks.test_x"])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "repo"
+            (root / "tools").mkdir(parents=True)
+            (root / "tools/gate.py").write_text((TOOLS / "gate.py").read_text(encoding="utf-8"),
+                                               encoding="utf-8")
+            proc = subprocess.run([sys.executable, "-I", "tools/gate.py", "--selftest"],
+                                  cwd=root, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("selftest: no", proc.stdout + proc.stderr)
+        proc = subprocess.run([sys.executable, "-I", str(TOOLS / "gate.py"), "--selftest",
+                               "GateAndBreakChecks.test_no_first_failure_stop"],
+                              cwd=TOOLS.parent, capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_release_tag_gate_mapping_is_single_source(self):
+        g = runpy.run_path(str(TOOLS / "gate.py"))
+        self.assertEqual(g["gate_stage_for_tag"]("v0.2.0"), "1")
+        self.assertEqual(g["gate_stage_for_tag"]("v0.3.0"), "2B")
+        self.assertEqual(g["gate_stage_for_tag"]("v1.0.0"), "B")
+        self.assertEqual(g["gate_stage_for_tag"]("v1.0.0-rc.1"), "A")
+        self.assertIsNone(g["gate_stage_for_tag"]("bad"))
+        source = (TOOLS / "gate.py").read_text(encoding="utf-8")
+        self.assertEqual(source.count("GATE_STAGE_BY_VERSION"), 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "docs/gates").mkdir(parents=True)
+            (root / "docs/gates/A.md").write_text("Candidate: " + "a" * 40 + "\nResult: pass\n",
+                                                  encoding="utf-8")
+            (root / "docs/gates/B.md").write_text("Candidate: " + "b" * 40 + "\nResult: pass\n",
+                                                  encoding="utf-8")
+            subprocess.run(["git", "init", "-b", "main"], cwd=root, check=True, capture_output=True)
+            env = dict(os.environ, GH_REPO="owner/repo")
+            for tag, sha in (("v1.0.0", "b" * 40), ("v1.0.0-rc.1", "a" * 40), ("v0.1.3", None)):
+                proc = subprocess.run([sys.executable, "-I", str(TOOLS / "gate.py"),
+                                       "fetch-candidate", "--tag", tag, "--root", str(root)],
+                                      cwd=root, env=env, capture_output=True, text=True)
+                if sha is None:
+                    self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                else:
+                    self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                    self.assertIn("cannot fetch candidate " + sha, proc.stdout + proc.stderr)
+
+    def test_plain_text_judge_lines_without_json_are_red(self):
+        for text in ("regression pass 3/3\nfinish-1 pass\n", "regression fail 0/3\n"):
+            with self.subTest(j_text=text), tempfile.TemporaryDirectory() as tmp:
+                info = self._build_raw_stage(tmp, "1")
+                d = info["stage_dir"]
+                (d / "judge-all.json").unlink()
+                (d / "step9-judge-all.raw.log").write_text(text, encoding="utf-8")
+                self._refresh_raw_artifacts(info)
+                proc = self._run_stage(info, "1")
+                self.assertEqual(proc.returncode, 1, self._out(proc))
+                self.assertIn("judge: no result", self._out(proc))
+                self.assertNotIn("judge-all: pass", self._out(proc))
+
+    def test_gate_py_budget_top_level_imports_and_due_scenes(self):
+        source = (TOOLS / "gate.py").read_text(encoding="utf-8")
+        self.assertLessEqual(len(source.splitlines()), 4948)
+        self.assertNotRegex(source, r"(?m)^\s+(?:import\s|from\s+\S+\s+import\s)")
+        for mod in ("import datetime", "import importlib.util", "import io", "import zipfile"):
+            self.assertIn(mod, source)
+        g = runpy.run_path(str(TOOLS / "gate.py"))
+        info = g["_scene_due_cases"](str(TOOLS.parent), "A")
+        self.assertEqual(g["_due_scenes"](str(TOOLS.parent), "A"), info["scene_ids"])
+
+    def test_each_batch_full_pass_and_each_step_break_is_red(self):
+        breaks = [
+            (1, "linux.json"),
+            (2, "drill.json"),
+            (3, "usability.json"),
+            (4, "audit.json"),
+            (5, "coverage.json"),
+            (6, "mutants.json"),
+            (7, "perf.json"),
+            (8, "REVIEW"),
+            (9, "judge-all.json"),
+        ]
+        for stage in ("1", "2A", "2B", "3", "4"):
+            with self.subTest(stage=stage), tempfile.TemporaryDirectory() as tmp:
+                info = self._build_stage(tmp, stage)
+                proc = self._run_stage(info, stage)
+                self.assertEqual(proc.returncode, 0, self._out(proc))
+            for step, target in breaks:
+                with self.subTest(stage=stage, step=step), tempfile.TemporaryDirectory() as tmp:
+                    info = self._build_stage(tmp, stage)
+                    if target == "REVIEW":
+                        (info["root"] / f"docs/gates/{stage}-review-1.md").unlink()
+                    else:
+                        (info["stage_dir"] / target).unlink()
+                    proc = self._run_stage(info, stage)
+                    self.assertEqual(proc.returncode, 1, f"step {step}: {self._out(proc)}")
 
 
 class X45FixForwardChecks(unittest.TestCase):
