@@ -1041,7 +1041,6 @@ def run_python_test(root, path, cls, func, system, name=None):
                or bool(re.search(r"\b[1-9]\d*\s+skipped\b", out)))
     ok = r.returncode == 0 and not no_tests and not skipped
     return {"name": name or func, "status": "passed" if ok else "failed", "output": out}, None
-
 def _file_has_via_async(root, rel, target):
     if not rel:
         return False
@@ -1052,10 +1051,7 @@ def _file_has_via_async(root, rel, target):
         return False
     return any(mk.get("async") and mk.get("log") == target
                for mk in _collect_markers_from_texts([(rel, text)]))
-
-
 LAST_GATE_TESTS = {}
-
 def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
     reg = load_registry(root)
     cards = load_cards(root)
@@ -1068,7 +1064,6 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
     pieces = reg.get("pieces") or []
     piece_order = [p.get("id") for p in pieces if isinstance(p, dict) and p.get("id")]
     status = {"green": {}, "total": {}, "waits": {}}
-
     data = None
     if results_path:
         data, err = load_results(results_path, root)
@@ -1086,7 +1081,6 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
                     errors.append(f"results are for another system: {data.get('system')}")
     tests = {e.get("name"): matched_result(data, e.get("name"), root, case_files(cards.get(e.get("card")), e.get("name")))
              for e in entries if isinstance(e.get("name"), str)} if data else {}
-
     eval_out = eval_lines(root, merged)
     for line in eval_out:
         infos.append(line)
@@ -1275,7 +1269,6 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
             errors.append(f"not crossed yet: {disp}")
         else:
             infos.append(f"not crossed yet: {disp}")
-
     if nobody:
         if last_all:
             for sym in sorted(nobody):
@@ -1313,7 +1306,6 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
             if isinstance(rs, dict) and system in (row.get("systems") or ALL_OS):
                 LAST_GATE_TESTS[nm] = dict(rs)
     return errors, infos
-
 def cmd_gate(a, root):
     system = a.on
     if getattr(a, "merged", None):
@@ -1341,7 +1333,6 @@ def cmd_gate(a, root):
     for line in infos:
         print(line)
     return 1 if errors else 0
-
 def _judged_now(root, reg, cards, system, merged, runner_os=None):
     judged, excluded = [], []
     for e in reg.get("outer", []):
@@ -1354,7 +1345,6 @@ def _judged_now(root, reg, cards, system, merged, runner_os=None):
         else:
             excluded.append(name)
     return judged, excluded
-
 def write_nextest_config(root, path, default_filter):
     base = (root / ".config/nextest.toml").read_text(encoding="utf-8")
     line = "default-filter = " + json.dumps(default_filter)
@@ -1373,7 +1363,6 @@ def write_nextest_config(root, path, default_filter):
         p = root / p
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text("\n".join(out) + "\n", encoding="utf-8")
-
 def cmd_filter(a, root):
     system = a.on
     reg = load_registry(root)
@@ -2081,10 +2070,10 @@ def main(argv=None):
     ap.add_argument("--root", default=os.environ.get("REPO_ROOT") or str(DEFAULT_ROOT))
     ap.add_argument("--merged", default=None)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("gate", "filter", "mine", "scan", "report", "proof", "red-cmd", "single"):
+    for name in ("gate", "due", "filter", "mine", "scan", "report", "proof", "red-cmd", "single"):
         p = sub.add_parser(name)
         p.add_argument("--merged", default=argparse.SUPPRESS)
-        if name in ("gate", "filter", "mine", "report"):
+        if name in ("gate", "due", "filter", "mine", "report"):
             p.add_argument("--on", default="linux")
             p.add_argument("--runner-os", default=None)
         if name == "filter":
@@ -2120,6 +2109,17 @@ def main(argv=None):
     if reg is not None and not isinstance(load_json(reg), dict):
         print(f"cannot read {reg.relative_to(root)}")
         return 1
+    if a.cmd == "due":
+        merged = {x for x in (a.merged or "").split(",") if x}
+        if not merged:
+            merged, err = history_state(root)
+            if err:
+                print(err, file=sys.stderr); return 1
+        reg, cards = load_registry(root), load_cards(root)
+        for e in reg.get("outer", []):
+            if isinstance(e, dict) and outer_due(root, cards, e, a.on, merged, a.runner_os):
+                print(e.get("name"))
+        return 0
     if a.cmd == "gate":
         return cmd_gate(a, root)
     if a.cmd == "filter":
