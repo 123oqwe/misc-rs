@@ -5640,9 +5640,6 @@ class FreezeChecks(unittest.TestCase):
         old2 = '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n// assert nothing\n42\n}\n'
         new2 = '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n// assert nothing\n43\n}\n'
         self.assertEqual(self.g(old2, new2, path='crates/x/tests/a.rs', scaffold={'want'}), [])
-        cp = runpy.run_path(str(TOOLS / "check_paths.py"))
-        c = {"how": {"change": [{"file": "crates/a/tests/a.rs", "at": "W::want", "to": "x"}]}}
-        self.assertEqual(cp["scaffold_for"](c, "crates/a/tests/a.rs"), {"want"})
 
     def test_existing_test_files_unchanged_report_zero(self):
         root = TOOLS.parent

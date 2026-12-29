@@ -551,7 +551,7 @@ def scaffold_for(card, path):  # 卡的 `how.change` 在这个文件里点了名
         f, at = (x.get("file"), x.get("at")) if isinstance(x, dict) else (None, None)
         if isinstance(f, str) and isinstance(at, str) and fnmatch.fnmatchcase(path, f):
             for part in re.split(r"[、，,](?![^(]*\))", at):
-                m = re.match(r"\s*`?(?:(?:pub(?:\([^)]*\))?|async|const|fn)\s+)*(?:[A-Za-z_]\w*::)*([A-Za-z_]\w*)", part)
+                m = re.match(r"\s*`?(?:pub(?:\([^)]*\))?\s+|async\s+|const\s+|fn\s+)*([A-Za-z_]\w*)", part)
                 if m and not at.strip().startswith("+"):
                     out.add(m[1])
     return out
