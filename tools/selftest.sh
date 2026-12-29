@@ -132,6 +132,9 @@ def stop_tree(proc):
 
 # 等：每个子进程最多等 OA_SELFTEST_LIMIT 秒（默认 480），超时连它起的进程一起停。
 def wait_one(proc, deadline):
+    rc = proc.poll()
+    if rc is not None:
+        return rc, False
     remaining = deadline - time.monotonic()
     if remaining > 0:
         try:
