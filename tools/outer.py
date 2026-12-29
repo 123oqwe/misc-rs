@@ -149,7 +149,6 @@ def entry_lane(e):
     if on:
         return "ci"
     return "ci"
-
 def entry_systems(e, cards):
     on = e.get("on") or []
     if on:
@@ -157,7 +156,6 @@ def entry_systems(e, cards):
     card = cards.get(e.get("card"))
     oses = [x for x in ((card or {}).get("os") or []) if x in ALL_OS]
     return oses or ["linux"]
-
 
 def outer_due(root, cards, e, system, merged, runner_os=None):
     """One shared rule for whether an outer check is due in this run."""
@@ -182,11 +180,9 @@ def outer_due(root, cards, e, system, merged, runner_os=None):
         return system == "hand" and by_done
     return False
 
-
 def piece_id(e):
     stage = str(e.get("stage", "")).replace("-", "")
     return f"{e.get('block')}-{stage}"
-
 
 def classify_result(res, name, commit=None, expected_commit=None):
     """逐条核对测试名、阶段、提交和失败类型；只有真实断言失败算红。"""
@@ -224,10 +220,8 @@ def classify_result(res, name, commit=None, expected_commit=None):
         return {"state": "blocked", "reason": "passed"}
     return {"state": "blocked", "reason": f"unknown status {status}"}
 
-
 def classify_red(res, name, commit=None, expected_commit=None):
     return classify_result(res, name, commit, expected_commit)
-
 
 def eval_lines(root, merged=None):
     root = pathlib.Path(root)
@@ -242,7 +236,6 @@ def eval_lines(root, merged=None):
                 continue
         out.append(f"judged at the batch gate: {e.get('name')} (real model)")
     return out
-
 
 def load_results(path, root):
     p = pathlib.Path(path)
@@ -291,7 +284,6 @@ def load_results(path, root):
 
 _TEST_FILE_CACHE = {}
 
-
 def _test_file_index(root):
     key = str(root)
     if key in _TEST_FILE_CACHE:
@@ -312,7 +304,6 @@ def _test_file_index(root):
     _TEST_FILE_CACHE[key] = idx
     return idx
 
-
 def find_test_file(root, name):
     if not name:
         return None
@@ -320,7 +311,6 @@ def find_test_file(root, name):
 
 
 _PKG_CACHE = {}
-
 
 def _nearest_package(root, rel):
     p = (root / rel).parent
@@ -340,7 +330,6 @@ def _nearest_package(root, rel):
             break
         p = p.parent
     return None, None, ""
-
 
 def _binary_candidates(root, rel):
     if not rel:
@@ -381,7 +370,6 @@ def _binary_candidates(root, rel):
                     out.add(target)
     out.add(rel)
     return out
-
 def matched_result(data, name, root, paths=None):
     if not data or not name:
         return None
@@ -413,7 +401,6 @@ def matched_result(data, name, root, paths=None):
             break
     return best
 
-
 def _read_seam_log(seam_dir, name):
     if not seam_dir:
         return None
@@ -433,7 +420,6 @@ def _read_seam_log(seam_dir, name):
             except OSError:
                 pass
     return None
-
 
 def _parse_log(text):
     if text:
@@ -571,10 +557,8 @@ def _strip_code(text, keep_strings=False, drop_cfg_test=True):
         s = "".join(res)
     return s
 
-
 def area_patterns(reg):
     return reg.get("areas") or {}
-
 
 def area_of(path, reg):
     rel = path if isinstance(path, str) else str(path)
@@ -590,7 +574,6 @@ def area_of(path, reg):
             if pat.endswith("/*") and rel.startswith(pat[:-1]):
                 return area
     return None
-
 
 def src_files(root):
     out = []
@@ -608,7 +591,6 @@ def src_files(root):
 
 _SRC_TEXT_CACHE = {}
 
-
 def source_texts(root):
     key = str(root)
     cached = _SRC_TEXT_CACHE.get(key)
@@ -617,7 +599,6 @@ def source_texts(root):
     out = [(rel, p.read_text(encoding="utf-8", errors="replace")) for rel, p in src_files(root)]
     _SRC_TEXT_CACHE[key] = out
     return out
-
 
 def _func_calls_and_marked(root):
     texts = source_texts(root)
@@ -655,7 +636,6 @@ def _func_calls_and_marked(root):
 
 
 
-
 def _caller_short(caller_rel):
     parts = caller_rel.split("/")
     if "src" in parts:
@@ -673,7 +653,6 @@ def _caller_short(caller_rel):
         return tail[0].rsplit(".", 1)[0]
     return caller_rel
 
-
 def _seam_decls(texts):
     seams = {}
     for rel, text in texts:
@@ -681,7 +660,6 @@ def _seam_decls(texts):
         for m in re.finditer(r'\bseam!\s*\(\s*([A-Za-z_]\w*)\s*:\s*(?:"([^"]+)"|(?:async\s+)?fn)', code):
             seams[m.group(1)] = m.group(2) or m.group(1)
     return seams
-
 
 def _collect_markers_from_texts(texts, seams=None):
     if seams is None:
@@ -734,7 +712,6 @@ def _collect_markers_from_texts(texts, seams=None):
             rec(seams.get(ident, ident), enclosing(m.start()), m.start(), asyn=True)
     return out
 
-
 def _uses_target(caller_text, caller_rel, marker):
     caller_crate = caller_rel.split("/")[1] if caller_rel.startswith("crates/") else ""
     if caller_crate and caller_crate == marker.get("crate"):
@@ -751,14 +728,12 @@ def _uses_target(caller_text, caller_rel, marker):
                 return True
     return False
 
-
 def _call_matches_marker(mod, fn, caller_rel, caller_text, marker):
     if fn != marker.get("fn"):
         return False
     if mod not in (marker.get("mods") or set()):
         return False
     return _uses_target(caller_text, caller_rel, marker)
-
 
 def _marker_called(marker, texts, calls, text_by_rel):
     for caller_rel, target, _ln in calls:
@@ -787,12 +762,10 @@ def _marker_called(marker, texts, calls, text_by_rel):
                     return True
     return False
 
-
 def _git_lines(root, args):
     r = subprocess.run(["git"] + args, cwd=root, capture_output=True, text=True,
                        encoding="utf-8", errors="replace")
     return r.stdout if r.returncode == 0 else ""
-
 
 def marker_removed_errors(root):
     errs = []
@@ -831,7 +804,6 @@ def marker_removed_errors(root):
             if not current_by_file_fn.get((rel, fn)):
                 errs.append(f'跨块的函数记号没了: {mk.get("log")} ({rel}::{fn})')
     return list(dict.fromkeys(errs))
-
 
 def compute_cross(root, reg, cards, merged):
     """返回 (uncovered_edges, ambiguous_calls, ambiguous_areas, nobody, marked)."""
@@ -919,7 +891,6 @@ def compute_cross(root, reg, cards, merged):
             if mk["log"] not in nobody:
                 nobody.append(mk["log"])
     return uncovered, ambiguous_calls, ambiguous_areas, nobody, marked
-
 def scan_errors(root, reg, cards, merged):
     errors = []
     stub_errors = 0
@@ -1003,7 +974,6 @@ def scan_errors(root, reg, cards, merged):
 
 _PY_TEST_CACHE = {}
 
-
 def _python_test_index(root):
     key = str(root)
     if key in _PY_TEST_CACHE:
@@ -1029,7 +999,6 @@ def _python_test_index(root):
     _PY_TEST_CACHE[key] = idx
     return idx
 
-
 def python_test_for(root, name):
     """Find a Python test function in tests/, crates/, tools/tests/ using ast."""
     if not name:
@@ -1037,7 +1006,6 @@ def python_test_for(root, name):
     return _python_test_index(root).get(name)
 def python_is_browser(path):
     return "crates/agent-gateway/tests/ui/" in pathlib.Path(path).as_posix()
-
 
 def run_python_test(root, path, cls, func, system, name=None):
     if python_is_browser(path) and system != "linux":
@@ -1065,7 +1033,6 @@ def run_python_test(root, path, cls, func, system, name=None):
     ok = r.returncode == 0 and not no_tests and not skipped
     return {"name": name or func, "status": "passed" if ok else "failed", "output": out}, None
 
-
 def _file_has_via_async(root, rel, target):
     if not rel:
         return False
@@ -1079,7 +1046,6 @@ def _file_has_via_async(root, rel, target):
 
 
 LAST_GATE_TESTS = {}
-
 
 def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
     reg = load_registry(root)
@@ -1405,7 +1371,6 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
             LAST_GATE_TESTS[nm] = dict(rs)
     return errors, infos
 
-
 def cmd_gate(a, root):
     system = a.on
     if getattr(a, "merged", None):
@@ -1433,7 +1398,6 @@ def cmd_gate(a, root):
         print(line)
     return 1 if errors else 0
 
-
 def cmd_due(a, root):
     system = a.on
     if getattr(a, "merged", None):
@@ -1451,7 +1415,6 @@ def cmd_due(a, root):
         print(n)
     return 0
 
-
 def _judged_now(root, reg, cards, system, merged, runner_os=None):
     judged, excluded = [], []
     for e in reg.get("outer", []):
@@ -1464,7 +1427,6 @@ def _judged_now(root, reg, cards, system, merged, runner_os=None):
         else:
             excluded.append(name)
     return judged, excluded
-
 
 def write_nextest_config(root, path, default_filter):
     base = (root / ".config/nextest.toml").read_text(encoding="utf-8")
@@ -1484,7 +1446,6 @@ def write_nextest_config(root, path, default_filter):
         p = root / p
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text("\n".join(out) + "\n", encoding="utf-8")
-
 
 def cmd_filter(a, root):
     system = a.on
@@ -1533,7 +1494,6 @@ def cmd_filter(a, root):
 
 _BODY_CACHE = {}
 
-
 def _body_present(root, name):
     key = (str(root), name)
     if key in _BODY_CACHE:
@@ -1555,7 +1515,6 @@ def _body_present(root, name):
     _BODY_CACHE[key] = False
     return False
 
-
 def _first_commit_sha(root):
     sha = os.environ.get("first_sha") or os.environ.get("FIRST_SHA")
     if sha:
@@ -1571,14 +1530,12 @@ def _first_commit_sha(root):
                 return lines[0].strip()
     return ""
 
-
 def _git_show_text(root, sha, rel):
     if not sha:
         return None
     r = subprocess.run(["git", "show", f"{sha}:{rel}"], cwd=root,
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
     return r.stdout if r.returncode == 0 else None
-
 
 def _proof_assertion_reason(out, root=None, first_sha=None):
     if not out or not out.strip():
@@ -1632,7 +1589,6 @@ def _proof_assertion_reason(out, root=None, first_sha=None):
             return "", f"{pref.strip()} at {rel}:{line_no}:{col_no}"
     return (msg or f"panicked at {rel}:{line_no}:{col_no}")[:2000], ""
 
-
 def _python_log_results(first_dir):
     out = {}
     if not first_dir.is_dir():
@@ -1676,7 +1632,6 @@ def _python_log_results(first_dir):
                 out.setdefault(fn, [])
                 out[fn].append((False, "", f"pytest ERROR {reason.strip()} at {path}::{fn}"))
     return out
-
 def _pr_body(root):
     bf = os.environ.get("PR_BODY_FILE")
     if bf:
@@ -2245,6 +2200,22 @@ def cmd_report(a, root):
         merged = {x for x in a.merged.split(",") if x}
     rp = a.results or str(root / "target/outer" / f"results-{a.on}.json")
     data, _ = load_results(rp, root)
+    rp_path = pathlib.Path(rp)
+    if not rp_path.is_absolute():
+        rp_path = root / rp_path
+    sys_data = {}
+    if rp_path.is_dir():
+        for cp in sorted(rp_path.rglob("*.json")):
+            try:
+                d = json.loads(cp.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(d, dict) and isinstance(d.get("tests"), list):
+                sys = d.get("system") or ("linux" if "linux" in cp.name else "macos" if "macos" in cp.name else "windows" if "windows" in cp.name else a.on)
+                sys_data.setdefault(sys, []).extend(d["tests"])
+    elif isinstance(data, dict):
+        d_sys = data.get("system") or a.on
+        sys_data[d_sys] = data.get("tests") or []
     sha = a.sha or git_head(root)
     repo = os.environ.get("GITHUB_REPOSITORY") or "123oqwe/openagent"
     pieces = [p for p in (reg.get("pieces") or []) if isinstance(p, dict)]
@@ -2280,16 +2251,38 @@ def cmd_report(a, root):
         total = len(required)
         if total == 0:
             continue
-        resolved = {n: matched_result(data, n, root) for n in required}
+        entry_by_nm = {e.get("name"): e for e in entries if isinstance(e, dict)}
+        bridge_sys = {}
+        if not lane_entries:
+            for row in _bridge_rows(root):
+                if row.get("owner") in set(p.get("cards") or []) or any(
+                        x in set(p.get("cards") or []) for x in row.get("providers") or []):
+                    bridge_sys[row.get("selector")] = row.get("systems") or list(ALL_OS)
+        no_res = set()
+        resolved = {}
         for n in required:
-            if resolved.get(n) is None:
-                py = python_test_for(root, n)
-                if py is not None:
-                    pres, why = run_python_test(root, py[0], py[1], py[2], "linux", name=n)
-                    if pres is not None and not why:
-                        resolved[n] = pres
-        green = [n for n in required if (resolved.get(n) or {}).get("status") == "passed"
-                 and not SKIP_LINE_RE.search((resolved.get(n) or {}).get("output") or "")]
+            e = entry_by_nm.get(n)
+            systems_n = entry_systems(e, cards) if e is not None else bridge_sys.get(n, list(ALL_OS))
+            results_n = []
+            for sys in systems_n:
+                if sys not in sys_data:
+                    no_res.add(sys)
+                    results_n = None
+                    break
+                r = matched_result({"tests": sys_data[sys]}, n, root)
+                if r is None:
+                    no_res.add(sys)
+                    results_n = None
+                    break
+                results_n.append(r)
+            if results_n is not None and results_n:
+                if all(r.get("status") == "passed" and not SKIP_LINE_RE.search(r.get("output") or "") for r in results_n):
+                    resolved[n] = {"status": "passed", "output": ""}
+                else:
+                    resolved[n] = next(r for r in results_n if r.get("status") != "passed")
+            elif results_n is not None:
+                resolved[n] = None
+        green = [n for n in required if (resolved.get(n) or {}).get("status") == "passed"]
         missing = [n for n in required if n not in green]
         wait_cards = sorted({b for e in waiting for b in e.get("by") or [] if b not in merged})
         state = "success" if not missing else "pending"
@@ -2314,6 +2307,8 @@ def cmd_report(a, root):
             desc += f", {len(waiting)} waits for {fit('', wait_cards)}"
         if missing:
             desc += "; not green: " + fit("", missing)
+        if no_res:
+            desc += "; no result from " + ", ".join(sorted(no_res))
         if len(desc) > 140:
             desc = desc[:139] + "…"
         args = ["gh", "api", "--method", "POST", f"repos/{repo}/statuses/{sha}",
