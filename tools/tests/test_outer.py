@@ -1453,7 +1453,7 @@ class OuterOwnerDecisionsChecks(unittest.TestCase):
                 self.assertEqual(total, 6)
                 self.assertEqual(j, judged, (system, r.stderr))
                 self.assertEqual(j + e, total)
-                self.assertIn("test(=", r.stdout)
+                self.assertIn("test(/(^|::)", r.stdout)
 
     def test_python_outer_check_runs_green_and_negative(self):
         cards = outer_cards() + [mkcard("P15-L08", stage="1"), mkcard("P15-L09", stage="1"),
