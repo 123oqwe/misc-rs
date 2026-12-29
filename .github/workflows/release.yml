@@ -105,10 +105,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: startsWith(github.ref, 'refs/tags/')
         with:
-          # 候选提交可能在压平合并后已从分支上删除，需要一个带仓库只读令牌的
-          # 本地凭据让下一步 git fetch origin <sha> 能取到它（令牌由 checkout 写入
-          # 本地 git 配置，不经命令行或日志传出）。
-          persist-credentials: true
+          ref: main
+          persist-credentials: false
           fetch-depth: 0
       - name: fetch this commit
         if: startsWith(github.ref, 'refs/tags/')
@@ -127,7 +125,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           # 读 [workspace.package] 这一节里的第一个 version = "..."。
-          version=$(awk -F'"' '/^\[/ { in_pkg = ($0 == "[workspace.package]") } in_pkg && /^version *=/ { print $2; exit }' Cargo.toml)
+          version=$(git show "$GITHUB_SHA:Cargo.toml" | awk -F'"' '/^\[/ { in_pkg = ($0 == "[workspace.package]") } in_pkg && /^version *=/ { print $2; exit }')
           if [ -z "$version" ]; then
             echo "::error::no version found in [workspace.package] of Cargo.toml"
             exit 1

@@ -115,7 +115,7 @@ fn release_gate_names_wrong_commit_batch_and_missing_evidence() {
 fn release_fetches_candidate_with_credentials_and_no_pr_fallback() {
     let body = job("check-version");
     assert!(
-        body.contains("persist-credentials: true"),
+        body.contains("ref: main"),
         "candidate fetch needs the checkout token so git fetch can reach a deleted branch commit"
     );
     assert!(body.contains("fetch-depth: 0"));
@@ -137,8 +137,8 @@ fn release_check_version_permissions_token_and_explicit_fetch() {
         "check-version must not request pull-requests: read"
     );
     assert!(
-        body.contains("persist-credentials: true"),
-        "checkout must keep the token for fetch"
+        body.contains("ref: main"),
+        "checkout must use the trusted main workflow tree"
     );
     assert!(
         body.contains("fetch-depth: 0"),
@@ -158,7 +158,7 @@ fn release_check_version_permissions_token_and_explicit_fetch() {
 fn release_patch_requires_release_branch_ci_push_three_systems() {
     let body = job("check-version");
     assert!(
-        body.contains("--event push"),
+        body.contains("gh run list --workflow ci.yml --branch \"$branch\" --event push --commit \"$GITHUB_SHA\""),
         "patch releases may only use a push-triggered ci.yml run on release/X.Y"
     );
     assert!(
