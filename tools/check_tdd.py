@@ -50,7 +50,7 @@ def is_fixture(p, fixtures):
                (any(ch in f for ch in "*?[") and fnmatch.fnmatchcase(p, f)) for f in fixtures)
 def first_ok(p, allowed, fixtures):
     return p in allowed or is_fixture(p, fixtures)
-HOOK = re.compile(r"setUp|tearDown|(?:setup|teardown)_|pytest|load_tests$|run$|\*$")  # 测试框架自己会去叫的名字
+HOOK = re.compile(r"^(?:setUp|tearDown|setUpClass|tearDownClass|setUpModule|tearDownModule|setUpTestData|setup_module|teardown_module|setup_class|teardown_class|setup_method|teardown_method|setup_function|teardown_function|pytest_(?:configure|sessionstart|sessionfinish|collection_modifyitems|addoption|cmdline_main|runtest_[a-z_]+)|load_tests|run)$")  # 测试框架自己会去叫的名字
 def _py_names(src):  # {(哪个类里, 名字): [(哪一类, 内容)…]}，没名字的语句记在 None 下；只看意思，不看空格、注释
     out = {}
     put = lambda scope, name, kind, what: out.setdefault((scope, name), []).append((kind, what))
@@ -90,7 +90,7 @@ def _late_py(before, after, mine, scaffold, add):  # 开始写实现以后，这
             ok = scaffold and kinds == {"def"} and len(was) == len(now) and key not in mine and not (hook and (home or not scope))
         elif hook or (not scope and hasattr(builtins, root)):  # 新名字盖住框架的、Python 自带的
             ok = False
-        elif kinds == {"class"} or (kinds == {"def"} and name.startswith("test")):
+        elif kinds == {"class"} or (kinds == {"def"} and name.startswith("test_")):
             ok = add and (kinds == {"def"} or not scope)
         elif kinds == {"import"} and add:
             same = [x for (s, n), v in old.items() if not s and n and n.split(".")[0] == root for x in v]
@@ -100,7 +100,7 @@ def _late_py(before, after, mine, scaffold, add):  # 开始写实现以后，这
                 new_ok = nw.startswith("0  ") and nw[3:].split()[0].startswith(root)
                 ok = not scope and old_ok and new_ok
             else:
-                ok = not scope and bool(name) and "." in name or (not scope and bool(name) and not same)
+                ok = not scope and bool(name) and name not in ("*", "load_tests")
         else:
             ok = scaffold and not home
         if not ok:

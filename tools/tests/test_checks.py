@@ -2673,6 +2673,7 @@ class P15GuardChecks(unittest.TestCase):
          ("已有 unittest.mock，再 import unittest", {}, [t("import a.b\n" + A), W, t("import a.b\nimport a\n" + B)], 0),
          ("别的文件冲突，测试照样", {T: OLD, "z": "0\n"}, [t(NEW), {**W, "z": "1\n"}, ("主干", {"z": "2\n"}), ("合并", {"z": "3\n"})], 0),
          ("从主干那头合过来", {T: OLD}, [t(NEW), W, ("主干", {T: "import re\n" + OLD}), ("反着合并", {})], 0),
+         ("老文件：实现时改 setUpClass", {T: "import unittest\nclass Old(unittest.TestCase):\n    @classmethod\n    def setUpClass(cls):\n        cls.x = 1\n    def test_old(self):\n        self.assertEqual(self.x, 1)\n"}, [t("import unittest\nclass Old(unittest.TestCase):\n    @classmethod\n    def setUpClass(cls):\n        cls.x = 1\n    def test_old(self):\n        self.assertEqual(self.x, 1)\n    def test_new(self):\n        self.assertEqual(self.x, 1)\n"), {**W, T: "import unittest\nclass Old(unittest.TestCase):\n    @classmethod\n    def setUpClass(cls):\n        cls.x = 2\n    def test_old(self):\n        self.assertEqual(self.x, 1)\n    def test_new(self):\n        self.assertEqual(self.x, 1)\n"}], 1, "edits"),
         ]
         def one(e):
             name, base, steps, want, *opt = e
@@ -2706,7 +2707,7 @@ class P15GuardChecks(unittest.TestCase):
         wrong = [r for r in R if bool(r[2]) != bool(r[1])]
         for n, w, got in wrong:
             self.assertFalse(wrong, (n, w, got))
-        self.assertEqual(len(R), 75)
+        self.assertEqual(len(R), 76)
 
 def real_cards():
     cards = {}
