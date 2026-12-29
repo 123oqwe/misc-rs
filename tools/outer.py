@@ -1431,7 +1431,6 @@ def _git_show_text(root, sha, rel):
     r = subprocess.run(["git", "show", f"{sha}:{rel}"], cwd=root,
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
     return r.stdout if r.returncode == 0 else None
-
 def _proof_assertion_reason(out, root=None, first_sha=None):
     if not out or not out.strip():
         return "", "no test output"
@@ -1482,7 +1481,6 @@ def _proof_assertion_reason(out, root=None, first_sha=None):
         if msg.startswith(pref):
             return "", f"{pref.strip()} at {rel}:{line_no}:{col_no}"
     return (msg or f"panicked at {rel}:{line_no}:{col_no}")[:2000], ""
-
 def _python_log_results(first_dir):
     """首轮日志里每条 Python 用例：[(passed / failed, 那一段原文, 不算断言红的理由)]。"""
     out, ok = {}, r"(?:\[[^\]]*\])?"
@@ -1524,7 +1522,6 @@ def _pr_body(root):
         except OSError:
             return ""
     return os.environ.get("OA_PR_BODY", "")
-
 
 def _trial_run_ok(root, name, body, run_spec="", card_runs=None):
     trials = {}
