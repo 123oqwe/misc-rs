@@ -628,24 +628,6 @@ def source_texts(root):
     return out
 def _func_calls_and_marked(root):
     texts = source_texts(root)
-    marked = {}      # symbol -> defining rel
-    for rel, text in texts:
-        code = _strip_code(text, keep_strings=True)
-        stem = pathlib.PurePosixPath(rel).stem
-        parent = pathlib.PurePosixPath(rel).parent.name
-        modname = parent if stem == "mod" else stem
-        for m in re.finditer(r'\b(?:mark|hit)!\s*\(\s*"([^"]+)"', code):
-            raw = m.group(1)
-            sym = raw if "::" in raw else f"{modname}::{raw}"
-            marked.setdefault(sym, rel)
-            if raw != sym:
-                marked.setdefault(raw, rel)
-        for m in re.finditer(r'\bvia!\s*\(\s*([A-Za-z_]\w*)', code):
-            before = code[:m.start()]
-            fm = list(re.finditer(r"\bfn\s+([A-Za-z_]\w*)\s*\(", before))
-            fn = fm[-1].group(1) if fm else ""
-            if fn:
-                marked.setdefault(f"{modname}::{fn}", rel)
     calls = []       # (caller rel, target symbol)
     for rel, text in texts:
         code = _strip_code(text, keep_strings=False)
@@ -658,7 +640,7 @@ def _func_calls_and_marked(root):
                 if mod in ("std", "core", "alloc", "tokio", "serde", "serde_json", "self", "super", "crate"):
                     continue
                 calls.append((rel, f"{mod}::{fn}", lineno))
-    return marked, calls
+    return calls
 def _caller_short(caller_rel):
     parts = caller_rel.split("/")
     if "src" in parts:
@@ -831,7 +813,7 @@ def compute_cross(root, reg, cards, merged):
     texts = source_texts(root)
     text_by_rel = dict(texts)
     markers = _collect_markers_from_texts(texts)
-    _, calls = _func_calls_and_marked(root)
+    calls = _func_calls_and_marked(root)
     owner = {}
     for cid, c in cards.items():
         for k in ("owns", "creates"):
