@@ -2,45 +2,45 @@
 
 命令叫 `openagent`（Windows 上是 `openagent.exe`）。支持：macOS（Apple 芯片、Intel）、Linux（x64、arm64）、Windows（x64；ARM 版的 Windows 11 用系统自带的转译跑 x64 的包）。
 
-安装脚本要用 Release 里附带的那一份（`https://github.com/123oqwe/openagent/releases/latest/download/install.sh`、`install.ps1`），不要用源码里的 `install/install.sh`：源码里那一份的下载地址是占位符，发布时才换成真实地址；直接拿源码里的去下载，脚本会停下并提示。
+安装脚本要用 Release 里附带的那一份（`https://github.com/123oqwe/misc-rs/releases/latest/download/install.sh`、`install.ps1`），不要用源码里的 `install/install.sh`：源码里那一份的下载地址是占位符，发布时才换成真实地址；直接拿源码里的去下载，脚本会停下并提示。
 
-## 安装命令（仓库公开时一条，私有时两条）
+## 安装命令
 
-**仓库公开，或者有镜像**
+**一条命令装好**
 
 macOS、Linux：
 
 ```sh
-curl -fsSL https://github.com/123oqwe/openagent/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/123oqwe/misc-rs/releases/latest/download/install.sh | sh
 # 装指定版本：
-curl -fsSL https://github.com/123oqwe/openagent/releases/latest/download/install.sh | sh -s -- --version v0.0.1
+curl -fsSL https://github.com/123oqwe/misc-rs/releases/latest/download/install.sh | sh -s -- --version v0.0.1
 ```
 
 Windows（在 PowerShell 或 cmd 里运行）：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -c "irm https://github.com/123oqwe/openagent/releases/latest/download/install.ps1 | iex"
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/123oqwe/misc-rs/releases/latest/download/install.ps1 | iex"
 ```
 
 带参数时，在 PowerShell 窗口里运行：
 
 ```powershell
-& ([scriptblock]::Create((irm https://github.com/123oqwe/openagent/releases/latest/download/install.ps1))) -Version v0.0.1
+& ([scriptblock]::Create((irm https://github.com/123oqwe/misc-rs/releases/latest/download/install.ps1))) -Version v0.0.1
 ```
 
 （`-ExecutionPolicy Bypass` 只对这一次生效，不改系统设置。）
 
-**仓库是私有的（现在的情况）**：先用 `gh`（GitHub 命令行，要先 `gh auth login`）把本机要的包、`SHA256SUMS` 和安装脚本下到一个目录，再从这个目录装。`-p` 只下指定的文件，不加的话五个平台的包会全部下载。
+**先下载、再从目录装**（要拿去没网的机器装，或者想先核一遍包）：用 `gh`（GitHub 命令行）把本机要的包、`SHA256SUMS` 和安装脚本下到一个目录，再从这个目录装。`-p` 只下指定的文件，不加的话五个平台的包会全部下载。
 
 ```sh
 # <目标>：Apple 芯片 aarch64-apple-darwin，Intel Mac x86_64-apple-darwin，
 #         Linux x64 x86_64-unknown-linux-musl，Linux arm64 aarch64-unknown-linux-musl
-gh release download v0.0.1 -R 123oqwe/openagent -D ./openagent-dl -p 'openagent-<目标>.tar.gz' -p SHA256SUMS -p install.sh
+gh release download v0.0.1 -R 123oqwe/misc-rs -D ./openagent-dl -p 'openagent-<目标>.tar.gz' -p SHA256SUMS -p install.sh
 sh ./openagent-dl/install.sh --from ./openagent-dl
 ```
 
 ```powershell
-gh release download v0.0.1 -R 123oqwe/openagent -D openagent-dl -p openagent-x86_64-pc-windows-msvc.zip -p SHA256SUMS -p install.ps1
+gh release download v0.0.1 -R 123oqwe/misc-rs -D openagent-dl -p openagent-x86_64-pc-windows-msvc.zip -p SHA256SUMS -p install.ps1
 powershell -ExecutionPolicy Bypass -File openagent-dl\install.ps1 -From openagent-dl
 ```
 
@@ -49,7 +49,7 @@ powershell -ExecutionPolicy Bypass -File openagent-dl\install.ps1 -From openagen
 **从源码装**（机器上有 Rust 工具链时，任何时候都能用）：
 
 ```sh
-cargo install --locked --git https://github.com/123oqwe/openagent --tag v0.0.1 agent-cli
+cargo install --locked --git https://github.com/123oqwe/misc-rs --tag v0.0.1 agent-cli
 ```
 
 cargo 的包名是 `agent-cli`，装出来的命令是 `openagent`，放在 `~/.cargo/bin`。
@@ -85,12 +85,12 @@ cargo 的包名是 `agent-cli`，装出来的命令是 `openagent`，放在 `~/.
 
 - 程序没有签名、没有公证。用上面的命令装不会被系统拦；从浏览器下载包再双击，macOS 和 Windows 会拦。没有签名，也就没法核对包是不是我们发的。
 - 安装脚本核对的 `SHA256SUMS` 和包来自同一个发布页：只防下载坏了，防不了发布源被换（换包的人可以连 `SHA256SUMS` 一起换）。下面“手动核对校验和”也一样。
-- Windows 上 `powershell -ExecutionPolicy Bypass -c "irm https://github.com/123oqwe/openagent/releases/latest/download/install.ps1 | iex"` 这种一条命令的写法，安装失败时也返回 0（只打印那一行报错；在交互窗口里用 `exit` 会把用户的窗口关掉，所以不用）。在脚本里装、要看退出码的，先下载 `install.ps1`，再用 `-File` 跑（失败时退出码 1）。
+- Windows 上 `powershell -ExecutionPolicy Bypass -c "irm https://github.com/123oqwe/misc-rs/releases/latest/download/install.ps1 | iex"` 这种一条命令的写法，安装失败时也返回 0（只打印那一行报错；在交互窗口里用 `exit` 会把用户的窗口关掉，所以不用）。在脚本里装、要看退出码的，先下载 `install.ps1`，再用 `-File` 跑（失败时退出码 1）。
 - 很精简的 Linux 容器（例如只有基础系统的镜像）可能没有根证书，下载会报证书错误：先装 `ca-certificates`（例如 `apt-get install -y ca-certificates` 或 `apk add ca-certificates`）。
 - 代理：`openagent` 本身认代理的环境变量（`HTTPS_PROXY`、`HTTP_PROXY`、`ALL_PROXY`、`NO_PROXY`），不认只在操作系统设置里配的代理；在代理后面用时请设环境变量。安装脚本：`install.sh` 用 curl 或 wget 下载，同样认这些环境变量（curl 对 `http://` 地址只认小写的 `http_proxy`）；`install.ps1` 用 PowerShell 自己的下载功能，Windows PowerShell 5.1 走的是 Windows 系统设置里的代理。
 - Linux 用的是静态链接（musl）的包，不挑发行版。
 - Windows 10 on ARM 不支持：它只能转译 32 位的 x86 程序，跑不了 x64 的包；安装脚本会直接报错停下。ARM 版要 Windows 11。
-- 很老的 Windows（没更新过的早期 Windows 10、Windows Server 2016 等）上，Windows PowerShell 5.1 可能默认不开 TLS 1.2，下载安装脚本这一步就会失败。这时打开 PowerShell 窗口，先运行 `[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072`，再在同一个窗口里运行 `irm https://github.com/123oqwe/openagent/releases/latest/download/install.ps1 | iex`（要在同一个窗口里：上面那条 `powershell -c` 的命令会开一个新进程，这个设置带不过去）。
+- 很老的 Windows（没更新过的早期 Windows 10、Windows Server 2016 等）上，Windows PowerShell 5.1 可能默认不开 TLS 1.2，下载安装脚本这一步就会失败。这时打开 PowerShell 窗口，先运行 `[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072`，再在同一个窗口里运行 `irm https://github.com/123oqwe/misc-rs/releases/latest/download/install.ps1 | iex`（要在同一个窗口里：上面那条 `powershell -c` 的命令会开一个新进程，这个设置带不过去）。
 - `latest` 只指向正式版；还没有正式版（只有预发布）时，要用 `--version <tag>` 指定。
 - Phase 0 的版本（`v0.0.x`）只有 `--version`、`--help`、`doctor` 能用。
 

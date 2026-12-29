@@ -689,7 +689,7 @@
     "red": "`every_guide_command_parses` 先红：`docs/guide/` 里是空文件，一条命令都没有，照规矩算不过。"},
    "because": {"P15-C39": "every_guide_command_really_runs 把 connect.md 的每条命令真跑一遍：接手机那两条 channel add、channel test 的命令行是它写的"}},
   {"id": "P15-B40",
-   "contract": {"accept": "实跑钩子和配置配方，风险命令询问，正常调用放行，手机号遮盖而订单号保留", "reject": "统一抹去全部数字令订单内容丢失", "groups": [[1], [2, 3, 4], [5, 6]], "bad_samples": []},
+   "contract": {"accept": "实跑钩子和配置配方，风险命令询问，正常调用放行，手机号遮盖而订单号保留", "reject": "统一抹去全部数字令订单内容丢失", "groups": [[1], [2, 3, 4], [5, 6, 7]], "bad_samples": []},
    "title": "使用说明：自动化、不写代码的做法",
    "stage": "4",
    "tier": "light",
@@ -722,15 +722,19 @@
      "given": "`recipes.md` 里 `runtime = \"runsc\"`、换上下文程序、换网关三段；`automate.md` 里的流程和定时",
      "when": "用真的读法各读一遍",
      "then": "都没有 `Problem`；换网关那段的条目 `base_url` 是文档里那个；六份说明书这时都在"},
+    {"name": "recipe_automate_table_accepts_five_rows", "kind": "benign", "rule": ["B-215", "B-217"],
+     "given": "`automate.md` 开头有一张三列表：办法、什么时候用、例子；正好五行，依次为直接回答、普通工具、临时子 agent、动态工作流、存好的工作流，每格都有字",
+     "when": "用 `recipe_configs_load` 读 `automate.md` 的开头表格",
+     "then": "合法五行表能通过，不误报缺行或空格子；表格下的两句话不改变判断"},
     {"name": "recipe_masks_phone_numbers_in_answers", "kind": "ok", "rule": ["B-217", "B-235"],
      "given": "照 `recipes.md` ⑥ 原样放进配置",
      "when": "假模型的回答里有一个手机号、一个邮箱、一个订单号",
      "then": "前两样被遮住，订单号没动"}],
    "red_cmd": "cargo nextest run -p agent-cli --test base guide_recipes::",
    "green_cmd": "cargo nextest run -p agent-cli --test base guide_recipes::",
-   "benign": ["firewall_recipe_leaves_normal_calls_alone"],
+   "benign": ["firewall_recipe_leaves_normal_calls_alone", "recipe_automate_table_accepts_five_rows"],
    "evidence": ["`op`、`sops`、`opa`、LlamaFirewall 各真跑一次，贴出命令和结果；没有账户的写明没跑"],
-   "notes": "`op`、`sops`、`opa`、LlamaFirewall 都用假程序顶替，CI 里不装它们；真的各跑一次，贴进证据。做法里的脚本就写在 `recipes.md` 的代码块里，测试从那里取出来跑，不另存一份。",
+   "notes": "`op`、`sops`、`opa`、LlamaFirewall 都用假程序顶替，CI 里不装它们；真的各跑一次，贴进证据。做法里的脚本就写在 `recipes.md` 的代码块里，测试从那里取出来跑，不另存一份。`automate.md` 开头必须先有一张表，讲五种干活办法各在什么时候用，三列：办法、什么时候用、例子。五行依次是：直接回答（什么都不用）；普通工具（一个 agent 自己干，互不相关的几件可以一起做）；临时子 agent（一件能单独交出去的事）；动态工作流（有先后的好几步，边做边改）；存好的工作流（同样的事反复做）。表下写两句：它先用最简单的，不够才加；你点名了就照你的，权限和花费上限不变。依据是《01》第 14 节的四个能力入口，加上不用入口的直答；RT01 到 RT04 是记账用的名字，不写进说明书。`recipe_configs_load` 读 `automate.md` 时一并核这张表正好这五行、每格不空；少了这张表，这张卡不算做完。",
    "how": {"say": "不写代码也能做的事各给一段能照抄的：按时跑、外面的密钥柜、自己的检查脚本、换网关、遮号码。",
     "use": [
      {"card": "P15-B39", "name": "docs/guide", "for": "查命令、查配置的检查已经管着整个文件夹，新的两份自动进来"},
@@ -745,6 +749,6 @@
     "steps": [
      {"do": "`recipes.md` 写 `op`、`sops` 两段；测试从代码块里原样取出来放进配置，用假程序各取一次，参数逐字对上，值不进日志", "green": ["recipe_secrets_are_read"]},
      {"do": "`recipes.md` 写两个钩子脚本：OPA 的把三种回答翻成照跑、问、不许；LlamaFirewall 的只在有问题时回“问”，没问题什么都不回", "green": ["recipe_hooks_answer_in_our_format", "firewall_recipe_only_asks", "firewall_recipe_leaves_normal_calls_alone"]},
-     {"do": "`recipes.md` 写 gVisor、换上下文程序、换网关、遮号码四段，`automate.md` 写流程和定时；每段第一行注释写文件名，用真的读法读得过", "green": ["recipe_configs_load", "recipe_masks_phone_numbers_in_answers"]}],
+     {"do": "`recipes.md` 写 gVisor、换上下文程序、换网关、遮号码四段，`automate.md` 写流程和定时；每段第一行注释写文件名，用真的读法读得过", "green": ["recipe_configs_load", "recipe_automate_table_accepts_five_rows", "recipe_masks_phone_numbers_in_answers"]}],
     "red": "`recipe_secrets_are_read` 先红：`recipes.md` 是空文件，测试取不到那两段配置，断言报“没有这一段”。"}}
  ]}
