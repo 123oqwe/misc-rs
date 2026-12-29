@@ -345,6 +345,24 @@ class CheckCodeTests(unittest.TestCase):
             commit_change(tmp, "tools/tests/test_a.sh", "foo && sleep 5\n")
             self.assertEqual(run_check(tmp).returncode, 1)
 
+    def test_shell_sleep_escaped_separator_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "printf '%s' foo\\; sleep 5\n")
+            self.assertEqual(run_check(tmp).returncode, 0)
+
+    def test_shell_sleep_in_double_quoted_substitution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "echo \"$(sleep 5)\"\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_in_double_quoted_backtick(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "echo \"`sleep 5`\"\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
     def test_shell_sleep_after_time(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
