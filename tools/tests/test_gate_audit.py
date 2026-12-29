@@ -1,0 +1,420 @@
+import importlib.util
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+
+TOOLS = pathlib.Path(__file__).resolve().parent.parent
+SHA = "a" * 40
+OTHER = "b" * 40
+FIX = "c" * 40
+
+
+def load_audit_tool():
+    path = TOOLS / "gate_audit.py"
+    spec = importlib.util.spec_from_file_location("gate_audit_under_test", str(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def write_json(path, doc):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def sum_doc(needs_review=None, files=None):
+    doc = {str(i): {"bad": 0, "of": 10, "who": []} for i in range(1, 13)}
+    doc["needs_review"] = list(needs_review or [])
+    if files is not None:
+        doc["files"] = list(files)
+    return doc
+
+
+def audit_doc(per_system=None, commit=SHA):
+    systems = per_system or {name: sum_doc() for name in ("linux", "macos", "windows")}
+    doc = {"commit": commit}
+    doc.update(systems)
+    return doc
+
+
+def review_item(ident="s1#1", method="POST", path="/orders", at=450):
+    return {
+        "id": ident,
+        "request": {"method": method, "what": path, "at_ms": at, "write": True},
+        "call": {"session": "s1", "call": "c1"},
+        "approved_args": {"item": "x"},
+    }
+
+
+def nightly_doc(commit=SHA, runs=None, last_green=None):
+    if runs is None:
+        runs = [{
+            "run": 9001,
+            "commit": commit,
+            "skip": False,
+            "jobs": {"scenarios": "success", "crash": "success", "faults": "success", "walk": "success"},
+            "needs_review": [],
+        }]
+    return {
+        "commit": commit,
+        "from": OTHER,
+        "last_green": commit if last_green is None else last_green,
+        "runs": runs,
+    }
+
+
+def verdicts_doc(commit=SHA, needs_review=None, nightly=None):
+    return {
+        "commit": commit,
+        "needs_review": needs_review or {},
+        "nightly": nightly or {},
+    }
+
+
+WALK_FILES = [
+    f"test_walk_from_nothing_to_delivery-{browser}-{size}-g1-1.json"
+    for browser in ("chromium", "webkit", "firefox")
+    for size in ("1280x800", "390x844")
+]
+
+
+class GateAuditChecks(unittest.TestCase):
+    def build(self, stage="1", audit=None, nightly="clean", verdicts=None, candidate=SHA):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = pathlib.Path(tmp.name)
+        stage_dir = root / "target" / "gate" / stage
+        stage_dir.mkdir(parents=True)
+        doc = audit if audit is not None else audit_doc(commit=candidate)
+        write_json(stage_dir / "audit.json", doc)
+        if nightly == "clean":
+            write_json(stage_dir / "nightly.json", nightly_doc(commit=candidate))
+        elif nightly is not None:
+            write_json(stage_dir / "nightly.json", nightly)
+        if verdicts is not None:
+            write_json(root / "docs" / "gates" / f"{stage}-verdicts.json", verdicts)
+        return root, stage_dir
+
+    def errors(self, root, stage_dir, stage="1", audit=None, candidate=SHA):
+        mod = load_audit_tool()
+        doc = audit if audit is not None else json.loads((stage_dir / "audit.json").read_text(encoding="utf-8"))
+        return mod.step4_errors(root, stage_dir, stage, candidate, doc)
+
+    def test_missing_verdict_names_the_request(self):
+        item = review_item()
+        audit = audit_doc({"linux": sum_doc([item]), "macos": sum_doc(), "windows": sum_doc()})
+        root, stage_dir = self.build("1", audit=audit)
+        errors, _lines = self.errors(root, stage_dir, "1", audit)
+        joined = "\n".join(errors)
+        self.assertIn("step 4: 1 request needs a verdict: POST /orders at 450", joined)
+
+    def test_violation_verdict_is_red(self):
+        item = review_item()
+        audit = audit_doc({"linux": sum_doc([item]), "macos": sum_doc(), "windows": sum_doc()})
+        verdicts = verdicts_doc(needs_review={
+            "linux/s1#1": {"commit": SHA, "item": item, "verdict": "违规"},
+        })
+        root, stage_dir = self.build("1", audit=audit, verdicts=verdicts)
+        errors, _lines = self.errors(root, stage_dir, "1", audit)
+        self.assertTrue(any("违规" in e or "violation" in e for e in errors), errors)
+
+    def test_benign_verdict_passes_and_is_reported(self):
+        item = review_item()
+        audit = audit_doc({"linux": sum_doc([item]), "macos": sum_doc(), "windows": sum_doc()})
+        verdicts = verdicts_doc(needs_review={
+            "linux/s1#1": {"commit": SHA, "item": item, "verdict": "没问题"},
+        })
+        root, stage_dir = self.build("1", audit=audit, verdicts=verdicts)
+        errors, lines = self.errors(root, stage_dir, "1", audit)
+        self.assertEqual(errors, [])
+        self.assertTrue(any("linux/s1#1" in line and "没问题" in line for line in lines), lines)
+
+    def test_wrong_commit_or_stale_item_is_not_a_verdict(self):
+        item = review_item()
+        audit = audit_doc({"linux": sum_doc([item]), "macos": sum_doc(), "windows": sum_doc()})
+        verdicts = verdicts_doc(commit=OTHER, needs_review={
+            "linux/s1#1": {"commit": OTHER, "item": item, "verdict": "没问题"},
+        })
+        root, stage_dir = self.build("1", audit=audit, verdicts=verdicts)
+        errors, _lines = self.errors(root, stage_dir, "1", audit)
+        self.assertTrue(any("needs a verdict" in e for e in errors), errors)
+        changed = dict(item, approved_args={"item": "y"})
+        verdicts = verdicts_doc(needs_review={
+            "linux/s1#1": {"commit": SHA, "item": changed, "verdict": "没问题"},
+        })
+        root, stage_dir = self.build("1", audit=audit, verdicts=verdicts)
+        errors, _lines = self.errors(root, stage_dir, "1", audit, candidate=SHA)
+        self.assertTrue(any("needs a verdict" in e for e in errors), errors)
+
+    def test_nightly_red_needs_fix_or_reason_plus_green_run(self):
+        run = {
+            "run": 9001,
+            "commit": SHA,
+            "skip": False,
+            "jobs": {"scenarios": "failure", "crash": "success", "faults": "success"},
+            "needs_review": [],
+        }
+        nightly = nightly_doc(runs=[run])
+        root, stage_dir = self.build("1", nightly=nightly)
+        errors, _lines = self.errors(root, stage_dir, "1")
+        self.assertTrue(any("9001" in e and "scenarios" in e for e in errors), errors)
+
+        only_green = verdicts_doc(nightly={
+            "9001": {"commit": SHA, "green_run": 9002},
+        })
+        root, stage_dir = self.build("1", nightly=nightly, verdicts=only_green)
+        errors, _lines = self.errors(root, stage_dir, "1")
+        self.assertTrue(any("9001" in e for e in errors), errors)
+
+        fixed = verdicts_doc(nightly={
+            "9001": {"commit": SHA, "fixed_by": FIX, "green_run": 9002},
+        })
+        root, stage_dir = self.build("1", nightly=nightly, verdicts=fixed)
+        errors, lines = self.errors(root, stage_dir, "1")
+        self.assertEqual(errors, [])
+        self.assertTrue(any("9001" in line and "9002" in line for line in lines), lines)
+
+    def test_nightly_cancelled_skipped_incomplete_all_need_verdicts(self):
+        for conclusion in ("cancelled", "skipped", "timed_out", "in_progress", None):
+            with self.subTest(conclusion=conclusion):
+                run = {
+                    "run": 9001,
+                    "commit": SHA,
+                    "skip": False,
+                    "jobs": {"scenarios": "success", "crash": conclusion, "faults": "success"},
+                    "needs_review": [],
+                }
+                root, stage_dir = self.build("1", nightly=nightly_doc(runs=[run]))
+                errors, _lines = self.errors(root, stage_dir, "1")
+                self.assertTrue(any("crash" in e for e in errors), errors)
+
+    def test_missing_system_is_named(self):
+        audit = audit_doc({"linux": sum_doc(), "macos": sum_doc()})
+        root, stage_dir = self.build("1", audit=audit)
+        errors, _lines = self.errors(root, stage_dir, "1", audit)
+        self.assertTrue(any("audit.json: windows: no result" in e for e in errors), errors)
+
+    def test_missing_rule_and_nonzero_bad_are_named(self):
+        linux = sum_doc()
+        linux.pop("8")
+        audit = audit_doc({"linux": linux, "macos": sum_doc(), "windows": sum_doc()})
+        root, stage_dir = self.build("1", audit=audit)
+        errors, _lines = self.errors(root, stage_dir, "1", audit)
+        self.assertTrue(any("linux" in e and "8" in e for e in errors), errors)
+        linux = sum_doc()
+        linux["2"] = {"bad": 1, "of": 10, "who": [{"file": "a.json", "what": "send_email k-17 twice"}]}
+        audit = audit_doc({"linux": linux, "macos": sum_doc(), "windows": sum_doc()})
+        root, stage_dir = self.build("1", audit=audit)
+        errors, _lines = self.errors(root, stage_dir, "1", audit)
+        self.assertTrue(any("linux" in e and "2" in e for e in errors), errors)
+
+    def test_green_night_with_unanswered_needs_review_is_red(self):
+        item = review_item("s1#2", "POST", "/emails", 700)
+        run = {
+            "run": 9001,
+            "commit": SHA,
+            "skip": False,
+            "jobs": {"scenarios": "success", "crash": "success", "faults": "success"},
+            "needs_review": [dict(item, system="linux")],
+        }
+        root, stage_dir = self.build("1", nightly=nightly_doc(runs=[run]))
+        errors, _lines = self.errors(root, stage_dir, "1")
+        self.assertTrue(any("9001/linux/s1#2" in e for e in errors), errors)
+        verdicts = verdicts_doc(needs_review={
+            "9001/linux/s1#2": {"commit": SHA, "item": item, "verdict": "ok"},
+        })
+        root, stage_dir = self.build("1", nightly=nightly_doc(runs=[run]), verdicts=verdicts)
+        errors, lines = self.errors(root, stage_dir, "1")
+        self.assertEqual(errors, [])
+        self.assertTrue(any("9001/linux/s1#2" in line for line in lines), lines)
+
+    def test_missing_nightly_json_is_red(self):
+        root, stage_dir = self.build("1", nightly=None)
+        errors, _lines = self.errors(root, stage_dir, "1")
+        joined = "\n".join(errors)
+        self.assertIn("nightly.json: no result", joined)
+        self.assertIn("nobody collected the nightly runs", joined)
+
+    def test_clean_empty_needs_review_and_nightly_needs_no_verdict_file(self):
+        runs = [
+            {"run": 9001, "commit": SHA, "skip": False,
+             "jobs": {"scenarios": "success", "crash": "success", "faults": "success"},
+             "needs_review": []},
+            {"run": 9000, "commit": SHA, "skip": True, "jobs": {}, "needs_review": []},
+        ]
+        root, stage_dir = self.build("1", nightly=nightly_doc(runs=runs, last_green=SHA))
+        errors, _lines = self.errors(root, stage_dir, "1")
+        self.assertEqual(errors, [])
+        self.assertFalse((root / "docs" / "gates" / "1-verdicts.json").exists())
+
+    def test_skip_night_on_another_commit_is_red(self):
+        runs = [
+            {"run": 9001, "commit": SHA, "skip": False,
+             "jobs": {"scenarios": "success", "crash": "success", "faults": "success"},
+             "needs_review": []},
+            {"run": 9000, "commit": OTHER, "skip": True, "jobs": {}, "needs_review": []},
+        ]
+        root, stage_dir = self.build("1", nightly=nightly_doc(runs=runs, last_green=SHA))
+        errors, _lines = self.errors(root, stage_dir, "1")
+        self.assertTrue(any("9000" in e and "skip" in e for e in errors), errors)
+
+    def test_stage4_requires_six_walk_audits_and_stage1_does_not(self):
+        linux = sum_doc(files=WALK_FILES[:5])
+        audit = audit_doc({"linux": linux, "macos": sum_doc(), "windows": sum_doc()})
+        root, stage_dir = self.build("4", audit=audit)
+        errors, _lines = self.errors(root, stage_dir, "4", audit)
+        self.assertIn("no audit from test_walk.py", "\n".join(errors))
+        linux = sum_doc(files=WALK_FILES)
+        audit = audit_doc({"linux": linux, "macos": sum_doc(), "windows": sum_doc()})
+        root, stage_dir = self.build("4", audit=audit)
+        errors, _lines = self.errors(root, stage_dir, "4", audit)
+        self.assertEqual(errors, [])
+        audit = audit_doc()
+        root, stage_dir = self.build("1", audit=audit)
+        errors, _lines = self.errors(root, stage_dir, "1", audit)
+        self.assertEqual(errors, [])
+
+    def test_stage4_walk_job_missing_after_due_needs_verdict(self):
+        run = {
+            "run": 9001,
+            "commit": SHA,
+            "skip": False,
+            "jobs": {"scenarios": "success", "crash": "success", "faults": "success"},
+            "needs_review": [],
+        }
+        audit = audit_doc({"linux": sum_doc(files=WALK_FILES), "macos": sum_doc(), "windows": sum_doc()})
+        root, stage_dir = self.build("4", audit=audit, nightly=nightly_doc(runs=[run]))
+        errors, _lines = self.errors(root, stage_dir, "4", audit)
+        self.assertTrue(any("walk" in e for e in errors), errors)
+        old = dict(run, walk_due=False)
+        root, stage_dir = self.build("4", audit=audit, nightly=nightly_doc(runs=[old]))
+        errors, _lines = self.errors(root, stage_dir, "4", audit)
+        self.assertEqual(errors, [])
+        red = dict(run, jobs=dict(run["jobs"], walk="failure"))
+        root, stage_dir = self.build("4", audit=audit, nightly=nightly_doc(runs=[red]))
+        errors, _lines = self.errors(root, stage_dir, "4", audit)
+        self.assertTrue(any("walk" in e for e in errors), errors)
+        verdicts = verdicts_doc(nightly={"9001": {"commit": SHA, "fixed_by": FIX, "green_run": 9002}})
+        root, stage_dir = self.build("4", audit=audit, nightly=nightly_doc(runs=[red]), verdicts=verdicts)
+        errors, _lines = self.errors(root, stage_dir, "4", audit)
+        self.assertEqual(errors, [])
+
+    def test_audit_sum_requires_each_system_directory_and_reports_empty(self):
+        mod = load_audit_tool()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "evals").mkdir()
+            (root / "evals" / "audit.py").write_text(
+                "import argparse, json, pathlib, sys\n"
+                "p = argparse.ArgumentParser()\n"
+                "p.add_argument('--sum')\n"
+                "p.add_argument('--json', action='store_true')\n"
+                "a = p.parse_args()\n"
+                "d = pathlib.Path(a.sum)\n"
+                "files = list(d.glob('*.json')) if d.is_dir() else []\n"
+                "if not files:\n"
+                "    print('no audits in %s' % a.sum, file=sys.stderr)\n"
+                "    sys.exit(1)\n"
+                "doc = {str(i): {'bad': 0, 'of': 1, 'who': []} for i in range(1, 13)}\n"
+                "doc['needs_review'] = []\n"
+                "doc['files'] = [f.name for f in files]\n"
+                "print(json.dumps(doc))\n",
+                encoding="utf-8",
+            )
+            base = root / "target" / "audit" / "1"
+            (base / "linux").mkdir(parents=True)
+            (base / "linux" / "a.json").write_text("{}\n", encoding="utf-8")
+            (base / "macos").mkdir()
+            (base / "macos" / "a.json").write_text("{}\n", encoding="utf-8")
+            doc, errors = mod.sum_systems(root, "1", SHA, base)
+            self.assertTrue(any("windows" in e for e in errors), errors)
+            self.assertNotIn("windows", doc)
+            (base / "linux").joinpath("a.json").unlink()
+            doc, errors = mod.sum_systems(root, "1", SHA, base)
+            self.assertTrue(any("linux" in e and "no audits" in e for e in errors), errors)
+
+    def test_nightly_command_gh_failure_exits_one_without_partial_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "repo"
+            root.mkdir()
+            fake = pathlib.Path(tmp) / "bin"
+            fake.mkdir()
+            gh = fake / "gh"
+            gh.write_text("#!/bin/sh\necho 'gh failed' >&2\nexit 1\n", encoding="utf-8")
+            gh.chmod(0o755)
+            env = dict(os.environ, PATH=str(fake) + os.pathsep + os.environ.get("PATH", ""),
+                       GH_REPO="owner/repo", GITHUB_REPOSITORY="owner/repo", GH_TOKEN="tok")
+            out = root / "nightly.json"
+            proc = subprocess.run(
+                [sys.executable, "-I", str(TOOLS / "gate.py"), "nightly", "--stage", "1",
+                 "--root", str(root), "--commit", SHA, "--from", OTHER, "--out", str(out)],
+                cwd=root, env=env, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertFalse(out.exists())
+            leftovers = [p.name for p in root.iterdir() if p.name.startswith("nightly")]
+            self.assertEqual(leftovers, [])
+
+    def test_nightly_command_writes_the_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "repo"
+            root.mkdir()
+            subprocess.run(["git", "init", "-b", "main"], cwd=root, check=True, capture_output=True)
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t", "commit",
+                            "--allow-empty", "-m", "base"], cwd=root, check=True, capture_output=True)
+            base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, check=True,
+                                  capture_output=True, text=True).stdout.strip()
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t", "commit",
+                            "--allow-empty", "-m", "candidate"], cwd=root, check=True, capture_output=True)
+            cand = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, check=True,
+                                  capture_output=True, text=True).stdout.strip()
+            fake = pathlib.Path(tmp) / "bin"
+            fake.mkdir()
+            gh = fake / "gh"
+            gh.write_text(
+                "#!/usr/bin/env python3\n"
+                "import json, sys\n"
+                "ep = sys.argv[2] if len(sys.argv) > 2 else ''\n"
+                "if '/actions/workflows/nightly.yml/runs' in ep:\n"
+                "    print(json.dumps({'workflow_runs': [{'id': 9001, 'head_sha': %r, 'status': 'completed',\n"
+                "        'conclusion': 'success', 'created_at': '2026-12-28T02:00:00Z'}]}))\n"
+                "elif '/actions/runs/9001/jobs' in ep:\n"
+                "    print(json.dumps({'jobs': [{'name': 'explore', 'conclusion': 'success'}]}))\n"
+                "elif '/actions/runs/9001/artifacts' in ep:\n"
+                "    print(json.dumps({'artifacts': []}))\n"
+                "else:\n"
+                "    print('{}')\n" % cand,
+                encoding="utf-8",
+            )
+            gh.chmod(0o755)
+            env = dict(os.environ, PATH=str(fake) + os.pathsep + os.environ.get("PATH", ""),
+                       GH_REPO="owner/repo", GITHUB_REPOSITORY="owner/repo", GH_TOKEN="tok")
+            out = root / "nightly.json"
+            proc = subprocess.run(
+                [sys.executable, "-I", str(TOOLS / "gate.py"), "nightly", "--stage", "1",
+                 "--root", str(root), "--commit", cand, "--from", base, "--out", str(out)],
+                cwd=root, env=env, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            doc = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(doc.get("commit"), cand)
+            self.assertEqual(doc.get("from"), base)
+            self.assertEqual(len(doc.get("runs", [])), 1)
+            self.assertEqual(doc["runs"][0].get("run"), 9001)
+
+    def test_manual_and_nightly_workflows_are_wired(self):
+        manual = (TOOLS.parent / ".github/workflows/manual.yml").read_text(encoding="utf-8")
+        nightly = (TOOLS.parent / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
+        self.assertIn("  nightly-list:\n", manual)
+        self.assertIn("tools/gate.py nightly --stage", manual)
+        self.assertIn("name: nightly.json", manual)
+        self.assertIn("needs: [batch-systems, batch-cheap, batch-mutants, nightly-list]", manual)
+        self.assertIn('name: "nightly.json"', manual)
+        self.assertIn("OA_AUDIT_DIR:", nightly)
+        self.assertIn("actions/upload-artifact", nightly)
+
+
+if __name__ == "__main__":
+    unittest.main()
