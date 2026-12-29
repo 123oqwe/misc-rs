@@ -546,7 +546,6 @@ def _strip_code(text, keep_strings=False, drop_cfg_test=True):
     return s
 def area_patterns(reg):
     return reg.get("areas") or {}
-
 def area_of(path, reg):
     rel = path if isinstance(path, str) else str(path)
     areas = area_patterns(reg)
@@ -1383,7 +1382,8 @@ def cmd_gate(a, root):
     try:
         op = root / "target" / "outer" / f"outer-results-{system}.json"
         op.parent.mkdir(parents=True, exist_ok=True)
-        op.write_text(json.dumps({"system": system, "tests": list(LAST_GATE_TESTS.values())},
+        op.write_text(json.dumps({"system": system, "commit": git_head(root), "tree": git_tree(root),
+                                  "tests": list(LAST_GATE_TESTS.values())},
                                  ensure_ascii=False,
                                  default=lambda o: sorted(o) if isinstance(o, (set, frozenset)) else str(o)),
                       encoding="utf-8")
@@ -2205,22 +2205,24 @@ def cmd_report(a, root):
     if not rp_path.is_absolute():
         rp_path = root / rp_path
     sys_data = {}
-    if rp_path.is_dir():
-        for cp in sorted(rp_path.rglob("*.json")):
-            try:
-                d = json.loads(cp.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            if isinstance(d, dict) and isinstance(d.get("tests"), list):
-                sys = d.get("system") or ("linux" if "linux" in cp.name else "macos" if "macos" in cp.name else "windows" if "windows" in cp.name else a.on)
-                sys_data.setdefault(sys, []).extend(d["tests"])
-    elif isinstance(data, dict):
-        d_sys = data.get("system")
-        if d_sys:
-            sys_data[d_sys] = data.get("tests") or []
-        else:
-            for _s in ALL_OS:
-                sys_data[_s] = data.get("tests") or []
+    exp_commit, exp_tree = sha, git_tree(root)
+    files = sorted(rp_path.rglob("*.json")) if rp_path.is_dir() else ([rp_path] if rp_path.is_file() else [])
+    for cp in files:
+        try:
+            d = json.loads(cp.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(d, dict):
+            continue
+        miss = next((k for k in ("system", "commit", "tree") if not d.get(k)), None)
+        if miss:
+            print(f"results file {cp.name} has no {miss}")
+            continue
+        if d.get("commit") != exp_commit or d.get("tree") != exp_tree:
+            print(f"results file {cp.name} is for another commit or tree")
+            continue
+        if isinstance(d.get("tests"), list):
+            sys_data.setdefault(d["system"], []).extend(d["tests"])
     sha = a.sha or git_head(root)
     repo = os.environ.get("GITHUB_REPOSITORY") or "123oqwe/openagent"
     pieces = [p for p in (reg.get("pieces") or []) if isinstance(p, dict)]
