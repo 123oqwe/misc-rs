@@ -290,7 +290,9 @@ class CheckCodeTests(unittest.TestCase):
                     + "    }\n}\n")
             commit_change(tmp, "crates/a/src/a.rs", base)
             git(tmp, "checkout", "-b", "grow")
-            write(tmp, "crates/a/src/a.rs", base.replace("        let y = 1;\n", "        let y = 1;\n        let z = 2;\n", 1))
+            grown = base.replace("        let y = 1;\n",
+                                  "        let y = 1;\n        let z = 2;\n", 1)
+            write(tmp, "crates/a/src/a.rs", grown)
             git(tmp, "add", "-A"); git(tmp, "commit", "-m", "grow")
             r = run_check(tmp)
             self.assertEqual(r.returncode, 1)
