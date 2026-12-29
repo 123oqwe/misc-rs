@@ -1314,6 +1314,7 @@ def _parse_review(text, path):
     if m:
         doc["commit"] = m.group(1).strip()
     m = re.search(r"(?m)^\s*Round\s*:\s*(\d+)\s*$", text)
+    doc["round_explicit"] = bool(m)
     if m:
         doc["round"] = int(m.group(1))
     if doc["round"] is None:
@@ -3858,13 +3859,16 @@ def _stage_result_errors(root, stage):
             if not expected_token:
                 review_errors.append("acceptance issue has no token")
         if not issue_err and isinstance(issue, dict) and expected_round is not None and expected_token:
-            same = [r for r in reviews if r["commit"] and candidate and r["commit"] == candidate]
+            same = [r for r in reviews if r["commit"] and candidate
+                    and (candidate.startswith(r["commit"]) or r["commit"] == candidate)]
             if not same:
                 review_errors.append("acceptance is for another commit")
             else:
                 current = []
                 bad_token = False
                 for r in same:
+                    if not r.get("round_explicit"):
+                        review_errors.append(f"{r.get('path_str', 'review')}: acceptance review has no round")
                     if r["round"] != expected_round:
                         continue
                     for e in report_step_errors(r["text"], r.get("path_str", "review")):
@@ -4391,6 +4395,8 @@ def release_errors(root, tag, commit, repo=None):
                       and not e.startswith("cannot fetch candidate ")
                       and not e.startswith("cannot compare "))
     cand, _ = _gate_candidate(root, stage)
+    if not cand:
+        return errors
     reviews = sorted((root / "docs" / "gates").glob(f"{stage}-review-*.md"))
     parsed = [_parse_review(p.read_text(encoding="utf-8"), p) for p in reviews]
     if not parsed:
@@ -4409,10 +4415,13 @@ def release_errors(root, tag, commit, repo=None):
             if not exp_token:
                 errors.append("acceptance issue has no token")
             if exp_round is not None and exp_token:
-                same = [r for r in parsed if r["commit"] and r["commit"] == cand]
+                same = [r for r in parsed if r["commit"] and (cand.startswith(r["commit"]) or r["commit"] == cand)]
                 if not same:
                     errors.append("no acceptance for this commit")
                 else:
+                    for r in same:
+                        if not r.get("round_explicit"):
+                            errors.append(f"{r.get('path_str', 'review')}: acceptance review has no round")
                     round_matches = [r for r in same if r["round"] == exp_round]
                     if not round_matches:
                         errors.append("no acceptance for this commit")
