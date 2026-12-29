@@ -1,7 +1,7 @@
 {
   "card": "P15-L92",
-  "base": "ee63fafff34c9ca15eb340a371d65df3967599a2",
-  "head": "440403c3b355d3431bd37eeff1db4a88b38fc5ee",
+  "base": "52f0edd8c03bbb73dc769d8cc757ea48d1c476c2",
+  "head": "ef8e848170e64891a8dc41fef6460d0474b1a65b",
   "patches": [
     {
       "id": "p_boundary_try_wait",
@@ -52,7 +52,7 @@
   "challenges": [],
   "zero_enumeration": {
     "all": {
-      "head": "440403c3b355d3431bd37eeff1db4a88b38fc5ee",
+      "head": "ef8e848170e64891a8dc41fef6460d0474b1a65b",
       "diff_paths": [
         "crates/agent-cli/tests/box/os_box_trial.rs",
         "crates/agent-std/tests/env_local.rs",
