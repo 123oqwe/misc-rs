@@ -583,7 +583,6 @@ def source_texts(root):
     out = [(rel, p.read_text(encoding="utf-8", errors="replace")) for rel, p in src_files(root)]
     _SRC_TEXT_CACHE[key] = out
     return out
-
 def _func_calls_and_marked(root):
     texts = source_texts(root)
     marked = {}      # symbol -> defining rel
@@ -619,7 +618,6 @@ def _func_calls_and_marked(root):
     return marked, calls
 
 
-
 def _caller_short(caller_rel):
     parts = caller_rel.split("/")
     if "src" in parts:
@@ -636,7 +634,6 @@ def _caller_short(caller_rel):
     if tail:
         return tail[0].rsplit(".", 1)[0]
     return caller_rel
-
 def _seam_decls(texts):
     seams = {}
     for rel, text in texts:
@@ -644,7 +641,6 @@ def _seam_decls(texts):
         for m in re.finditer(r'\bseam!\s*\(\s*([A-Za-z_]\w*)\s*:\s*(?:"([^"]+)"|(?:async\s+)?fn)', code):
             seams[m.group(1)] = m.group(2) or m.group(1)
     return seams
-
 def _collect_markers_from_texts(texts, seams=None):
     if seams is None:
         seams = _seam_decls(texts)
@@ -2270,6 +2266,10 @@ def cmd_report(a, root):
         for n in required:
             e = entry_by_nm.get(n)
             systems_n = entry_systems(e, cards) if e is not None else bridge_sys.get(n, list(ALL_OS))
+            if e is not None and "linux" in systems_n:
+                py_n = python_test_for(root, n)
+                if py_n is not None and python_is_browser(py_n[0]):
+                    systems_n = ["linux"]
             results_n = []
             for sys in systems_n:
                 if sys not in sys_data:
