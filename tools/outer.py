@@ -1530,7 +1530,6 @@ def _pr_body(root):
         except OSError:
             return ""
     return os.environ.get("OA_PR_BODY", "")
-
 def _trial_run_ok(root, name, body, run_spec="", card_runs=None):
     trials = {}
     for ln in body.splitlines():
@@ -1605,7 +1604,6 @@ def _trial_run_ok(root, name, body, run_spec="", card_runs=None):
                 return True
         return False
     return all(one_ok(t) for t in targets)
-
 def cmd_single(a, root):
     ct = runpy.run_path(str(pathlib.Path(__file__).with_name("check_tdd.py")))
     ct_gout = ct["gout"]
@@ -1625,14 +1623,10 @@ def cmd_single(a, root):
                        "--no-renames", c).splitlines()
     changes = [files_of(c) for c in commits]
     return 0 if ct["single_ok"](card, changes) else 1
-
-
 def cmd_red_cmd(a, root):
     card = load_cards(root).get(a.card)
     print((card or {}).get("red_cmd") or "" if isinstance(card, dict) else "")
     return 0
-
-
 def run_tests_now(root, names, system, python_only=False):
     dyn = []
     rust_names = []
@@ -1675,8 +1669,6 @@ def run_tests_now(root, names, system, python_only=False):
                 if isinstance(t, dict):
                     dyn.append(t)
     return dyn, None
-
-
 def _proof_lookup(first_tests, name, paths, root):
     cands = [t for t in first_tests
              if t.get("name") == name or (isinstance(t.get("name"), str) and t["name"].endswith("::" + name))]
