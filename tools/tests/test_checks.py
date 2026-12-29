@@ -7854,6 +7854,28 @@ class FreezeChecks(unittest.TestCase):
                          {"want", "globbed", "loaded_inner", "write_config"})
         self.assertEqual(cp["scaffold_for"](card, "crates/a/tests/b.rs"), {"globbed"})
 
+    def test_shorthand_fields_and_named_assertion_spellings(self):
+        def wrap(body):
+            return ("#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\n"
+                    + body + "\n}\n")
+        cases = [
+            ("P { a: 1 }", "P { a: 1, c: g() }", False),
+            ("P { a: 1 }", "P { a: 1, c }", False),
+            ("P { a: 1, b: 2 }", "P { a: 1, c, b: 2 }", False),
+            ("P { a: 1 }", "P { a }", True),
+            ("P { a: 1 }", "P { a: 2, c }", True),
+        ]
+        for old, new, red in cases:
+            issues = self.g(wrap(old), wrap(new), path="crates/x/tests/a.rs")
+            self.assertEqual(bool(issues), red, (old, new, issues))
+        old = wrap("let assertion = g(1);\nP { a: assertion }")
+        new = wrap("let assertion = g(2);\nP { a: assertion }")
+        self.assertEqual(self.g(old, new, path="crates/x/tests/a.rs", scaffold={"want"}), [])
+        old = wrap("assert_sorted(g(1));\nP { a: 1 }")
+        new = wrap("assert_sorted(g(2));\nP { a: 1 }")
+        issues = self.g(old, new, path="crates/x/tests/a.rs", scaffold={"want"})
+        self.assertTrue(any("assertion changed or removed" in i for i in issues), issues)
+
 class HowCheckedTests(unittest.TestCase):
     FAKE = "crates/zz/src/a.rs"
     LATER = "crates/zz/src/later.rs"
@@ -8001,28 +8023,6 @@ class HowCheckedTests(unittest.TestCase):
             self.assertTrue(k.read_text(encoding="utf-8").startswith("<<<"))
         r = run_plan(TOOLS.parent, "check")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-
-    def test_shorthand_fields_and_named_assertion_spellings(self):
-        def wrap(body):
-            return ("#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\n"
-                    + body + "\n}\n")
-        cases = [
-            ("P { a: 1 }", "P { a: 1, c: g() }", False),
-            ("P { a: 1 }", "P { a: 1, c }", False),
-            ("P { a: 1, b: 2 }", "P { a: 1, c, b: 2 }", False),
-            ("P { a: 1 }", "P { a }", True),
-            ("P { a: 1 }", "P { a: 2, c }", True),
-        ]
-        for old, new, red in cases:
-            issues = self.g(wrap(old), wrap(new), path="crates/x/tests/a.rs")
-            self.assertEqual(bool(issues), red, (old, new, issues))
-        old = wrap("let assertion = g(1);\nP { a: assertion }")
-        new = wrap("let assertion = g(2);\nP { a: assertion }")
-        self.assertEqual(self.g(old, new, path="crates/x/tests/a.rs", scaffold={"want"}), [])
-        old = wrap("assert_sorted(g(1));\nP { a: 1 }")
-        new = wrap("assert_sorted(g(2));\nP { a: 1 }")
-        issues = self.g(old, new, path="crates/x/tests/a.rs", scaffold={"want"})
-        self.assertTrue(any("assertion changed or removed" in i for i in issues), issues)
 
 class P15D27ChallengeChecks(unittest.TestCase):
     def _real_pick_errors(self, toml, lock, adr):
