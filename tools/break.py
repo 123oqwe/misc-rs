@@ -10,7 +10,7 @@ check 分支的根目录放一份 check.json:
                       "bad": "弄坏产品的补丁文件（mutation 与非 mutation 脚本挑战都必填；只许改产品文件；测试文件、check/ 一律不许；假世界、testkit、样本，只有卡名下没有要交给用户的文件时才许）",
                       "assertion": "失败时必现的断言原文（与 red_says 任写一个）",
                       "red_says": "红时输出里必须出现的话（与 assertion 任写一个）",
-                      "new_tests": ["脚本带来的全新测试文件路径列表（脚本里出现 cargo .*\btest\b、nextest、unittest、pytest 或 test_*.py 时必填，复核分支有、PR 头没有）"],
+                      "new_tests": ["脚本带来的全新测试文件路径列表（脚本里出现 cargo .*\btest\b、nextest、unittest、pytest 或 test_*.py 时必填，复核分支有、PR 头没有；脚本里要出现每个文件的文件名，否则报 <脚本> never uses <文件>）"],
                       "cases": ["..."]（mutation 可二选一，带 cases 时还要 passed=true、exit=0）
                                  或 "script": "独立夹具脚本"（mutation 用；非 mutation 必填）,
                       "files": ["随脚本取自 check 分支、放在脚本旁边的文件（mutation 与非 mutation 脚本都可用）"]}],
@@ -1351,9 +1351,12 @@ def _is_bad_patch_file(path, card, challenges=None):
     ships = lambda p: p.startswith(("crates/", "packs/", "install/", "clients/")) and not re.match(r"^crates/[^/]+/src/testkit(?:/|$)", p) \
         and not _is_test_file(p, card)
     mine = [p for k in ("owns", "creates", "edits") for p in (card or {}).get(k) or [] if isinstance(p, str)]
+    fixed = [p for p in (card or {}).get("fixtures") or [] if isinstance(p, str)]
+    def listed(p):
+        return any(p == x or (x.endswith("/") and p.startswith(x)) for x in mine + fixed)
     if _is_fixture_path(path, card) or re.match(r"^crates/[^/]+/src/testkit(?:/|$)", path):
-        return path in mine and not any(map(ships, mine))
-    return ships(path) or path in mine or _is_mutation_patch_file(path, card, challenges)
+        return listed(path) and not any(map(ships, mine))
+    return ships(path) or listed(path) or _is_mutation_patch_file(path, card, challenges)
 
 
 def _git_patch_files(tree, patch_text):
@@ -1980,8 +1983,10 @@ def main(argv=None):
         meta = {"base": manifest.get("base"), "head": manifest.get("head"), "check": outcomes.get("check")}
         expected = {}
         selected = []
-        trial = _is_trial_card(_verify_trial_card(a.manifest, manifest, a.head))
-        for p in manifest.get("patches", []):
+        trial_card = _verify_trial_card(a.manifest, manifest, a.head)
+        trial = _is_trial_card(trial_card)
+        run_only = _is_run_only_trial(trial_card)
+        for p in ([] if run_only else manifest.get("patches", [])):
             if not isinstance(p, dict) or not p.get("id") or not p.get("cases") or not p.get("assertion"):
                 errors.append("manifest: 补丁缺 id、用例或断言原文")
                 continue

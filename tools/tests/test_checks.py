@@ -3450,8 +3450,8 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         self.assertTrue(b["_is_bad_patch_file"]("tools/listed.py", listing))
         self.assertFalse(b["_is_bad_patch_file"]("tools/other.py", listing))
         self.assertFalse(b["_is_bad_patch_file"]("crates/a/tests/a.rs", listing))
-        self.assertFalse(b["_is_bad_patch_file"]("tests/data/demo/a.json", listing))
-        self.assertFalse(b["_is_bad_patch_file"]("evals/fixture.json", listing))
+        self.assertTrue(b["_is_bad_patch_file"]("tests/data/demo/a.json", listing))
+        self.assertTrue(b["_is_bad_patch_file"]("evals/fixture.json", listing))
         for path in ("tools/listed.py", "evals/listed.json", "docs/guide/x.md",
                      ".github/workflows/x.yml"):
             c = {"id": "P15-T98", "owns": [path]}
@@ -5233,7 +5233,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
             manifest = {"card": "P1-X78", "base": head, "head": head,
                         "patches": [],
                         "challenges": [{"id": "ch1", "when": "pr", "catches": "x"}]}
-            outcomes = {"skip": "trial challenges ok"}
+            outcomes = {"skip": "trial challenges ok", "base": head, "head": head}
             mpath = root / "manifest.json"
             opath = root / "outcomes.json"
             mpath.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
@@ -5455,7 +5455,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                 self.assertNotEqual(rc, 0, label)
                 self.assertTrue(buf.getvalue().strip(), label)
             ok_path = pathlib.Path(tmp) / "o-ok.json"
-            ok_path.write_text(json.dumps({"skip": "trial challenges ok"}), encoding="utf-8")
+            ok_path.write_text(json.dumps({"skip": "trial challenges ok", "base": base, "head": head}), encoding="utf-8")
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 rc = b["main"](["verify", "--manifest", str(mpath),
@@ -5494,7 +5494,8 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                 mpath = root / "check.json"
                 opath = root / "outcomes.json"
                 mpath.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
-                opath.write_text(json.dumps({"skip": "trial challenges ok"},
+                opath.write_text(json.dumps({"skip": "trial challenges ok",
+                                             "base": base, "head": head},
                                             ensure_ascii=False), encoding="utf-8")
                 buf = io.StringIO()
                 with contextlib.redirect_stdout(buf):
