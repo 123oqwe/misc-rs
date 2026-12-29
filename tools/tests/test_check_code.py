@@ -345,6 +345,24 @@ class CheckCodeTests(unittest.TestCase):
             commit_change(tmp, "tools/tests/test_a.sh", "foo && sleep 5\n")
             self.assertEqual(run_check(tmp).returncode, 1)
 
+    def test_shell_sleep_after_env_assignment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "env A=1 sleep 1\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_after_case_close(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "case x in a) sleep 1;; esac\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_after_xargs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "xargs sleep 1\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
     def test_shell_sleep_after_redirection(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
