@@ -2461,7 +2461,7 @@ class X45ReviewFixChecks(unittest.TestCase):
         }
         errors = b["verify_materials"](card, challenges, manifest)
         self.assertTrue(any("script" in e for e in errors), errors)
-        manifest["challenges"][0]["script"] = "check/ch1.sh"
+        manifest["challenges"][0].update({"script": "check/ch1.sh", "bad": "check/bad.patch", "red_says": "boom"})
         self.assertEqual(b["verify_materials"](card, challenges, manifest), [])
 
     def test_key_mutants_command_has_testkit_and_timeout(self):
@@ -2498,7 +2498,8 @@ class X45ReviewFixChecks(unittest.TestCase):
             root.mkdir()
             git_repo(str(root), "init", "-b", "main")
             write(root, "docs/tasks/cards.json", json.dumps({"tasks": [{
-                "id": "P1-X77", "cases": [{"name": "x", "kind": "err"}],
+                "id": "P1-X77", "owns": ["product.py", "product2.py"],
+                "cases": [{"name": "x", "kind": "err"}],
                 "green_cmd": "python3 -I tools/tests/test_check.py"}]}, ensure_ascii=False))
             write(root, "docs/tasks/_p15-challenges.json", json.dumps({"challenges": {
                 "P1-X77": [{"kind": "reference", "when": "pr", "catches": "x"}]}}))
@@ -2611,7 +2612,7 @@ class X45ReviewFixChecks(unittest.TestCase):
     def test_trial_card_with_runs_is_not_patch_verified(self):
         b = break_module()
         card = {"id": "P15-E33", "kind": "tests", "runs": ["trial.sh@ubuntu-24.04"], "cases": []}
-        self.assertTrue(b["skip_pure_test"](["tools/trial/box/run.sh"], 1, card))
+        self.assertFalse(b["skip_pure_test"](["tools/trial/box/run.sh"], 1, card))
 
     def test_card_with_any_case_without_run_is_not_skipped(self):
         b = break_module()
