@@ -1066,8 +1066,7 @@ def _outer_registry_errors(root, mb, head, tid, card):
                         pass
                 if same:
                     continue
-            elif len(mr.stdout.splitlines()) > 1 and p not in mr.stdout.splitlines()[1:]:
-                continue
+
         body = gout(root, "log", "-1", "--format=%b", c).splitlines()
         first = next((l.strip() for l in body if l.strip()), "")
         if first != "Role: outer" or (len(ps) <= 2 and set(files) != {p}):

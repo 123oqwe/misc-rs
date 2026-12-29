@@ -371,9 +371,11 @@ def _gate_evidence_ok(root, card):
         if run("cat-file", "-e", f"{m[1]}^{{commit}}").returncode != 0:
             print(f"{gate_file}: cannot see candidate {m[1][:7]}", file=sys.stderr)
             return False
+    shas = run("log", "--format=%H", f"-SCommit: {m[1]}", ref, "--", gate_file).stdout.split()
+    at = shas[-1] if shas else run("log", "-1", "--format=%H", ref, "--", gate_file).stdout.strip()
+    if not at or run("merge-base", "--is-ancestor", m[1], at).returncode != 0:
+        return False
     if stage != "2A":
-        shas = run("log", "--format=%H", f"-SCommit: {m[1]}", ref, "--", gate_file).stdout.split()
-        at = shas[-1] if shas else run("log", "-1", "--format=%H", ref, "--", gate_file).stdout.strip()
         if run("diff", "--quiet", m[1], at, "--", "crates", "Cargo.toml", "Cargo.lock", "packs", "install").returncode != 0:
             return False
     return _main_ci_green(root, card)

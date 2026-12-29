@@ -5306,8 +5306,7 @@ class GateAndBreakChecks(unittest.TestCase):
                    "head_branch": "oa-parity" if private else "main",
                    "status": "completed", "conclusion": "success", "run_attempt": 1}
             names = ["fmt", "clippy", "deny", "rails", "docs", "plan", "task-branch", "model", "offline", "changes",
-                     "test ubuntu-24.04", "test macos-15", "test windows-2025", "cubic-review", "mutants",
-                     "block-status"]
+                     "test ubuntu-24.04", "test macos-15", "test windows-2025", "cubic-review", "mutants"]
             skip = {"task-branch", "cubic-review", "mutants"}
             jobs = []
             ids = {}
