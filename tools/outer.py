@@ -93,12 +93,16 @@ def history_state(root):
         return set(), "git history is cut off; set fetch-depth: 0"
     _, parents, _ = git(root, "rev-list", "--parents", "-n", "1", "HEAD")
     parts = parents.split()
+    base = parts[1] if len(parts) > 2 else "HEAD"
+    rc, log, _ = git(root, "log", "--first-parent", "--format=%s", base)
     merged = set()
     def collect(log_text):
         for line in log_text.splitlines():
             m = TITLE_RE.match(line)
             if m:
                 merged.add(m.group(1))
+    if rc == 0:
+        collect(log)
     rc_mb, mb_sha, _ = git(root, "merge-base", "HEAD", "origin/main")
     if rc_mb == 0 and mb_sha.strip():
         rc2, log2, _ = git(root, "log", "--first-parent", "--format=%s", mb_sha.strip())
