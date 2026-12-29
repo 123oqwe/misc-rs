@@ -784,7 +784,7 @@
    "how": {"say": "第一批能不能交：同一个版本上，场景、好用门、核账、测试质量、性能、两个模型的意见全过，才出 0.2.0。",
     "use": [
      {"card": "P1-X56", "name": "gate.py", "for": "`--stage 1` 只读 `target/gate/1/`，九步缺一步就红，全齐才写报告"},
-     {"card": "P1-X56", "name": "manual.yml", "for": "`batch` 那一项把第 1 到 7 步、第 9 步假模型的 3 遍跑出来，当产物下载；第 4 步加的是各场景存下的核账结果"},
+     {"card": "P1-X56", "name": "manual.yml", "for": "`batch` 那一项把第 1 到 7 步、第 9 步假模型的 3 遍跑出来，当产物下载；第 4 步加的是场景、演练、断电存下的核账结果"},
      {"card": "P15-D02", "name": "mutants_plan.py", "for": "没抓住又没写结论的，`--verdicts` 会点名"},
      {"card": "P15-D31", "name": "perf", "for": "和参考线比，慢两成要写理由"},
      {"card": "P15-D20", "name": "keep_sample.py", "for": "存 0.2.0 的样本；要用不带 `testkit` 的程序"}],
