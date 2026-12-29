@@ -57,7 +57,7 @@ def _plain(text):  # 原始字符串、跨行的字符串都换成一行写完�
             owe += part.count("\n"); part = part.replace("\n", "\\n")
         out.append(part if part != "\n" else "\n" * (1 + owe)); owe = 0 if part == "\n" else owe
         i = j
-    return "".join(out)
+    return re.sub(r'(?m)^([ \t]*(?:let|const|static|pub)\b[^\n;{"]*=)[ \t]*\n[ \t]*(b?"(?:\\.|[^"\\\n])*"[ \t]*;[^\n]*)', r"\1 \2\n", "".join(out))  # 值折到下一行的，接回来
 
 VALUE_RE = re.compile(r"""(?P<skip>//.*|\.\s*expect(?:_err)?\s*\(\s*"(?:\\.|[^"\\])*"|(?<![.])\.\d+)|b?"(?:\\.|[^"\\])*"|b?'(?:\\.|[^'\\])[^']{0,8}'"""
                       r"""|\b(?:true|false)\b|(?:(?<![\w)\]\s])-|(?<=[\s])-)?(?<!\w)\d[\w]*(?:\.\d[\w]*)?""")
@@ -468,7 +468,7 @@ def scaffold_for(card, path):  # 卡的 `how.change` 在这个文件里点了名
     out, how = set(), card.get("how") if isinstance(card, dict) else None
     for x in (how.get("change") or [] if isinstance(how, dict) else []):
         f, at = (x.get("file"), x.get("at")) if isinstance(x, dict) else (None, None)
-        if isinstance(f, str) and isinstance(at, str) and (f == path or f.endswith("*") and path.startswith(f[:-1])):
+        if isinstance(f, str) and isinstance(at, str) and fnmatch.fnmatchcase(path, f):
             for part in re.split(r"[、，,](?![^(]*\))", at):
                 m = re.match(r"\s*`?(?:pub(?:\([^)]*\))?\s+|async\s+|const\s+|fn\s+)*([A-Za-z_]\w*)", part)
                 if m and not at.strip().startswith("+"):
@@ -687,10 +687,12 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                         gone = [p for p in given_old[o] if p[1] == name and p not in given_new[o]]
                         new_at = [v for p, v in given_new[o].items() if p[1] == name and p not in given_old[o]] or [v for p, v in given_new[o].items() if p[1] == name]
                         got = [new_at[min(gone.index(place), len(new_at) - 1)]] if new_at else []
-                    elif not tested_names:  # `common/` 里：没有新帮手就是删了
-                        got = [body(c) for c in fresh_fns] or [want]
-                    else:  # 换了名字：每条叫过它的测试，现在叫的帮手里要有一个装着原来的值
-                        got = [want] if all(any(_holds(body(c), want) for c in reach(new_calls, t)) for t in users[name] - set(allow_funcs)) else []
+                    elif users[name] - set(allow_funcs):  # 换了名字：每条叫过它的测试，新叫的帮手里要有一个装着原来的值
+                        got = [want] if all(any(_holds(body(c), want) if c not in reach(old_calls, t) else body(c) == want for c in reach(new_calls, t))
+                                            for t in users[name] - set(allow_funcs)) else []
+                    else:  # `common/` 里的、顶上的 `const` 叫的：有返回值一样的新帮手，就当是它换了名；没有就是删了
+                        tail = lambda l: re.sub(r"\s+", "", " ".join(l).partition("{")[0].rpartition("->")[2])
+                        got = [body(c) for c in fresh_fns if any(tail(l) == tail(ls) for _, l, _ in nb[c])] or [want]
                     if not any(_holds(v, want) for v in got):
                         issues.append(f"line {n + 1}: helper value changed or removed in {name}")
                         break
