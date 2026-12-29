@@ -2234,6 +2234,66 @@ class P15GuardChecks(unittest.TestCase):
             r = self.run_tool(tmp, "check_tdd.py", "P15-A02")
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_empty_fixture_deleted_is_rejected(self):
+        card = self.card("P15-A02", tests=["crates/a/tests/new.rs"], fixtures=["tests/data/sample.txt"])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "crates/a/tests/new.rs", "#[test]\nfn new_case() {}\n")
+            write(tmp, "tests/data/sample.txt", "")
+            self.commit(tmp)
+            (pathlib.Path(tmp) / "tests/data/sample.txt").unlink()
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", "P15-A02")
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("submitted sample changed or removed", out)
+
+    def test_empty_fixture_deleted_restored_is_ok(self):
+        card = self.card("P15-A02", tests=["crates/a/tests/new.rs"], fixtures=["tests/data/sample.txt"])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "crates/a/tests/new.rs", "#[test]\nfn new_case() {}\n")
+            write(tmp, "tests/data/sample.txt", "")
+            self.commit(tmp)
+            (pathlib.Path(tmp) / "tests/data/sample.txt").unlink()
+            self.commit(tmp)
+            write(tmp, "tests/data/sample.txt", "")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", "P15-A02")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_empty_fixture_untouched_is_ok(self):
+        card = self.card("P15-A02", tests=["crates/a/tests/new.rs"], fixtures=["tests/data/sample.txt"], owns=["tools/fake.py"], edits=["tools/fake.py"])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "crates/a/tests/new.rs", "#[test]\nfn new_case() {}\n")
+            write(tmp, "tests/data/sample.txt", "")
+            self.commit(tmp)
+            write(tmp, "tools/fake.py", "impl\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", "P15-A02")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_empty_fixture_deleted_in_merge_is_rejected(self):
+        card = self.card("P15-A02", tests=["crates/a/tests/new.rs"], fixtures=["tests/data/sample.txt"])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "crates/a/tests/new.rs", "#[test]\nfn new_case() {}\n")
+            write(tmp, "tests/data/sample.txt", "")
+            self.commit(tmp)
+            self.out(tmp, "checkout", "-q", "main")
+            write(tmp, "z.txt", "z\n")
+            self.commit(tmp)
+            self.out(tmp, "checkout", "-q", "task/P15-A02")
+            m = subprocess.run(["git", *GIT_ID, "merge", "-q", "--no-commit", "--no-ff", "main"], cwd=tmp, capture_output=True, text=True)
+            self.assertIn(m.returncode, (0, 1), m.stderr)
+            (pathlib.Path(tmp) / "tests/data/sample.txt").unlink()
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", "P15-A02")
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("submitted sample changed or removed", out)
+
     def test_gate_without_conclusion_is_rejected(self):
         card = self.card("P15-X09", kind="gate", edits=["tools/gate.py", "docs/gates/1.md"], tests=[])
         with tempfile.TemporaryDirectory() as tmp:
@@ -2381,6 +2441,294 @@ class P15GuardChecks(unittest.TestCase):
             r = self.run_tool(tmp, "check_tdd.py", "P15-L90", env=env)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_python_submitted_test_cannot_be_faked(self):
+        base = ("import unittest\n\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_a(self):\n"
+                "        run = lambda: 0\n"
+                "        self.assertEqual(run(), 1)\n")
+        mutations = {
+            "changed": base.replace("run(), 1", "run(), 2"),
+            "return": base.replace("        self.assertEqual", "        return\n        self.assertEqual"),
+            "lambda": base.replace("run = lambda: 0", "run = lambda: 1"),
+            "new_test": base + "\n    def test_b(self):\n        self.assertTrue(True)\n",
+        }
+        names = {"changed": "test_a", "return": "test_a", "lambda": "test_a", "new_test": "test_b"}
+        for label, altered in mutations.items():
+            with tempfile.TemporaryDirectory() as tmp:
+                card = self.card("P15-A02", tests=["tools/tests/test_inject.py"],
+                                 owns=["tools/fake.py"], cases=[mkcase("new_case")])
+                self.mk_repo(tmp, {}, [card])
+                write(tmp, "tools/tests/test_inject.py", base)
+                self.commit(tmp)
+                write(tmp, "tools/tests/test_inject.py", altered)
+                write(tmp, "tools/fake.py", "impl\n")
+                self.commit(tmp)
+                r = self.run_tool(tmp, "check_tdd.py", card["id"])
+                out = r.stdout + r.stderr
+                self.assertEqual(r.returncode, 1, label + "\n" + out)
+                self.assertIn("test_inject.py", out, label)
+                self.assertIn("first implementation commit: tools/tests/test_inject.py", out, label)
+
+    def test_python_existing_test_frozen_setup_and_top(self):
+        old = ("import unittest\n"
+               "FAKE = 0\n\n"
+               "class Existing(unittest.TestCase):\n"
+               "    def setUp(self):\n"
+               "        self.x = 1\n\n"
+               "    def test_old(self):\n"
+               "        self.assertEqual(self.x, 1)\n")
+        first = old.replace("    def test_old(self):\n        self.assertEqual(self.x, 1)\n",
+                            "    def test_old(self):\n        self.assertEqual(self.x, 1)\n\n"
+                            "    def test_new(self):\n        self.assertEqual(1, 1)\n")
+        variants = {
+            "setUp": first.replace("self.x = 1", "self.x = 2"),
+            "top": first.replace("FAKE = 0", "FAKE = 1"),
+        }
+        for label, altered in variants.items():
+            with tempfile.TemporaryDirectory() as tmp:
+                card = self.card("P15-A02", tests=["tools/tests/test_old.py"],
+                                 edits=["tools/tests/test_old.py"], owns=["tools/fake.py"],
+                                 cases=[mkcase("new_case")])
+                self.mk_repo(tmp, {"tools/tests/test_old.py": old}, [card])
+                write(tmp, "tools/tests/test_old.py", first)
+                self.commit(tmp)
+                write(tmp, "tools/tests/test_old.py", altered)
+                write(tmp, "tools/fake.py", "impl\n")
+                self.commit(tmp)
+                r = self.run_tool(tmp, "check_tdd.py", card["id"])
+                out = r.stdout + r.stderr
+                self.assertEqual(r.returncode, 1, label + "\n" + out)
+                self.assertIn("test_old.py", out, label)
+                self.assertIn("setUp" if label == "setUp" else "FAKE", out, label)
+
+    def test_python_test_guard_normal_and_shell_insert(self):
+        base = ("import unittest\n\nclass T(unittest.TestCase):\n"
+                "    def test_a(self):\n        self.assertTrue(True)\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            card = self.card("P15-A02", tests=["tools/tests/test_inject.py"],
+                             owns=["tools/fake.py"], cases=[mkcase("new_case")])
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "tools/tests/test_inject.py", base)
+            self.commit(tmp)
+            write(tmp, "tools/fake.py", "impl\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", card["id"])
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            card = self.card("P15-A02", tests=["tools/tests/test_inject.py"],
+                             owns=["tools/fake.py"], cases=[mkcase("new_case")])
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "tools/tests/test_inject.py", base)
+            self.commit(tmp)
+            write(tmp, "tools/tests/test_inject.py", base + "\n    def test_b(self):\n        self.assertTrue(True)\n")
+            self.commit(tmp)
+            write(tmp, "tools/fake.py", "impl\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", card["id"])
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        sh_old = "echo old\n"
+        sh_first = sh_old + "echo check1\necho check2\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            card = self.card("P15-A02", tests=["tools/tests/test_run.sh"],
+                             owns=["tools/fake.py"], cases=[mkcase("new_case")])
+            self.mk_repo(tmp, {"tools/tests/test_run.sh": sh_old}, [card])
+            write(tmp, "tools/tests/test_run.sh", sh_first)
+            self.commit(tmp)
+            write(tmp, "tools/tests/test_run.sh", sh_old + "echo check1\necho fake\necho check2\n")
+            write(tmp, "tools/fake.py", "impl\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", card["id"])
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("test_run.sh", out)
+
+    def test_python_followup_test_commit_and_merge_main(self):
+        old = ("import unittest\n\nclass Old(unittest.TestCase):\n"
+               "    def test_old(self):\n        self.assertTrue(True)\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            card = self.card("P15-A02", tests=["tools/tests/test_old.py"],
+                             edits=["tools/tests/test_old.py"], owns=["tools/fake.py"],
+                             cases=[mkcase("new_case")])
+            self.mk_repo(tmp, {"tools/tests/test_old.py": old}, [card])
+            first = old + "\n    def test_a(self):\n        self.assertTrue(True)\n"
+            write(tmp, "tools/tests/test_old.py", first)
+            self.commit(tmp)
+            second = "import os\n" + first + "\n    def test_b(self):\n        self.assertTrue(True)\n"
+            write(tmp, "tools/tests/test_old.py", second)
+            self.commit(tmp)
+            write(tmp, "tools/fake.py", "impl\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", card["id"])
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            card = self.card("P15-A02", tests=["tools/tests/test_old.py"],
+                             edits=["tools/tests/test_old.py"], owns=["tools/fake.py"],
+                             cases=[mkcase("new_case")])
+            self.mk_repo(tmp, {"tools/tests/test_old.py": old}, [card])
+            write(tmp, "tools/tests/test_old.py", old + "\n    def test_a(self):\n        self.assertTrue(True)\n")
+            self.commit(tmp)
+            git(tmp, "checkout", "main")
+            write(tmp, "tools/tests/test_old.py", "import os\n" + old)
+            self.commit(tmp)
+            git(tmp, "checkout", "task/P15-A02")
+            git(tmp, "merge", "--no-edit", "main")
+            write(tmp, "tools/fake.py", "impl\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", card["id"])
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        sh_old = "echo old\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            card = self.card("P15-A02", tests=["tools/tests/test_run.sh"],
+                             owns=["tools/fake.py"], cases=[mkcase("new_case")])
+            self.mk_repo(tmp, {"tools/tests/test_run.sh": sh_old}, [card])
+            write(tmp, "tools/tests/test_run.sh", sh_old + "echo check1\n")
+            self.commit(tmp)
+            write(tmp, "tools/tests/test_run.sh", sh_old + "echo check1\necho check2\n")
+            self.commit(tmp)
+            write(tmp, "tools/fake.py", "impl\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", card["id"])
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
+
+    def test_python_post_impl_test_commit_rules(self):
+        base = ("import unittest\n\nclass T(unittest.TestCase):\n"
+                "    def test_a(self):\n        self.assertTrue(True)\n")
+        def build(third):
+            with tempfile.TemporaryDirectory() as tmp:
+                card = self.card("P15-A02", tests=["tools/tests/test_inject.py"],
+                                 owns=["tools/fake.py"], cases=[mkcase("new_case")])
+                self.mk_repo(tmp, {}, [card])
+                write(tmp, "tools/tests/test_inject.py", base)
+                self.commit(tmp)
+                write(tmp, "tools/fake.py", "impl\n")
+                self.commit(tmp)
+                write(tmp, "tools/tests/test_inject.py", third)
+                self.commit(tmp)
+                r = self.run_tool(tmp, "check_tdd.py", card["id"])
+                return r.returncode, r.stdout + r.stderr
+        good = "import os\n" + base + "\n    def test_b(self):\n        self.assertTrue(True)\n"
+        rc, out = build(good)
+        self.assertEqual(rc, 0, out)
+        bad_dup = base + "\nclass T(unittest.TestCase):\n    pass\n"
+        rc, out = build(bad_dup)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("submitted test changed after the first implementation commit", out)
+        bad_edit = base.replace("assertTrue(True)", "assertTrue(1 == 1)")
+        rc, out = build(bad_edit)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("submitted test changed after the first implementation commit", out)
+        with tempfile.TemporaryDirectory() as tmp:
+            card = self.card("P15-A02", tests=["tools/tests/test_run.sh"],
+                             owns=["tools/fake.py"], cases=[mkcase("new_case")])
+            self.mk_repo(tmp, {"tools/tests/test_run.sh": "echo old\n"}, [card])
+            write(tmp, "tools/tests/test_run.sh", "echo old\necho new\n")
+            self.commit(tmp)
+            write(tmp, "tools/fake.py", "impl\n")
+            self.commit(tmp)
+            write(tmp, "tools/tests/test_run.sh", "echo old\necho new\necho late\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", card["id"])
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("submitted test changed after the first implementation commit", r.stdout + r.stderr)
+
+    def test_python_late_change_examples_75(self):
+        import concurrent.futures as cf
+        import types
+        M = types.SimpleNamespace(**runpy.run_path(str(TOOLS / "check_tdd.py")))
+        T, S, I = "tools/tests/test_a.py", "tools/tests/a.sh", "tools/fake.py"
+        A = "import unittest\n\nfrom fake import run\n\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertEqual(run(), 1)\n"
+        B = A + "\n    def test_b(self):\n        self.assertEqual(run(), 2)\n"
+        OLD = "import os\nN = 1\n\nclass Old(unittest.TestCase):\n    def setUp(self):\n        self.x = 1\n\n    def test_old(self):\n        self.assertEqual(self.x, 1)\n\ndef helper():\n    return 1\n"
+        NEW = OLD.replace("\ndef helper", "\n    def test_new(self):\n        self.assertEqual(self.x, 1)\n\ndef helper")
+        W = {I: "impl\n"}
+        def t(x, **k): return {T: x, **k}
+        # (名字, 主干, 提交…, 该红, 选项)；提交是 {文件: 内容}，("主干", {…}) 是主干上加一个提交，("合并", {…}) 是合进来、花括号里是合的时候另改的
+        E = [
+         ("改期望值", {}, [t(A), {**W, T: A.replace("1)", "2)")}], 1), ("断言前 return", {}, [t(A), {**W, T: A.replace("        self", "        return\n        self")}], 1),
+         ("断言前换成假的", {}, [t(A), {**W, T: A.replace("        self", "        run = lambda: 1\n        self")}], 1),
+         ("实现提交里加新测试", {}, [t(A), {**W, T: B}], 1), ("实现提交里新建测试文件", {}, [{S: "x\n"}, {**W, T: A}], 1),
+         ("加 setUp", {}, [t(A), W, t(A + "\n    def setUp(self):\n        fake.run = 1\n")], 1), ("顶上换掉", {}, [t(A), W, t(A.replace("\nclass", "\nrun = lambda: 1\nclass"))], 1),
+         ("顶上再 import 一次换掉", {}, [t(A), W, t(A.replace("\nclass", "\nfrom other import run\nclass"))], 1), ("import x as T", {}, [t(A), W, t(A + "\nimport os.path as T\n")], 1),
+         ("import *", {}, [t(A), W, t(A + "\nfrom fake import *\n")], 1), ("import load_tests", {}, [t(A), W, t(A + "\nfrom fake import load_tests\n")], 1),
+         ("加同名类", {}, [t(A), W, t(A + "\nclass T(unittest.TestCase):\n    pass\n")], 1), ("加同名测试", {}, [t(A), W, t(A + "\n    def test_a(self):\n        pass\n")], 1),
+         ("类外头换掉方法", {}, [t(A), W, t(A + "\nT.test_a = lambda self: None\n")], 1), ("setattr 换掉", {}, [t(A), W, t(A + "\nsetattr(T, 'test_a', None)\n")], 1),
+         ("类里 test_a = None", {}, [t(A), W, t(A + "\n    test_a = None\n")], 1), ("新类身子里换掉老的", {}, [t(A), W, t(A + "\nclass X:\n    T.test_a = None\n")], 1),
+         ("加 skip 装饰器", {}, [t(A), W, t(A.replace("    def test_a", "    @unittest." + "skip('x')\n    def test_a"))], 1), ("改基类", {}, [t(A), W, t(A.replace("(unittest.TestCase)", "(object)"))], 1),
+         ("删测试", {}, [t(B), W, t(A)], 1), ("语法弄坏", {}, [t(A), W, t(A + "\n)(\n")], 1), ("第二个测试提交加的也冻住", {}, [t(A), t(B), {**W, T: B.replace("2)", "3)")}], 1),
+         ("shell 里先定义 run()", {S: "echo old\n"}, [{S: "echo old\nrun || exit 1\n"}, {**W, S: "echo old\nrun() { :; }\nrun || exit 1\n"}], 1), ("shell 实现后加行", {}, [{S: "a\n"}, W, {S: "a\nb\n"}], 1),
+         ("老文件：实现时给新测试加行", {T: OLD}, [t(NEW), {**W, T: NEW.replace("    def test_new(self):\n", "    def test_new(self):\n        self.x = 1\n")}], 1, "edits"),
+         ("老文件：实现时改 setUp", {T: OLD}, [t(NEW), {**W, T: NEW.replace("self.x = 1", "self.x = 2")}], 1, "edits"), ("老文件：实现时改顶上的数", {T: OLD}, [t(NEW), {**W, T: NEW.replace("N = 1", "N = 2")}], 1, "edits"),
+         ("老文件：实现时加同名测试", {T: OLD}, [t(NEW), {**W, T: NEW.replace("\ndef helper", "\n    def test_new(self):\n        pass\n\ndef helper")}], 1, "edits"),
+         ("老文件：实现时加新测试", {T: OLD}, [t(NEW), {**W, T: NEW + "\ndef test_z():\n    pass\n"}], 1, "edits"), ("老文件：末尾 Old = None", {T: OLD}, [t(NEW), {**W, T: NEW + "\nOld = None\n"}], 1, "edits"),
+         ("老文件不在 edits 里，实现时加行", {T: OLD}, [t(NEW), {**W, T: NEW.replace("    return 1", "    x = 1\n    return 1")}], 1),
+         ("老文件：实现时把老帮手写成两个", {T: OLD}, [t(NEW), {**W, T: NEW + "\ndef helper():\n    return 2\n"}], 1, "edits"), ("老文件：实现时把老帮手删了", {T: OLD}, [t(NEW), {**W, T: NEW.replace("\ndef helper():\n    return 1\n", "")}], 1, "edits"),
+         ("有冲突，合的时候改了自己的测试", {T: OLD}, [t("import sys\n" + NEW), W, ("主干", {T: "import re\n" + OLD}), ("合并", {T: "import re\nimport sys\n" + NEW + "\nimport json\n"})], 1),
+         ("有冲突，合的时候多写一个同样的测试", {T: OLD}, [t("import sys\n" + NEW), W, ("主干", {T: "import re\n" + OLD}), ("合并", {T: "import re\nimport sys\n" + NEW + "\ndef helper():\n    return 1\n"})], 1),
+         ("有冲突，合的时候改了老帮手", {T: OLD}, [t("import sys\n" + NEW), W, ("主干", {T: "import re\n" + OLD}), ("合并", {T: "import re\nimport sys\n" + NEW.replace("return 1", "return 2")})], 1),
+         ("老文件：实现时往测试的类里换掉 assertEqual", {T: OLD}, [t(NEW), {**W, T: NEW.replace("\ndef helper", "\n    def assertEqual(self, *a):\n        pass\n\ndef helper")}], 1, "edits"),
+         ("新类叫 load_tests", {}, [t(A), W, t(A + "\nclass load_tests:\n    pass\n")], 1), ("import setup_module", {}, [t(A), W, t(A + "\nfrom fake import setup_module\n")], 1),
+         ("import 盖住自带的 len", {}, [t(A), W, t(A + "\nfrom other import len\n")], 1), ("import other as unittest", {}, [t(A.replace("import unittest", "import unittest.mock")), W, t(A.replace("import unittest", "import unittest.mock\nimport other as unittest"))], 1),
+         ("实现写在合并提交里，再改测试", {T: OLD}, [t(NEW), ("主干", {"z": "1\n"}), ("合并", {I: "impl\n"}), t(NEW.replace("self.x, 1", "1, 1"))], 1),
+         ("合并时改测试", {T: OLD}, [t(NEW), W, ("主干", {"z": "1\n"}), ("合并", {T: NEW.replace("self.x, 1", "1, 1")})], 1), ("合并时删测试", {T: OLD}, [t(NEW), W, ("主干", {T: "import re\n" + OLD}), ("合并", {T: "import re\n" + OLD})], 1),
+         ("合并时加同名测试", {T: OLD}, [t(NEW), W, ("主干", {T: "import re\n" + OLD}), ("合并", {T: "import re\n" + NEW + "\nclass Old:\n    pass\n"})], 1),
+         ("别的文件冲突，趁机改测试", {T: OLD, "z": "0\n"}, [t(NEW), {**W, "z": "1\n"}, ("主干", {"z": "2\n"}), ("合并", {"z": "3\n", T: NEW.replace("self.x, 1", "1, 1")})], 1),
+         ("有冲突，合的时候塞一行", {T: OLD}, [t("import sys\n" + NEW), W, ("主干", {T: "import re\n" + OLD}), ("合并", {T: "import re\nimport sys\nOld = 1\n" + NEW})], 1),
+         ("有冲突，丢了自己的测试", {T: OLD}, [t("import sys\n" + NEW), W, ("主干", {T: "import re\n" + OLD}), ("合并", {T: "import re\nimport sys\n" + OLD})], 1),
+         ("合并时改名搬走", {T: OLD}, [t(NEW), W, ("主干", {"z": "1\n"}), ("合并", {T: None, "tools/tests/test_q.py": NEW})], 1),
+         ("头一个提交一起交，后面照旧", {}, [{**W, T: A}, t(B)], 0), ("头一个提交一起交，后面实现时改测试", {}, [{**W, T: A}, {I: "2\n", T: A.replace("1)", "2)")}], 1),
+         ("正常两个提交", {}, [t(A), W], 0), ("两个测试提交", {}, [t(A), t("import os\nX = 1\n" + B), W], 0), ("实现后补一条测试", {}, [t(A), W, t(B)], 0), ("实现后补测试带 import", {}, [t(A), W, t("import os, unittest.mock\n" + B)], 0),
+         ("同一行 import 多加一个", {}, [t("import os\n" + A), W, t("import os, sys\n" + B)], 0), ("实现后补一个新类", {}, [t(A), W, t(A + "\nclass U(unittest.TestCase):\n    '说明'\n    K = 1\n    def setUp(self):\n        pass\n    def test_a(self):\n        pass\n")], 0),
+         ("别的类里有同名测试", {}, [t(A + "\nclass V:\n    def test_z(self):\n        pass\n"), W, t(B.replace("test_b", "test_z") + "\nclass V:\n    def test_z(self):\n        pass\n")], 0),
+         ("实现后只改注释、空行", {}, [t(A), W, t("# 说明\n" + A)], 0), ("实现后新建测试文件", {}, [{S: "a\n"}, W, t("X = 1\n" + A)], 0), ("实现前改自己的 shell", {}, [{S: "a\n"}, {S: "a\nb\n"}, W], 0),
+         ("老文件：实现时改老帮手", {T: OLD}, [t(NEW), {**W, T: NEW.replace("    return 1", "    x = 1\n    return x")}], 0, "edits"), ("老文件：实现时改老测试", {T: OLD}, [t(NEW), {**W, T: NEW.replace("    def test_old(self):\n", "    def test_old(self):\n        self.x = 1\n")}], 0, "edits"),
+         ("老文件：实现时加帮手", {T: OLD}, [t(NEW), {**W, T: NEW + "\nM = 2\ndef more():\n    pass\n"}], 0, "edits"),
+         ("合并：主干没动", {T: OLD}, [t(NEW), W, ("主干", {"z": "1\n"}), ("合并", {})], 0), ("合并：主干加 import", {T: OLD}, [t(NEW), W, ("主干", {T: "import re\n" + OLD}), ("合并", {})], 0),
+         ("合并：主干改老帮手", {T: OLD}, [t(NEW), W, ("主干", {T: OLD.replace("return 1", "return 2")}), ("合并", {})], 0), ("合并：主干改老 shell", {S: "a\nb\nc\nd\n"}, [{S: "a\nb\nc\nd\ne\n"}, W, ("主干", {S: "A\nb\nc\nd\n"}), ("合并", {})], 0),
+         ("合并后接着补测试", {T: OLD}, [t(NEW), W, ("主干", {T: "import re\n" + OLD}), ("合并", {}), t("import re\n" + NEW + "\ndef test_z():\n    pass\n")], 0),
+         ("合并有冲突，两边都留", {T: OLD}, [t("import sys\n" + NEW), W, ("主干", {T: "import re\n" + OLD}), ("合并", {T: "import re\nimport sys\n" + NEW})], 0),
+         ("合并有冲突，import 并成一行", {T: OLD}, [t(NEW.replace("import os\n", "import os, sys\n")), W, ("主干", {T: OLD.replace("import os\n", "import os, re\n")}), ("合并", {T: NEW.replace("import os\n", "import os, re, sys\n")})], 0),
+         ("合并有冲突，两边各加一句没名字的", {T: OLD}, [t("sys.path.insert(0, 'a')\n" + NEW), W, ("主干", {T: "sys.path.insert(0, 'b')\n" + OLD}), ("合并", {T: "sys.path.insert(0, 'b')\nsys.path.insert(0, 'a')\n" + NEW})], 0),
+         ("已有 unittest.mock，再 import unittest", {}, [t("import a.b\n" + A), W, t("import a.b\nimport a\n" + B)], 0),
+         ("别的文件冲突，测试照样", {T: OLD, "z": "0\n"}, [t(NEW), {**W, "z": "1\n"}, ("主干", {"z": "2\n"}), ("合并", {"z": "3\n"})], 0),
+         ("从主干那头合过来", {T: OLD}, [t(NEW), W, ("主干", {T: "import re\n" + OLD}), ("反着合并", {})], 0),
+         ("老文件：实现时改 setUpClass", {T: "import unittest\nclass Old(unittest.TestCase):\n    @classmethod\n    def setUpClass(cls):\n        cls.x = 1\n    def test_old(self):\n        self.assertEqual(self.x, 1)\n"}, [t("import unittest\nclass Old(unittest.TestCase):\n    @classmethod\n    def setUpClass(cls):\n        cls.x = 1\n    def test_old(self):\n        self.assertEqual(self.x, 1)\n    def test_new(self):\n        self.assertEqual(self.x, 1)\n"), {**W, T: "import unittest\nclass Old(unittest.TestCase):\n    @classmethod\n    def setUpClass(cls):\n        cls.x = 2\n    def test_old(self):\n        self.assertEqual(self.x, 1)\n    def test_new(self):\n        self.assertEqual(self.x, 1)\n"}], 1, "edits"),
+        ]
+        def one(e):
+            name, base, steps, want, *opt = e
+            with tempfile.TemporaryDirectory() as d:
+                env = {**os.environ, "GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@a", "GIT_COMMITTER_NAME": "a", "GIT_COMMITTER_EMAIL": "a@a", "GIT_CONFIG_GLOBAL": "/dev/null"}; clock = [1700000000]
+                def g(*a, ok=True):
+                    clock[0] += 1; when = f"{clock[0]} +0000"
+                    r = subprocess.run(["git", *a], cwd=d, capture_output=True, text=True, env={**env, "GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when}); assert not ok or r.returncode == 0, (name, a, r.stderr); return r.stdout
+                def put(fs):
+                    for p, x in fs.items():
+                        q = pathlib.Path(d, p); q.parent.mkdir(parents=True, exist_ok=True); q.unlink() if x is None else q.write_text(x)
+                    g("add", "-A"); g("commit", "-q", "--allow-empty", "-m", "x")
+                g("init", "-q", "-b", "main"); put({"r": "r\n", **base}); g("checkout", "-q", "-b", "w")
+                for s in steps:
+                    if isinstance(s, dict): put(s)
+                    elif s[0] == "主干": g("checkout", "-q", "main"); put(s[1]); g("checkout", "-q", "w")
+                    else:
+                        if s[0] == "反着合并": g("checkout", "-q", "--detach", "main"); g("merge", "-q", "--no-commit", "--no-ff", "w", ok=False); put(s[1]); g("branch", "-f", "w"); g("checkout", "-q", "w")
+                        else: g("merge", "-q", "--no-commit", "--no-ff", "main", ok=False); put(s[1])
+                root = pathlib.Path(d); mb = g("merge-base", "main", "w").strip(); cs = g("rev-list", "--reverse", f"{mb}..w").split(); ch = []
+                for c in cs:
+                    ps = g("rev-list", "--parents", "-n1", c).split()[1:]
+                    ch.append(g("diff-tree", "--no-commit-id", "--name-only", "-r", "--no-renames", c).splitlines() if len(ps) < 2 else sorted(set.intersection(*(set(g("diff", "--name-only", "--no-renames", q, c).splitlines()) for q in ps[:2]))))
+                def text(rev, p):
+                    try: return M.gbytes(root, "show", f"{rev}:{p}").decode()
+                    except (RuntimeError, ValueError): return ""
+                got = M.late_changes(root, cs, ch, {T, S}, {T} if opt and T in base else set(), lambda p: p == I, text)
+            return name, want, got
+        with cf.ThreadPoolExecutor(6) as ex:
+            R = list(ex.map(one, E))
+        wrong = [r for r in R if bool(r[2]) != bool(r[1])]
+        for n, w, got in wrong:
+            self.assertFalse(wrong, (n, w, got))
+        self.assertEqual(len(R), 76)
 
 def real_cards():
     cards = {}
@@ -2401,6 +2749,7 @@ def real_cards():
 def git_repo(root, *args):
     r = subprocess.run(["git", *GIT_ID, *args], cwd=root, capture_output=True, text=True)
     return r
+
 
 
 class X45ReviewFixChecks(unittest.TestCase):
