@@ -1090,12 +1090,11 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
         if err:
             errors.append(err)
         if data:
-            if data.get("tests"):
-                exp_c, exp_t = git_head(root), git_tree(root)
-                if data.get("commit") and exp_c and data.get("commit") != exp_c:
-                    errors.append(f"these results are for {str(data.get('commit'))[:7]}")
-                if data.get("tree") and exp_t and data.get("tree") != exp_t:
-                    errors.append("results are from a different tree")
+            exp_c, exp_t = git_head(root), git_tree(root)
+            if data.get("commit") and exp_c and data.get("commit") != exp_c:
+                errors.append(f"these results are for {str(data.get('commit'))[:7]}")
+            if data.get("tree") and exp_t and data.get("tree") != exp_t:
+                errors.append("results are from a different tree")
             if data.get("system") and data.get("system") not in (system, None) and system not in ("nightly", "hand"):
                 if data.get("system") != system:
                     errors.append(f"results are for another system: {data.get('system')}")
