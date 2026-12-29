@@ -2536,8 +2536,9 @@ class X49Round3Checks(unittest.TestCase):
 
     def test_moved_lines_use_the_tree_that_ran(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = outer_repo(tmp, [entry("a", card="P15-X33", by=["P15-L07"])], outer_cards(), merged=[], branch="task/P15-X07",
-                              files={"src/lib.rs": 'fn a() {\n    assert!(ok, "说明");\n}\n'})
+            root = outer_repo(tmp, [entry("a", card="P15-X33", by=["P15-L07"])], outer_cards(), merged=[], branch="task/P15-X07")
+            _write(root, "src/lib.rs", 'fn a() {\n    assert!(ok, "说明");\n}\n')
+            _git(root, "add", "."); _git(root, "commit", "-m", "first")
             _write(root, "src/lib.rs", '\n\nfn a() {\n    assert!(ok, "说明");\n}\n')
             _git(root, "add", "."); _git(root, "commit", "-m", "moved")
             write_results(root, "target/outer/results-linux.json", results(root, [
