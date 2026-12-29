@@ -89,8 +89,15 @@ def _shell_sub_end(line, start):
 
 
 def _shell_sleep_arg(line, i, stop):
-    while i < stop and line[i] in " \t":
-        i += 1
+    while True:
+        while i < stop and line[i] in " \t":
+            i += 1
+        if line.startswith("--", i):
+            i += 2
+            continue
+        break
+    if i < stop and (line[i] == "`" or line.startswith("$(", i)):
+        return True
     if i < stop and line[i] == "(":
         i += 1
         while i < stop and line[i] in " \t":
