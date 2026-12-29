@@ -265,7 +265,7 @@ P0-G01 合并后，四个包只有占位（`lib.rs` 是一行 `//! 占位：真�
 | 命令或配置 | 没核实的是什么 | 依据 | 怎么核实 |
 |---|---|---|---|
 | `cargo deny --locked check` 和 `deny.toml` | 键名照 cargo-deny 文档写（`[graph] targets`、`all-features`；`[advisories] ignore`；`[licenses] allow`、`confidence-threshold`、`private = { ignore = true }`；`[bans] multiple-versions`、`wildcards`、`allow-wildcard-paths`、`deny`（禁 `openssl`、`openssl-sys`、`native-tls` 三个包：TLS 只用 rustls，SEC10；每项写成 `{ crate = "<包名>", use-instead = "rustls" }`）；`[sources] unknown-registry`、`unknown-git`），没跑过；只在 Windows、Android、wasm 上用的几十个包本机没有源码，许可证没核过 | cargo-deny 文档（2026-12-10）；锁文件里各包的许可证 | P0-G01 的 `deny` 作业；缺的许可证加进 `allow` |
-| `cargo nextest run --workspace --all-targets --locked --no-tests=fail` | 现在 CI 用 `--no-tests=fail`（Phase 0 曾写 `warn`，已标成历史） | nextest 文档 “Running tests” | P0-G01 的 `test` 作业，已跑过 |
+| `cargo nextest run --workspace --all-targets --locked --no-tests=fail` | 现在 CI 用 `--no-tests=fail`（Phase 0 曾写 `warn`，已标成历史） | nextest 文档 “Running tests” | P1-X15（#250）的 `test` 作业，已跑过；P0-G01 那时跑的是 `warn` |
 | `cargo test --workspace --doc --locked` | agent-cli 只有可执行文件时（P0-G01）`--doc` 会不会报“没有库” | 没查到文档 | P0-G01 的 `test` 作业 |
 | `offline` 作业那条 `sudo unshare -n` | `runuser` 在 runner 上有没有；`CARGO_HOME`、`RUSTUP_HOME` 是不是镜像设的那两个目录；网络命名空间里 rustup 会不会想联网 | Ubuntu 的 util-linux 带 `runuser`；runner 用户有免密码的 sudo | P0-G01 的 `offline` 作业 |
 | `taiki-e/install-action` 装 `cargo-nextest@0.9.152`、`cargo-deny@0.22.3` | 这两个版本在三个系统上都有现成的程序 | 那个提交里的工具清单里有这两个版本 | P0-G01 的 `deny`、`test` 作业 |

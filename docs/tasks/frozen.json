@@ -581,6 +581,10 @@
    "by": "P0-G05"
   },
   {
+   "glob": "docs/gates/*-verdicts.json",
+   "by": "P0-G05"
+  },
+  {
    "glob": ".claude/rules/pstack-models.md",
    "by": "P0-G05"
   },

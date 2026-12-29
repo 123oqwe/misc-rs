@@ -1337,9 +1337,12 @@ def _is_mutation_patch_file(path, card, challenges=None):
     if path in owns_edits:
         return True
     remaining = [p for p in owns_edits if not blocked(p) and not is_testkit(p)]
-    only_fixtures = bool(remaining) and all(_is_fixture_like_path(p) for p in remaining)
-    no_product_owns = not remaining or (card_kind in ("tests", "outer") and only_fixtures)
-    if no_product_owns:
+    outer_only_fixtures = (
+        isinstance(card, dict) and card.get("kind") in ("tests", "outer")
+        and bool(remaining) and all(_is_fixture_like_path(p) for p in remaining)
+    )
+    if not remaining or outer_only_fixtures:
+
         return _is_fallback_product_path(path, challenges)
     return False
 

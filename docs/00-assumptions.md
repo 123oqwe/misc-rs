@@ -142,8 +142,8 @@
 | 6.3 | `@<绝对路径>` 附件（文档说按当前目录解析） | 用绝对路径 | 试跑 | 试跑时 |
 | 6.4 | pi 的退出码（1.9.0 说 JSON 模式下回答失败不会让退出码非 0） | 不作判据，只看测试和 `git diff --name-only` | 不需要核 | 不核 |
 | 6.5 | `PI_TELEMETRY=0` 在 1.9.0 是否还有效 | 同时设 `PI_OFFLINE=1` | 不影响流程 | 不核 |
-| 6.6 | `gh pr checks --required --json name,bucket`；需要的 gh 最低版本 | 照官方手册 | Phase 0 在 owner 的 Mac 上第一次用时看 | `P0-G02` |
-| 6.7 | `gh run list --commit`、`gh run view --log-failed` | 照官方手册 | Phase 0 在 owner 的 Mac 上第一次用时看 | Phase 0 第一次 CI 红 |
+| 6.6 | `gh pr checks --required --json name,bucket` 需要的 gh 最低版本（开关和字段一期在真仓库上一直用，不用再核） | 照官方手册 | 换旧版 gh 时先看 | 不核 |
+| 6.7 | `gh run list --commit`、`gh run view --log-failed` | 已核实：`tools/lane.sh` 一期在真仓库上一直用 | 不需要再核 | 不核 |
 | 6.10 | merge queue、分支保护在哪些仓库里有 | 已核实（GitHub 文档的原文）：merge queue 只在组织名下的公开仓库、Enterprise Cloud 的组织的私有仓库里有；分支保护在公开仓库（Free 也有）和 Pro、Team、Enterprise 的私有仓库里有，Free 的私有仓库没有。所以不用 merge queue（仓库在个人名下），私有的 Free 仓库不支持（`docs/05-runbook.md` 1.1） | 已核实，出处：`https://raw.githubusercontent.com/github/docs/main/data/reusables/gated-features/merge-queue.md`、`https://raw.githubusercontent.com/github/docs/main/data/reusables/gated-features/protected-branches.md` | 不用再核 |
 | 6.13（作废 2026-12-27） | Bugbot 的检查项名 `Cursor Bugbot`（只来自 Bugbot 文档） | 照这个名字等 | 跑 `docs/05-runbook.md` 第 4 节的命令 | 第一张卡的 PR |
 | 6.14（作废 2026-12-27） | Bugbot 审查的 `commit_id`、行内评论的 `original_commit_id` 等于它看的那一版 | 推断 | 跑 `docs/05-runbook.md` 第 4 节的命令 | 第一张卡的 PR |
