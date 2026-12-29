@@ -156,7 +156,6 @@ def entry_systems(e, cards):
     card = cards.get(e.get("card"))
     oses = [x for x in ((card or {}).get("os") or []) if x in ALL_OS]
     return oses or ["linux"]
-
 def outer_due(root, cards, e, system, merged, runner_os=None):
     """One shared rule for whether an outer check is due in this run."""
     lane = entry_lane(e)
@@ -179,11 +178,9 @@ def outer_due(root, cards, e, system, merged, runner_os=None):
     if lane == "hand":
         return system == "hand" and by_done
     return False
-
 def piece_id(e):
     stage = str(e.get("stage", "")).replace("-", "")
     return f"{e.get('block')}-{stage}"
-
 def classify_result(res, name, commit=None, expected_commit=None):
     """逐条核对测试名、阶段、提交和失败类型；只有真实断言失败算红。"""
     if not isinstance(res, dict):
@@ -219,10 +216,8 @@ def classify_result(res, name, commit=None, expected_commit=None):
             return {"state": "blocked", "reason": "test printed skipped"}
         return {"state": "blocked", "reason": "passed"}
     return {"state": "blocked", "reason": f"unknown status {status}"}
-
 def classify_red(res, name, commit=None, expected_commit=None):
     return classify_result(res, name, commit, expected_commit)
-
 def eval_lines(root, merged=None):
     root = pathlib.Path(root)
     reg = load_registry(root)
@@ -999,6 +994,14 @@ def _python_test_index(root):
     _PY_TEST_CACHE[key] = idx
     return idx
 
+def stub_cards(*texts):
+    out = set()
+    for t in texts:
+        if t:
+            out.update(m.group(1) for m in re.finditer(r"(?:not built yet:\s*|\bstub\s+)(P15-[A-Z]\d\d)", t))
+    return out
+
+
 def python_test_for(root, name):
     """Find a Python test function in tests/, crates/, tools/tests/ using ast."""
     if not name:
@@ -1132,7 +1135,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
                     out_chk = (chk or {}).get("output") or ""
                     seam_chk = _read_seam_log(seam_dir, name) or ""
                     ok_added = (chk or {}).get("status") == "failed" and all(
-                        f"not built yet: {z}" in out_chk or f"stub {z}" in seam_chk for z in extra)
+                        z in stub_cards(out_chk, seam_chk) for z in extra)
                     if not ok_added:
                         for z in extra:
                             errors.append(f"no stub {z} in this run")
@@ -1211,11 +1214,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
         if res.get("status") == "failed":
             output = res.get("output") or ""
             seam_text = _read_seam_log(seam_dir, name) or ""
-            stubs = set(re.findall(r"not built yet:\s*(P15-[A-Z]\d\d)", output))
-            stubs |= set(re.findall(r"(?m)^\s*stub\s+(P15-[A-Z]\d\d)", output))
-            for line in seam_text.splitlines():
-                if line.strip().startswith("stub "):
-                    stubs.add(line.strip().split()[1])
+            stubs = stub_cards(output, seam_text)
             handled = False
             if not stubs and cr.get("state") != "red":
                 hard_bad = (res.get("assertion") is False or bool(SKIP_LINE_RE.search(output))
@@ -1369,6 +1368,12 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
         e = entry_by_name.get(nm)
         if isinstance(rs, dict) and e is not None and outer_due(root, cards, e, system, merged, runner_os):
             LAST_GATE_TESTS[nm] = dict(rs)
+    if isinstance(data, dict):
+        for row in _bridge_rows(root):
+            nm = row.get("selector")
+            rs = matched_result(data, nm, root) if nm else None
+            if isinstance(rs, dict) and system in (row.get("systems") or ALL_OS):
+                LAST_GATE_TESTS[nm] = dict(rs)
     return errors, infos
 
 def cmd_gate(a, root):
@@ -1969,14 +1974,14 @@ def cmd_proof(a, root):
             elif found.get("_reason"):
                 assertion, reason = "", found["_reason"]
             elif "not built yet:" in out_f and entry_by_name.get(name) is not None:
-                stubs = re.findall(r"not built yet:\s*(P15-[A-Z]\d\d)", out_f)
+                stubs = stub_cards(out_f)
                 ent_e = entry_by_name.get(name) or {}
-                good_stub = next((z for z in stubs if z in (ent_e.get("by") or []) and z not in merged), "")
+                good_stub = next((z for z in sorted(stubs) if z in (ent_e.get("by") or []) and z not in merged), "")
                 if good_stub:
                     assertion, reason = out_f[:2000], ""
                 else:
                     assertion, reason = "", f"stub {stubs[0] if stubs else '?'} not in by"
-            elif "not built yet:" in out_f and re.search(rf"not built yet:\s*{re.escape(str(a.card))}\b", out_f):
+            elif str(a.card) in stub_cards(out_f):
                 assertion, reason = out_f[:2000], ""
             else:
                 assertion, reason = _proof_assertion_reason(out_f, root, _first_commit_sha(root))
@@ -2085,7 +2090,7 @@ def cmd_mine(a, root):
             run_commit = data.get("commit") if isinstance(data, dict) else None
             cr = classify_result(dict(res, commit=run_commit), name, run_commit, head_sha)
             output = res.get("output") or ""
-            stubs_m = set(re.findall(r"not built yet:\s*(P15-[A-Z]\d\d)", output))
+            stubs_m = stub_cards(output, _read_seam_log(str(root / "target/outer/seam-mine"), name))
             if res.get("status") == "passed":
                 if missing:
                     errors.append(f'"{name}": green before its card {tid} is merged')
