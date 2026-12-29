@@ -82,11 +82,11 @@ fn replay(events: &[(u64, Event)], bad_release: u8, bad_any: bool) -> String {
             matches!(k.code, KeyCode::Enter | KeyCode::Tab) && k.kind != KeyEventKind::Release && {
                 let mut near = std::collections::VecDeque::new();
                 for (lt, le) in &events[i + 1..] { if *lt > *t + 15 { break; } near.push_back(le.clone()); }
-                if bad_any { !near.is_empty() } else { pending_has_press(&near, &keys.pressed, base + Duration::from_millis(*t)) }
+                if bad_any { !near.is_empty() } else { pending_has_press(&near, &keys.pressed, base + Duration::from_millis(*t), true) }
             }
         } else { false };
         match keys.on(e.clone(), base + Duration::from_millis(*t), pf) {
-            Act::Insert(c) => out.push(c), Act::Tab => out.push('\t'), Act::Newline => out.push('\n'), Act::Send => break, _ => {}
+            Act::Insert(c) => out.push(c), Act::Tab => out.push('\t'), Act::Newline => out.push('\n'), Act::Send => break, Act::Backspace => { let i = out.grapheme_indices(true).last().map(|(i, _)| i).unwrap_or(0); out.truncate(i); }, _ => {}
         }
     }
     out
@@ -96,8 +96,8 @@ fn key_filter_checks() -> (bool, bool) {
     let parse = |s: &str| -> Vec<(u64, Event)> {
         s.split(';').filter(|x| !x.is_empty()).map(|tok| {
             let mut p = tok.splitn(3, ':'); let t: u64 = p.next().unwrap().parse().unwrap(); let k = p.next().unwrap(); let cs = p.next().unwrap();
-            let (code, kind) = if cs == "Enter" { (KeyCode::Enter, if k == "R" { Release } else { Press }) } else { (KeyCode::Char(cs.chars().next().unwrap()), if k == "R" { Release } else { Press }) };
-            (t, Event::Key(KeyEvent::new_with_kind(code, if k == "C" { KeyModifiers::CONTROL } else if k == "A" { KeyModifiers::CONTROL | KeyModifiers::ALT } else { KeyModifiers::empty() }, kind)))
+            let rel = k == "R" || k == "RC"; let (code, kind) = if cs == "Enter" { (KeyCode::Enter, if rel { Release } else { Press }) } else if cs == "Left" { (KeyCode::Left, if rel { Release } else { Press }) } else if cs == "Backspace" { (KeyCode::Backspace, if rel { Release } else { Press }) } else { (KeyCode::Char(cs.chars().next().unwrap()), if rel { Release } else { Press }) };
+            (t, Event::Key(KeyEvent::new_with_kind(code, if k == "C" || k == "RC" { KeyModifiers::CONTROL } else if k == "A" { KeyModifiers::CONTROL | KeyModifiers::ALT } else { KeyModifiers::empty() }, kind)))
         }).collect()
     };
     let mut ok = true; let mut bad_caught = true; let mut bad_runs = 0; let mut count = 0;
@@ -128,6 +128,7 @@ struct Keys {
     bad_paste: bool,
     bad_release: u8,
 }
+fn ctrl_shortcut(k: &crossterm::event::KeyEvent, windows: bool) -> bool { k.modifiers.contains(KeyModifiers::CONTROL) && !(windows && k.modifiers.contains(KeyModifiers::ALT) && matches!(k.code, KeyCode::Char(c) if !c.is_ascii_alphanumeric())) }
 impl Keys {
     fn new(windows: bool, bad_paste: bool) -> Self {
         Self { pressed: KeyFilter::default(), pending: std::collections::VecDeque::new(), burst: 0, pasting: false, last: None, windows, bad_paste, bad_release: 0 }
@@ -142,7 +143,7 @@ impl Keys {
             _ => return Act::Ignore,
         };
         let kind = match k.kind { KeyEventKind::Press => 0u8, KeyEventKind::Release => 1, KeyEventKind::Repeat => 2 };
-        if k.modifiers.contains(KeyModifiers::CONTROL) && !(self.windows && k.modifiers.contains(KeyModifiers::ALT) && matches!(k.code, KeyCode::Char(c) if !c.is_ascii_alphanumeric())) {
+        if ctrl_shortcut(&k, self.windows) {
             if let KeyCode::Char(c) = k.code {
                 if kind == 1 { let _ = self.pressed.release(c, now, self.bad_release); } else { let _ = self.pressed.press(c, now, true); }
             }
@@ -230,11 +231,11 @@ fn render(buf: &str, cur: usize) {
     write!(o, "\x1b[{};{}H", row + 1, col + 1).ok();
     o.flush().ok();
 }
-fn pending_has_press(pending: &std::collections::VecDeque<Event>, pressed: &KeyFilter, now: Instant) -> bool { let mut f = pressed.clone(); for e in pending.iter() { if let Event::Key(k) = e { if k.kind != KeyEventKind::Release { return true; } if let KeyCode::Char(c) = k.code { if f.release(c, now, 0).is_some() { return true; } } } } false }
-fn press_follows(pending: &mut std::collections::VecDeque<Event>, within: Duration, pressed: &KeyFilter) -> bool {
+fn pending_has_press(pending: &std::collections::VecDeque<Event>, pressed: &KeyFilter, now: Instant, windows: bool) -> bool { let mut f = pressed.clone(); for e in pending.iter() { if let Event::Key(k) = e { if ctrl_shortcut(k, windows) { if let KeyCode::Char(c) = k.code { if k.kind == KeyEventKind::Release { let _ = f.release(c, now, 0); } else { let _ = f.press(c, now, true); } } continue; } if k.kind != KeyEventKind::Release && matches!(k.code, KeyCode::Char(_) | KeyCode::Tab | KeyCode::Enter) { return true; } if k.kind == KeyEventKind::Release { if let KeyCode::Char(c) = k.code { if f.release(c, now, 0).is_some() { return true; } } } } } false }
+fn press_follows(pending: &mut std::collections::VecDeque<Event>, within: Duration, pressed: &KeyFilter, windows: bool) -> bool {
     let end = Instant::now() + within;
     loop {
-        if pending_has_press(pending, pressed, Instant::now()) { return true; }
+        if pending_has_press(pending, pressed, Instant::now(), windows) { return true; }
         let left = end.saturating_duration_since(Instant::now());
         if !event::poll(left).unwrap_or(false) { return false; }
         match event::read() { Ok(e) => pending.push_back(e), Err(_) => return false }
@@ -267,7 +268,7 @@ fn child_read(initial: String, wake: Option<Arc<std::sync::atomic::AtomicBool>>,
         };
         let now = Instant::now();
         let look = matches!(&ev, Event::Key(k) if matches!(k.code, KeyCode::Enter | KeyCode::Tab) && k.kind != KeyEventKind::Release && cfg!(windows))
-            && { let f = keys.pressed.clone(); press_follows(&mut keys.pending, Duration::from_millis(15), &f) };
+            && { let f = keys.pressed.clone(); press_follows(&mut keys.pending, Duration::from_millis(15), &f, keys.windows) };
         match keys.on(ev, now, look) {
             Act::Insert(ch) => { buf.insert(cur, ch); cur += ch.len_utf8(); dirty = true; }
             Act::Tab => { buf.insert(cur, '\t'); cur += 1; dirty = true; }
@@ -407,17 +408,18 @@ fn run_case(mode: &str) -> Result<String, String> {
             std::thread::sleep(Duration::from_millis(300));
         }
         "wide" | "wide_bad" => {
+            let wait_stable = |prev: u16| { let mut col = prev; let mut same = 0; let start = Instant::now(); loop { std::thread::sleep(Duration::from_millis(10)); let c = parser.lock().unwrap().screen().cursor_position().1; if c == col { same += 1; if same >= 20 { return col; } } else { col = c; same = 0; } if start.elapsed() > Duration::from_secs(10) { return col; } } };
+            let wait_for = |need: &str, leave: Option<u16>| { let start = Instant::now(); loop { let (c, s) = { let g = parser.lock().unwrap(); (g.screen().cursor_position().1, g.screen().contents()) }; if (need.is_empty() || s.contains(need)) && leave.map(|b| c != b).unwrap_or(true) { return c; } if start.elapsed() > Duration::from_secs(10) { return c; } std::thread::sleep(Duration::from_millis(10)); } };
             send("你好 world".as_bytes());
-            std::thread::sleep(Duration::from_millis(200));
-            let base = parser.lock().unwrap().screen().cursor_position().1;
+            let base = wait_stable(wait_for("你好 world", None));
             LAST_BASE.store(base as i32, Ordering::Relaxed);
             let mut chunk = Vec::new();
             for _ in 0..6 { chunk.extend_from_slice(b"\x1b[D"); }
             if mode == "wide" { chunk.extend_from_slice("们".as_bytes()); }
             send(&chunk);
-            std::thread::sleep(Duration::from_millis(300));
-            let col = parser.lock().unwrap().screen().cursor_position().1;
+            let col = if mode == "wide" { wait_stable(wait_for("你好们 world", None)) } else { wait_stable(wait_for("", Some(base))) };
             LAST_COL.store(col as i32, Ordering::Relaxed);
+            std::thread::sleep(Duration::from_millis(200)); // 学真人按回车，躲开 50ms 粘贴窗口
             send(b"\r");
         }
         "mixed" | "mixed_bad" => {
