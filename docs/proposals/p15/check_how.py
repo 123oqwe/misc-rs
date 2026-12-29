@@ -2,14 +2,16 @@
 用法：python3 -I docs/proposals/p15/check_how.py                 查全部，缺哪张也报
       python3 -I docs/proposals/p15/check_how.py <文件.json>     只查这一份（写的人用；不报缺哪张）
       python3 -I docs/proposals/p15/check_how.py 自测            先证明每条检查抓得住错
+      python3 -I docs/proposals/p15/check_how.py names --write   新写的、改过点名的卡，核过就登记
 查什么：
   1 每条用例正好归一步，一条不漏；写着 expect=pass 的不用归（归了也行）
   2 owns 的文件都在 write 里，edits 的都在 change 里，没有多写别人的文件
-  3 说“用一期的、改一期的”：文件在 main 的快照里，名字在那个文件里搜得到
+  3 说“用一期的、改一期的”：文件在 main 的快照里，名字在那个文件里搜得到。
+    核过的卡登记在 how-checked.json（点名的指纹）：登记以后没改过的，名字被后来的 PR 改掉了只印“说明：”，不红
   4 说“用前面某张卡做的”：那张卡真的排在前面（含骨架），名字在设计、约定或那张卡里搜得到
   5 说“用某个库”：在锁文件或约定第 3 节的单子里
   6 字数、空话；不许用“同上”“上一条”指代别处（一期的 tools/check_elision.py 会拦）"""
-import copy, json, os, re, sys
+import copy, hashlib, json, os, re, subprocess, sys
 from pathlib import Path
 if not __debug__:
     raise SystemExit("run without -O")
@@ -24,6 +26,11 @@ if errors:
     raise SystemExit(errors)
 CARDS += json.loads((HERE / 'batch0-cards.json').read_bytes())['tasks']
 BY = {c['id']: c for c in CARDS}
+try:
+    KNOWN = json.loads((HERE / 'how-checked.json').read_bytes()) if (HERE / 'how-checked.json').is_file() else {}
+    if not isinstance(KNOWN, dict): raise ValueError('最外层要是对象')
+except ValueError as exc:
+    raise SystemExit(f'how-checked.json 读不了：{exc}')
 BEFORE = T.reach(T.deps(CARDS))
 for _c in CARDS: BEFORE[_c['id']] = BEFORE[_c['id']] | {y for x in (_c.get('by') or []) for y in {x} | BEFORE.get(x, set())}   # 外环卡用得上的，是等着变绿的那几张写的
 LOCK = set(re.findall(r'^name = "([^"]+)"', (ROOT/'Cargo.lock').read_text(encoding='utf-8'), re.M)) | set('rten rusqlite landlock axum jiff ignore fs4 reedline similar encoding_rs htmd rmcp monty croner hmac proptest crossterm toml_edit tokio-tungstenite'.split())
@@ -46,6 +53,95 @@ def old(f):
             raise SystemExit(f'施工单不允许越界读取 {f}')
         _txt[f] = p.read_text(encoding='utf-8', errors='replace') if p.is_file() else None
     return _txt[f]
+
+
+CHECKED = HERE / 'how-checked.json'
+NOTES = []
+
+
+def _main_known():
+    refs = ["origin/main"]
+    try:
+        ev = json.loads(Path(os.environ.get("GITHUB_EVENT_PATH", "")).read_text(encoding="utf-8"))
+        base = ev.get("pull_request", {}).get("base", {}).get("sha")
+        if isinstance(base, str) and re.fullmatch(r"[0-9a-f]{40}", base):
+            refs.append(base)
+    except (OSError, ValueError, AttributeError, TypeError):
+        pass
+    for ref in refs:
+        try:
+            r = subprocess.run(["git", "show", f"{ref}:docs/proposals/p15/how-checked.json"],
+                               cwd=str(ROOT), capture_output=True, text=True)
+            if r.returncode == 0:
+                d = json.loads(r.stdout)
+                if isinstance(d, dict):
+                    return d
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    return {}
+
+
+MAIN_KNOWN = _main_known()
+
+
+def names_in(s):
+    """施工单点了哪些老代码的名字：(字段, 文件, 名字)。"""
+    rows = lambda k: [x for x in s.get(k) if isinstance(x, dict)] if isinstance(s.get(k), list) else []
+    return [('change', str(x.get('file')), str(x.get('at'))) for x in rows('change') if not str(x.get('at')).startswith('+')] \
+        + [('use', str(x['old']), str(x.get('name'))) for x in rows('use') if 'old' in x]
+
+
+def names_wrong(s):
+    """点的名字在现在的代码里对不上的。要改的文件还没有就先不查。"""
+    for k, f, name in names_in(s):
+        t = old(f); w = word(name)
+        # 文件名必须整串出现。Rust 的模块::符号仍按声明末词找。
+        if k == 'use' and re.fullmatch(r'[\w.-]+\.(?:py|sh|rs)', name): w = [name]
+        hit = t is not None and w and re.search(r'(?<![A-Za-z0-9_])' + re.escape(w[-1]) + r'(?![A-Za-z0-9_])', t)
+        if k == 'use' and t is None: yield f'use：main 上没有 {f}'
+        elif k == 'use' and not hit: yield f'use：{f} 里搜不到 {name}'
+        elif k == 'change' and not w: yield f'change {f} 的 at 要写老代码里的名字，新加的用 + 开头'
+        elif k == 'change' and t is not None and not hit: yield f'{f} 里搜不到 {w[-1]}'
+
+
+def names_print(s):
+    """点的名字合起来的指纹；一个没点就是空。"""
+    got = sorted(' '.join(x) for x in names_in(s))
+    return hashlib.sha256(json.dumps(got, ensure_ascii=False).encode()).hexdigest()[:12] if got else ''
+
+
+def missing_name_notes(i):
+    del NOTES[:]
+    bad = check(i, BY[i].get('how') if i in BY else None)
+    return list(NOTES) + [f'缺：{e}' for e in bad]
+
+
+def names_write():
+    """没登记的卡照新卡严查，过了才登记；不过的印出来，登记不上。"""
+    bad = []
+    for c in CARDS:
+        i, how = c['id'], c.get('how')
+        if not isinstance(how, dict): continue
+        wrong_all = [f'{i}：{x}' for x in names_wrong(how)]
+        soft = [x for x in wrong_all if '的 at 要写老代码里的名字' in x]
+        hard = [x for x in wrong_all if x not in soft]
+        if soft:
+            for x in soft: NOTES.append(f'说明：{x}')
+            if KNOWN.get(i, '') == names_print(how):
+                continue
+            KNOWN.pop(i, None)
+            bad += hard + soft
+            continue
+        if names_print(how) != KNOWN.get(i, ''):
+            KNOWN.pop(i, None)
+            bad += wrong_all
+            if not wrong_all and names_print(how): KNOWN[i] = names_print(how)
+    CHECKED.write_text(json.dumps({i: KNOWN[i] for i in sorted(KNOWN) if i in BY}, indent=0) + '\n', encoding='utf-8')
+    later = sum(k == 'change' and '*' not in f and old(f) is None for c in CARDS if isinstance(c.get('how'), dict) for k, f, _ in names_in(c['how']))
+    print(f'登记了 {len(KNOWN)} 张卡，{len(bad)} 处点名不对，另有 {later} 处要改的文件还没有、没法查')
+    for x in bad: print(x)
+    for x in NOTES: print(x)
+    return 1 if bad else 0
 
 
 # R15.5 补充跨层验收由独立外环卡编写。提供者决定实跑时机，不改变作者的开工依赖。
@@ -298,13 +394,8 @@ def check(i, s):
         if f not in edits and not (f.endswith('*') and any(o.startswith(f[:-1]) for o in edits)): e(f'change 的 {f} 不在这张卡的 edits 里'); continue
         t = old(f)
         if i == 'P1-X55' and f == 'tools/selftest.sh':
-            import hashlib
             if x['at'] != 'discover' or t is None or hashlib.sha256(t.encode()).hexdigest() != 'e1804e370ec09b9667d115114661d31b5ef5fead457e55b6da4ad0cce6ba5426':
                 e('X55 discover 必须定位本期实际执行 unittest 的原始脚本，另验真实发现和每组退出')
-        if t is not None and not x['at'].startswith('+'):
-            w = word(x['at'])
-            if not w: e(f'change {f} 的 at 要写老代码里的名字，新加的用 + 开头')
-            elif not re.search(r'(?<![A-Za-z0-9_])' + re.escape(w[-1]) + r'(?![A-Za-z0-9_])', t): e(f'{f} 里搜不到 {w[-1]}')
     for f in edits:
         if not any(f == g or (g.endswith('*') and f.startswith(g[:-1])) for g in cf): e(f'要改的 {f} 没写在 change 里')
     for x in s['use']:
@@ -313,11 +404,7 @@ def check(i, s):
         if not k or set(x) != KINDS[k] | {k}: e(f'use 的格式不对：{json.dumps(x, ensure_ascii=False)[:90]}'); continue
         lim('use ' + str(x[k])[:20], x['for'], 90)
         if k == 'old':
-            t = old(x['old']); w = word(x['name'])
-            # 文件名必须整串出现。Rust 的模块::符号仍按声明末词找。
-            if re.fullmatch(r'[\w.-]+\.(?:py|sh|rs)', x['name']): w = [x['name']]
-            if t is None: e(f'use：main 上没有 {x["old"]}')
-            elif not w or not re.search(r'(?<![A-Za-z0-9_])' + re.escape(w[-1]) + r'(?![A-Za-z0-9_])', t): e(f'use：{x["old"]} 里搜不到 {x["name"]}')
+            pass  # 名字在下面一起查
         elif k == 'card':
             if x['card'] not in BY: e(f'use：没有 {x["card"]}'); continue
             if x['card'] not in BEFORE[i] and not late: e(f'use：{x["card"]} 不排在 {i} 前面，用不上')
@@ -325,6 +412,12 @@ def check(i, s):
             w = word(x['name'])
             if w and not re.search(r'(?<![A-Za-z0-9_])' + re.escape(w[-1]) + r'(?![A-Za-z0-9_])', CTEXT[x['card']] + ALLDOC): e(f'use：设计和 {x["card"]} 里都搜不到 {x["name"]}')
         elif k == 'crate' and x['crate'].split('::')[0].replace('_', '-') not in LOCK and x['crate'].split('::')[0] not in LOCK: e(f'use：{x["crate"]} 不在锁文件，也不在约定第 3 节的单子里')
+    for t in names_wrong(s):
+        if '的 at 要写老代码里的名字' in t:
+            if KNOWN.get(i) == names_print(s): NOTES.append(f'说明：{i}：{t}。这张卡先改成代码名字，改前不红')
+            else: e(t)
+        elif KNOWN.get(i) == names_print(s) and MAIN_KNOWN.get(i) == KNOWN.get(i): NOTES.append(f'说明：{i}：{t.replace("搜不到", "现在没有")}。登记以后有别的 PR 动过这个文件，或者写卡时还没有它；照现在的代码找对应的地方')
+        else: e(t)
     if not bad:
         problem = _contract_error(c,s)
         if problem: e(problem)
@@ -663,6 +756,7 @@ def execution_manifest(root, changed=None, labels=None, phase='pr', merged=None)
 if __name__ == '__main__':
     a = sys.argv[1:]
     if a == ['自测']: selftest(); sys.exit()
+    if a == ['names', '--write']: sys.exit(names_write())
     bad, seen = [], {}
     if not a:
         modules_p = ROOT / 'docs/proposals/p15/10-modules.md'
@@ -700,6 +794,9 @@ if __name__ == '__main__':
                 continue
             seen[i] = 'how'
             bad += check(i, c['how'])
+            if KNOWN.get(i, '') != names_print(c['how']): bad.append(f'{i}：点名的老代码没登记，跑 check_how.py names --write')
+        for i in sorted(set(KNOWN) - set(BY)):
+            bad.append(f'{i}：登记表里有但卡没了')
     for f in a:
         try: data = read(f)
         except (OSError, ValueError) as exc:
@@ -711,5 +808,5 @@ if __name__ == '__main__':
             seen[i] = f
             bad += check(i, s)
     print(f'{len(seen)} 张施工单，{len(bad)} 个问题')
-    for b in bad: print(b)
+    for b in bad + NOTES: print(b)
     sys.exit(1 if bad else 0)
