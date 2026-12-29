@@ -1570,9 +1570,6 @@ def _proof_assertion_reason(out, root=None, first_sha=None):
             return "", f"{token} at {rel}:{line_no}:{col_no}"
         if token in ("unwrap", "expect", "unwrap_err", "expect_err"):
             return "", f"{token} at {rel}:{line_no}:{col_no}"
-        mm = re.search(r"\.(unwrap_err|expect_err|unwrap|expect)\s*\(", text)
-        if mm:
-            return "", f"{mm.group(1)} at {rel}:{line_no}:{col_no}"
     else:
         pass
     for pref in ("index out of bounds", "attempt to ", "already borrowed", "already mutably borrowed",
@@ -2012,9 +2009,8 @@ def cmd_mine(a, root):
         why = classify_result(dict(res, commit=data.get("commit")), name, data.get("commit"), head_sha, root=root, first_sha=git_head(root))
         if any(wrong for wrong, _ in said):
             errors.extend(line for wrong, line in said if wrong)
-        elif writing and not stubs:
-            if why.get("state") != "red":
-                errors.append(f'"{name}": {why.get("reason")}')
+        elif writing and not stubs and why.get("state") != "red":
+            errors.append(f'"{name}": {why.get("reason")}')
         elif missing:
             infos.append(f'"{name}" waits for {", ".join(missing)}')
         else:
