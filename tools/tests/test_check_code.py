@@ -193,42 +193,58 @@ class CheckCodeTests(unittest.TestCase):
             make_repo(tmp)
             commit_change(tmp, "crates/a/src/a.rs", "fn f(x: &'static str) {\n    x.unwrap();\n}\n")
             self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_cubic_edge_cases_2(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
             commit_change(tmp, "crates/a/src/a.rs", "#[cfg(test)]\nuse std::fmt;\nfn f() {\n    x.unwrap();\n}\n")
             self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_cubic_edge_cases_3(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
             commit_change(tmp, "tools/a.py", "try:\n    f()\nexcept Exception:\n    pass\n")
             git(tmp, "checkout", "-b", "edit")
             commit_change(tmp, "tools/a.py", "try:\n    f()\nexcept Exception:\n    pass  # 丢：无所谓\n")
             self.assertEqual(run_check(tmp).returncode, 0)
+
+    def test_cubic_edge_cases_4(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
             commit_change(tmp, "crates/a/src/a.rs", "fn f() {\n    let s = \"//\"; let _ = g();\n}\n")
             self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_cubic_edge_cases_5(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
             commit_change(tmp, "crates/a/tests/t.rs", "fn t() {\n    let s = \"等：\"; sleep(1);\n}\n")
             self.assertEqual(run_check(tmp).returncode, 1)
+
 
     def test_cubic_testkit_and_py_docstrings(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
             commit_change(tmp, "crates/a/src/testkit/x.rs", "fn f() {\n    x.unwrap();\n}\n")
             self.assertEqual(run_check(tmp).returncode, 0)
+
+    def test_cubic_testkit_and_py_docstrings_2(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
             commit_change(tmp, "crates/a/src/testkit/x.rs", "fn f() {\n    sleep(1);\n}\n")
             self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_cubic_testkit_and_py_docstrings_3(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
             commit_change(tmp, "tools/tests/test_a.py", 'doc = """\nsleep(1)\n"""\n')
             self.assertEqual(run_check(tmp).returncode, 0)
+
+    def test_cubic_testkit_and_py_docstrings_4(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
             commit_change(tmp, "tools/a.py", 'doc = """\nexcept Exception:\n    pass\n"""\n')
             self.assertEqual(run_check(tmp).returncode, 0)
+
 
 
     def test_testkit_and_triple_quote(self):
@@ -236,14 +252,19 @@ class CheckCodeTests(unittest.TestCase):
             make_repo(tmp)
             commit_change(tmp, "crates/a/src/testkit/mod.rs", "fn f() {\n    x.unwrap();\n}\n")
             self.assertEqual(run_check(tmp).returncode, 0)
+
+    def test_testkit_and_triple_quote_2(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
             commit_change(tmp, "crates/a/src/testkit/mod.rs", "fn f() {\n    sleep(1);\n}\n")
             self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_testkit_and_triple_quote_3(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
             commit_change(tmp, "tools/test_x.py", "def t():\n    \"\"\"\n    sleep(1)\n    \"\"\"\n")
             self.assertEqual(run_check(tmp).returncode, 0)
+
 
 
     def test_shell_rust_comments_and_macro_delims(self):
@@ -251,28 +272,39 @@ class CheckCodeTests(unittest.TestCase):
             make_repo(tmp)
             commit_change(tmp, "tools/tests/test_a.sh", "echo 'sleep(1)'\n")
             self.assertEqual(run_check(tmp).returncode, 0)
+
+    def test_shell_rust_comments_and_macro_delims_2(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
             commit_change(tmp, "crates/a/src/a.rs",
                           "fn f() {\n    /* sleep(1);\n       panic!(1); { */\n    g();\n}\n")
             self.assertEqual(run_check(tmp).returncode, 0)
+
+    def test_shell_rust_comments_and_macro_delims_3(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
             commit_change(tmp, "crates/a/src/a.rs", "fn f() {\n    panic!{1};\n}\n")
             self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_rust_comments_and_macro_delims_4(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
             commit_change(tmp, "tools/test_x.py", "def t():\n    sleep(1)\n")
             self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_rust_comments_and_macro_delims_5(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
             commit_change(tmp, "tools/tests/test_a.sh", "sleep(1)\n")
             self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_rust_comments_and_macro_delims_6(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
             commit_change(tmp, "crates/a/src/a.rs",
                           "fn f() {\n    let s = r#\"panic!(1);\n    sleep(1);\"#;\n    g();\n}\n")
             self.assertEqual(run_check(tmp).returncode, 0)
+
 
 
     def test_extern_and_same_name_matching(self):
@@ -283,6 +315,8 @@ class CheckCodeTests(unittest.TestCase):
             r = run_check(tmp)
             self.assertEqual(r.returncode, 1)
             self.assertIn("function too long", r.stdout + r.stderr)
+
+    def test_extern_and_same_name_matching_2(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
             base = ("struct A; struct B;\nimpl A {\n    fn f() {\n" + "        let x = 1;\n" * 99
@@ -296,6 +330,7 @@ class CheckCodeTests(unittest.TestCase):
             git(tmp, "add", "-A"); git(tmp, "commit", "-m", "grow")
             r = run_check(tmp)
             self.assertEqual(r.returncode, 1)
+
 
     def test_self_check_and_bad_args(self):
         chk = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "origin/main"],
