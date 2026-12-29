@@ -99,10 +99,18 @@ def _strip_code(line, lang):
 
 def _strip_lines(lines, lang):
     if lang == "rs":
-        out, block = [], 0
+        out, block, raw_end = [], 0, None
         for line in lines:
             res, quote, i = [], None, 0
             while i < len(line):
+                if raw_end:
+                    pos = line.find(raw_end, i)
+                    if pos < 0:
+                        i = len(line)
+                    else:
+                        i = pos + len(raw_end)
+                        raw_end = None
+                    continue
                 if block:
                     if line.startswith("/*", i):
                         block += 1; i += 2
@@ -122,6 +130,11 @@ def _strip_lines(lines, lang):
                     continue
                 if line.startswith("//", i):
                     break
+                rm = re.match(r'(?:b)?r(#*)"', line[i:])
+                if rm:
+                    raw_end = '"' + rm.group(1)
+                    i += rm.end()
+                    continue
                 if line.startswith("/*", i):
                     block += 1; i += 2
                     continue
@@ -288,31 +301,44 @@ def _rule_function_len(root, mb, head, files):
             continue
         new_lines = new.splitlines()
         if path.endswith(".rs"):
-            new_blocks = CP["_fn_blocks"](_strip_lines(new_lines, "rs"))
-            new_funcs = {k: [(s, len(ls)) for s, ls, _t in v] for k, v in new_blocks.items()}
-            old_blocks = (CP["_fn_blocks"](_strip_lines(old.splitlines(), "rs"))
+            def rs_lines(src_lines):
+                clean = _strip_lines(src_lines, "rs")
+                return [re.sub(r"^(\s*(?:pub(?:\([^)]*\))?\s+)?)extern\s+(?:\"[^\"]*\"\s+)?(fn\b)",
+                               r"\1\2", x) for x in clean]
+            new_blocks = CP["_fn_blocks"](rs_lines(new_lines))
+            new_funcs = {k: [(s, len(ls), ls) for s, ls, _t in v] for k, v in new_blocks.items()}
+            old_blocks = (CP["_fn_blocks"](rs_lines(old.splitlines()))
                           if old is not None else {})
-            old_funcs = {k: [(s, len(ls)) for s, ls, _t in v] for k, v in old_blocks.items()}
+            old_funcs = {k: [(s, len(ls), ls) for s, ls, _t in v] for k, v in old_blocks.items()}
             mark = "// 长："
         else:
-            new_funcs = {str(k): [(s, ln) for s, _e, ln in v] for k, v in _py_functions(new).items()}
-            old_funcs = {str(k): [(s, ln) for s, _e, ln in v]
+            new_funcs = {str(k): [(s, ln, None) for s, _e, ln in v]
+                         for k, v in _py_functions(new).items()}
+            old_funcs = {str(k): [(s, ln, None) for s, _e, ln in v]
                          for k, v in _py_functions(old).items()} if old is not None else {}
             mark = "# 长："
         for name, segs in new_funcs.items():
             olds = old_funcs.get(name, [])
-            for idx, (start, length) in enumerate(segs):
-                old_len = olds[idx][1] if idx < len(olds) else 0
+            for idx, (start, length, seg_lines) in enumerate(segs):
+                old_len = 0
+                if olds:
+                    if seg_lines is not None:
+                        text = "\n".join(seg_lines)
+                        scored = [(difflib.SequenceMatcher(None, "\n".join(o[2]), text).ratio(), o[1])
+                                  for o in olds]
+                        best_score, best_len = max(scored, key=lambda x: x[0])
+                        old_len = best_len if best_score >= 0.7 else 0
+                    else:
+                        old_len = olds[idx][1] if idx < len(olds) else 0
                 bad = length > 100 and (old_len <= 100 or length > old_len)
                 if not bad:
                     continue
                 prev = new_lines[start - 1] if start > 0 else ""
-                if mark in prev:
+                if "长：" in _comment_text(prev, "rs" if path.endswith(".rs") else "py"):
                     continue
                 errors.append(f"{path}:{start + 1}: function too long（{length} 行）："
                               f"拆小，或上一行写 {mark}<理由>")
     return errors
-
 
 def _rule_file_len(root, mb, head, files):
     errors = []
