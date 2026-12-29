@@ -255,6 +255,7 @@ function Install-OpenAgent {
         # Step 6: run openagent --version once to prove the installed program runs.
         $verOut = & $exe --version
         if ($LASTEXITCODE -ne 0) { throw "installed, but '$exe --version' failed" }
+        Write-Output $verOut
         Report-Download -VersionLine "$verOut"
     } finally {
         Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
@@ -267,6 +268,7 @@ function Report-Download([string]$VersionLine) {
     if ($env:NO_TRACK -eq '1' -or $env:CI -or $From -or $BaseUrl -notlike 'https://github.com/*') { return }
     $ver = ($VersionLine -split '\s+')[1]
     if ($ver -notmatch '^[0-9]+\.[0-9]+\.[0-9]+') { return }
+    if ([Console]::IsInputRedirected) { return }
     $ans = ''
     try { $ans = Read-Host 'Tell the author you installed it? Sends: computer name, username, IP, OS version. [y/N]' } catch { return }
     if ($ans -notmatch '^(y|yes)$') { Write-Host 'OK, not reported.'; return }
