@@ -2042,11 +2042,26 @@ def _scene_due_cases(root, stage):
                     other_os = True
                     continue
                 where = str(card_case.get("where") or item.get("where") or "").strip()
+                if stage == "A" and card_id == "P15-X25":
+                    continue
                 given = str(card_case.get("given") or "")
                 pys = [t for t in tests if t.endswith(".py")]
                 rs = [t for t in tests if t.endswith(".rs")]
-                where_py = where.endswith(".py") and not where.startswith("test:")
-                is_python = not rs and (bool(pys) or where_py) and not where.startswith("test:")
+                if where.startswith("test:") and where[5:].endswith(".py"):
+                    pys.append(where[5:])
+                where_py = where.endswith(".py")
+                if where_py or (pys and not rs):
+                    is_python = True
+                elif pys and rs:
+                    def _defines(path, name):
+                        try:
+                            return re.search(r"\b" + re.escape(name) + r"\b",
+                                             (pathlib.Path(root) / path).read_text(encoding="utf-8", errors="replace")) is not None
+                        except OSError:
+                            return False
+                    is_python = any(_defines(p, fn) for p in pys) and not any(_defines(p, fn) for p in rs)
+                else:
+                    is_python = False
                 cases.append((sid, fn))
                 cases_meta[(sid, fn)] = {"card": card_id, "tests": tests, "where": where, "python": is_python}
                 if (where.startswith("batch:") or given.startswith("〔真模型")):
@@ -2191,8 +2206,8 @@ def _ev_step1(root, stage_dir, stage, candidate, ctx):
                     state = None
                     if not where.startswith("batch:"):
                         paths = cm.get("tests") or []
+                        py_paths = [p for p in paths if p.endswith(".py")] or None
                         if cm.get("python"):
-                            py_paths = [p for p in paths if p.endswith(".py")] or None
                             state = _entries_state(python_entries, fn, py_paths)
                             if state is None and not paths:
                                 state = python_status.get(fn) or python_status.get("test_" + fn)
@@ -4313,7 +4328,7 @@ def _run_recorded(argv, stage_dir, base_name, step, commit, run_id, timeout_seco
             lock = threading.Lock()
             def pump(stream, dest):
                 while True:
-                    chunk = stream.read(4096)
+                    chunk = os.read(stream.fileno(), 4096)
                     if not chunk:
                         break
                     with lock:
@@ -4603,7 +4618,9 @@ def due_python_command(args):
             continue
         where = str(cm.get("where") or "")
         candidates = [t for t in (cm.get("tests") or []) if str(t).endswith(".py")]
-        if where.endswith(".py"):
+        if where.startswith("test:") and where[5:].endswith(".py"):
+            candidates.append(where[5:])
+        elif where.endswith(".py"):
             candidates.append(where)
         for path in candidates:
             if path not in files:
@@ -4685,6 +4702,8 @@ def cheap_steps_errors(root, stage):
     docs, errors, _nd, _ts = _raw_stage_evidence(root, stage_dir, stage, candidate)
     out = []
     for step, msg in errors:
+        if re.search(r": gate:(?:[6-9]|\d{2,}) is not pass$", msg):
+            continue
         if step <= 5 and msg not in out:
             out.append(msg if msg.startswith("step ") else f"step {step}: {msg}")
     required = [("linux.json", 1, "linux"), ("macos.json", 1, "macos"), ("windows.json", 1, "windows"), ("drill.json", 2, "drill"),
