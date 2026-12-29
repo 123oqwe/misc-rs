@@ -60,15 +60,16 @@ NOTES = []
 
 
 def _main_known():
-    try:
-        r = subprocess.run(["git", "show", "origin/main:docs/proposals/p15/how-checked.json"],
-                           cwd=str(ROOT), capture_output=True, text=True)
-        if r.returncode == 0:
-            d = json.loads(r.stdout)
-            if isinstance(d, dict):
-                return d
-    except (OSError, ValueError, subprocess.SubprocessError):
-        pass
+    for ref in ("origin/main", "HEAD^1"):
+        try:
+            r = subprocess.run(["git", "show", f"{ref}:docs/proposals/p15/how-checked.json"],
+                               cwd=str(ROOT), capture_output=True, text=True)
+            if r.returncode == 0:
+                d = json.loads(r.stdout)
+                if isinstance(d, dict):
+                    return d
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
     return {}
 
 
@@ -103,8 +104,8 @@ def names_print(s):
 
 def missing_name_notes(i):
     del NOTES[:]
-    check(i, BY[i].get('how') if i in BY else None)
-    return list(NOTES)
+    bad = check(i, BY[i].get('how') if i in BY else None)
+    return list(NOTES) + [f'缺：{e}' for e in bad]
 
 
 def names_write():
