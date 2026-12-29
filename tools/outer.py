@@ -1648,7 +1648,7 @@ def _python_log_results(first_dir):
                 out.setdefault(mp.group(1), []).append(("passed", "", ""))
                 continue
             mp2 = re.match(r"^PASSED\s+\S+::test_?([A-Za-z_]\w*)", line) or \
-                re.match(r"^\S+::(?:\w+::)?test_?([A-Za-z_]\w*)\s+PASSED\b", line)
+                re.match(r"^\S+::(?:\w+::)?test_?([A-Za-z_]\w*)(?:\[[^\]]*\])?\s+PASSED\b", line)
             if mp2:
                 out.setdefault(mp2.group(1), []).append(("passed", "", ""))
                 continue

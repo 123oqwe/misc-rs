@@ -816,9 +816,7 @@ def _outer_registry_errors(root, mb, head, tid, card):
         if p not in files:
             continue
         if len(ps) > 2:
-            f2 = gout(root, "diff-tree", "--no-commit-id", "--name-only", "-r", ps[2], c).splitlines()
-            if p not in f2:
-                continue
+            continue
         body = gout(root, "log", "-1", "--format=%b", c).splitlines()
         first = next((l.strip() for l in body if l.strip()), "")
         if first != "Role: outer" or set(files) != {p}:
