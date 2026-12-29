@@ -2280,11 +2280,9 @@ def cmd_report(a, root):
                     results_n = None
                     break
                 results_n.append(r)
-            if results_n is not None and results_n:
-                if all(r.get("status") == "passed" and not SKIP_LINE_RE.search(r.get("output") or "") for r in results_n):
-                    resolved[n] = {"status": "passed", "output": ""}
-                else:
-                    resolved[n] = next(r for r in results_n if r.get("status") != "passed")
+            if results_n:
+                bad_r = next((r for r in results_n if not (r.get("status") == "passed" and not SKIP_LINE_RE.search(r.get("output") or ""))), None)
+                resolved[n] = {"status": "passed", "output": ""} if bad_r is None else bad_r
             elif results_n is not None:
                 resolved[n] = None
         green = [n for n in required if (resolved.get(n) or {}).get("status") == "passed"]
