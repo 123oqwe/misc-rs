@@ -122,7 +122,7 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
                         let k = w2.fetch_add(1, Ordering::Relaxed) + 1;
                         if k % 200 == 0 {
                             match w.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))) {
-                                Ok((0, _, _)) => { match file_hash(&sp) { Some(h) => { if h != prev_hash { cm2.fetch_add(1, Ordering::Relaxed); prev_hash = h; } } None => ce2.store(true, Ordering::Relaxed) } cp2.fetch_add(1, Ordering::Relaxed); }
+                                Ok((0, _, _)) => { match file_hash(&sp) { Some(h) => { if h != prev_hash { cm2.fetch_add(1, Ordering::Relaxed); prev_hash = h; } cp2.fetch_add(1, Ordering::Relaxed); } None => ce2.store(true, Ordering::Relaxed) } }
                                 Ok(_) => {}
                                 Err(_) => { ce2.store(true, Ordering::Relaxed); }
                             }

@@ -5500,7 +5500,7 @@ class P15D27LeftChecks(unittest.TestCase):
             if not fails:
                 continue
             system, case = fails[0]
-            pat = r"`?" + re.escape(lib) + r"(?: [0-9][^`\s]*)?`? 在 `?" + re.escape(system) + r"`? 的 `?" + re.escape(case) + r"`? 不过"
+            pat = r"(?<![A-Za-z0-9_-])`?" + re.escape(lib) + r"(?: [0-9][^`\s]*)?`? 在 `?" + re.escape(system) + r"`? 的 `?" + re.escape(case) + r"`? 不过"
             if not re.search(pat, line):
                 errors.append(f"must record first failure for {lib}")
         return errors
@@ -5512,6 +5512,7 @@ class P15D27LeftChecks(unittest.TestCase):
         self.assertTrue(self._both_failed_errors(res, line.replace("case_two", "missing")))
         self.assertTrue(self._both_failed_errors(res, line.replace("macos-15", "TMP").replace("ubuntu-24.04", "macos-15").replace("TMP", "ubuntu-24.04")))
         self.assertTrue(self._both_failed_errors(res, line.replace("libB ", "")))
+        self.assertTrue(self._both_failed_errors(res, line.replace("libA ", "not-libA ")))
         adr = pathlib.Path(__file__).resolve().parents[2] / "docs/proposals/p15/adr/0032-p15-dependencies.md"
         t15 = next(l for l in adr.read_text(encoding="utf-8").splitlines() if l.startswith("| T15 |"))
         self.assertEqual([], self._both_failed_errors({"reedline": [("windows-2025", "challenge_mixed_unicode")]}, t15))

@@ -86,7 +86,7 @@ fn replay(events: &[(u64, Event)], bad_release: u8, bad_any: bool) -> String {
             }
         } else { false };
         match keys.on(e.clone(), base + Duration::from_millis(*t), pf) {
-            Act::Insert(c) => out.push(c), Act::Tab => out.push('\t'), Act::Newline => out.push('\n'), Act::Send => break, Act::Backspace => { out.pop(); }, _ => {}
+            Act::Insert(c) => out.push(c), Act::Tab => out.push('\t'), Act::Newline => out.push('\n'), Act::Send => break, Act::Backspace => { let i = out.grapheme_indices(true).last().map(|(i, _)| i).unwrap_or(0); out.truncate(i); }, _ => {}
         }
     }
     out
