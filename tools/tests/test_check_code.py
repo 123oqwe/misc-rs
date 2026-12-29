@@ -212,6 +212,39 @@ class CheckCodeTests(unittest.TestCase):
             commit_change(tmp, "crates/a/tests/t.rs", "fn t() {\n    let s = \"等：\"; sleep(1);\n}\n")
             self.assertEqual(run_check(tmp).returncode, 1)
 
+    def test_cubic_testkit_and_py_docstrings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "crates/a/src/testkit/x.rs", "fn f() {\n    x.unwrap();\n}\n")
+            self.assertEqual(run_check(tmp).returncode, 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "crates/a/src/testkit/x.rs", "fn f() {\n    sleep(1);\n}\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.py", 'doc = """\nsleep(1)\n"""\n')
+            self.assertEqual(run_check(tmp).returncode, 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/a.py", 'doc = """\nexcept Exception:\n    pass\n"""\n')
+            self.assertEqual(run_check(tmp).returncode, 0)
+
+
+    def test_testkit_and_triple_quote(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "crates/a/src/testkit/mod.rs", "fn f() {\n    x.unwrap();\n}\n")
+            self.assertEqual(run_check(tmp).returncode, 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "crates/a/src/testkit/mod.rs", "fn f() {\n    sleep(1);\n}\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/test_x.py", "def t():\n    \"\"\"\n    sleep(1)\n    \"\"\"\n")
+            self.assertEqual(run_check(tmp).returncode, 0)
+
     def test_self_check_and_bad_args(self):
         chk = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "origin/main"],
                              cwd=ROOT, capture_output=True, text=True)
