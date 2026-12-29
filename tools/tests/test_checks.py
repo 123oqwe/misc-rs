@@ -5492,8 +5492,8 @@ class HowCheckedTests(unittest.TestCase):
             a.write_text("fn beta() {}\n", encoding="utf-8")
             r = self._run(root)
             lines = self._lines(r.stdout + r.stderr)
-            self.assertTrue(any(l.startswith("说明：P15-B99：") for l in lines), lines)
-            self.assertFalse(any(l.startswith("P15-B99：") for l in lines), lines)
+            self.assertTrue(any(l.startswith("P15-B99：") for l in lines), lines)
+            self.assertFalse(any(l.startswith("说明：P15-B99：") for l in lines), lines)
         with tempfile.TemporaryDirectory() as tmp:
             root = copy_repo(tmp)
             self._add_fake(root, file=self.LATER, at="later_fn")
@@ -5507,7 +5507,7 @@ class HowCheckedTests(unittest.TestCase):
             p.write_text("fn other() {}\n", encoding="utf-8")
             r = self._run(root)
             lines = self._lines(r.stdout + r.stderr)
-            self.assertTrue(any(l.startswith("说明：P15-B99：") for l in lines), lines)
+            self.assertTrue(any(l.startswith("P15-B99：") for l in lines), lines)
 
     def test_fix_card_and_missing_file(self):
         with tempfile.TemporaryDirectory() as tmp:

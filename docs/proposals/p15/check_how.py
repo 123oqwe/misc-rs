@@ -11,7 +11,7 @@
   4 说“用前面某张卡做的”：那张卡真的排在前面（含骨架），名字在设计、约定或那张卡里搜得到
   5 说“用某个库”：在锁文件或约定第 3 节的单子里
   6 字数、空话；不许用“同上”“上一条”指代别处（一期的 tools/check_elision.py 会拦）"""
-import copy, hashlib, json, os, re, sys
+import copy, hashlib, json, os, re, subprocess, sys
 from pathlib import Path
 if not __debug__:
     raise SystemExit("run without -O")
@@ -57,6 +57,22 @@ def old(f):
 
 CHECKED = HERE / 'how-checked.json'
 NOTES = []
+
+
+def _main_known():
+    try:
+        r = subprocess.run(["git", "show", "origin/main:docs/proposals/p15/how-checked.json"],
+                           cwd=str(ROOT), capture_output=True, text=True)
+        if r.returncode == 0:
+            d = json.loads(r.stdout)
+            if isinstance(d, dict):
+                return d
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return {}
+
+
+MAIN_KNOWN = _main_known()
 
 
 def names_in(s):
@@ -391,7 +407,7 @@ def check(i, s):
         if '的 at 要写老代码里的名字' in t:
             if KNOWN.get(i) == names_print(s): NOTES.append(f'说明：{i}：{t}。这张卡先改成代码名字，改前不红')
             else: e(t)
-        elif KNOWN.get(i) == names_print(s): NOTES.append(f'说明：{i}：{t.replace("搜不到", "现在没有")}。登记以后有别的 PR 动过这个文件，或者写卡时还没有它；照现在的代码找对应的地方')
+        elif KNOWN.get(i) == names_print(s) and MAIN_KNOWN.get(i) == KNOWN.get(i): NOTES.append(f'说明：{i}：{t.replace("搜不到", "现在没有")}。登记以后有别的 PR 动过这个文件，或者写卡时还没有它；照现在的代码找对应的地方')
         else: e(t)
     if not bad:
         problem = _contract_error(c,s)
