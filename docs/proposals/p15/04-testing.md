@@ -965,7 +965,7 @@ LangSmith 和自己写的怎么分（28 项通用验收）：21 项完全自己�
 {"kind":"end","at_ms":…,"hours":72.0,"moved_hours":0}
 ```
 
-  `what` 另有 `clock_moved`（带拨走了几小时）、`fault`、`hard_reset`、`restore`、`upgrade`、`rollback`、`revoke`（带授权编号；撤的那一刻起，那个部门每秒试一次同一个动作，试到被拒为止，每次正文带个序号，免得核账当成做了两次；动手撤以前，先往 `books.jsonl` 也记一行 `{"kind":"revoke","at_ms":1790000001000,"grant":"g7"}`，时刻由账本那台的钟打）。`audit` 一条一个键，第 7.2 节有几条就几个。
+  `what` 另有 `clock_moved`（带拨走了几小时）、`fault`、`hard_reset`、`restore`、`upgrade`、`rollback`、`revoke`（带授权编号；撤的那一刻起，那个部门每秒试一次同一个动作，试到被拒为止，每次正文带个序号，免得核账当成做了两次；动手撤以前，先往 `books.jsonl` 也记一行 `{"kind":"revoke","at_ms":1790000001000,"grant":"g7"}`，时刻由账本那台的钟打）。`audit` 一条一个键，第 7.2 节有几条就几个。第 72、第 168 小时和收工那一行另有 `"audit_sha256":"<摘要>"`：那次核账的整本结果存成 `audit/<机器>-<第几小时>.json`，这是它的摘要，两道发版门拿它对。
 **R15.6 旧例，仅作迁移对照，不能作为当前验收或执行依据。**
 
 ```text
