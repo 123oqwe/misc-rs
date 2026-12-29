@@ -348,7 +348,8 @@ def _rule_dropped(root, mb, head, files):
             idx = line_no - 1
             raw = lines[idx] if idx < len(lines) else line
             prev = lines[idx - 1] if idx > 0 else ""
-            if lang == "py" and code.strip() == "pass" and idx > 0 and re.match(r"^\s*except\b.*:\s*$", code_lines[idx - 1]):
+            prev_code = code_lines[idx - 1] if idx > 0 else ""
+            if lang == "py" and code.strip() == "pass" and re.match(r"^\s*except\b.*:\s*$", prev_code):
                 bad = True
             if lang == "py" and re.match(r"^\s*except\b.*:\s*$", code):
                 nxt = lines[line_no] if line_no < len(lines) else ""
@@ -366,7 +367,9 @@ def _rule_dropped(root, mb, head, files):
 def _rule_test_sleep(root, mb, head, files):
     errors = []
     for path, added in files.items():
-        if not (re.search(r"(^|/)tests?/", path) or "/src/testkit/" in path or pathlib.PurePosixPath(path).name.startswith("test_")):
+        is_test = (re.search(r"(^|/)tests?/", path) or "/src/testkit/" in path
+                   or pathlib.PurePosixPath(path).name.startswith("test_"))
+        if not is_test:
             continue
         lang = ("rs" if path.endswith(".rs") else "py" if path.endswith(".py")
                 else "sh" if path.endswith(".sh") else None)
