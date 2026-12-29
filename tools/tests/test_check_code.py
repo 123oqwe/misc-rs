@@ -336,8 +336,32 @@ class CheckCodeTests(unittest.TestCase):
     def test_shell_rust_comments_and_macro_delims_5(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
-            commit_change(tmp, "tools/tests/test_a.sh", "sleep(1)\n")
+            commit_change(tmp, "tools/tests/test_a.sh", "sleep 5\n")
             self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_command_after_and(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "foo && sleep 5\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_previous_comment_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "# 等：等后台写完\nsleep 5\n")
+            self.assertEqual(run_check(tmp).returncode, 0)
+
+    def test_shell_sleep_in_quotes_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "echo \"sleep 5\"\n")
+            self.assertEqual(run_check(tmp).returncode, 0)
+
+    def test_shell_sleep_in_comment_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "# sleep 5\n")
+            self.assertEqual(run_check(tmp).returncode, 0)
 
     def test_shell_rust_comments_and_macro_delims_6(self):
         with tempfile.TemporaryDirectory() as tmp:
