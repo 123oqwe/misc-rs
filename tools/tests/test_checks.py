@@ -4014,7 +4014,8 @@ class X56BatchGateChecks(unittest.TestCase):
             self.assertEqual(rows["J14/" + part]["systems"], systems)
         self.assertEqual(rows["J16/all"]["file"], "evals/test_four_ways.py")
         release = self._yaml_text("release.yml")
-        self.assertIn("persist-credentials: true", release)
+        self.assertIn("ref: main", release)
+        self.assertIn("persist-credentials: false", release)
         self.assertIn("fetch-depth: 0", release)
         self.assertNotIn('gh run list --workflow ci.yml --branch "$branch" --commit', release)
 
