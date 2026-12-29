@@ -88,77 +88,114 @@ def _shell_sub_end(line, start):
     return len(line)
 
 
-def _shell_code(line):
-    out = []
-    quote = None
-    i = 0
-    while i < len(line):
-        c = line[i]
-        if quote == "'":
-            if c == "'":
-                quote = None
-            i += 1
-            continue
-        if quote == '"':
-            if c == "\\" and i + 1 < len(line):
+def _shell_has_sleep(line):
+    end = len(line)
+
+    def scan(start, stop):
+        i, command = start, True
+        while i < stop:
+            c = line[i]
+            if c == "#":
+                break
+            if c == "\\":
                 i += 2
                 continue
-            if c == '"':
-                quote = None
-                i += 1
+            if c == "'":
+                j = line.find("'", i + 1, stop)
+                i = stop if j < 0 else j + 1
                 continue
-            if line.startswith("$(", i):
-                end = _shell_sub_end(line, i + 2)
-                inner = line[i + 2:end - 1] if line[end - 1:end] == ")" else line[i + 2:end]
-                out.append("(" + _shell_code(inner) + ")")
-                i = end
+            if c == '"':
+                i += 1
+                while i < stop:
+                    d = line[i]
+                    if d == "\\":
+                        i += 2
+                        continue
+                    if d == '"':
+                        i += 1
+                        break
+                    if d == "`":
+                        j = line.find("`", i + 1, stop)
+                        if j < 0:
+                            i = stop
+                        else:
+                            if scan(i + 1, j):
+                                return True
+                            i = j + 1
+                        continue
+                    if line.startswith("$(", i):
+                        j = min(_shell_sub_end(line, i + 2), stop)
+                        inner_end = j - 1 if line[j - 1:j] == ")" else j
+                        if scan(i + 2, inner_end):
+                            return True
+                        i = j
+                        continue
+                    i += 1
                 continue
             if c == "`":
-                end = line.find("`", i + 1)
-                if end < 0:
-                    break
-                out.append("`" + _shell_code(line[i + 1:end]) + "`")
-                i = end + 1
+                j = line.find("`", i + 1, stop)
+                if j < 0:
+                    i += 1
+                    continue
+                if scan(i + 1, j):
+                    return True
+                i = j + 1
                 continue
-            i += 1
-            continue
-        if c == "#":
-            break
-        if c == "\\" and i + 1 < len(line):
-            out.append(" ")
-            i += 2
-            continue
-        if c == "'":
-            quote = "'"
-            i += 1
-            continue
-        if c == '"':
-            quote = '"'
-            i += 1
-            continue
-        if c == "`":
-            end = line.find("`", i + 1)
-            if end < 0:
-                out.append(c)
+            if line.startswith("$(", i):
+                j = min(_shell_sub_end(line, i + 2), stop)
+                inner_end = j - 1 if line[j - 1:j] == ")" else j
+                if scan(i + 2, inner_end):
+                    return True
+                i = j
+                continue
+            if c in ";&|({!":
+                command = True
                 i += 1
                 continue
-            out.append("`" + _shell_code(line[i + 1:end]) + "`")
-            i = end + 1
-            continue
-        if line.startswith("$(", i):
-            end = _shell_sub_end(line, i + 2)
-            inner = line[i + 2:end - 1] if line[end - 1:end] == ")" else line[i + 2:end]
-            out.append("(" + _shell_code(inner) + ")")
-            i = end
-            continue
-        out.append(c)
-        i += 1
-    return "".join(out)
+            if c in " \t\r\n":
+                i += 1
+                continue
+            if c in ")}><":
+                command = False
+                i += 1
+                continue
+            if not command:
+                while i < stop:
+                    if line[i] == "\\":
+                        i += 2
+                        continue
+                    if line[i] in " \t\r\n;&|(){}<>!":
+                        break
+                    i += 1
+                continue
+            start_word = i
+            while i < stop:
+                if line[i] == "\\":
+                    i += 2
+                    continue
+                if line[i] in " \t\r\n;&|(){}<>!":
+                    break
+                i += 1
+            word = line[start_word:i]
+            if word in ("time", "nohup", "do", "then", "else"):
+                continue
+            if word == "timeout":
+                while i < stop and line[i] in " \t":
+                    i += 1
+                while i < stop and line[i] not in " \t\r\n;&|(){}<>!":
+                    i += 1
+                continue
+            if re.match(r"^[A-Za-z_]\w*=", word):
+                continue
+            if word == "sleep" and (i >= stop or line[i] in " \t\r\n("):
+                return True
+            command = False
+        return False
+
+    return scan(0, end)
 
 
 def _strip_code(line, lang):
-    if lang == "sh":
-        return _shell_code(line)
     out = []
     quote = None
     i = 0
@@ -492,10 +529,6 @@ def _rule_dropped(root, mb, head, files):
 
 def _rule_test_sleep(root, mb, head, files):
     errors = []
-    shell_sleep = re.compile(
-        r"(?:^|[;&|({`!])\s*(?:(?:do|then|else)\s+)?"
-        r"(?:(?:time|nohup)\s+|timeout\s+\S+\s+|[A-Za-z_]\w*=\S*\s+)*sleep(?:\s|\(|$)"
-    )
     for path, added in files.items():
         is_test = (re.search(r"(^|/)tests?/", path) or "/src/testkit/" in path
                    or pathlib.PurePosixPath(path).name.startswith("test_"))
@@ -508,10 +541,10 @@ def _rule_test_sleep(root, mb, head, files):
         lines = (_show(root, head, path) or "").splitlines()
         code_lines = _strip_lines(lines, lang)
         for line_no, line in added:
-            code = code_lines[line_no - 1] if line_no - 1 < len(code_lines) else _strip_code(line, lang)
             if lang == "sh":
-                is_sleep = shell_sleep.search(code)
+                is_sleep = _shell_has_sleep(line)
             else:
+                code = code_lines[line_no - 1] if line_no - 1 < len(code_lines) else _strip_code(line, lang)
                 is_sleep = re.search(r"\bsleep\s*\(", code)
             if not is_sleep:
                 continue
