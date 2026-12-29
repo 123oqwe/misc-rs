@@ -999,9 +999,6 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ${{ vars.MUTANTS_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 120
-    permissions:
-      contents: read
-      pull-requests: read
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
@@ -1039,18 +1036,10 @@ jobs:
           HEAD_REF: ${{ github.head_ref }}
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: sh tools/card_id.sh "$HEAD_REF" "$PR_TITLE" >> "$GITHUB_OUTPUT"
-      - name: pr body
-        if: steps.card.outputs.id != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          gh api "repos/$REPO/pulls/$PR_NUMBER" --jq .body > "$RUNNER_TEMP/pr-body.txt"
       - name: break.py
         env:
           TASK: ${{ steps.card.outputs.id }}
           BASE_REF: ${{ github.base_ref }}
         run: |
           if [ -z "$TASK" ]; then echo "no card id: skip"; exit 0; fi
-          python3 -I tools/break.py run --repo . --card "$TASK" --base "origin/$BASE_REF" --head HEAD --check "origin/check/$TASK" --outcomes "$RUNNER_TEMP/break-outcomes.json" --pr-body "$RUNNER_TEMP/pr-body.txt"
+          python3 -I tools/break.py run --repo . --card "$TASK" --base "origin/$BASE_REF" --head HEAD --check "origin/check/$TASK" --outcomes "$RUNNER_TEMP/break-outcomes.json"

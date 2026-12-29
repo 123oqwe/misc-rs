@@ -8147,5 +8147,25 @@ class P15D27LeftChecks(unittest.TestCase):
         for crate, good, bad in (("unicode-segmentation", "1.14.0", "1.14.01"), ("crossterm", "0.29.0", "0.29.00"), ("unicode-width", "0.2.3", "0.2.30"), ("unicode-width", "0.2.3", "0.2.3-typo")):
             self.assertTrue(self._real_pick_strict(toml, lock, adr.replace(f"{crate} {good}", f"{crate} {bad}")))
 
+class Fix426Checks(unittest.TestCase):
+    def test_trial_outcomes_reject_results(self):
+        b = break_module()
+        meta = {"base": "b" * 40, "head": "h" * 40, "check": "c" * 40}
+        for results in ([], [{"id": "fake", "status": "ok"}]):
+            out = dict(meta, skip="trial challenges ok", results=results)
+            errs = b["_trial_outcomes_errors"](meta, out, meta["head"])
+            self.assertTrue(any("results" in e for e in errs), (results, errs))
+
+    def test_assert_macro_whitespace_and_attached_pytest(self):
+        import runpy
+        g = runpy.run_path(str(TOOLS / "check_paths.py"))["growth_issues"]
+        old = "#[test]\nfn t() {\nassert_eq !(f(), want());\n}\nfn want() -> i32 {\n42\n}\n"
+        new = old.replace("42", "43")
+        self.assertTrue(g(old, new, path="crates/x/tests/a.rs"))
+        b = break_module()
+        ok = b["_script_new_tests_ok"]("echo hi\n", [b"pytest"], {}, ".", "c", "h")
+        self.assertTrue(ok)
+
+
 if __name__ == "__main__":
     unittest.main()
