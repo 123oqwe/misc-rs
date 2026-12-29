@@ -284,7 +284,7 @@
    "tests": ["tests/consumer/tests/channel_4.rs"],
    "after": ["P15-X29", "P15-C17", "P15-C18", "P15-C39", "P15-S30", "P15-M37", "P15-N27", "P15-T28", "P15-X47"],
    "covers": ["PAK-06", "CH-01", "API-01"],
-   "notes": "不写产品代码。`owns`、`edits` 里不许有 `crates/` 下的源码，脚本查（第 21 项）。 一上来就绿的两条，查的是前面的卡已经做好的：`own_picture_model_is_one_entry`（弄坏它：`media` 挑模型时不看配了几个，总拿第一个，第三次就会多一个请求）、`old_clients_still_understood`（弄坏它：给 `task get` 的回复去掉 `status`）。老请求怎么重放、怎么比，在 `channel_4.rs` 里照 `gateway.md` S-163 自己写一份，约 120 行：P15-S29 的 `replay`、`same` 在命令行那个包的测试里，外面的包引不到；两份各写各的，也正好互相对。",
+   "notes": "不写产品代码。`owns`、`edits` 里不许有 `crates/` 下的源码，脚本查（第 21 项）。 一上来就绿的两条，查的是前面的卡已经做好的：`own_picture_model_is_one_entry`（弄坏它：`media` 挑模型时不看配了几个，总拿第一个，第三次就会多一个请求）、`old_clients_still_understood`（弄坏它：给 `task get` 的回复去掉 `status`）。老请求怎么重放、怎么比，在 `channel_4.rs` 里照 `gateway.md` S-163 自己写一份，约 120 行：P15-S29 的 `replay`、`same` 在命令行那个包的测试里，外面的包引不到；两份各写各的，也正好互相对。 每条演练自己跑 `evals/audit.py`，带 `--save <测试函数名>`（P15-X01；作业设了 `OA_AUDIT_DIR` 才存，批门才看得到里面的 `needs_review`）。",
    "id": "P15-X30",
    "contract": {"accept": "仓外渠道、脚本和自建界面不重编即可接入，旧客户端仍能收答与停止", "reject": "改核心代码特判示例渠道才通过", "groups": [[1], [2], [3], [4], [5], [6], [7]], "bad_samples": []},
    "title": "扩展演练：自己的渠道、自己的界面、老客户端",
