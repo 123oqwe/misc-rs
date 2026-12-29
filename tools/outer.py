@@ -283,7 +283,7 @@ def load_results(path, root):
                 try:
                     rawd = json.loads(cp.read_text(encoding="utf-8"))
                 except (OSError, ValueError):
-                    continue
+                    return None, f"unreadable results file: {cp.name}"
                 if isinstance(rawd, dict):
                     miss = next((k for k in ("commit", "tree", "system") if not rawd.get(k)), None)
                     if miss:
