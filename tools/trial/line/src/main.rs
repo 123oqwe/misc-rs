@@ -407,7 +407,7 @@ fn run_case(mode: &str) -> Result<String, String> {
             std::thread::sleep(Duration::from_millis(300));
         }
         "wide" | "wide_bad" => {
-            let wait_col = |prev: u16| { let mut col = prev; let mut same = 0; let mut changed = false; let start = Instant::now(); loop { std::thread::sleep(Duration::from_millis(10)); let c = parser.lock().unwrap().screen().cursor_position().1; if c != col { col = c; same = 0; changed = true; } else if changed { same += 1; if same >= 3 { return col; } } if start.elapsed() > Duration::from_secs(2) { return col; } } };
+            let wait_col = |prev: u16| { let mut col = prev; let mut same = 0; let mut changed = false; let start = Instant::now(); loop { std::thread::sleep(Duration::from_millis(10)); let c = parser.lock().unwrap().screen().cursor_position().1; if c != col { col = c; same = 0; changed = true; } else if changed { same += 1; if same >= 10 { return col; } } if start.elapsed() > Duration::from_secs(2) { return col; } } };
             send("你好 world".as_bytes());
             let base = wait_col(0);
             LAST_BASE.store(base as i32, Ordering::Relaxed);
