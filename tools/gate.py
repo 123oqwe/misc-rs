@@ -325,9 +325,9 @@ def requeue_after_removal(runs, removed_label):
     return actions
 
 
-def check_jobs_run(ci_text, event, os_true, sha, results, expected=None, pure_test=False):
+def check_jobs_run(ci_text, event, os_true, sha, results, expected=None, pure_test=False, ref=None):
     errors = []
-    table = route_table(ci_text, event, os_true, {})
+    table = route_table(ci_text, event, os_true, {}, ref=ref)
     if results.get("sha") != sha:
         errors.append("results: 提交号与要核的提交不同")
     attempt = results.get("run_attempt", 1)
@@ -999,6 +999,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="CI 结果核验与切换对照")
     sub = parser.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("jobs")
+    p.add_argument("--ref", default=None)
     p.add_argument("--ci", required=True)
     p.add_argument("--event", required=True)
     p.add_argument("--os", required=True)
@@ -1034,14 +1035,14 @@ def main(argv=None):
         ci = pathlib.Path(a.ci).read_text(encoding="utf-8")
         results = json.loads(pathlib.Path(a.results).read_text(encoding="utf-8"))
         expected = json.loads(pathlib.Path(a.expected).read_text(encoding="utf-8")) if a.expected else None
-        errors = check_jobs_run(ci, a.event, a.os == "true", a.sha, results, expected, a.pure_test)
+        errors = check_jobs_run(ci, a.event, a.os == "true", a.sha, results, expected, a.pure_test, getattr(a, "ref", None))
         root = pathlib.Path(a.root).resolve() if getattr(a, "root", None) else pathlib.Path(__file__).resolve().parent.parent
         for line in outer_eval_lines(root):
             print(line)
     elif a.cmd == "routes":
         ci = pathlib.Path(a.ci).read_text(encoding="utf-8")
         variables = json.loads(pathlib.Path(a.vars).read_text(encoding="utf-8"))
-        print(json.dumps(route_table(ci, a.event, a.os == "true", variables), ensure_ascii=False, indent=2))
+        print(json.dumps(route_table(ci, a.event, a.os == "true", variables, ref=getattr(a, "ref", None)), ensure_ascii=False, indent=2))
         return 0
     elif a.cmd == "compare":
         ref = json.loads(pathlib.Path(a.reference).read_text(encoding="utf-8"))
