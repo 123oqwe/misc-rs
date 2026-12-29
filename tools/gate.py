@@ -744,6 +744,11 @@ def provenance_errors(nightly_text, release_text):
     if not suite_jobs:
         errors.append("nightly.yml: 缺三系统全套测试命令")
     else:
+        for key, lines in suite_jobs:
+            for step in _steps(lines):
+                if any(re.search(r"cargo nextest run --workspace --all-targets", l) for l in step):
+                    if any(re.match(r"^\s*(?:-\s+)?if:", l) for l in step):
+                        errors.append(f"nightly.yml: {key} 的全套测试步骤带了 if: 只在一个系统上跑")
         for platform in required:
             if not any(platform in _job_matrix_oses(v) for _, v in suite_jobs):
                 errors.append(f"nightly.yml: 缺 {platform} 全套")
@@ -4753,6 +4758,18 @@ def selftest_command(argv):
         print(f"selftest: no {tests}", file=sys.stderr)
         return 1
     return subprocess.run([sys.executable, "-I", str(tests), *selectors], cwd=root).returncode
+
+def outer_eval_lines(root, merged=None):
+    outer_path = pathlib.Path(__file__).resolve().with_name("outer.py")
+    if not outer_path.is_file():
+        return []
+    try:
+        mod = runpy.run_path(str(outer_path))
+        return mod["eval_lines"](root, merged)
+    except Exception as e:
+        print(f"outer_eval_lines: {e}", file=sys.stderr)
+        return []
+
 def main(argv=None):
     raw = list(sys.argv[1:] if argv is None else argv)
     if raw and raw[0] == "--selftest":
