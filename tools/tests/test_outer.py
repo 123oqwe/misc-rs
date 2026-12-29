@@ -1351,6 +1351,112 @@ class OuterCrossCases20To30(unittest.TestCase):
             self.assertIn("no stub P15-R12 in this run", g.stdout + g.stderr)
 
 
+class OuterOneRuleChecks(unittest.TestCase):
+    """“在哪判、到没到期、占位对不对、算不算过”只有一处；四个命令各试一遍。"""
+    ALL = ("linux", "macos", "windows")
+
+    def report(self, root, by_system):
+        for s, tests in by_system.items():
+            write_results(root, f"target/outer/results/{s}.json", results(root, tests, system=s))
+        r = run_outer(root, "report", "--dry-run", "--results", str(root / "target/outer/results"), "--sha", head(root))
+        return r.stdout + r.stderr
+
+    def test_report_needs_every_system_it_is_judged_on(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            es = [entry("everywhere"), entry("mac_only", block="graph", on=["macos"])]
+            root = outer_repo(tmp, es, outer_cards(), merged=["P15-L07"])
+            ok = {"everywhere": "passed"}
+            out = self.report(root, {"linux": ok, "macos": {**ok, "mac_only": "failed"}, "windows": ok})
+            self.assertIn("block/books-1 success 1 of 1", out)
+            self.assertIn("block/graph-1 pending 0 of 1", out)
+            out = self.report(root, {"macos": {**ok, "mac_only": "passed"}, "windows": {}})
+            self.assertIn("block/graph-1 success 1 of 1", out)
+            self.assertRegex(out, r"block/books-1 pending 0 of 1.*no result from windows")
+            for bad in ("ignored", "skipped"):
+                out = self.report(root, {s: {"everywhere": bad} for s in self.ALL})
+                self.assertIn("block/books-1 pending 0 of 1", out)
+
+    def test_browser_checks_are_judged_on_linux_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rel = "crates/agent-gateway/tests/ui/outer_x.py"
+            root = outer_repo(tmp, [entry("page_opens")], outer_cards(), merged=["P15-L07"],
+                              files={rel: "def test_page_opens():\n    assert True\n"})
+            self.assertIn("block/books-1 success 1 of 1", self.report(root, {"linux": {"page_opens": "passed"}}))
+            r = run_outer(root, "gate", "--on", "macos", "--results", make_red(root, "other", status="passed", system="macos"))
+            self.assertIn('"page_opens" judged on linux', r.stdout)
+
+    def test_split_pieces_report_their_own_checks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            piece = lambda i, *c: {"id": f"books-1-{i}", "block": "books", "stage": "1", "cards": list(c), "needs": []}
+            es = [entry("a1", card="P15-X33", by=["P15-L07"]), entry("b1", card="P15-X33", by=["P15-L08"]),
+                  entry("nobodys", card="P15-X33", by=["P15-T01"])]
+            root = outer_repo(tmp, es, outer_cards(), merged=["P15-L07", "P15-L08", "P15-T01"],
+                              reg_kw={"pieces": [piece(1, "P15-L07"), piece(2, "P15-L08")]})
+            t = {"a1": "passed", "b1": "failed", "nobodys": "passed"}
+            out = self.report(root, {s: t for s in self.ALL})
+            self.assertIn("block/books-1-1 success 1 of 1", out)
+            self.assertIn("block/books-1-2 pending 1 of 2; not green: b1", out)
+            self.assertNotIn("block/books-1 ", out)
+
+    def test_adding_a_card_to_a_python_check_is_possible(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rel = "tools/tests/outer_y.py"
+            body = ("import unittest\nclass T(unittest.TestCase):\n    def test_ui_x(self):\n"
+                    "        self.fail('not built yet: {}')\nif __name__ == '__main__':\n    unittest.main()\n")
+            es = lambda *by: json.dumps(registry([entry("ui_x", by=by)]), ensure_ascii=False)
+            root = outer_repo(tmp, [entry("ui_x")], outer_cards(), merged=["P15-L07"], branch="task/P15-X33",
+                              files={rel: body.format("P15-R12")})
+            make_red(root, "other", status="passed")
+            r = run_outer(root, "gate", "--on", "linux")
+            self.assertIn('ui_x needs P15-R12 too: add it to its "by" in this PR', r.stdout)
+            write(root, "docs/tasks/blocks.json", es("P15-L07", "P15-R12"))
+            r = run_outer(root, "gate", "--on", "linux")
+            self.assertNotIn("no stub", r.stdout)
+            write(root, rel, body.format("P15-R05"))
+            r = run_outer(root, "gate", "--on", "linux")
+            self.assertIn("no stub P15-R12 in this run", r.stdout)
+
+    def test_mine_names_a_body_that_is_not_written(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for late in (False, True):
+                root = outer_repo(pathlib.Path(tmp) / str(late), [entry("no_body", late=late)], outer_cards(), merged=["P15-L07"])
+                make_red(root, "other", status="passed")
+                r = run_outer(root, "mine", "P15-X33", "--results", "target/outer/results-linux.json")
+                self.assertEqual(r.returncode, 1, r.stdout)
+                self.assertIn('"no_body": the body is not written yet', r.stdout)
+
+    def test_broken_registry_stops_every_command(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = outer_repo(tmp, [entry("a")], outer_cards(), merged=["P15-L07"])
+            write(root, "docs/tasks/blocks.json", "{broken")
+            for cmd in (("gate",), ("filter", "--not-due"), ("mine", "P15-X33"), ("report", "--dry-run")):
+                r = run_outer(root, *cmd)
+                self.assertEqual(r.returncode, 1, cmd)
+                self.assertIn("cannot read docs/tasks/blocks.json", r.stdout + r.stderr, cmd)
+
+    def test_python_red_passes_the_same_stub_rule(self):
+        block = ("======================================================================\nFAIL: test_ui_x (__main__.T.test_ui_x)\n"
+                 "----------------------------------------------------------------------\nTraceback (most recent call last):\n"
+                 "  File \"x.py\", line 3, in test_ui_x\nAssertionError: {}\n\n"
+                 "----------------------------------------------------------------------\nRan 1 test in 0.001s\n\nFAILED (failures=1)\n")
+        line = "FAILED tools/tests/outer_y.py::test_ui_x[chromium] - AssertionError: {}\n"
+        for text in (block, line):
+            for said, good in (("not built yet: P15-L07", True), ("not built yet: P15-X33", False),
+                               ("not built yet: P15-R12", False), ("1 != 2", True)):
+                with tempfile.TemporaryDirectory() as tmp:
+                    cards = [c if c["id"] != "P15-X33" else mkcard("P15-X33", kind="outer", cases=[mkcase("ui_x", where="outer")],
+                                                                   tests=["tools/tests/outer_y.py"]) for c in outer_cards()]
+                    root = outer_repo(tmp, [entry("ui_x")], cards, branch="task/P15-X33")
+                    write(root, "a.txt"); git(root, "add", "."); git(root, "commit", "-m", "test(P15-X33): first")
+                    write(root, "target/tdd/first/python.log", text.format(said))
+                    write_results(root, "target/tdd/first/junit.json", results(root, {"other": "passed"}))
+                    r = run_outer(root, "proof", "--card", "P15-X33", "--first", "target/tdd/first")
+                    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                    got = json.loads((root / "target/tdd/proof.json").read_text(encoding="utf-8"))["cases"]["ui_x"]
+                    self.assertEqual(got["status"], "failed", (said, got))
+                    self.assertEqual(bool(got["assertion"]), good, (said, r.stdout, got))
+
+
 class OuterNotesAndWiring(unittest.TestCase):
     def test_notes_gate_vars_bracket_and_suite_if(self):
         g = runpy.run_path(str(GATE))

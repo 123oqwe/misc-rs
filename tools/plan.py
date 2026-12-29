@@ -353,19 +353,24 @@ def _gate_evidence_ok(root, card):
             break
     if gate_file is None:
         gate_file = f"docs/gates/{stage}.md"
-    text = None
-    for ref in ("origin/main", "main"):
-        r = subprocess.run(["git", "show", f"{ref}:{gate_file}"], cwd=root,
-                           capture_output=True, text=True)
-        if r.returncode == 0:
-            text = r.stdout
-            break
-    if text is None:
-        try:
-            text = (root / gate_file).read_text(encoding="utf-8")
-        except OSError:
+    run = lambda *a: subprocess.run(["git", *a], cwd=root, capture_output=True, text=True)
+    ref = next((x for x in ("origin/main", "main") if run("cat-file", "-e", f"{x}:{gate_file}").returncode == 0), None)
+    if ref is None:
+        return False
+    text = run("show", f"{ref}:{gate_file}").stdout
+    m = re.search(r"(?m)^Commit:\s*([0-9a-f]{40})\s*$", text)
+    if not m or not any(re.fullmatch(r"Result:\s*pass", l.strip()) for l in text.splitlines()[:3]):
+        return False
+    # 候选在门卡的分支上，压成一个提交合进来以后不在 `main` 的历史里：本机没有就取一次
+    if run("cat-file", "-e", f"{m[1]}^{{commit}}").returncode != 0:
+        run("fetch", "-q", "origin", m[1])
+        if run("cat-file", "-e", f"{m[1]}^{{commit}}").returncode != 0:
+            print(f"{gate_file}: cannot see candidate {m[1][:7]}", file=sys.stderr)
             return False
-    return any(re.fullmatch(r"Result:\s*pass", l.strip()) for l in text.splitlines()[:3])
+    if stage == "2A":  # 不发版的那道门，`main` 照常合别的卡，不比包
+        return True
+    at = run("log", "-1", "--format=%H", ref, "--", gate_file).stdout.strip()  # 只和写下结论那一刻比，后来合的不管
+    return run("diff", "--quiet", m[1], at, "--", "crates", "Cargo.toml", "Cargo.lock", "packs", "install").returncode == 0
 
 def p15_deps(cards_dict, outer_outer_by=True):
     cards = list(cards_dict.values())
