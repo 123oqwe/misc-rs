@@ -3252,6 +3252,22 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                      "tools/lane_sim/run.sh", "tools/check_paths.py", "tools/plan.py"):
             self.assertFalse(b["_is_mutation_patch_file"](path, test_only), path)
 
+    def test_tests_card_that_edits_workflows_may_still_break_product(self):
+        ok = break_module()["_is_mutation_patch_file"]
+        walk = {"id": "P15-S20", "kind": "tests",
+                "tests": ["crates/agent-gateway/tests/ui/test_walk.py"],
+                "edits": ["crates/agent-gateway/tests/ui/conftest.py",
+                          ".github/workflows/manual.yml", ".github/workflows/nightly.yml"]}
+        for path in ("crates/agent-gateway/ui/app.js", "install/install.sh", ".github/workflows/nightly.yml"):
+            self.assertTrue(ok(path, walk), path)
+        for path in (".github/workflows/ci.yml", "tools/check_paths.py", "crates/agent-gateway/tests/ui/test_walk.py"):
+            self.assertFalse(ok(path, walk), path)
+        # 名下有产品文件的：只许弄坏自己的；别种卡只有工作流文件的，也不放开
+        owner = dict(walk, owns=["crates/agent-gateway/ui/app.js"])
+        self.assertTrue(ok("crates/agent-gateway/ui/app.js", owner))
+        self.assertFalse(ok("install/install.sh", owner))
+        self.assertFalse(ok("install/install.sh", dict(walk, kind="crash")))
+
     def test_real_cards_have_allowed_mutation_product_files(self):
         b = break_module()
         cards = {}
