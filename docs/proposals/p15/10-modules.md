@@ -7,7 +7,7 @@
 
 ## 0 怎么看
 
-从大到小四层：整个产品 → 17 块 → 98 个模块 → 597 张卡，9,591 个用例。脚本查过：每张卡归一个模块，每个新文件归一个模块，每个模块都有做法、测试、先失败的命令、完成标准；每条要做的都有卡。查缺的结果在第 3 节。
+从大到小四层：整个产品 → 17 块 → 98 个模块 → 597 张卡，9,615 个用例。脚本查过：每张卡归一个模块，每个新文件归一个模块，每个模块都有做法、测试、先失败的命令、完成标准；每条要做的都有卡。查缺的结果在第 3 节。
 
 每个模块写六样：做完是什么样、怎么做、在哪个作业测、测什么、先失败的是哪几个、什么算做完。下面几条对所有模块都一样，不重复写：
 
@@ -31,13 +31,13 @@
 
 | 批 | 做完能干什么 | 卡 | 用例 | 从外面加一遍的演练 | 门 |
 |---|---|---|---|---|---|
-| 0 | 新流程能用：原 13 个必过检查保留，另加变异和外环；红的证据、小试验有结论 | 13 | 175 | — | X48 切到新流程，D01 照它走一遍 |
-| 1 | 一个 agent 在说得清的隔离和权限里可靠地干活；强杀后重开接着做，钱不重算 | 195 | 3,222 | X27 | X06 |
-| 2A | 能做真实的网页、数据、文档任务 | 114 | 1,984 | B29 | X09 |
-| 2B | 该并行的并行，该换模型的换，几个 agent 分工 | 98 | 1,429 | X28 | X13 |
-| 3 | 自己触发、等待、修复、交付 | 54 | 959 | X29 | X17 |
-| 4 | 一个人管一支 agent 团队：网页、手机上看得见、停得住、批得了 | 108 | 1,691 | X30 | X21 |
-| 5 | 过 A 门、B 门 | 15 | 131 | — | X24、X25 |
+| 0 | 新流程能用：原 13 个必过检查保留，另加变异和外环；红的证据、小试验有结论 | 13 | 177 | — | X48 切到新流程，D01 照它走一遍 |
+| 1 | 一个 agent 在说得清的隔离和权限里可靠地干活；强杀后重开接着做，钱不重算 | 195 | 3,234 | X27 | X06 |
+| 2A | 能做真实的网页、数据、文档任务 | 114 | 1,989 | B29 | X09 |
+| 2B | 该并行的并行，该换模型的换，几个 agent 分工 | 98 | 1,430 | X28 | X13 |
+| 3 | 自己触发、等待、修复、交付 | 54 | 960 | X29 | X17 |
+| 4 | 一个人管一支 agent 团队：网页、手机上看得见、停得住、批得了 | 108 | 1,692 | X30 | X21 |
+| 5 | 过 A 门、B 门 | 15 | 133 | — | X24、X25 |
 
 ## 3 查缺
 
@@ -1693,14 +1693,14 @@ Linux 开机就在，macOS、Windows 登录以后就在；升级坏了退回去�
 
 ## 19 开发流程、测试、评测
 
-门、台架、评测、发布。3 个模块，51 张卡，597 个用例。
+门、台架、评测、发布。3 个模块，51 张卡，610 个用例。
 
 ### 19.1 门和检查
 
 在原 CI 内做测试和变异，先核真实断言，再核复核与主干结果。
 
 - **怎么做**：现有工作流选机、同文件互斥、前置合入后才领取。批门证据由 owner 请 Claude 核。
-- **在哪测**：`tools`（P1-X42 P1-X43 P1-X44 P1-X55 P1-X49 P1-X48 D01 D36 D27 D02 D03 D04 D16 D20 D21 D40 D28 D29 D31 D32）；`linux`（P1-X45 P1-X56 D04 D16 D40 D31 D32）；`macos`（D21）；`windows`（D21）。26 个测试文件，250 个用例：正常 175、出错 255、断电 14、不许误伤 10。
+- **在哪测**：`tools`（P1-X42 P1-X43 P1-X44 P1-X55 P1-X49 P1-X48 D01 D36 D27 D02 D03 D04 D16 D20 D21 D40 D28 D29 D31 D32）；`linux`（P1-X45 P1-X56 D04 D16 D40 D31 D32）；`macos`（D21）；`windows`（D21）。26 个测试文件，254 个用例：正常 110、出错 133、断电 2、不许误伤 9。
 - **先失败的**，如：`running_file_is_exclusive`、`red_requires_assertion`、`critical_all_changes`。
 - **不许误伤**：无交集的就绪任务可并行。未设变量时原托管机可用。
 - **做完的标准**：
@@ -1712,7 +1712,7 @@ Linux 开机就在，macOS、Windows 登录以后就在；升级坏了退回去�
 假模型、假外部世界、断电点、契约测试、长跑、一百个故障。假的都能指定在第几块断、第几次坏。
 
 - **怎么做**：见各卡。用一部分：每晚 Toxiproxy；cargo-mutants。要写的：假外部世界、断电点、十套公共测试。
-- **在哪测**：`linux`（P1-X47 D24 D25 D26 D30）；`macos`（P1-X47 D30）；`windows`（P1-X47 D30）；`tools`（D11 D22 D33）。18 个测试文件，99 个用例：正常 52、出错 43、断电 2、不许误伤 2。
+- **在哪测**：`linux`（P1-X47 D24 D25 D26 D30）；`macos`（P1-X47 D30）；`windows`（P1-X47 D30）；`tools`（D11 D22 D33）。18 个测试文件，100 个用例：正常 52、出错 43、断电 2、不许误伤 3。
 - **先失败的**，如：`cut_walks_every_point_in_turn`、`cut_from_the_environment_kills_the_process`、`chaos_finds_a_planted_bug`、`leaks_sees_a_child_left_behind`、`audit_catches_every_planted_case`。
 - **不许误伤**，如：`two_old_protocols_unchanged`、`phase_one_checks_all_moved_in`。
 - **做完的标准**：
@@ -1725,7 +1725,7 @@ Linux 开机就在，macOS、Windows 登录以后就在；升级坏了退回去�
 同一批题，和上一版比、和直接问模型比、和 OpenClaw、pi 比。评分器先用坏答案证明自己会判错；花钱的先问你。
 
 - **怎么做**：见各卡。用一部分：BFCL、τ²-bench 各取一部分；OpenEvals 打质量分；Harbor 只用在对外比较。要写的：自己的题、评分器、核账。
-- **在哪测**：`tools`；`linux`（D07 D08 D09 D43）；`macos`（D43）；`windows`（D43）。25 个测试文件，248 个用例：正常 131、出错 114、不许误伤 3。
+- **在哪测**：`tools`；`linux`（D07 D08 D09 D43）；`macos`（D43）；`windows`（D43）。25 个测试文件，256 个用例：正常 134、出错 115、不许误伤 7。
 - **先失败的**，如：`stops_at_cap`、`needs_owner_word`、`too_many_calls_fails_the_prompt_change`、`forbidden_choice_counts_zero`、`a_bank_below_its_line_fails`。
 - **不许误伤**，如：`eight_things_next_door_never_ask`、`a_no_in_the_middle_starts_over`、`earlier_batches_get_a_page_not_a_red_light`。
 - **做完的标准**：
@@ -1735,14 +1735,14 @@ Linux 开机就在，macOS、Windows 登录以后就在；升级坏了退回去�
 
 ## 20 集成
 
-骨架、场景、从外面扩展的演练、每批的门。4 个模块，62 张卡，833 个用例。
+骨架、场景、从外面扩展的演练、每批的门。4 个模块，62 张卡，844 个用例。
 
 ### 20.1 场景
 
 90 个从头到尾的场景：正常、断电、多个 agent、流程、安全、恢复。假模型、假外部世界，三个系统。
 
 - **怎么做**：见各卡。全部自己写。要写的：场景脚本。
-- **在哪测**：`linux`；`macos`（X01 X26 X31 X02 X03 X04 X07 X08 X10 X11 X12 X14 X15 X16 X18 X19 X20 X36 X37 X38 X42 X23 X33 X32 X34 X47 X35 X40 X44 X43 X45 X50 X49 X41 X54 X46 X51 X52 X53）；`windows`（X01 X26 X31 X02 X03 X04 X07 X08 X10 X11 X12 X14 X15 X16 X18 X19 X20 X36 X37 X38 X42 X23 X33 X32 X34 X47 X35 X40 X44 X43 X45 X50 X49 X41 X54 X46 X51 X52 X53）。82 个测试文件，634 个用例：正常 518、出错 71、断电 35、不许误伤 10。
+- **在哪测**：`linux`；`macos`（X01 X26 X31 X02 X03 X04 X07 X08 X10 X11 X12 X14 X15 X16 X18 X19 X20 X36 X37 X38 X42 X23 X33 X32 X34 X47 X35 X40 X44 X43 X45 X50 X49 X41 X54 X46 X51 X52 X53）；`windows`（X01 X26 X31 X02 X03 X04 X07 X08 X10 X11 X12 X14 X15 X16 X18 X19 X20 X36 X37 X38 X42 X23 X33 X32 X34 X47 X35 X40 X44 X43 X45 X50 X49 X41 X54 X46 X51 X52 X53）。82 个测试文件，638 个用例：正常 518、出错 73、断电 35、不许误伤 12。
 - **先失败的**，如：`kill_lands_on_named_point`、`killed_midway_then_finishes`、`cut_at_every_write_in_turn`、`finds_the_program_or_says_how_to_build_it`、`audit_catches_every_doctored_run`、`scenarios_cannot_reach_inside`。
 - **不许误伤**，如：`asking_again_with_the_same_number_counts_once`、`idle_hour_costs_nothing_on_the_whole_machine`、`slow_yes_still_sends`。
 - **做完的标准**：
@@ -1767,7 +1767,7 @@ Linux 开机就在，macOS、Windows 登录以后就在；升级坏了退回去�
 场景、演练、好用门、核账、变异、性能，全过才打标签。《04》第 5 节前九步与第十步独立验收均通过。
 
 - **怎么做**：见各卡。全部自己写。要写的：—。
-- **在哪测**：`linux`（X05 X39）；`macos`（X05 X39）；`windows`（X05 X39）；`tools`（X06 X09 X13 X17 X21 X24 X25）。3 个测试文件，93 个用例：正常 52、出错 37、断电 2、不许误伤 2。
+- **在哪测**：`linux`（X05 X39）；`macos`（X05 X39）；`windows`（X05 X39）；`tools`（X06 X09 X13 X17 X21 X24 X25）。3 个测试文件，100 个用例：正常 52、出错 37、断电 2、不许误伤 9。
 - **先失败的**，如：`hundred_faults_recover`、`empty_machine_restore_revives_nothing`、`one_extra_question_fails_the_gate`、`every_audit_is_zero`、`faults_of_this_batch_are_listed`。
 - **不许误伤**，如：`windows_asks_once_for_the_whole_project`、`extra_items_of_batch_one`。
 - **做完的标准**：

@@ -527,7 +527,7 @@ pub fn stamp(path: &Path) -> io::Result<Stamp>;
 - P-98 `allow` 改文件也按段改：坏的那段原样留着，别的照加、照收，所以文件坏了一条也不耽误你收回授权。切不开的只收 `openagent allow revoke --all`（旧的先抄成 `grants.toml.bad`，再拿新的盖掉，断在中间收回名单还在；没有读的权限、抄不了的才改名；新的是上一份好的去掉每一段授权，先看内存里的，再看 `grants.toml.last`。`withdrawn`、`[tools]`、`[[remotes]]` 不是授权，照抄：丢了，你收回的材料又读得到。上一份也没有就写一份空的，多打一行 `cannot read what you withdrew before; add it again under "withdrawn" in grants.toml (old file: grants.toml.bad)`），别的改动报 `cannot read grants.toml: <原因>; fix it, or start over: openagent allow revoke --all`。
 - P-110 **让网页自己填密码**：`class = "password"` 不是动作的类别，`describe` 从不答它，`[tools]` 里也不能改判成它；它只解除本站的字段限制，不能让模型接触、填写或转发原始凭证（`tools.md` T-53）。`openagent allow add password --to <主机>|"*" [--conn web|web/<身份>]`，不写 `--to` 报 `password needs --to: openagent allow add password --to shop.test`；会话提的照 P-33 变成待办。它盖不住别的动作，别的授权（对象是 `"*"` 的也算）也盖不住它。网页包的壳自己读这个文件，所以每个键各占一行，改写法两边要一起改；会话对得上哪些范围，由 `grants::scopes(who)` 列出来，起包的服务时经 `OA_SCOPES` 传过去（`base.md` B-181）：`all`、`project:<根目录>`、`flow:<名>`、`agent:<岗位>`、`session:<最上层会话>`。理由：填密码等于拿你的身份登录，不能被一条“以后都行”顺带放开。
 
-**为什么**：没进 `runner.db`：直接对话不开数据库（约定 3.1）。没进配置快照：收回要马上生效。
+**为什么**：没进 `runner.db`：直接对话平常不开数据库，少数几处也只读打开（约定 3.1），写不了。没进配置快照：收回要马上生效。
 
 **现有代码**：没有。原子写照 `crates/agent-std/src/env/local_files.rs:125` 的做法。
 

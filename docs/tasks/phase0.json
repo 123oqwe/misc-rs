@@ -442,7 +442,7 @@
     "docs/proposals/p15/prototype/*",
     "docs/01-product-prd.md",
     "docs/gates/*-log.md",
-    "docs/gates/*-review-*.md",
+    "docs/gates/*-review-*.md", "docs/gates/*-verdicts.json",
     ".claude/rules/pstack-models.md",
     ".github/workflows/queue.yml",
     ".github/workflows/suite.yml",
