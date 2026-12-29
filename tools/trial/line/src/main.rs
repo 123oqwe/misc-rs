@@ -407,16 +407,15 @@ fn run_case(mode: &str) -> Result<String, String> {
             std::thread::sleep(Duration::from_millis(300));
         }
         "wide" | "wide_bad" => {
+            let wait_col = || { let mut col = 0u16; let mut same = 0; let start = Instant::now(); loop { let c = parser.lock().unwrap().screen().cursor_position().1; if c == col { same += 1; if same >= 3 { return col; } } else { col = c; same = 0; } if start.elapsed() > Duration::from_secs(2) { return col; } std::thread::sleep(Duration::from_millis(10)); } };
             send("你好 world".as_bytes());
-            std::thread::sleep(Duration::from_millis(200));
-            let base = parser.lock().unwrap().screen().cursor_position().1;
+            let base = wait_col();
             LAST_BASE.store(base as i32, Ordering::Relaxed);
             let mut chunk = Vec::new();
             for _ in 0..6 { chunk.extend_from_slice(b"\x1b[D"); }
             if mode == "wide" { chunk.extend_from_slice("们".as_bytes()); }
             send(&chunk);
-            std::thread::sleep(Duration::from_millis(300));
-            let col = parser.lock().unwrap().screen().cursor_position().1;
+            let col = wait_col();
             LAST_COL.store(col as i32, Ordering::Relaxed);
             send(b"\r");
         }
