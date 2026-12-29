@@ -243,7 +243,9 @@ async fn background_killed() {
     let env = layout.env(1048576, 1048576);
     let status = run(
         &env,
-        shell_spec("(sleep 1; echo late > late.txt) & echo started"),
+        shell_spec(
+            "(sleep 1 & echo up > up.txt; wait; echo late > late.txt) & while [ ! -f up.txt ]; do :; done; echo started",
+        ),
     )
     .await
     .expect("exec succeeds");
