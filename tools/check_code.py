@@ -1,0 +1,297 @@
+"""查这次新加、改过的代码是否守住 AGENTS.md 的机器可查规矩。
+用法：python3 -I tools/check_code.py --base <主干> --head HEAD [--root <仓库>]
+退出码：0 过，1 有不合规，2 自己没跑成。
+"""
+import argparse
+import pathlib
+import re
+import subprocess
+import sys
+
+
+def _git(root, *args):
+    return subprocess.run(["git", "-c", "core.quotePath=false", *args], cwd=root,
+                          capture_output=True, text=True)
+
+
+def _show(root, rev, path):
+    r = _git(root, "show", f"{rev}:{path}")
+    return r.stdout if r.returncode == 0 else None
+
+
+def _changed(root, base, head):
+    for ref in (base, head):
+        if _git(root, "rev-parse", "--verify", "--quiet", ref).returncode:
+            raise RuntimeError(f"找不到提交或分支：{ref}")
+    r = _git(root, "rev-list", "--parents", "-n1", head)
+    parents = r.stdout.split()[1:]
+    mb = _git(root, "merge-base", base, head).stdout.strip()
+    use_base = mb or (parents[0] if parents else base)
+    diff = _git(root, "diff", "--unified=0", "--no-color", "--no-renames", use_base, head)
+    if diff.returncode:
+        raise RuntimeError(diff.stderr.strip() or "git diff failed")
+    files = {}
+    cur = None
+    line_no = 0
+    for line in diff.stdout.splitlines():
+        if line.startswith("+++ b/"):
+            cur = line[6:]
+            files.setdefault(cur, [])
+        elif line.startswith("@@ "):
+            m = re.search(r"\+(\d+)(?:,\d+)?", line)
+            line_no = int(m.group(1)) if m else 0
+        elif cur is not None and line.startswith("+"):
+            files[cur].append((line_no, line[1:]))
+            line_no += 1
+        elif cur is not None and line.startswith("-"):
+            continue
+        elif cur is not None and not line.startswith("\\"):
+            line_no += 1
+    return use_base, {p: v for p, v in files.items() if v}
+
+
+def _strip_code(line, lang):
+    out = []
+    quote = None
+    i = 0
+    while i < len(line):
+        c = line[i]
+        if quote:
+            if c == "\\" and i + 1 < len(line):
+                i += 2
+                continue
+            if c == quote:
+                quote = None
+            i += 1
+            continue
+        if lang in ("py", "sh") and c == "#":
+            break
+        if lang == "rs" and line[i:i + 2] == "//":
+            break
+        if c in ("'", '"'):
+            quote = c
+            i += 1
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def _rust_functions(lines):
+    funcs = {}
+    i = 0
+    pat = re.compile(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>(]*>)?\s*\(")
+    while i < len(lines):
+        code = _strip_code(lines[i], "rs")
+        m = pat.search(code)
+        if not m:
+            i += 1
+            continue
+        name = m.group(1)
+        j, started, depth = i, False, 0
+        found = False
+        while j < len(lines):
+            c = _strip_code(lines[j], "rs")
+            start = m.end() if j == i else 0
+            for ch in c[start:]:
+                if ch == "{" and not started:
+                    started = True
+                    depth = 1
+                elif started and ch == "{":
+                    depth += 1
+                elif started and ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        funcs.setdefault(name, []).append((i, j, j - i + 1))
+                        i = j
+                        found = True
+                        break
+                elif ch == ";" and not started:
+                    break
+            if found:
+                break
+            if not started and c.rstrip().endswith(";"):
+                break
+            j += 1
+        i += 1
+    return funcs
+
+
+def _rust_test_lines(lines):
+    marks = set()
+    stack = []
+    pending = 0
+    for i, raw in enumerate(lines):
+        code = _strip_code(raw, "rs")
+        if "#[cfg(test)]" in code:
+            pending += 1
+        in_test = any(stack) or pending > 0
+        for ch in code:
+            if ch == "{":
+                stack.append(pending > 0)
+                pending = 0
+            elif ch == "}" and stack:
+                stack.pop()
+        if any(stack) or in_test:
+            marks.add(i)
+    return marks
+
+
+def _rule_function_len(root, mb, head, files):
+    errors = []
+    for path in files:
+        if not path.endswith(".rs"):
+            continue
+        old = _show(root, mb, path)
+        new = _show(root, head, path)
+        if new is None:
+            continue
+        new_lines = new.splitlines()
+        old_funcs = _rust_functions(old.splitlines()) if old is not None else {}
+        for name, segs in _rust_functions(new_lines).items():
+            olds = old_funcs.get(name, [])
+            for idx, (start, _end, length) in enumerate(segs):
+                old_len = olds[idx][2] if idx < len(olds) else 0
+                bad = length > 100 and (old_len <= 100 or length > old_len)
+                if not bad:
+                    continue
+                prev = new_lines[start - 1] if start > 0 else ""
+                if "// 长：" in prev:
+                    continue
+                errors.append(f"{path}:{start + 1}: function too long（{length} 行）："
+                              f"拆小，或上一行写 // 长：<理由>")
+    return errors
+
+
+def _rule_file_len(root, mb, head, files):
+    errors = []
+    for path in files:
+        old = _show(root, mb, path)
+        new = _show(root, head, path)
+        if new is None:
+            continue
+        n = len(new.splitlines())
+        oldn = len(old.splitlines()) if old is not None else 0
+        if n > 1000 and (old is None or n > oldn or oldn <= 1000):
+            errors.append(f"{path}:1001: file too long（{n} 行）：拆成小文件")
+    return errors
+
+
+def _rule_line_width(files):
+    errors = []
+    for path, added in files.items():
+        if not path.endswith((".rs", ".py", ".sh")):
+            continue
+        for line_no, line in added:
+            if len(line) > 120:
+                errors.append(f"{path}:{line_no}: line too long（{len(line)} 字符）："
+                              f"折行到 120 字符以内")
+    return errors
+
+
+def _rule_crash(root, mb, head, files):
+    errors = []
+    pats = (("unwrap(", r"\bunwrap\s*\("), ("expect(", r"\bexpect\s*\("),
+            ("panic!", r"\bpanic!\s*\("), ("unreachable!", r"\bunreachable!\s*\("))
+    for path, added in files.items():
+        if not path.startswith("crates/") or "/src/" not in path or not path.endswith(".rs"):
+            continue
+        new = _show(root, head, path) or ""
+        lines = new.splitlines()
+        test_lines = _rust_test_lines(lines)
+        for line_no, line in added:
+            idx = line_no - 1
+            if idx in test_lines:
+                continue
+            code = _strip_code(line, "rs")
+            hit = next((name for name, pat in pats if re.search(pat, code)), None)
+            if not hit:
+                continue
+            prev = lines[idx - 1] if idx > 0 else ""
+            if "// 走不到：" in prev:
+                continue
+            errors.append(f"{path}:{line_no}: crash-prone `{hit}` in product code："
+                          f"返回错误；真走不到就在上一行写 // 走不到：<为什么>")
+    return errors
+
+
+def _rule_dropped(root, mb, head, files):
+    errors = []
+    comments = {"rs": "//", "py": "#", "sh": "#"}
+    for path, added in files.items():
+        lang = ("rs" if path.endswith(".rs") else "py" if path.endswith(".py")
+                else "sh" if path.endswith(".sh") else None)
+        if not lang:
+            continue
+        new = _show(root, head, path) or ""
+        lines = new.splitlines()
+        for line_no, line in added:
+            code = _strip_code(line, lang)
+            bad = False
+            if lang == "rs" and re.search(r"\blet\s+_\s*=", code):
+                bad = True
+            if lang == "py" and re.search(r"^\s*except\b.*:\s*pass\b", code):
+                bad = True
+            if lang == "py" and re.match(r"^\s*except\b.*:\s*$", code):
+                nxt = lines[line_no] if line_no < len(lines) else ""
+                if nxt.strip() == "pass":
+                    bad = True
+            if not bad:
+                continue
+            idx = line_no - 1
+            raw = lines[idx] if idx < len(lines) else line
+            prev = lines[idx - 1] if idx > 0 else ""
+            if comments[lang] in raw or comments[lang] in prev:
+                continue
+            errors.append(f"{path}:{line_no}: dropped error without reason："
+                          f"同一行或上一行写 {comments[lang]} <为什么可以丢>")
+    return errors
+
+
+def _rule_test_sleep(root, mb, head, files):
+    errors = []
+    for path, added in files.items():
+        if not (re.search(r"(^|/)tests?/", path) or pathlib.PurePosixPath(path).name.startswith("test_")):
+            continue
+        lang = ("rs" if path.endswith(".rs") else "py" if path.endswith(".py")
+                else "sh" if path.endswith(".sh") else None)
+        if not lang:
+            continue
+        lines = (_show(root, head, path) or "").splitlines()
+        for line_no, line in added:
+            code = _strip_code(line, lang)
+            if not re.search(r"\bsleep\s*\(", code):
+                continue
+            prev = lines[line_no - 2] if line_no > 1 else ""
+            if "等：" in prev or "等：" in line:
+                continue
+            errors.append(f"{path}:{line_no}: sleep in test without reason：上一行写 // 等：<在等什么>")
+    return errors
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--base", required=True)
+    ap.add_argument("--head", default="HEAD")
+    ap.add_argument("--root", default=str(pathlib.Path(__file__).resolve().parent.parent))
+    a = ap.parse_args(argv)
+    root = pathlib.Path(a.root).resolve()
+    try:
+        mb, files = _changed(root, a.base, a.head)
+        errs = []
+        errs += _rule_function_len(root, mb, a.head, files)
+        errs += _rule_file_len(root, mb, a.head, files)
+        errs += _rule_line_width(files)
+        errs += _rule_crash(root, mb, a.head, files)
+        errs += _rule_dropped(root, mb, a.head, files)
+        errs += _rule_test_sleep(root, mb, a.head, files)
+    except Exception as exc:  # noqa: BLE001 - 自己没跑成统一退出 2
+        print(f"check_code.py 没跑成：{exc}", file=sys.stderr)
+        return 2
+    for e in errs:
+        print(e)
+    return 1 if errs else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
