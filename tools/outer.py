@@ -979,10 +979,7 @@ def scan_errors(root, reg, cards, merged):
             elif a != owner_area:
                 errors.append(f"{rel}:{lineno}: {table_lookup} belongs to {owner_area}; call its function")
     return errors, stub_errors
-
-
 _PY_TEST_CACHE = {}
-
 def _python_test_index(root):
     key = str(root)
     if key in _PY_TEST_CACHE:
@@ -1007,15 +1004,12 @@ def _python_test_index(root):
             visit(tree, None)
     _PY_TEST_CACHE[key] = idx
     return idx
-
 def stub_cards(*texts):
     out = set()
     for t in texts:
         if t:
             out.update(m.group(1) for m in re.finditer(r"(?:not built yet:\s*|\bstub\s+)(P15-[A-Z]\d\d)", t))
     return out
-
-
 def python_test_for(root, name):
     """Find a Python test function in tests/, crates/, tools/tests/ using ast."""
     if not name:
@@ -1023,7 +1017,6 @@ def python_test_for(root, name):
     return _python_test_index(root).get(name)
 def python_is_browser(path):
     return "crates/agent-gateway/tests/ui/" in pathlib.Path(path).as_posix()
-
 def python_cmd(path, cls, func, text):
     """真是 unittest 的类才当脚本跑，别的（顶上的函数、普通的类）都交给 pytest。"""
     if cls and re.search(rf"(?m)^class\s+{re.escape(cls)}\s*\([^)]*TestCase", text):
@@ -1215,7 +1208,14 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
         for w in sorted(log["want"]):
             if w not in log["cut"]:
                 errors.append(f'the cut in "{name}" was never reached')
+        card_e = cards.get(e.get("card")) or {}
+        case_e = next((c for c in card_e.get("cases") or [] if isinstance(c, dict) and c.get("name") == name), {})
+        given_e = str(case_e.get("given") or "")
         bad_fakes = [f for f in log["fake"] if not FAKE_OK.search(f)]
+        for f in [x for x in bad_fakes if x in given_e]:
+            infos.append(f'"{name}" replaces {f} as its given allows; that crossing is not counted')
+            log["real"] = [r for r in log["real"] if f not in r]
+        bad_fakes = [x for x in bad_fakes if x not in given_e]
         if bad_fakes:
             log["real"] = []
             for f in bad_fakes:
