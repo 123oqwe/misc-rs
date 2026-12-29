@@ -381,9 +381,10 @@ def _gate_evidence_ok(root, card):
     mbm = run("merge-base", m[1], at).stdout.strip()
     if run("merge-base", m[1], at).returncode != 0 or not mbm:
         return False
-    for f in run("diff", "--name-only", mbm, m[1]).stdout.splitlines():
-        if run("show", f"{m[1]}:{f}").stdout != run("show", f"{at}:{f}").stdout:
-            return False
+    names = run("-c", "core.quotepath=false", "diff", "--name-only", "-z", mbm, m[1]).stdout
+    files = [x for x in names.split("\0") if x]
+    if files and run("diff", "--quiet", m[1], at, "--", *files).returncode != 0:
+        return False
     if stage != "2A":
         if run("diff", "--quiet", m[1], at, "--", "crates", "Cargo.toml", "Cargo.lock", "packs", "install").returncode != 0:
             return False
