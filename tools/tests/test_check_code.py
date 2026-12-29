@@ -345,6 +345,30 @@ class CheckCodeTests(unittest.TestCase):
             commit_change(tmp, "tools/tests/test_a.sh", "foo && sleep 5\n")
             self.assertEqual(run_check(tmp).returncode, 1)
 
+    def test_shell_sleep_inside_substitution_after_escaped_paren(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "echo \"$(echo \\) ; sleep 5)\"\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_wrapped_non_sleep_command_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "env echo sleep 5\n")
+            self.assertEqual(run_check(tmp).returncode, 0)
+
+    def test_shell_sleep_path_qualified(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "/bin/sleep 5\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_quoted_command_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "\"/bin/sleep\" 5\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
     def test_shell_sleep_option_duration(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
