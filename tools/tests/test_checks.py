@@ -5498,6 +5498,20 @@ class FreezeChecks(unittest.TestCase):
     def setUpClass(cls):
         cls.g = staticmethod(runpy.run_path(str(TOOLS / "check_paths.py"))["growth_issues"])
 
+    def test_scaffold_for_parses_how_change(self):
+        cp = runpy.run_path(str(TOOLS / "check_paths.py"))
+        card = {"how": {"change": [
+            {"file": "crates/a/tests/a.rs", "at": "want", "to": "x"},
+            {"file": "crates/a/tests/*.rs", "at": "+new", "to": "x"},
+            {"file": "crates/a/tests/a.rs", "at": "loaded_inner、write_config", "to": "x"},
+            {"file": "crates/a/tests/a.rs", "at": "write_config(dir: &Path)", "to": "x"},
+        ]}}
+        self.assertEqual(cp["scaffold_for"](card, "crates/a/tests/a.rs"),
+                         {"want", "loaded_inner", "write_config"})
+        self.assertEqual(cp["scaffold_for"](card, "crates/a/tests/b.rs"), {"new"})
+        for name in ("check_paths.py", "check_tdd.py"):
+            self.assertIn("scaffold=", (TOOLS / name).read_text(encoding="utf-8"))
+
     def test_issue_examples(self):
         for row in self.EXAMPLES:
             name, old, new, red = row[:4]
