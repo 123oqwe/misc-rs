@@ -33,7 +33,7 @@ fn spawn_sleep(seconds: u64) -> Child {
 fn kill(pid: u32) {
     if windows() {
         let _ = Command::new("taskkill")
-            .args(["/F", "/PID", &pid.to_string()])
+            .args(["/F", "/T", "/PID", &pid.to_string()])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
@@ -79,6 +79,18 @@ fn leaks_sees_a_child_left_behind() {
         let pid = grandchild.pid;
         kill(pid);
     }
+}
+
+#[test]
+fn clean_tracker_reports_no_leftovers() {
+    if !crate::alone() {
+        return;
+    }
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let tracker = Leaks::start();
+    std::thread::sleep(Duration::from_millis(100));
+    let found = tracker.leftovers();
+    assert!(found.is_empty(), "干净的测试不该报残留：{found:?}");
 }
 
 #[test]

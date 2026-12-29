@@ -71,6 +71,8 @@ P15_MAY = dict(speed=list, contract=dict, kind=str, by=list, creates=list, fixtu
 P15_FILE_RE = re.compile(r"^p15-(?:0|1|2a|2b|3|4|5)-[a-z0-9-]+\.json$")
 P15_CASE_FIELDS = {"name", "kind", "rule", "given", "when", "then", "expect", "run", "os", "where"}
 P15_OS = ("linux", "macos", "windows")
+P15_REAL = ("crates/agent-cli/tests/", "tests/scenarios/", "tests/consumer/", "evals/")
+P15_EXISTING_CMDS = {"doctor", "list", "sessions"}
 HEAD_RE = re.compile(r"^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$")
 ANCHOR_RE = re.compile(r"^(.*?)\s*\{#([^}]+)\}$")
 FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
@@ -452,11 +454,7 @@ def p15_how_errors(P, cards, deps):
                 elif ref not in before and x.get("wait") is not False:
                     errors.append(f"{i}: how.use card {ref} is not a prerequisite")
     actual = set(walk_files(P.root))
-    builders = []
-    for j, c in cards.items():
-        for key in ("owns", "tests", "fixtures", "creates"):
-            for pat in c.get(key) or []:
-                builders.append((pat, j))
+    builders = _Builders(cards)
     for i, c in cards.items():
         if not str(i).startswith("P15-"):
             continue
@@ -464,7 +462,7 @@ def p15_how_errors(P, cards, deps):
         for f in c.get("edits") or []:
             if f in actual or P.frozen_by(f):
                 continue
-            hit = [j for pat, j in builders if j != i and _path_match(f, pat)]
+            hit = [j for j in builders.of(f) if j != i]
             if not hit:
                 errors.append(f"{i}: edits {f} is not created by any card")
             elif not (set(hit) & before):
@@ -489,19 +487,31 @@ def _created_by(cards):
     return owners
 
 
-def _made_by(cards, path, ids):
-    out = []
-    for i in sorted(ids):
-        c = cards.get(i, {})
-        for key in ("owns", "tests", "fixtures", "creates"):
-            for p in c.get(key) or []:
-                if _path_match(path, p):
-                    out.append(i)
-                    break
-            else:
-                continue
-            break
-    return out
+class _Builders:
+    """哪些卡会建出一个文件。没带通配的写法查表，带的才逐个比；答案、次序和逐个 `_path_match` 一样。"""
+
+    def __init__(self, cards):
+        self.exact, self.globs, self.seen, n = defaultdict(list), [], {}, 0
+        for i, c in cards.items():
+            for key in ("owns", "tests", "fixtures", "creates"):
+                for pat in c.get(key) or []:
+                    n += 1
+                    if not pat.endswith("/") and any(ch in pat for ch in "*?["):
+                        self.globs.append((n, pat, i))
+                    else:
+                        self.exact[pat].append((n, i))
+
+    def of(self, path):
+        if path not in self.seen:
+            cut = {path} | {path[:k + more] for k, ch in enumerate(path) if ch == "/" for more in (0, 1)}
+            hit = [x for part in cut for x in self.exact.get(part, ())]
+            hit += [(n, i) for n, pat, i in self.globs if _path_match(path, pat)]
+            self.seen[path] = [i for _, i in sorted(hit)]
+        return self.seen[path]
+
+
+def _made_by(builders, path, ids):
+    return sorted(set(builders.of(path)) & set(ids))
 
 
 def _workflow_jobs(root, wf):
@@ -556,12 +566,13 @@ def p15_custom_errors(P, cards, deps, infos):
     for i, c in cards.items():
         if c.get("id") in ("P1-X44", "P1-X45", "P1-X46", "P1-X47", "P1-X49", "P1-X55", "P1-X56"):
             pre_made |= set(c.get("tests") or []) | {f for f in c.get("creates") or [] if not any(ch in f for ch in "*?")}
+    builders = _Builders(cards)
     def exists(path, ids):
         if (root / path).is_file():
             return True
         if any(_path_match(path, p) for p in pre_made):
             return True
-        return bool(_made_by(cards, path, ids))
+        return bool(_made_by(builders, path, ids))
     # platforms, benign, where, waits, because
     ONLY = re.compile(r"^(?:〔[^〕]*〕)?(?:在哪跑：)?只在 ?((?:macOS|Linux|Windows)(?:、(?:macOS|Linux|Windows))*)")
     WHERE = re.compile(r"test:[\w./-]+|self:(tools|model|evals|docs|tests)/[\w./-]+\.(py|sh)( [\w./ -]+)?|run:[a-z]+\.yml/[a-z-]+(?:/[a-z-]+)?|gate:([1-9]|10)|batch:(1|2A|2B|3|4|5)")
@@ -601,7 +612,7 @@ def p15_custom_errors(P, cards, deps, infos):
                         if not any(t == g or t.startswith(g.rstrip("/") + "/") for g in allowed):
                             errors.append(f"{i}/{cn}: where test:{t} is not owned or edited by this card")
                     if not exists(t, before(i) | {i}):
-                        who = _made_by(cards, t, set(cards))
+                        who = _made_by(builders, t, set(cards))
                         errors.append(f"{i}/{cn}: where test:{t} does not exist yet ({', '.join(who) or 'nobody builds it'})")
                 elif w.startswith("run:"):
                     parts = w[4:].split("/")
@@ -648,16 +659,30 @@ def p15_custom_errors(P, cards, deps, infos):
                         if tok not in names and tok not in all_names:
                             errors.append(f"{i}: no case named {tok}")
         # command ownership for CLI program tests
-        if c.get("tests") and any(str(t).startswith("crates/agent-cli/tests/") for t in c["tests"]):
-            have = before(i) | {i}
+        real = any(str(f).startswith(P15_REAL) for f in (c.get("tests") or []) + (c.get("edits") or []))
+        if real and not str(i).startswith("P15-G") and c.get("stage") != "0":
+            have = before(i) | {i} | {y for x in (c.get("by") or [])
+                                   for y in {x} | before(x)}
             for x in c.get("cases", []):
                 if not isinstance(x, dict):
                     continue
+                if str(x.get("where") or "").startswith("batch:"):
+                    continue
                 when = x.get("when") or ""
-                for w in re.findall(r"(?:^|；)跑 `?openagent ([a-z]+)\b", when):
+                for w in sorted(set(re.findall(r"openagent ([a-z]+)\b", when))):
+                    if w in P15_EXISTING_CMDS:
+                        continue
                     for o in cmd_owner.get(w, []):
                         if o not in have:
                             errors.append(f"{i}/{x.get('name')}: runs openagent {w}, but {o} is not a prerequisite")
+    existing_testers = defaultdict(list)
+    for i, c in cards.items():
+        for p in c.get("tests") or []:
+            if isinstance(p, str) and p in P.files and not p.endswith("/main.rs") and "/common/" not in p:
+                existing_testers[p].append(i)
+    for p, ids in sorted(existing_testers.items()):
+        if len(ids) > 1:
+            errors.append(f"tests 重名：{p} 出现在 {', '.join(sorted(ids))}")
     return errors
 
 
@@ -676,14 +701,15 @@ def p15_entry_errors(P, cards, deps, infos):
     for j, c in cards.items():
         if j.startswith("P1-X"):
             pre_made |= set(c.get("tests") or []) | {f for f in c.get("creates") or [] if not any(ch in f for ch in "*?")}
+    builders = _Builders(cards)
     def exists(path, ids):
         if (root / path).is_file():
             return True
         if any(_path_match(path, p) for p in pre_made):
             return True
-        return bool(_made_by(cards, path, ids))
+        return bool(_made_by(builders, path, ids))
     def owners_of(path, ids=None):
-        return _made_by(cards, path, set(cards) if ids is None else ids)
+        return _made_by(builders, path, set(cards) if ids is None else ids)
     feature_owner = None if P.has_batch0 else "P1-X45"
     for i, c in cards.items():
         if not str(i).startswith("P15-") and i not in ("P1-X44", "P1-X49"):
@@ -866,7 +892,10 @@ def challenge_errors(root, cards_dict):
     bad = []
     for i in sorted(cards_dict):
         if i not in cmap:
-            bad.append(f"{i}: missing challenge")
+            if cards_dict[i].get("kind") == "fix":
+                bad.append(f"{i}: 缺挑战")
+            else:
+                bad.append(f"{i}: missing challenge")
         else:
             bad += challenge_check_one(i, cmap[i], cards_dict[i], outer)
     for i in sorted(cmap):
@@ -1855,6 +1884,8 @@ def cmd_check(P, a):
                    and all(isinstance(x, dict) and isinstance(x.get("name"), str) for x in c["cases"])
                    and all(isinstance(c.get(k), list) and all(isinstance(v, str) for v in c[k])
                            for k in ("owns", "edits", "tests", "after"))
+                   and all(isinstance(c.get(k, []), list) and all(isinstance(v, str) for v in c.get(k, []))
+                           for k in ("creates", "fixtures"))
                    and isinstance(c.get("because", {}), dict)
                    and all(isinstance(v, str) for v in (c.get("because") or {}).values())
                    for c in P.p15_all.values())

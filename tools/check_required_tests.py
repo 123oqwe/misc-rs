@@ -29,7 +29,8 @@ import xml.etree.ElementTree as ET
 try:
     import tomllib
 except ImportError:  # pragma: no cover
-    tomllib = None
+    print("要 Python 3.11 以上", file=sys.stderr)
+    raise SystemExit(2)
 
 DEFAULT_ROOT = pathlib.Path(__file__).resolve().parent.parent
 SEG_RE = re.compile(r"^`crates/([^`/]+)/tests/([^`]+)\.rs` · ")
@@ -117,7 +118,7 @@ def cargo_test_targets(root, pkg):
     targets = []
     data = {}
     path = root / "crates" / pkg / "Cargo.toml"
-    if tomllib is not None and path.is_file():
+    if path.is_file():
         try:
             data = tomllib.loads(path.read_text(encoding="utf-8"))
         except Exception:

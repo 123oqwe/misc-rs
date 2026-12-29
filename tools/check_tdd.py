@@ -16,6 +16,7 @@ BRANCH_RE = CP["BRANCH_RE"]
 TEST_RE = CP["TEST_RE"]
 OLD_TEST_RE = CP["OLD_TEST_RE"]
 find_card = CP["find_card"]
+cards_at = CP["cards_at"]
 gout = CP["gout"]
 gbytes = CP["gbytes"]
 growth_issues = CP["growth_issues"]
@@ -126,20 +127,11 @@ def main() -> int:
                 print("分支名不是 task/<id>，请用 --task 指定", file=sys.stderr)
                 return 2
             tid = m.group(1)
-        card = find_card(root, tid)
-        if card is None:
-            print(f"没有这张卡：{tid}", file=sys.stderr)
-            return 1
-        reason = exempt(tid, card)
-        if reason:
-            print(f"{tid}: {reason}，不查两次提交")
-            return 0
         base, head = a.base, a.head
         p15 = tid.startswith("P15-")
-        mb = gout(root, "merge-base", base, head).strip() if p15 else base
-        rev_base = mb if p15 else base
-        rev_flag = [] if p15 else []
-        commits = gout(root, "rev-list", "--reverse", *rev_flag, f"{rev_base}..{head}").split()
+        mb = gout(root, "merge-base", base, head).strip()
+        rev_base = mb
+        commits = gout(root, "rev-list", "--reverse", f"{rev_base}..{head}").split()
         def files_of(c):
             ps = gout(root, "rev-list", "--parents", "-n1", c).split()
             if len(ps) > 2:
@@ -150,6 +142,23 @@ def main() -> int:
                         "--no-renames", c).splitlines()
         changes = [files_of(c) for c in commits]
         bad = []
+        base_card = cards_at(root, mb).get(tid)
+        card = find_card(root, tid)
+        if card is None:
+            print(f"没有这张卡：{tid}", file=sys.stderr)
+            return 1
+        if not p15 and base_card is not None and card == base_card:
+            reason = exempt(tid, base_card)
+            if reason:
+                print(f"{tid}: {reason}，不查两次提交")
+                return 0
+        if base_card is None:
+            labels_early = check_labels(root, head)[1]
+            fix_ok = (card.get("kind") == "fix"
+                      and "fix-main" in labels_early
+                      and any(p.startswith("docs/tasks/") for files in changes for p in files))
+            if not fix_ok:
+                bad.append(f"基线上找不到这张卡：{tid}")
         if not p15:
             tests = set(card["tests"])
             if tests and not (changes and tests & set(changes[0])):
@@ -177,9 +186,23 @@ def main() -> int:
         if not commits:
             bad.append("没有提交")
         kind = card.get("kind")
-        gate_only = kind == "gate" and bool(changes) and all(
-            p.startswith(("docs/gates/", "tests/data/", "evals/evidence/"))
-            for files in changes for p in files)
+        gate_changed = {p for files in changes for p in files}
+        net_changed = set(gout(root, "diff", "--name-only", "--no-renames", f"{mb}...{head}").splitlines())
+        owned_gates = [p for p in (card.get("owns") or [])
+                       if isinstance(p, str) and p.startswith("docs/gates/")]
+        named_gates = [p for k in ("owns", "edits", "creates") for p in (card.get(k) or [])
+                       if isinstance(p, str) and p.startswith("docs/gates/")]
+        candidates = (owned_gates or named_gates or
+                      [p for p in gate_changed if p.startswith("docs/gates/")])
+        gate_conclusion = any(
+            p in net_changed and p in gate_changed and
+            bool(gout(root, "ls-tree", "-r", "--name-only", head, "--", p))
+            for p in candidates)
+        if kind == "gate" and not gate_conclusion:
+            bad.append("门卡没有改 docs/gates/ 下的结论文件")
+        gate_only = (kind == "gate" and bool(gate_changed) and gate_conclusion
+                     and all(p.startswith(("docs/gates/", "tests/data/", "evals/evidence/"))
+                             for p in gate_changed))
         enforce_first = (kind not in ("gate", "docs") and bool(allowed or fixtures)) or \
             (kind == "gate" and not gate_only)
         if commits:
@@ -207,6 +230,7 @@ def main() -> int:
         def content(rev, p):
             return raw(rev, p).decode("utf-8", "replace")
         first_frozen, first_lines = {}, {}
+        submitted_tests, submitted_samples = {}, {}
         if commits:
             for p in changes[0]:
                 if not (test_like(p) or p in raw_tests):
@@ -231,7 +255,30 @@ def main() -> int:
                     first_lines[p] = added
         for idx, (c, files) in enumerate(zip(commits, changes), 1):
             prev = c + "^"
-            if len(gout(root, "rev-list", "--parents", "-n1", c).split()) > 2:
+            is_merge = len(gout(root, "rev-list", "--parents", "-n1", c).split()) > 2
+            if not is_merge:
+                for p in files:
+                    if test_like(p) or p in raw_tests:
+                        fb = fn_blocks(content(c, p).splitlines())
+                        pb = fn_blocks(content(prev, p).splitlines()) if content(prev, p) else {}
+                        mb_text = content(mb, p)
+                        mb_blocks = fn_blocks(mb_text.splitlines()) if mb_text else {}
+                        mb_names = set(mb_blocks)
+                        for name, segs in fb.items():
+                            if name in mb_names:
+                                continue
+                            old_segs = {tuple(l.strip() for l in s[1]) for s in pb.get(name, [])}
+                            for st, lines, tested in segs:
+                                tup = tuple(l.strip() for l in lines)
+                                if tested and tup not in old_segs:
+                                    submitted_tests.setdefault(p, set()).add((name, tup))
+                    elif is_fixture(p, fixtures):
+                        try:
+                            gbytes(root, "cat-file", "-e", f"{c}:{p}")
+                        except (RuntimeError, ValueError):
+                            continue
+                        submitted_samples.setdefault(p, raw(c, p))
+            if is_merge:
                 continue
             for p in files:
                 if idx > 1 and p in first_frozen:
@@ -271,6 +318,27 @@ def main() -> int:
                             bad.append(f"head {head[:10]}: submitted test changed after the first commit: {p} {name}")
                 if p in first_lines and subseq(first_lines[p], [l.strip() for l in cur_text.splitlines()]) is not None:
                     bad.append(f"head {head[:10]}: submitted test line changed after the first commit: {p}")
+        for p in sorted(submitted_tests):
+            if p in base_files and "test-change-ok" in labels:
+                continue
+            cur = fn_blocks(content(head, p).splitlines())
+            allow = replaces_for(card, p)
+            for name, lines in sorted(submitted_tests[p]):
+                if name in allow:
+                    continue
+                segs = cur.get(name, [])
+                if not any([l.strip() for l in s[1]] == list(lines) for s in segs):
+                    bad.append(f"head {head[:10]}: submitted test changed or removed: {p} {name}")
+        for p in sorted(submitted_samples):
+            if p.startswith("tests/data/keys/"):
+                before_lines = submitted_samples[p].decode("utf-8", "replace").splitlines()
+                after_lines = raw(head, p).decode("utf-8", "replace").splitlines()
+                from collections import Counter
+                cb, ca = Counter(before_lines), Counter(after_lines)
+                if any(ca[k] < n for k, n in cb.items()):
+                    bad.append(f"head {head[:10]}: submitted sample changed or removed: {p}")
+            elif raw(head, p) != submitted_samples[p]:
+                bad.append(f"head {head[:10]}: submitted sample changed or removed: {p}")
         if a.proof is not None:
             proof_path = pathlib.Path(a.proof)
             if not proof_path.is_absolute() and not proof_path.exists():
