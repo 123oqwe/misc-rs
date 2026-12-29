@@ -482,8 +482,9 @@ class OuterGateCase1To10(unittest.TestCase):
             tests += [{"name": "p0", "status": "passed", "output": ""},
                       {"name": "p1", "status": "passed", "output": ""},
                       {"name": "p2", "status": "passed", "output": ""}]
-            write_results(root, "target/outer/results-linux.json", results(root, tests))
-            r = run_outer(root, "report", "--results", str(root / "target/outer/results-linux.json"),
+            for _sys in ("linux", "macos", "windows"):
+                write_results(root, f"target/outer/results/results-{_sys}.json", results(root, tests, system=_sys))
+            r = run_outer(root, "report", "--results", str(root / "target/outer/results"),
                           "--sha", head(root), env=env)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             lines = log.read_text(encoding="utf-8").splitlines()
@@ -505,8 +506,9 @@ class OuterGateCase1To10(unittest.TestCase):
                 tests += [{"name": f"p{i}", "status": "passed", "output": ""} for i in range(3)]
                 tests += [{"name": f"test_bridge_{bridge[i]}", "status": "passed" if i < count else "failed", "output": ""}
                           for i in range(6)]
-                write_results(root, "target/outer/results-linux.json", results(root, tests))
-                r = run_outer(root, "report", "--results", str(root / "target/outer/results-linux.json"),
+                for _sys in ("linux", "macos", "windows"):
+                    write_results(root, f"target/outer/results/results-{_sys}.json", results(root, tests, system=_sys))
+                r = run_outer(root, "report", "--results", str(root / "target/outer/results"),
                               "--sha", head(root), env=env)
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
                 joined = log.read_text(encoding="utf-8")

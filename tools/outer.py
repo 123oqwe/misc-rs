@@ -231,7 +231,6 @@ def eval_lines(root, merged=None):
                 continue
         out.append(f"judged at the batch gate: {e.get('name')} (real model)")
     return out
-
 def load_results(path, root):
     p = pathlib.Path(path)
     if not p.is_absolute():
@@ -278,7 +277,6 @@ def load_results(path, root):
 
 
 _TEST_FILE_CACHE = {}
-
 def _test_file_index(root):
     key = str(root)
     if key in _TEST_FILE_CACHE:
@@ -298,7 +296,6 @@ def _test_file_index(root):
                     idx.setdefault(m.group(1), rel)
     _TEST_FILE_CACHE[key] = idx
     return idx
-
 def find_test_file(root, name):
     if not name:
         return None
@@ -306,7 +303,6 @@ def find_test_file(root, name):
 
 
 _PKG_CACHE = {}
-
 def _nearest_package(root, rel):
     p = (root / rel).parent
     root = root.resolve()
@@ -325,7 +321,6 @@ def _nearest_package(root, rel):
             break
         p = p.parent
     return None, None, ""
-
 def _binary_candidates(root, rel):
     if not rel:
         return set()
@@ -395,7 +390,6 @@ def matched_result(data, name, root, paths=None):
         if best is not None and best.get("status") == "failed":
             break
     return best
-
 def _read_seam_log(seam_dir, name):
     if not seam_dir:
         return None
