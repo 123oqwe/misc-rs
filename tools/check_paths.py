@@ -69,7 +69,8 @@ def _values(lines):  # 函数体里写死的值，按次序；注释、`expect` 
     body = "\n".join(lines).partition("{")[2]
     return [m.group(0) for m in VALUE_RE.finditer(body) if m.group("skip") is None]
 
-def _holds(new, old):  # old 按次序都在 new 里，中间可以多
+def _holds(new, old, add=False):  # old 按次序都在 new 里；只允许结构体字段中间多
+    if not add: return list(new) == list(old)
     it = iter(new)
     return all(x in it for x in old)
 
@@ -490,7 +491,9 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
         for name, segs in blocks.items():
             for n, ls, tested in segs:
                 f = (where[n][0], name)
-                words[f] |= set(re.findall(r"[A-Za-z_]\w*", noise.sub(" ", "\n".join(ls)).partition("fn " + name)[2]))
+                body = noise.sub(" ", "\n".join(ls)).partition("fn " + name)[2]
+                body = re.sub(r"\blet\s+(?:mut\s+)?[A-Za-z_]\w*", "let ", body)
+                words[f] |= set(re.findall(r"[A-Za-z_]\w*", body))
                 named[kind(f[0]) or name].add(f)
                 if tested:
                     tests.add(f)
@@ -519,7 +522,11 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
         return out
     given_old, given_new = helpers(ob, mods_old), helpers(nb, mods_new)
     inside = {n for a, z, _ in ranges_old for n in range(a, z)}
-    outer = set(re.findall(r"\w+", " ".join(l for n, l in enumerate(bl) if n not in inside)))  # 顶上的 `const`、宏里叫的
+    top = "\n".join(l for n, l in enumerate(bl) if n not in inside)
+    top = re.sub(r"/\*.*?\*/|//[^\n]*", " ", top, flags=re.S)
+    top = _plain(top); top = re.sub(r'"(?:\\.|[^"\\])*"', " ", top)
+    top = "\n".join(l for l in top.splitlines() if re.search(r"\b(?:const|static)\b|\w+!", l) and not re.match(r"\s*use\b", l))
+    outer = set(re.findall(r"\w+", top))  # 顶上的 `const`、宏里叫的
     fresh_fns = [n for n, segs in nb.items() if n not in ob and not any(t for _, _, t in segs)]
     said_new = given_new[""]
     for name, segs in ob.items():
@@ -533,10 +540,12 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
                 continue
             for o in _on(mods_old[n][1]) or [""]:
                 want, body = given_old[o][place], lambda c: [x for _, l, t in nb[c] if not t for x in _values(l)]
+                moved_inner = False
                 if place in given_new[o]:
                     own = given_new[o][place]
                     inner = {f[1] for t in near_new for f in near_new[t]} & set(fresh_fns) & set(re.findall(r"\w+", " ".join(x for _, l, _ in nb[name] for x in l)))
                     got = [own] + [v for c in inner or () for v in (body(c) + own, own + body(c))]  # 函数体挪进了新帮手
+                    moved_inner = bool(inner)
                 elif name in nb:  # 搬走了：只认新冒出来的，几个一起搬的按次序对
                     gone = [p for p in given_old[o] if p[1] == name and p not in given_new[o]]
                     new_at = [v for p, v in given_new[o].items() if p[1] == name and p not in given_old[o]] or [v for p, v in given_new[o].items() if p[1] == name]
@@ -554,7 +563,8 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
                     was, now_own = collections.Counter(mine(ob, mods_old, t)), collections.Counter(mine(nb, mods_new, tests[t]))
                     if not any(_holds(said_new[f], want) if f not in near_old[t] else said_new[f] == want for f in now) and collections.Counter(want) - (now_own - was):
                         got = []
-                if not any(_holds(v, want) for v in got):
+                old_struct = any("{" in l and "}" in l for l in ls[1:]) and any("{" in l and "}" in l for _, nl, _ in nb.get(name, []) for l in nl)
+                if not any(_holds(v, want, old_struct or moved_inner) for v in got):
                     issues.append(f"line {n + 1}: helper value changed or removed in {name}")
                     break
     return issues
