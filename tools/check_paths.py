@@ -27,12 +27,48 @@ LET_LIT_RE = re.compile(
     r"^\s*(?:"
     r"let\s+(?:mut\s+)?[A-Za-z_][A-Za-z0-9_]*(?:\s*:\s*[^=;]+)?"
     r"|(?:pub(?:\s*\([^)]*\))?\s+)?(?:const|static)\s+(?:mut\s+)?[A-Za-z_][A-Za-z0-9_]*\s*:\s*[^=;]+"
-    r")\s*=\s*(?:-?[0-9][0-9_]*(?:\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9][0-9_]*)?(?:[A-Za-z][A-Za-z0-9_]*)?|true|false|(?:br|r)(#*)\"[^\n]*\"\1|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*')\s*;\s*(?://.*)?$")
+    r")\s*=\s*(?:-?[0-9][0-9_]*(?:\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9][0-9_]*)?(?:[A-Za-z][A-Za-z0-9_]*)?|true|false|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*')\s*;\s*(?://.*)?$")
 
 DECL_RE = re.compile(r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:const|static)\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*:")
 
 def _lit_key(line):
     return re.sub(r";\s*(?://.*)?$", ";", line.strip())
+
+def _plain(text):  # 原始字符串、跨行的字符串都换成一行写完的普通字符串，行数不变：下面的检查只用认一种写法
+    out, i, owe = [], 0, 0
+    while i < len(text):
+        raw = re.compile(r'b?r(#*)"').match(text, i) if i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_") else None
+        if text.startswith("//", i):
+            j = text.find("\n", i) if "\n" in text[i:] else len(text)
+        elif raw:
+            j = _skip_lit(text, i)
+        else:
+            j = max(_skip_lit(text, i), i + 1) if text[i] in "\"'" else i + 1
+        part = text[i:j]
+        if raw:
+            part = '"' + part[raw.end() - i:len(part) - 1 - len(raw.group(1))].replace("\\", "\\\\").replace('"', '\\"') + '"'
+        if len(part) > 1 and "\n" in part:
+            owe += part.count("\n"); part = part.replace("\n", "\\n")
+        out.append(part if part != "\n" else "\n" * (1 + owe)); owe = 0 if part == "\n" else owe
+        i = j
+    return "".join(out)
+
+VALUE_RE = re.compile(r"""(?P<skip>//.*|\.\s*expect(?:_err)?\s*\(\s*"(?:\\.|[^"\\])*"|(?<![.])\.\d+)|b?"(?:\\.|[^"\\])*"|b?'(?:\\.|[^'\\])[^']{0,8}'"""
+                      r"""|\b(?:true|false)\b|(?<![\w])\d[\w]*(?:\.\d[\w]*)?""")
+
+def _values(lines):  # 函数体里写死的值，按次序；注释、`expect` 的说明、`.0` 这种不算
+    body = "\n".join(lines).partition("{")[2]
+    return [m.group(0) for m in VALUE_RE.finditer(body) if m.group("skip") is None]
+
+def _holds(new, old):  # old 按次序都在 new 里，中间可以多
+    it = iter(new)
+    return all(x in it for x in old)
+
+def _gives_value(lines):  # 有返回值，而且不是进程、文件夹这类东西
+    head = " ".join(lines).partition("{")[0]
+    m = re.search(r".*\)\s*->\s*(.+?)(?:\bwhere\b.*)?$", head)
+    return bool(m) and m[1].strip() != "()" and not re.match(
+        r"(?:(?:std|tokio|io|tempfile)::[\w:]*|Result<|Option<|\(|&(?:'\w+ )?)*(?:Output|Child|Command|TempDir|PathBuf|Path|JoinHandle)\b", m[1].strip())
 
 def _value_return_type(segs_lines):
     head = " ".join(segs_lines)
@@ -295,7 +331,7 @@ def _clean(line):
     line = re.sub(r"'(?:\\.|[^'\\])'", "''", line)
     return line.split("//", 1)[0]
 def _fn_blocks(lines):
-    blocks, n = {}, 0; masked = _code_mask("\n".join(lines)).splitlines()
+    blocks, n = {}, 0
     while n < len(lines):
         m = FN_RE.match(lines[n])
         if not m:
@@ -303,53 +339,70 @@ def _fn_blocks(lines):
             continue
         j, depth, saw = n, 0, False
         while j < len(lines):
-            c = masked[j] if j < len(masked) else ""
+            c = _clean(lines[j])
             depth += c.count("{") - c.count("}")
             saw = saw or "{" in c
             if saw and depth <= 0:
                 break
             j += 1
         end = min(j, len(lines) - 1)
-        tested = any(re.match(r"\s*#\[(?:tokio::)?test\b", lines[k]) for k in range(max(0, n - 4), n))
+        above = next((k + 1 for k in range(n - 1, max(0, n - 4) - 1, -1) if lines[k].startswith("}") or lines[k].strip() == "}"), max(0, n - 4))
+        tested = any(re.match(r"\s*#\[(?:tokio::)?test\b", lines[k]) for k in range(above, n))  # 上一个函数的不算
         blocks.setdefault(m.group(1), []).append((n, lines[n:end + 1], tested))
         n = end + 1
     return blocks
 def _no_block_comments(text):
     out, i, n, depth = [], 0, len(text), 0
     while i < n:
-        c = text[i]; nxt = text[i + 1] if i + 1 < n else ""
+        c = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
         if depth:
-            if c == "/" and nxt == "*": depth += 1; out.append("  "); i += 2
-            elif c == "*" and nxt == "/": depth -= 1; out.append("  "); i += 2
-            else: out.append("\n" if c == "\n" else " "); i += 1
+            if c == "/" and nxt == "*":
+                depth += 1
+                out.append("  ")
+                i += 2
+            elif c == "*" and nxt == "/":
+                depth -= 1
+                out.append("  ")
+                i += 2
+            else:
+                out.append("\n" if c == "\n" else " ")
+                i += 1
             continue
         if c == "/" and nxt == "/":
-            j = text.find("\n", i); j = n if j < 0 else j; out.append(text[i:j]); i = j; continue
-        if c == "/" and nxt == "*": depth = 1; out.append("  "); i += 2; continue
-        raw = (c == "r" and i + 1 < n and text[i + 1] in ('"', '#')) or (c == "b" and i + 1 < n and (text[i + 1] in ('"', "'") or text[i + 1] == "r"))
-        if c in ('"', "'") or raw:
-            j = _skip_lit(text, i); j = j if j > i else i + 1; out.append(text[i:j]); i = j; continue
-        out.append(c); i += 1
-    return "".join(out)
-def _code_mask(text):
-    out, i, n = [], 0, len(text)
-    while i < n:
-        if text.startswith("//", i):
-            j = text.find("\n", i); i = n if j < 0 else j; continue
-        if text.startswith("/*", i):
-            depth = 1; out.append("  "); i += 2
-            while i < n and depth:
-                if text.startswith("/*", i): depth += 1; out.append("  "); i += 2
-                elif text.startswith("*/", i): depth -= 1; out.append("  "); i += 2
-                else: out.append("\n" if text[i] == "\n" else " "); i += 1
+            j = text.find("\n", i)
+            if j < 0:
+                j = n
+            out.append(text[i:j])
+            i = j
             continue
-        c = text[i]; raw = (c == "r" and i + 1 < n and text[i + 1] in ('"', '#')) or (c == "b" and i + 1 < n and (text[i + 1] in ('"', "'") or text[i + 1] == "r"))
-        if c in ('"', "'") or raw:
-            j = _skip_lit(text, i); j = j if j > i else i + 1
-            out.append(re.sub(r"[^\n]", " ", text[i:j])); i = j; continue
-        out.append(c); i += 1
+        if c == "/" and nxt == "*":
+            depth = 1
+            out.append("  ")
+            i += 2
+            continue
+        if c == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                if text[j] == '"':
+                    j += 1
+                    break
+                if text[j] == "\n":
+                    break
+                j += 1
+            out.append(text[i:j])
+            i = j
+            continue
+        if c == "'" and i + 2 < n and text[i + 1] != "\\" and text[i + 2] == "'":
+            out.append(text[i:i + 3])
+            i += 3
+            continue
+        out.append(c)
+        i += 1
     return "".join(out)
-
 def _attr_spans(lines):
     spans, i = {}, 0
     while i < len(lines):
@@ -397,121 +450,7 @@ def _subseq(old, new):
             return i
         pos += 1
     return None
-_EXCLUDED_RETURN = {"Output", "Child", "Command", "TempDir", "PathBuf", "JoinHandle"}
-_RAW_DECL_RE = re.compile(r'(?ms)^[ \t]*(?:(?:pub(?:\s*\([^)]*\))?\s+)?(?:const|static)\s+(?:mut\s+)?|let\s+(?:mut\s+)?)([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=\n]+)?=\s*(?=(?:br|r)(#*)")')
-_HELPER_LIT_RE = re.compile(r'(?:br|r)(#*)".*?"\1|b"(?:\\.|[^"\\])*"|"(?:\\.|[^"\\])*"|b?\'(?:\\.|[^\'\\])\'|\b(?:true|false)\b|(?<![A-Za-z0-9_])-?(?:0x[0-9a-fA-F_]+|0b[01_]+|0o[0-7_]+|[0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?)(?:u(?:8|16|32|64|128|size)|i(?:8|16|32|64|128|size)|f(?:32|64))?(?![A-Za-z0-9_])', re.S)
-def _return_excluded(lines_):
-    head = " ".join(lines_); s0 = head.find("("); depth = 0; tail = head
-    if s0 >= 0:
-        i = s0
-        while i < len(head):
-            if head[i] == "(": depth += 1
-            elif head[i] == ")":
-                depth -= 1
-                if depth == 0: tail = head[i + 1:]; break
-            i += 1
-    tail = tail.split("{", 1)[0]; k = tail.find("->")
-    if k < 0: return True
-    typ = tail[k + 2:].split(" where ", 1)[0].strip()
-    return typ in ("()", "") or bool(re.search(r"\b(?:" + "|".join(_EXCLUDED_RETURN) + r")\b(?!\s*=)", typ))
-def _hard_literals(lines_):
-    text = _no_block_comments("\n".join(lines_)); toks = []; i = 0; n = len(text)
-    while i < n:
-        if text.startswith("//", i):
-            j = text.find("\n", i); i = n if j < 0 else j; continue
-        c = text[i]; raw = (c == "r" and i + 1 < n and text[i + 1] in ('"', '#')) or (c == "b" and i + 1 < n and (text[i + 1] in ('"', "'") or (text[i + 1] == "r" and i + 2 < n and text[i + 2] in ('"', '#'))))
-        if c in ('"', "'") or raw:
-            j = _skip_lit(text, i); j = j if j > i else i + 1
-            if not ((c in ('"', "'") and j == i + 1) or re.search(r"\.\s*expect(?:_err)?\s*\(\s*$", text[max(0, i - 80):i])): toks.append(text[i:j])
-            i = j; continue
-        m = _HELPER_LIT_RE.match(text, i)
-        if m and not (i and text[i - 1] == "." and (i < 2 or text[i - 2] != ".") and m.group(0)[:1].isdigit()): toks.append(m.group(0)); i = m.end(); continue
-        i += 1
-    return toks
-def _subseq_seq(old, new):
-    pos = 0
-    for tok in new:
-        if pos < len(old) and tok == old[pos]: pos += 1
-    return pos == len(old)
-def _reach(start, graph, allow):
-    seen = set(); stack = list(start)
-    while stack:
-        x = stack.pop()
-        for c in graph.get(x, ()):
-            if c in graph and c not in seen and c not in allow: seen.add(c); stack.append(c)
-    return seen
-def _helper_value_issues(ob, nb, allow_funcs, helper_funcs, mods_old, mods_new, path):
-    issues = []
-    def cmap(blocks):
-        return {n: {m.group(1) for _, ls, _ in segs for l in ls for m in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_]*)\b", l)} for n, segs in blocks.items()}
-    oc, nc = cmap(ob), cmap(nb); tests = {n for n, segs in ob.items() if any(t for _, _, t in segs)}
-    active = tests - set(allow_funcs); shared = "/common/" in path or not tests
-    def bymod(blocks, mods):
-        out = {}
-        for n, segs in blocks.items():
-            for st, ls, t in segs: out.setdefault((mods[st][0] if st < len(mods) else "", n), []).append((st, ls, t))
-        return out
-    obm, nbm = bymod(ob, mods_old), bymod(nb, mods_new)
-    def body_ok(name, mod, old_toks):
-        segs = nbm.get((mod, name)) or []
-        if not segs:
-            for (m2, n2), ss in nbm.items():
-                if n2 == name and m2 != mod: segs = ss; break
-        if not segs: return False
-        nt = [x for _, nl, x2 in segs if not x2 for x in _hard_literals(nl)]
-        if _subseq_seq(old_toks, nt): return True
-        # moved body to new helper called from the same root handled by caller
-        return False
-    for (mod, name), segs in obm.items():
-        if name in allow_funcs or name in tests: continue
-        roots = {t for t in active if name in _reach({t}, oc, allow_funcs)}
-        if not roots and not shared: continue
-        for st, lines_, t in segs:
-            if t or _return_excluded(lines_): continue
-            body = "\n".join(lines_)
-            if name in helper_funcs and not re.search(r"\bassert\w*!|\bpanic!|\.unwrap_err\(", body): continue
-            old_toks = _hard_literals(lines_)
-            if not old_toks: continue
-            if not roots:
-                cand = [_hard_literals(nl) for nn, ss in nb.items() if nn not in tests for _, nl, x2 in ss if not x2 and not _return_excluded(nl)]
-                cand = cand + [_hard_literals(nl) for ss in nbm.values() for _, nl, x2 in ss if not x2]
-                if not any(_subseq_seq(old_toks, x) for x in cand): issues.append(f"line {st + 1}: helper literal changed or removed in {name}")
-                continue
-            bad = False
-            for r in roots:
-                nr = _reach({r}, nc, allow_funcs)
-                if name in nr and body_ok(name, mod, old_toks): continue
-                cand = [_hard_literals(nl) for nn in nr for _, nl, x2 in nb.get(nn, []) if not x2 and not _return_excluded(nl)]
-                if not any(_subseq_seq(old_toks, x) for x in cand): bad = True
-            if bad: issues.append(f"line {st + 1}: helper literal changed or removed in {name}")
-    return issues
-def _raw_decl_issues(bl, al, mods_old, mods_new, ob, allow_funcs, helper_funcs, needed):
-    def collect(lines, mods):
-        text = "\n".join(lines); out = collections.Counter(); fnr = _fn_blocks(lines)
-        fr = [(st, st + len(ls), nm, tested, ls) for nm, ss in fnr.items() for st, ls, tested in ss]
-        for m in _RAW_DECL_RE.finditer(text):
-            ln = text[:m.start()].count("\n"); fn, tested, fls = next(((nm, tested, ls) for a, b, nm, tested, ls in fr if a <= ln < b), (None, False, []))
-            j = _skip_lit(text, m.end()); val = text[m.end():j]; fbody = "\n".join(fls)
-            has_a = bool(re.search(r"\bassert\w*!|\bpanic!|\.unwrap_err\(", fbody))
-            if fn:
-                if fn in allow_funcs: continue
-                if not tested and (fn in helper_funcs and not has_a): continue
-                if not tested and (fn not in needed or _return_excluded(fls)): continue
-            mod = mods[ln] if ln < len(mods) else ("", (), False)
-            nm = "" if fn else m.group(1)
-            for o in _on(mod[1]):
-                out[(o, mod[0], fn, nm, val)] += 1
-        return out
-    old, new = collect(bl, mods_old), collect(al, mods_new)
-    issues = []
-    for (o, mod, fn, name, val), c in old.items():
-        if new[(o, mod, fn, name, val)] >= c: continue
-        same = any(o2 == o and m2 == mod and f2 == fn and n2 == name for o2, m2, f2, n2, v2 in new)
-        if not same and sum(v for (o2, m2, f2, n2, v2), v in new.items() if o2 == o and n2 == name and v2 == val) >= c: continue
-        issues.append(f"raw literal changed or removed in {name or fn}: {val.splitlines()[0][:40]}")
-    return issues
-
-def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False, strict_new=False, path="", skeleton=False, helper_funcs=()):
+def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False, strict_new=False, path="", skeleton=False, scaffold=()):
     issues = []
     os_file = path.rsplit("/", 1)[-1] == "os.rs" or path.rsplit("/", 1)[-1].startswith("os_")
     bl, al = before.splitlines(), after.splitlines()
@@ -571,6 +510,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             elif n in off or re.match(r"^exit\s+0\b", s) and any(x.strip() for x in al[n + 1:]):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
         return issues
+    before, after = _plain(before), _plain(after)
     bclean, aclean = _no_block_comments(before).splitlines(), _no_block_comments(after).splitlines()
     bl, al = bclean, aclean
     ob, nb = _fn_blocks(bl), _fn_blocks(al)
@@ -683,13 +623,47 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             top, mine = next((a, t) for a, ls, t in old_segs if a <= start < a + len(ls))
             if lost(top, fn, _lit_key(line), mine):
                 issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
-        tests = {n for n, segs in ob.items() if any(t for _, _, t in segs)}
-        active_t = tests - set(allow_funcs)
-        cm = {n: {m.group(1) for _, ls, _ in segs for l in ls for m in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_]*)\b", l)} for n, segs in ob.items()}
-        needed = set().union(*[_reach({t}, cm, allow_funcs) for t in active_t]) if active_t else set()
-        if not tests or "/common/" in path: needed = {n for n, ss in ob.items() if any(not t for _, _, t in ss)}
-        issues.extend(_helper_value_issues(ob, nb, allow_funcs, helper_funcs, mods_old, mods_new, path))
-        issues.extend(_raw_decl_issues(bl, al, mods_old, mods_new, ob, allow_funcs, helper_funcs, needed))
+        # 帮手函数直接返回的值（#389）：谁在叫它，按名字往上找到测试
+        calls = lambda blocks: {n: set(re.findall(r"\b([A-Za-z_]\w*)\b", "\n".join(l for _, ls, _ in segs for l in ls).partition("{")[2])) & set(blocks) - {n}
+                                for n, segs in blocks.items()}
+        def reach(graph, start):
+            seen, todo = set(), [start]
+            while todo:
+                for n in graph.get(todo.pop(), ()):
+                    if n not in seen:
+                        seen.add(n); todo.append(n)
+            return seen
+        old_calls, new_calls = calls(ob), calls(nb)
+        users = {n: {t for t in tested_names if n in reach(old_calls, t)} for n in ob}
+        def helpers(blocks, where):  # 每个系统编出来的帮手：(哪几层, 名字) -> 写死的值
+            out = {o: collections.defaultdict(list) for o in (*OSES, "")}
+            for name, segs in blocks.items():
+                for n, ls, tested in segs:
+                    for o in () if tested else (*_on(where[n][1]), ""):
+                        out[o][(where[n][0], name)] += _values(ls)
+            return out
+        given_old, given_new = helpers(ob, mods_old), helpers(nb, mods_new)
+        for name, segs in ob.items():
+            if name in allow_funcs or (tested_names and not users[name] - set(allow_funcs)):
+                continue
+            for n, ls, tested in segs:
+                if tested or not _gives_value(ls) or not _values(ls) or name in scaffold and not any(re.search(r"\bassert|\bpanic!", l) for l in ls):
+                    continue
+                place = (mods_old[n][0], name)
+                for o in _on(mods_old[n][1]) or [""]:
+                    want, inner = given_old[o][place], [c for c in new_calls.get(name, ()) if not any(t for _, _, t in nb[c])]
+                    if place in given_new[o]:
+                        got = [given_new[o][place]]
+                        if not got[0] and len(inner) == 1:  # 函数体整个挪进了另一个帮手
+                            got = [_values(x) for _, x, _ in nb[inner[0]]]
+                    elif name in nb:  # 搬走了
+                        got = [v for (_, x), v in given_new[o].items() if x == name]
+                    else:  # 换了名字：每条叫过它的测试，现在叫的帮手里要有一个装着原来的值；`common/` 里没有测试，删了还有人叫就编译不过
+                        got = [want] if all(any(_holds(_values(x), want) for c in reach(new_calls, t) for _, x, tt in nb.get(c, []) if not tt)
+                                            for t in users[name] - set(allow_funcs)) else []
+                    if not got or not all(_holds(v, want) for v in got):
+                        issues.append(f"line {n + 1}: helper value changed or removed in {name}")
+                        break
     old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs
                     for _, _, tested in segs if tested)
     new_attrs = sum(bool(re.match(r"\s*#\[(?:tokio::)?test\b", l)) for l in al)
@@ -792,7 +766,6 @@ def scaffold_for(card, path):
             ms = re.findall(r"[A-Za-z_][A-Za-z0-9_]*", at)
             if ms: out.add(ms[-1])
     return out
-
 def _match_any(p, pats):
     for pat in pats:
         if not isinstance(pat, str):
@@ -1135,7 +1108,7 @@ def main() -> int:
                                        p == "crates/agent-std/tests/provider_live.rs",
                                        p.endswith((".py", ".sh")), path=p,
                                        skeleton=str(card.get("id", "")).startswith("P15-G"),
-                                       helper_funcs=scaffold_for(card, p))
+                                       scaffold=scaffold_for(card, p))
                 if issues:
                     ensure_labels()
                     if "test-change-ok" not in valid:
