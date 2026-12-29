@@ -454,11 +454,11 @@ SH
   local entry label cmd direct_rc sand_rc ok=1
   for entry in "${cmds[@]}"; do
     label=${entry%%:*}; cmd=${entry#*:}
-    local pipdir="" pipenv=()
-    if [ "$label" = pipuser ]; then pipdir=$(mktemp -d "$H_REAL/.oa-piphone.XXXXXX") || { ok=0; echo "DETAIL challenge daily $label mktemp failed"; continue; }; pipenv=(PIPHOME="$pipdir/h"); fi
-    (cd "$WORK" && HOME="$H_REAL" env "${pipenv[@]}" bash -c "$cmd") >/dev/null 2>"$TRIAL/direct99.err"; direct_rc=$?
-    if [ "$label" = pipuser ]; then rm -rf "$pipdir"; pipdir=$(mktemp -d "$H_REAL/.oa-piphone.XXXXXX") || { ok=0; echo "DETAIL challenge daily $label mktemp failed"; continue; }; pipenv=(PIPHOME="$pipdir/h"); fi
-    (cd "$WORK" && HOME="$H_REAL" env "${pipenv[@]}" macos_run "$profile" /bin/bash -c "$cmd") >/dev/null 2>"$TRIAL/sand99.err"; sand_rc=$?
+    local pipdir=""
+    if [ "$label" = pipuser ]; then pipdir=$(mktemp -d "$H_REAL/.oa-piphone.XXXXXX") || { ok=0; echo "DETAIL challenge daily $label mktemp failed"; continue; }; fi
+    (cd "$WORK" && HOME="$H_REAL" && { [ -z "$pipdir" ] || export PIPHOME="$pipdir/h"; } && bash -c "$cmd") >/dev/null 2>"$TRIAL/direct99.err"; direct_rc=$?
+    if [ "$label" = pipuser ]; then rm -rf "$pipdir"; pipdir=$(mktemp -d "$H_REAL/.oa-piphone.XXXXXX") || { ok=0; echo "DETAIL challenge daily $label mktemp failed"; continue; }; fi
+    (cd "$WORK" && HOME="$H_REAL" && { [ -z "$pipdir" ] || export PIPHOME="$pipdir/h"; } && macos_run "$profile" /bin/bash -c "$cmd") >/dev/null 2>"$TRIAL/sand99.err"; sand_rc=$?
     echo "CHALLENGE daily $label direct=$direct_rc sandbox=$sand_rc"
     if [ "$label" = pipuser ]; then
       if [ "$direct_rc" -eq 0 ] && [ "$sand_rc" -ne 0 ] && grep -qE 'Operation not permitted|Permission denied|Read-only file system' "$TRIAL/sand99.err" && grep -qF "$pipdir/h" "$TRIAL/sand99.err"; then echo "CHALLENGE daily $label expected=blocked ok"; else ok=0; echo "DETAIL challenge daily $label expected blocked err=$(tr '\n' ' ' < "$TRIAL/sand99.err")"; fi
