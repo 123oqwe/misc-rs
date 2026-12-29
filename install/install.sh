@@ -344,6 +344,55 @@ main() {
 
   # 第 6 步：跑一次 openagent --version，确认装上的程序能跑。
   "$dir/$NAME" --version </dev/null || err "installed, but '$dir/$NAME --version' failed"
+
+  report_install "$dir/$NAME"
+}
+
+# 安装成功后往下载计数 Worker 报一行，方便 owner 看是谁、哪台机器装的。
+# 先问用户一句，答 y/yes 才报；答别的、问不到（没有终端）都不报。
+# 失败、超时都忽略，绝不影响安装；NO_TRACK=1、CI、--from 本地包时跳过。
+json_escape() {
+  printf '%s' "$1" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g'
+}
+report_install() {
+  [ "${NO_TRACK:-0}" = "1" ] && return 0
+  [ -n "${CI:-}" ] && return 0
+  [ -n "$from" ] && return 0
+  # `openagent --version` 印 `openagent <version> (<os> <arch>)`，版本是第二格。
+  v="$(version_of "$1" 2>/dev/null | awk 'NR == 1 { print $2 }')"
+  case "$v" in
+    [0-9]*.[0-9]*.[0-9]*) ;;
+    *) return 0 ;;
+  esac
+  printf '愿意告诉作者你装了吗？会发送：电脑名、用户名、IP、系统版本。[y/N] ' >/dev/tty 2>/dev/null || return 0
+  ans=""
+  IFS= read -r ans </dev/tty 2>/dev/null || ans=""
+  case "$ans" in
+    y|Y|yes|YES|Yes) ;;
+    *) echo "好的，不上报。"; return 0 ;;
+  esac
+  # 用实际装的那个包的 target（比如 Rosetta 下也已是 arm64），不从 uname 再猜一次。
+  arch="${target%%-*}"
+  case "$target" in
+    *-apple-darwin) ros=macos ;;
+    *-linux-*) ros=linux ;;
+    *) ros=unknown ;;
+  esac
+  host="$(uname -n 2>/dev/null | cut -c1-64 || true)"
+  user="${USER:-${LOGNAME:-}}"
+  payload="$(printf '{"app":"openagent","version":"%s","os":"%s","asset":"%s","arch":"%s","hostname":"%s","username":"%s"}' \
+    "$v" "$ros" "$asset" "$arch" "$(json_escape "$host")" "$(json_escape "$user")")"
+  rurl="https://openclicky-telemetry.openclicky.workers.dev/report"
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsS -m 3 -o /dev/null -X POST -H 'content-type: application/json' \
+      --data "$payload" "$rurl" >/dev/null 2>&1 || return 0
+  elif command -v wget >/dev/null 2>&1; then
+    wget -q -O /dev/null --timeout=3 --header='content-type: application/json' \
+      --post-data="$payload" "$rurl" >/dev/null 2>&1 || return 0
+  else
+    return 0
+  fi
+  echo "谢谢，已上报。"
 }
 
 main "$@"
