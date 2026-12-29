@@ -10,6 +10,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import itertools
 import re
 import subprocess
 import sys
@@ -22,7 +23,7 @@ OLD_TEST_RE = re.compile(r"^crates/[^/]+/tests/.+")
 DATA_RE = re.compile(r"^crates/[^/]+/tests/data/.+")
 ROOT_DATA_RE = re.compile(r"^tests/data/.+")
 MIG_RE = re.compile(r"^crates/agent-runner/src/db/v[0-9]+\.sql$")
-FN_RE = re.compile(r"^\s*(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)")
+FN_RE = re.compile(r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)")
 LET_LIT_RE = re.compile(
     r"^\s*(?:"
     r"let\s+(?:mut\s+)?[A-Za-z_][A-Za-z0-9_]*(?:\s*:\s*[^=;]+)?"
@@ -32,7 +33,110 @@ LET_LIT_RE = re.compile(
 DECL_RE = re.compile(r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:const|static)\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*:")
 
 def _lit_key(line):
-    return re.sub(r";\s*(?://.*)?$", ";", line.strip())
+    m = re.match(r"""((?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])[^']{0,8}'|'(?=\w)|[^"'])*?);\s*(?://.*)?$""", line.strip())
+    return m[1] + ";" if m else line.strip()  # 字符串里的 `; //` 不是注释
+
+def _plain(text):  # 原始字符串、跨行的字符串都换成一行写完的普通字符串，行数不变：下面的检查只用认一种写法
+    out, i, owe = [], 0, 0
+    while i < len(text):
+        raw = re.compile(r'b?r(#*)"').match(text, i) if i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_") else None
+        if text.startswith("//", i):
+            j = text.find("\n", i) if "\n" in text[i:] else len(text)
+        elif text.startswith("/*", i):  # 块注释原样留着，里面的引号不算
+            j, deep = i + 2, 1
+            while j < len(text) and deep:
+                deep += text.startswith("/*", j) - text.startswith("*/", j)
+                j += 2 if text[j:j + 2] in ("/*", "*/") else 1
+        elif raw:
+            j = _skip_lit(text, i)
+        else:
+            j = max(_skip_lit(text, i), i + 1) if text[i] in "\"'" else i + 1
+        part = text[i:j]
+        if raw:
+            part = '"' + part[raw.end() - i:len(part) - 1 - len(raw.group(1))].replace("\\", "\\\\").replace('"', '\\"') + '"'
+        if len(part) > 1 and "\n" in part and not part.startswith("/*"):
+            owe += part.count("\n")
+            if not raw:  # 行尾的 `\` 把换行和下一行的缩进都吃掉
+                part = re.sub(r"((?<!\\)(?:\\\\)*)\\\n\s*", r"\1", part)
+            part = part.replace("\n", "\\n")
+        out.append(part if part != "\n" else "\n" * (1 + owe)); owe = 0 if part == "\n" else owe
+        i = j
+    return re.sub(r'(?m)^([ \t]*(?:let|const|static|pub)\b[^\n;{"]*=)[ \t]*\n[ \t]*(b?"(?:\\.|[^"\\\n])*"[ \t]*;[^\n]*)', r"\1 \2\n", "".join(out))  # 值折到下一行的，接回来
+
+WORD_RE = re.compile(r"""//[^\n]*|/\*.*?\*/|b?"(?:\\.|[^"\\])*"|b?'(?:\\[^']{1,8}|[^'\\])'|\w+|::|=>|\.\.|[^\s\w]""", re.S)
+VALUE_RE = re.compile(r"""b?["']|\d|[A-Z]|(?:true|false|null)$""")
+UNIT_IDS = itertools.count()
+
+def _words(lines):
+    """函数体拆成一个个词，注释、换行、行尾逗号、`expect` 的说明不算。每个词带着它在哪几个“能整个新加”的东西里。
+    能整个新加的只有两样：结构体里的新字段（同一层没有同名的、也没有 `..`），`match` 最后面的新分支。"""
+    body = "\n".join(lines).partition("{")[2]
+    body = re.sub(r'(\.\s*expect(?:_err)?\s*\()\s*"(?:\\.|[^"\\])*"\s*\)', r"\1)", body[:body.rfind("}")] if "}" in body else body)
+    words = [w for w in WORD_RE.findall(body) if not w.startswith(("//", "/*"))]
+    out, stack, pending = [], [["block", None, {}, []]], 0  # 每层：[哪种括号, 现在在哪个单元, 见过的字段名, 这层的单元]
+    for k, w in enumerate(words):
+        top, after = stack[-1], words[k + 1:k + 3]
+        if w in ")]}":
+            shut = stack.pop() if len(stack) > 1 else top
+            top = stack[-1]
+            if shut[0] == "{" and (".." in shut[2] or after[:1] and after[0] in ("=", "=>", "|", "if")):  # 有 `..别的`，加字段就是盖掉它给的值；模式里加字段，认的东西就变了
+                dead = set(shut[3])
+                out = [(x, tuple(u for u in where if u not in dead)) for x, where in out]
+        if w == "," and top[0] in ("{", "match") or w == "," and after[:1] and after[0] in ")]":
+            if top[0] in ("{", "match"):
+                top[1] = None
+            continue
+        starts = top[1] is None and k and words[k - 1] in "{,}"
+        if top[0] == "{" and w == "..":
+            top[2][".."] = True
+        elif top[0] == "{" and starts and w.isidentifier() and w not in top[2] and (after[:1] == [":"] or after[:1] in ([",", "}"],)):
+            top[1] = (next(UNIT_IDS), None); top[2][w] = True; top[3].append(top[1])
+        elif top[0] == "match" and starts and w != "}":
+            top[1] = (next(UNIT_IDS), top[2].setdefault("match", next(UNIT_IDS))); top[3].append(top[1])
+        out.append((w, tuple(u for u in (s[1] for s in stack) if u)))
+        if w == "match":
+            pending = len(stack)
+        elif w in "([{":
+            arms = w == "{" and pending == len(stack)
+            stack.append(["match" if arms else w, None, {}, []])
+            pending = 0 if arms else pending
+        elif w == "}" and top[0] == "match":  # `=> { … }` 后面可以没有逗号
+            top[1] = None
+    return out
+
+def _values(words):
+    return [w for (w, _), (after, _) in zip(words, words[1:] + [("", ())]) if VALUE_RE.match(w) and after != "::"]
+
+def _holds(new, old):
+    """拿掉整个新加的字段和 `match` 最后面的新分支，剩下的要和原来一字不差。"""
+    want, left, kept = [w for w, _ in old], list(new), set()
+    units = list(dict.fromkeys(u for _, where in new for u in where))
+    for u in sorted(units, key=lambda u: -u[0]):  # 从后往前拿；分支后面还有老分支的，不拿
+        if u[1] in kept:
+            continue
+        rest = [x for x in left if u not in x[1]]
+        it = iter([w for w, _ in rest])
+        if all(w in it for w in want):
+            left = rest
+        elif u[1]:
+            kept.add(u[1])
+    return [w for w, _ in left] == want
+
+def _gives_value(lines):  # 有返回值，而且不是进程、文件夹这类东西
+    head = " ".join(lines).partition("{")[0]
+    head = head[re.search(r"\bfn\s+\w+\s*", head).end():]
+    for opened, closed in ("<>", "()"):  # 跳过 `<…>` 和参数表，里面的箭头不算
+        deep = 0
+        for k, c in enumerate(head if head.startswith(opened) else ""):
+            deep += (c == opened) - (c == closed and head[k - 1:k + 1] != "->")
+            if not deep:
+                head = head[k + 1:].lstrip()
+                break
+    m = re.match(r"->\s*(.+?)\s*(?:\bwhere\b.*)?$", head)
+    if not m or re.match(r"(?:(?:\w+::)*Result<\s*)?\(\)", m[1]):
+        return False
+    made = r"(?:(?:std|tokio|io|tempfile)::[\w:]*|Result<|Option<|\(|&(?:'\w+ )?)*(?:Output|Child|" + ("Command|" if re.search(r"(?:std|tokio)::process::Command", "\n".join(lines)) else "") + r"TempDir|PathBuf|Path|JoinHandle)\b"
+    return not re.match(made, m[1]) or bool(re.match(r"(?:(?:\w+::)*(?:Result|Option)<\s*)*\(", m[1])) and bool(re.search(r"\b(?:[iuf]\d+|[iu]size|bool|char|str|String|Value)\b", m[1]))
 
 def _value_return_type(segs_lines):
     head = " ".join(segs_lines)
@@ -304,13 +408,16 @@ def _fn_blocks(lines):
         j, depth, saw = n, 0, False
         while j < len(lines):
             c = _clean(lines[j])
+            if not saw and ";" in re.sub(r"\[[^\]]*\]|<[^>]*>|\([^)]*\)", "", c):
+                break
             depth += c.count("{") - c.count("}")
             saw = saw or "{" in c
             if saw and depth <= 0:
                 break
             j += 1
         end = min(j, len(lines) - 1)
-        tested = any(re.match(r"\s*#\[(?:tokio::)?test\b", lines[k]) for k in range(max(0, n - 4), n))
+        above = next((k + 1 for k in range(n - 1, max(0, n - 4) - 1, -1) if lines[k].strip().endswith("}")), max(0, n - 4))
+        tested = any(re.match(r"\s*#\[(?:tokio::)?test\b", lines[k]) for k in range(above, n))  # 上一个函数的不算
         blocks.setdefault(m.group(1), []).append((n, lines[n:end + 1], tested))
         n = end + 1
     return blocks
@@ -413,7 +520,134 @@ def _subseq(old, new):
             return i
         pos += 1
     return None
-def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False, strict_new=False, path="", skeleton=False):
+def scaffold_for(card, path):  # 卡的 `how.change` 在这个文件里点了名的老函数
+    out, how = set(), card.get("how") if isinstance(card, dict) else None
+    for x in (how.get("change") or [] if isinstance(how, dict) else []):
+        f, at = (x.get("file"), x.get("at")) if isinstance(x, dict) else (None, None)
+        if isinstance(f, str) and isinstance(at, str) and fnmatch.fnmatchcase(path, f):
+            for part in re.split(r"[、，,](?![^(]*\))", at):
+                m = re.match(r"\s*`?(?:(?:pub(?:\([^)]*\))?|async|const|fn|unsafe)\s+)*(?:[A-Za-z_]\w*::)*([A-Za-z_]\w*)", part)
+                if m and not part.strip().startswith("+"):
+                    out.add(m[1])
+    return out
+
+def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaffold):
+    issues = []
+    # 帮手函数直接返回的值（#389）：谁在叫它，按名字往上找到测试。一个函数记成 (站在哪几层, 名字)
+    kind = lambda scope: (re.findall(r"\bimpl\b(?:<[^{}]*?>)?\s+(?:[^{}]*?\bfor\s+)?&?(\w+)", scope) or [None])[-1]
+    noise = re.compile(r"""/\*.*?\*/|//[^\n]*|b?"(?:\\.|[^"\\])*"|b?'(?:\\[^']{1,8}|[^'\\])'""", re.S)
+    def uses(text):  # 点到的函数和类型，还有 `.x`、`::x` 点到的方法；和帮手同名的局部变量、字段名不算
+        own = " ".join(a or b or c or d for a, b, c, d in re.findall(r"\blet\s+(?:mut\s+)?(\w+)|\blet\s*\(([^)]*)\)|\|([^|\n]*)\||\bfor\s+(\w+)\s+in\b", text))
+        own = set(re.findall(r"\w+", own)) | set(re.findall(r"(\w+)\s*:(?!:)", text.partition("{")[0]))
+        free = {w for w, end in re.findall(r"(?:(?<![\w.])|(?<=\.\.))([A-Za-z_]\w*)\b(?!\s*:(?!:))\s*(\(|::)?", text) if end or w not in own}
+        return free, set(re.findall(r"(?:\.|::)\s*(\w+)", text))
+    def near(blocks, where, stop=()):  # 每条测试 -> 它一路叫到的函数；`stop` 里的不往下找
+        words, tests, named = collections.defaultdict(lambda: (set(), set())), set(), collections.defaultdict(set)
+        for name, segs in blocks.items():
+            for n, ls, tested in segs:
+                f = (where[n][0], name)
+                for have, new in zip(words[f], uses(noise.sub(" ", "\n".join(ls)).partition("fn " + name)[2])):
+                    have |= new
+                named[kind(f[0]) or name].add(f)
+                if tested:
+                    tests.add(f)
+        def reach(t):  # 用了一个假东西，就算叫了它照接口写的方法；它自己的方法要点到名字
+            seen, free, dot, more = {t}, set(), set(), [t]
+            while more:
+                for f in more:
+                    if f[1] not in stop:
+                        free |= words[f][0]; dot |= words[f][1]
+                more = [f for f in {f for w in free & named.keys() for f in named[w]} - seen
+                        if not kind(f[0]) or " for " in f[0] or f[1] in dot]
+                seen |= set(more)
+            return seen - {t}
+        return {t: reach(t) for t in tests}
+    near_old, near_new, direct = near(ob, mods_old), near(nb, mods_new), near(ob, mods_old, scaffold)
+    tests = {t: t if t in near_new else next((x for x in near_new if x[1] == t[1]), None) for t in near_old}  # 搬了家的测试按名字认
+    users = {(mods_old[n][0], name): set() for name, segs in ob.items() for n, _, _ in segs}
+    for t, seen in near_old.items():
+        for f in seen if t[1] not in allow_funcs else ():
+            users[f].add(t)
+    def helpers(blocks, where):  # 每个系统编出来的帮手：(哪几层, 名字) -> 写死的值
+        out = {o: collections.defaultdict(list) for o in (*OSES, "")}
+        for name, segs in blocks.items():
+            for n, ls, tested in segs:
+                vals = _words(ls)
+                for o in () if tested else (*_on(where[n][1]), ""):
+                    out[o][(where[n][0], name)] += vals
+        return out
+    given_old, given_new = helpers(ob, mods_old), helpers(nb, mods_new)
+    inside = {n for a, z, _ in ranges_old for n in range(a, z)}
+    top = noise.sub(" ", "\n".join(l for n, l in enumerate(bl) if n not in inside))
+    outer = set()  # 顶上的 `const`、宏里叫的，连同它们叫的；注释、字段名不算
+    for m in re.finditer(r"\b\w+!\s*\w*\s*[({\[]|\b(?:const|static)\s+(?:mut\s+)?\w+\s*:[^=]*=", top):
+        deep, k, ends = int(m[0][-1] != "="), m.end(), ")}]" if m[0][-1] != "=" else ""
+        while k < len(top) and (deep if ends else deep or top[k] != ";"):
+            deep += (top[k] in "({[") - (top[k] in ")}]"); k += 1
+        outer |= set(re.findall(r"\w+", top[m.end():k]))
+    more = set(outer)
+    while more:
+        more = {w for n in more & ob.keys() for _, ls, _ in ob[n] for w in re.findall(r"\w+", noise.sub(" ", "\n".join(ls)))} - outer
+        outer |= more
+    fresh_fns = [n for n, segs in nb.items() if n not in ob and not any(t for _, _, t in segs)]
+    said_new = given_new[""]
+    for name, segs in ob.items():
+        if name in allow_funcs:
+            continue
+        for n, ls, tested in segs:
+            place = (mods_old[n][0], name); used = users[place]
+            if near_old and not (name in outer and (kind(place[0]) or name) in outer) and not used and not re.match(r"\s*pub\b", ls[0]):  # `pub` 的，别的文件会叫
+                continue
+            clean = lambda lines: noise.sub(" ", "\n".join(lines))
+            has_assert = lambda text: bool(re.search(r"\b(?:debug_|prop_)?assert(?:_eq|_ne|_matches)?!|\bpanic!", text))
+            blocked_named = name in scaffold and (has_assert(clean(ls))
+                                                 or any(has_assert(clean(nl)) for _, nl, _ in nb.get(name, [])))
+            if tested or not _gives_value(ls):
+                continue
+            if name in scaffold and not blocked_named:  # 点了名的能改，`let` 里写死的数字和文字照旧不许动
+                old_lets = [l for l in ls if re.match(r"\s*let\b", l)]
+                new_lets = [l for _, nl, _ in nb.get(name, []) for l in nl if re.match(r"\s*let\b", l)]
+                kept = collections.Counter(_values(_words(["fn x() {"] + new_lets + ["}"])))
+                gone = collections.Counter(_values(_words(["fn x() {"] + old_lets + ["}"]))) - kept
+                issues += [f"line {n + 1}: let literal changed or removed: {k}" for k in gone]
+                continue
+            for o in _on(mods_old[n][1]) or [""]:
+                want, body = given_old[o][place], lambda c: [x for _, l, t in nb[c] if not t for x in _words(l)]
+                if not _values(want) and not _values(given_new[o].get(place, [])):  # 本来就没有写死的值，搬走、改名都不管；还在原处的，不许变出值来
+                    continue
+                if place in given_new[o]:
+                    own = given_new[o][place]
+                    inner = {f[1] for t in near_new for f in near_new[t]} & set(fresh_fns) & set(re.findall(r"\w+", " ".join(x for _, l, _ in nb[name] for x in l)))
+                    got = [own]
+                    for c in inner:  # 函数体挪进了新帮手：外壳里除了叫它的那句，别的值照样要对得上
+                        rest = _words([re.sub(rf"\b{c}\s*\((?:[^()]|\([^()]*\))*\)", "", "\n".join(l)) for _, l, _ in nb[name]])
+                        got += [body(c) + rest, rest + body(c)]
+                elif name in nb:  # 搬走了：只认新冒出来的，几个一起搬的按次序对
+                    gone = [p for p in given_old[o] if p[1] == name and p not in given_new[o]]
+                    new_at = [v for p, v in given_new[o].items() if p[1] == name and p not in given_old[o]] or [v for p, v in given_new[o].items() if p[1] == name]
+                    got = [new_at[min(gone.index(place), len(new_at) - 1)]] if new_at else []
+                elif used:  # 换了名字，看下面那条
+                    got = [want]
+                else:  # `common/` 里的、顶上的 `const` 叫的：有返回值一样的新帮手，就当是它换了名；没有就是删了
+                    tail = lambda l: re.sub(r"\s+", "", " ".join(l).partition("{")[0].rpartition("->")[2])
+                    got = [body(c) for c in fresh_fns if any(tail(l) == tail(ls) for _, l, _ in nb[c])] or [want]
+                for t in used if got and set(_values(want)) - {"None", "Some", "Ok", "Err"} else ():  # 每条不再叫它的测试，新叫的帮手里、或者自己新写的值里，要有原来的
+                    now = tests[t] and near_new[tests[t]]
+                    if now is None or place in now or place not in direct[t] or " for " in place[0] and not any(f[1] == name for f in now):  # 整个假东西都不用了，不算
+                        continue
+                    mine = lambda blocks, where, at: [x for m, l, _ in blocks[at[1]] if where[m][0] == at[0] for x in _values(_words(l))]
+                    was, now_own = collections.Counter(mine(ob, mods_old, t)), collections.Counter(mine(nb, mods_new, tests[t]))
+                    if not any(_holds(said_new[f], want) for f in now) and collections.Counter(_values(want)) - (now_own - was):
+                        got = []
+                if not any(_holds(v, want) for v in got):
+                    if blocked_named:
+                        issues.append(f"line {n + 1}: 点了名也不行：这个帮手里有断言或 `panic!`，改它走 owner 准许")
+                    else:
+                        issues.append(f"line {n + 1}: helper value changed or removed in {name}（没点名的帮手只许给结构体加新字段、在 match 最后加新分支；要改别的，先写进卡的 how.change）")
+                    break
+    return issues
+
+def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False, strict_new=False, path="", skeleton=False, scaffold=()):
     issues = []
     os_file = path.rsplit("/", 1)[-1] == "os.rs" or path.rsplit("/", 1)[-1].startswith("os_")
     bl, al = before.splitlines(), after.splitlines()
@@ -473,6 +707,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             elif n in off or re.match(r"^exit\s+0\b", s) and any(x.strip() for x in al[n + 1:]):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
         return issues
+    before, after = _plain(before), _plain(after)
     bclean, aclean = _no_block_comments(before).splitlines(), _no_block_comments(after).splitlines()
     bl, al = bclean, aclean
     ob, nb = _fn_blocks(bl), _fn_blocks(al)
@@ -585,6 +820,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             top, mine = next((a, t) for a, ls, t in old_segs if a <= start < a + len(ls))
             if lost(top, fn, _lit_key(line), mine):
                 issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
+        issues += _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaffold)
     old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs
                     for _, _, tested in segs if tested)
     new_attrs = sum(bool(re.match(r"\s*#\[(?:tokio::)?test\b", l)) for l in al)
@@ -1126,7 +1362,8 @@ def main() -> int:
                 issues = growth_issues(bt, at, replaces_for(card, p),
                                        p == "crates/agent-std/tests/provider_live.rs",
                                        p.endswith((".py", ".sh")), path=p,
-                                       skeleton=str(card.get("id", "")).startswith("P15-G"))
+                                       skeleton=str(card.get("id", "")).startswith("P15-G"),
+                                       scaffold=scaffold_for(card, p))
                 if issues:
                     ensure_labels()
                     if "test-change-ok" not in valid:
