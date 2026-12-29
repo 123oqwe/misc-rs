@@ -32,15 +32,7 @@ LET_LIT_RE = re.compile(
 DECL_RE = re.compile(r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:const|static)\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*:")
 
 def _lit_key(line):
-    s = line.strip(); i = 0; last = -1
-    while i < len(s):
-        c = s[i]
-        if c in ('"', "'") or (c == 'r' and i + 1 < len(s) and s[i + 1] in ('"', '#')) or (c == 'b' and i + 1 < len(s) and s[i + 1] in ('"', "'", 'r')):
-            i = _skip_lit(s, i); continue
-        if s.startswith("//", i): break
-        if c == ";": last = i
-        i += 1
-    return s[:last + 1] if last >= 0 else s
+    return re.sub(r";\s*(?://.*)?$", ";", line.strip())
 
 def _plain(text):  # 原始字符串、跨行的字符串都换成一行写完的普通字符串，行数不变：下面的检查只用认一种写法
     out, i, owe = [], 0, 0
@@ -48,12 +40,11 @@ def _plain(text):  # 原始字符串、跨行的字符串都换成一行写完�
         raw = re.compile(r'b?r(#*)"').match(text, i) if i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_") else None
         if text.startswith("//", i):
             j = text.find("\n", i) if "\n" in text[i:] else len(text)
-        elif text.startswith("/*", i):
-            j = i + 2; depth = 1
-            while j < len(text) and depth:
-                if text.startswith("/*", j): depth += 1; j += 2
-                elif text.startswith("*/", j): depth -= 1; j += 2
-                else: j += 1
+        elif text.startswith("/*", i):  # 块注释原样留着，里面的引号不算
+            j, deep = i + 2, 1
+            while j < len(text) and deep:
+                deep += text.startswith("/*", j) - text.startswith("*/", j)
+                j += 2 if text[j:j + 2] in ("/*", "*/") else 1
         elif raw:
             j = _skip_lit(text, i)
         else:
@@ -61,14 +52,14 @@ def _plain(text):  # 原始字符串、跨行的字符串都换成一行写完�
         part = text[i:j]
         if raw:
             part = '"' + part[raw.end() - i:len(part) - 1 - len(raw.group(1))].replace("\\", "\\\\").replace('"', '\\"') + '"'
-        if len(part) > 1 and "\n" in part:
+        if len(part) > 1 and "\n" in part and not part.startswith("/*"):
             owe += part.count("\n"); part = part.replace("\n", "\\n")
         out.append(part if part != "\n" else "\n" * (1 + owe)); owe = 0 if part == "\n" else owe
         i = j
     return "".join(out)
 
 VALUE_RE = re.compile(r"""(?P<skip>//.*|\.\s*expect(?:_err)?\s*\(\s*"(?:\\.|[^"\\])*"|(?<![.])\.\d+)|b?"(?:\\.|[^"\\])*"|b?'(?:\\.|[^'\\])[^']{0,8}'"""
-                      r"""|\b(?:true|false)\b|(?:(?<![\w.])-?\d[\w]*(?:\.\d[\w]*)?|(?<=\.\.)-?\d[\w]*(?:\.\d[\w]*)?)""")
+                      r"""|\b(?:true|false)\b|(?:(?<![\w)\]\s])-|(?<=[\s])-)?(?<!\w)\d[\w]*(?:\.\d[\w]*)?""")
 
 def _values(lines):  # 函数体里写死的值，按次序；注释、`expect` 的说明、`.0` 这种不算
     body = "\n".join(lines).partition("{")[2]
@@ -80,22 +71,17 @@ def _holds(new, old):  # old 按次序都在 new 里，中间可以多
 
 def _gives_value(lines):  # 有返回值，而且不是进程、文件夹这类东西
     head = " ".join(lines).partition("{")[0]
-    mm = re.search(r"\bfn\s+[A-Za-z_][A-Za-z0-9_]*(?:<[^()]*>)?\s*\(", head)
-    i = (mm.end() - 1) if mm else head.find("(")
-    if i < 0: return False
-    depth = 0; j = i
-    while j < len(head):
-        if head[j] == "(": depth += 1
-        elif head[j] == ")":
-            depth -= 1
-            if depth == 0: break
-        j += 1
-    tail = head[j + 1:] if j < len(head) else ""
-    m = re.match(r"\s*->\s*(.+?)(?:\bwhere\b.*)?$", tail)
-    typ = m[1].strip() if m else ""
-    if typ in ("()", "") or re.match(r"(?:[\w:]+::)?Result<\s*\(\s*\)\s*(?:,.*)?>$", typ): return False
-    return bool(m) and not re.match(
-        r"(?:(?:std|tokio|io|tempfile)::[\w:]*|Result<|Option<|\(|&(?:'\w+ )?)*(?:Output|Child|Command|TempDir|PathBuf|Path|JoinHandle)\b", typ)
+    head = head[re.search(r"\bfn\s+\w+\s*", head).end():]
+    for opened, closed in ("<>", "()"):  # 跳过 `<…>` 和参数表，里面的箭头不算
+        deep = 0
+        for k, c in enumerate(head if head.startswith(opened) else ""):
+            deep += (c == opened) - (c == closed and head[k - 1:k + 1] != "->")
+            if not deep:
+                head = head[k + 1:].lstrip()
+                break
+    m = re.match(r"->\s*(.+?)\s*(?:\bwhere\b.*)?$", head)
+    return bool(m) and m[1] != "()" and not re.match(
+        r"(?:(?:std|tokio|io|tempfile)::[\w:]*|Result<|Option<|\(|&(?:'\w+ )?)*(?:Output|Child|Command|TempDir|PathBuf|Path|JoinHandle)\b", m[1])
 
 def _value_return_type(segs_lines):
     head = " ".join(segs_lines)
@@ -670,32 +656,30 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                         out[o][(where[n][0], name)] += _values(ls)
             return out
         given_old, given_new = helpers(ob, mods_old), helpers(nb, mods_new)
+        inside = {n for a, z, _ in ranges_old for n in range(a, z)}
+        outer = set(re.findall(r"\w+", " ".join(l for n, l in enumerate(bl) if n not in inside)))  # 顶上的 `const`、宏里叫的
+        fresh_fns = [n for n, segs in nb.items() if n not in ob and not any(t for _, _, t in segs)]
         for name, segs in ob.items():
-            if name in allow_funcs or (tested_names and not users[name] - set(allow_funcs)):
+            if name in allow_funcs or (tested_names and name not in outer and not users[name] - set(allow_funcs)):
                 continue
             for n, ls, tested in segs:
                 if tested or not _gives_value(ls) or not _values(ls) or name in scaffold and not any(re.search(r"\bassert|\bpanic!", l) for l in ls):
                     continue
                 place = (mods_old[n][0], name)
                 for o in _on(mods_old[n][1]) or [""]:
-                    want, inner = given_old[o][place], [c for c in new_calls.get(name, ()) if not any(t for _, _, t in nb[c])]
+                    want, body = given_old[o][place], lambda c: [x for _, l, t in nb[c] if not t for x in _values(l)]
                     if place in given_new[o]:
-                        got = [given_new[o][place]]
-                        if len(inner) == 1:
-                            old_inner = [v for (_, x), v in given_old[o].items() if x == inner[0]]
-                            if not _holds(got[0], want) and not any(_holds(v, want) for v in old_inner):
-                                got = [_values(x) for _, x, _ in nb[inner[0]]]
-                    elif name in nb:  # 搬走了：按次序一个对一个
-                        old_places = list(given_old[o])
-                        moved_old = [pl for pl in old_places if (pl, name) in given_old[o] and pl not in given_new[o]]
-                        old_places = set(given_old[o])
-                        moved_new = [v for (pl, x), v in given_new[o].items() if x == name and pl not in old_places and (pl, name) in given_new[o]]
-                        idx = moved_old.index(place) if place in moved_old else 0
-                        got = [moved_new[idx]] if idx < len(moved_new) else [given_new[o].get(place, [])]
-                    else:  # 换了名字：每条叫过它的测试，现在叫的帮手里要有一个装着原来的值；`common/` 里没有测试，删了还有人叫就编译不过
-                        got = [want] if all(any(_holds(_values(x), want) for c in reach(new_calls, t) for _, x, tt in nb.get(c, []) if not tt)
-                                            for t in users[name] - set(allow_funcs)) else []
-                    if not got or not all(_holds(v, want) for v in got):
+                        own = given_new[o][place]
+                        got = [own] + [v for c in new_calls.get(name, ()) if c in fresh_fns for v in (body(c) + own, own + body(c))]  # 函数体挪进了新帮手
+                    elif name in nb:  # 搬走了：只认新冒出来的，几个一起搬的按次序对
+                        gone = [p for p in given_old[o] if p[1] == name and p not in given_new[o]]
+                        new_at = [v for p, v in given_new[o].items() if p[1] == name and p not in given_old[o]] or [v for p, v in given_new[o].items() if p[1] == name]
+                        got = [new_at[min(gone.index(place), len(new_at) - 1)]] if new_at else []
+                    elif not tested_names:  # `common/` 里：没有新帮手就是删了
+                        got = [body(c) for c in fresh_fns] or [want]
+                    else:  # 换了名字：每条叫过它的测试，现在叫的帮手里要有一个装着原来的值
+                        got = [want] if all(any(_holds(body(c), want) for c in reach(new_calls, t)) for t in users[name] - set(allow_funcs)) else []
+                    if not any(_holds(v, want) for v in got):
                         issues.append(f"line {n + 1}: helper value changed or removed in {name}")
                         break
     old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs

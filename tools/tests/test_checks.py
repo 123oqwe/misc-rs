@@ -5439,7 +5439,7 @@ class FreezeChecks(unittest.TestCase):
         ('搬进 mod 顺手改值', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nmod m {\nfn want() -> i32 {\n43\n}\n}\n', 1),
         ('换名字又改值', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), got());\n}\nfn got() -> i32 {\n43\n}\n', 1),
         ('别的测试的帮手里有旧值', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\n#[test]\nfn u() {\nother();\n}\nfn want() -> i32 {\n1\n}\nfn other() -> i32 {\n1\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), got());\n}\n#[test]\nfn u() {\nother();\n}\nfn got() -> i32 {\n2\n}\nfn other() -> i32 {\n1\n}\n', 1),
-        ('旧帮手留着，测试改叫新的', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn w2() -> i32 {\n43\n}\nfn want() -> i32 {\n{ let _ = 42; w2() }\n}\n', 0),
+        ('旧帮手里转叫新的，自己不再给值', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn w2() -> i32 {\n43\n}\nfn want() -> i32 {\n{ let _ = 42; w2() }\n}\n', 0),
         ('改变量名', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet a = f(1);\na + 2\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nlet b = f(1);\nb + 2\n}\n', 0),
         ('改注释', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n// 7\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n// 8\n42\n}\n', 0),
         ('中间多一句', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1, b: 2 }\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> P {\nP { a: 1, c: 9, b: 2 }\n}\n', 0),
@@ -5475,6 +5475,18 @@ class FreezeChecks(unittest.TestCase):
         ('后面跟 .replace 的', '#[test]\nfn t() {\nlet x = r#"one"#.to_string();\ng(x);\n}\nconst Z: &str = r#"z"#;\n', '#[test]\nfn t() {\nlet x = r#"one"#.to_string();\ng(x);\n}\n#[test]\nfn n() {}\nconst Z: &str = r#"z"#;\n', 0),
         ('写配置的帮手', 'fn cfg() {\nlet c = r#"a = 1"#;\nw(c);\n}\n#[test]\nfn t() {\ncfg();\n}\n', 'fn cfg() {\nlet c = r#"a = 2"#;\nw(c);\n}\n#[test]\nfn t() {\ncfg();\n}\n', 0),
         ('生命期', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want<\'a>(x: &\'a str) -> &\'a str {\n"k"\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want<\'a>(x: &\'a str) -> &\'a str {\n"j"\n}\n', 1),
+        ('变号', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n-1\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n1\n}\n', 1),
+        ('参数里变号', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> V {\nv(-32601)\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> V {\nv(32601)\n}\n', 1),
+        ('参数是闭包、没有返回值', '#[test]\nfn t() {\nassert_eq!(f(), 1);\n}\nasync fn w(mut c: impl FnMut() -> bool) {\nfor _ in 0..200 {}\n}\n#[test]\nfn u() {\nw(f);\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), 1);\n}\nasync fn w(mut c: impl FnMut() -> bool) {\nfor _ in 0..500 {}\n}\n#[test]\nfn u() {\nw(f);\n}\n', 0),
+        ('where 里有箭头', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want<T>(x: T) -> i32 where T: Fn() -> PathBuf {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want<T>(x: T) -> i32 where T: Fn() -> PathBuf {\n43\n}\n', 1),
+        ('<> 里有箭头', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want<F: Fn() -> PathBuf>(x: F) -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want<F: Fn() -> PathBuf>(x: F) -> i32 {\n43\n}\n', 1),
+        ('给一个 impl 改名，别的 impl 有同名的', '#[test]\nfn t() {\ng(A.name(), B.name());\n}\nimpl E for A {\nfn name(&self) -> &str {\n"a"\n}\n}\nimpl E for B {\nfn name(&self) -> &str {\n"b"\n}\n}\n', '#[test]\nfn t() {\ng(A.name(), C.name());\n}\nimpl E for A {\nfn name(&self) -> &str {\n"a"\n}\n}\nimpl E for C {\nfn name(&self) -> &str {\n"b"\n}\n}\n', 0),
+        ('函数体挪走，外壳还带一个字面值', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\ng(1, 2)\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\ninner(false)\n}\nfn inner(x: bool) -> i32 {\ng(1, 2)\n}\n', 0),
+        ('common 里换名又改值', 'pub fn want() -> i32 {\n42\n}\n', 'pub fn got() -> i32 {\n43\n}\n', 1),
+        ('common 里换名没改值', 'pub fn want() -> i32 {\n42\n}\n', 'pub fn got() -> i32 {\n42\n}\n', 0),
+        ('顶上的 const 在叫', 'const W: i32 = want();\nconst fn want() -> i32 {\n42\n}\n#[test]\nfn t() {\nassert_eq!(f(), W);\n}\n', 'const W: i32 = want();\nconst fn want() -> i32 {\n43\n}\n#[test]\nfn t() {\nassert_eq!(f(), W);\n}\n', 1),
+        ('块注释里有引号', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '/* it"s */\n#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', 0),
+        ('减法照旧', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\na() - 1\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\nb() - 1\n}\n', 0),
         ('common 里删掉的', 'pub fn want() -> i32 {\n42\n}\npub fn keep() -> i32 {\n1\n}\n', 'pub fn keep() -> i32 {\n1\n}\n', 0),
         ('换了名字改了值，别的测试的帮手里有旧值', '#[test]\nfn t() {\nlet w = want();\nassert_eq!(f(), w);\n}\n#[test]\nfn u() {\nother();\n}\nfn other() -> i32 {\n1\n}\nfn want() -> i32 {\n1\n}\n', '#[test]\nfn t() {\nlet w = got();\nassert_eq!(f(), w);\n}\n#[test]\nfn u() {\nother();\n}\nfn other() -> i32 {\n1\n}\nfn got() -> i32 {\n2\n}\n', 1),
         ('两个 mod 里的同名帮手，值对调', 'mod a {\nfn v() -> i32 {\n1\n}\n#[test]\nfn t() {\nf(v());\n}\n}\nmod b {\nfn v() -> i32 {\n2\n}\n#[test]\nfn u() {\nf(v());\n}\n}\n', 'mod a {\nfn v() -> i32 {\n2\n}\n#[test]\nfn t() {\nf(v());\n}\n}\nmod b {\nfn v() -> i32 {\n1\n}\n#[test]\nfn u() {\nf(v());\n}\n}\n', 1),
@@ -5490,10 +5502,8 @@ class FreezeChecks(unittest.TestCase):
         for row in self.EXAMPLES:
             name, old, new, red = row[:4]
             kw = dict(row[4]) if len(row) > 4 else {}
-            if "scaffold" in kw:
-                kw["scaffold"] = set(kw["scaffold"])
-            if "allow_funcs" in kw:
-                kw["allow_funcs"] = set(kw["allow_funcs"])
+            if "scaffold" in kw: kw["scaffold"] = set(kw["scaffold"])
+            if "allow_funcs" in kw: kw["allow_funcs"] = set(kw["allow_funcs"])
             issues = self.g(old, new, path="crates/x/tests/a.rs", **kw)
             self.assertEqual(bool(issues), bool(red), (name, issues))
 
