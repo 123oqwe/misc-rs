@@ -97,15 +97,20 @@ def names_write():
     for c in CARDS:
         i, how = c['id'], c.get('how')
         if not isinstance(how, dict): continue
-        soft = [f'{i}：{x}' for x in names_wrong(how) if '的 at 要写老代码里的名字' in x]
+        wrong_all = [f'{i}：{x}' for x in names_wrong(how)]
+        soft = [x for x in wrong_all if '的 at 要写老代码里的名字' in x]
+        hard = [x for x in wrong_all if x not in soft]
         if soft:
             for x in soft: NOTES.append(f'说明：{x}')
-            if KNOWN.get(i, '') != names_print(how): continue
+            if KNOWN.get(i, '') == names_print(how):
+                continue
+            KNOWN.pop(i, None)
+            bad += hard + soft
+            continue
         if names_print(how) != KNOWN.get(i, ''):
             KNOWN.pop(i, None)
-            wrong = [f'{i}：{x}' for x in names_wrong(how)]
-            bad += wrong
-            if not wrong and names_print(how): KNOWN[i] = names_print(how)
+            bad += wrong_all
+            if not wrong_all and names_print(how): KNOWN[i] = names_print(how)
     CHECKED.write_text(json.dumps({i: KNOWN[i] for i in sorted(KNOWN) if i in BY}, indent=0) + '\n', encoding='utf-8')
     later = sum(k == 'change' and '*' not in f and old(f) is None for c in CARDS if isinstance(c.get('how'), dict) for k, f, _ in names_in(c['how']))
     print(f'登记了 {len(KNOWN)} 张卡，{len(bad)} 处点名不对，另有 {later} 处要改的文件还没有、没法查')
@@ -383,7 +388,10 @@ def check(i, s):
             if w and not re.search(r'(?<![A-Za-z0-9_])' + re.escape(w[-1]) + r'(?![A-Za-z0-9_])', CTEXT[x['card']] + ALLDOC): e(f'use：设计和 {x["card"]} 里都搜不到 {x["name"]}')
         elif k == 'crate' and x['crate'].split('::')[0].replace('_', '-') not in LOCK and x['crate'].split('::')[0] not in LOCK: e(f'use：{x["crate"]} 不在锁文件，也不在约定第 3 节的单子里')
     for t in names_wrong(s):
-        if KNOWN.get(i) == names_print(s): NOTES.append(f'说明：{i}：{t.replace("搜不到", "现在没有")}。登记以后有别的 PR 动过这个文件，或者写卡时还没有它；照现在的代码找对应的地方')
+        if '的 at 要写老代码里的名字' in t:
+            if KNOWN.get(i) == names_print(s): NOTES.append(f'说明：{i}：{t}。这张卡先改成代码名字，改前不红')
+            else: e(t)
+        elif KNOWN.get(i) == names_print(s): NOTES.append(f'说明：{i}：{t.replace("搜不到", "现在没有")}。登记以后有别的 PR 动过这个文件，或者写卡时还没有它；照现在的代码找对应的地方')
         else: e(t)
     if not bad:
         problem = _contract_error(c,s)
