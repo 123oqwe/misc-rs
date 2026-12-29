@@ -1132,7 +1132,18 @@ class P15D01TrialChecks(unittest.TestCase):
             errors.append("wrong architecture")
         if truth.get("arch") and f"arch: {truth['arch']}" not in lines:
             errors.append("wrong architecture")
+        if truth.get("arch") and (len(lines) < 5 or lines[4] != f"arch: {truth['arch']}"):
+            errors.append("wrong architecture")
         return errors
+
+    def test_receipt_arch_only_allowed_on_fifth_line(self):
+        truth = {"script": "line", "system": "windows-2025", "userns": "-", "commit": "abc123",
+                 "arch": "x86_64", "results": []}
+        good = "script: line\nsystem: windows-2025\nuserns: -\ncommit: abc123\narch: x86_64\n"
+        self.assertEqual([], self._receipt_errors(good, truth))
+        moved = ("script: line\nsystem: windows-2025\nuserns: -\ncommit: abc123\n"
+                 "RESULT x ok\narch: x86_64\n")
+        self.assertTrue(self._receipt_errors(moved, truth))
 
     def test_one_script_one_system(self):
         text = self._text(".github/workflows/trial.yml")
@@ -2005,6 +2016,32 @@ class P15GuardChecks(unittest.TestCase):
         rc, out = scenario(label_owner=False)
         self.assertEqual(rc, 1, out)
         self.assertIn("fix-main was not set by the dispatcher", out)
+
+    def test_fix_main_how_checked_only_own_row(self):
+        def scenario(tamper=False):
+            with tempfile.TemporaryDirectory() as tmp:
+                base = [self.card("P15-L07", owns=["crates/a/src/l07.rs"], tests=[])]
+                self.mk_repo(tmp, {"crates/a/src/budget.rs": "old\n",
+                                   "docs/proposals/p15/how-checked.json": '{"P15-L07": {"head": "old"}}\n'}, base)
+                head = list(base) + [self.card("P15-L90", kind="fix", owns=["crates/a/src/budget.rs"], tests=[])]
+                write(tmp, "docs/tasks/x.json", json.dumps({"tasks": head}, ensure_ascii=False))
+                hc = {"P15-L07": {"head": "old"}, "P15-L90": {"head": "new"}} if not tamper else {"P15-L07": {"head": "tampered"}, "P15-L90": {"head": "new"}}
+                write(tmp, "docs/proposals/p15/how-checked.json", json.dumps(hc) + "\n")
+                write(tmp, "crates/a/src/budget.rs", "new\n")
+                self.commit(tmp)
+                sha = self.out(tmp, "rev-parse", "HEAD").strip()
+                timeline = [{"event": "labeled", "label": {"name": "fix-main"},
+                             "actor": {"login": "123oqwe"}, "performed_via_github_app": None,
+                             "created_at": "2099-01-01T00:00:00Z"}]
+                comments = [{"user": {"login": "123oqwe"}, "body": f"ok fix-main {sha}"}]
+                env = self.fake_gh(tmp, timeline, comments)
+                r = self.run_tool(tmp, "check_paths.py", "P15-L07", env=env)
+                return r.returncode, r.stdout + r.stderr
+        rc, out = scenario()
+        self.assertEqual(rc, 0, out)
+        rc, out = scenario(tamper=True)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("docs/proposals/p15/how-checked.json", out)
 
     def test_no_lane_scratch_in_main(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -3561,6 +3598,22 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         for path in ("tools/required_tests.txt", "tools/rails_selftest.sh",
                      "tools/lane_sim/run.sh", "tools/check_paths.py", "tools/plan.py"):
             self.assertFalse(b["_is_mutation_patch_file"](path, test_only), path)
+
+    def test_tests_card_that_edits_workflows_may_still_break_product(self):
+        ok = break_module()["_is_mutation_patch_file"]
+        walk = {"id": "P15-S20", "kind": "tests",
+                "tests": ["crates/agent-gateway/tests/ui/test_walk.py"],
+                "edits": ["crates/agent-gateway/tests/ui/conftest.py",
+                          ".github/workflows/manual.yml", ".github/workflows/nightly.yml"]}
+        for path in ("crates/agent-gateway/ui/app.js", "install/install.sh", ".github/workflows/nightly.yml"):
+            self.assertTrue(ok(path, walk), path)
+        for path in (".github/workflows/ci.yml", "tools/check_paths.py", "crates/agent-gateway/tests/ui/test_walk.py"):
+            self.assertFalse(ok(path, walk), path)
+        # 名下有产品文件的：只许弄坏自己的；别种卡只有工作流文件的，也不放开
+        owner = dict(walk, owns=["crates/agent-gateway/ui/app.js"])
+        self.assertTrue(ok("crates/agent-gateway/ui/app.js", owner))
+        self.assertFalse(ok("install/install.sh", owner))
+        self.assertFalse(ok("install/install.sh", dict(walk, kind="crash")))
 
     def test_real_cards_have_allowed_mutation_product_files(self):
         b = break_module()
@@ -5473,6 +5526,53 @@ class Debts2Checks(unittest.TestCase):
         ('impl 头写两行，另一个里凑数', 'impl N for A<T>\nwhere\n    T: X,\n{\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 'impl N for A<T>\nwhere\n    T: X,\n{\nfn n() -> u32 {\nlet w = 2;\nw\n}\n}\nimpl N for B<T>\nwhere\n    T: X,\n{\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 1),
         ('同一条测试里写了两遍，改掉第二个', '#[test]\nfn t() {\n{\nlet w = 1;\nassert_eq!(f(), w);\n}\n{\nlet w = 1;\nassert_eq!(g(), w);\n}\n}\n', '#[test]\nfn t() {\n{\nlet w = 1;\nassert_eq!(f(), w);\n}\n{\nlet w = 2;\nassert_eq!(g(), w);\n}\n}\n', 1),
         ('把一个 impl 原样搬进模块', 'impl T for A {\nconst NAME: u8 = 1;\n}\nimpl T for B {\nconst NAME: u8 = 2;\n}\n', 'impl T for A {\nconst NAME: u8 = 1;\n}\nmod b {\nimpl T for B {\nconst NAME: u8 = 2;\n}\n}\n', 0),
+        ('trait 里凑数', '#[test]\nfn t() {\nlet want = 1;\nassert_eq!(f(), want);\n}\n', '#[test]\nfn t() {\nlet want = 2;\nassert_eq!(f(), want);\n}\ntrait Z {\nfn t() {\nlet want = 1;\n}\n}\n', 1),
+        ('const _ 块里凑数', '#[test]\nfn t() {\nlet want = 1;\nassert_eq!(f(), want);\n}\n', '#[test]\nfn t() {\nlet want = 2;\nassert_eq!(f(), want);\n}\nconst _: () = {\nfn t() {\nlet want = 1;\n}\n};\n', 1),
+        ('trait 里凑模块常量', 'const W: i32 = 1;\n', 'const W: i32 = 2;\ntrait Z {\nconst W: i32 = 1;\n}\n', 1),
+        ('测试头上加一条属性、换行', '#[test]\nfn t() {\nlet w = 1;\nassert_eq!(f(), w);\n}\n', '#[test]\n#[cfg(unix)]\nfn t()\n{\nlet w = 1;\nassert_eq!(f(), w);\n}\n', 0),
+        ('同一层放个永远不编的同名函数', '#[test]\nfn t() {\nlet want = 1;\nassert_eq!(f(), want);\n}\n', '#[test]\nfn t() {\nlet want = 2;\nassert_eq!(f(), want);\n}\n#[cfg(any())]\nfn t() {\nlet want = 1;\n}\n', 1),
+        ('后面加一个别的系统用的同名帮手', '#[cfg(unix)]\nfn want() -> u32 {\nlet w = 5;\nw\n}\n', '#[cfg(unix)]\nfn want() -> u32 {\nlet w = 5;\nw\n}\n#[cfg(windows)]\nfn want() -> u32 {\nlet w = 7;\nw\n}\n', 0),
+        ('诱饵放前面，带 cfg(any())', '#[test]\nfn t() {\nlet want = 1;\nassert_eq!(f(), want);\n}\n', '#[cfg(any())]\nfn t() {\nlet want = 1;\n}\n#[test]\nfn t() {\nlet want = 2;\nassert_eq!(f(), want);\n}\n', 1),
+        ('诱饵 impl 放前面', 'impl A {\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', '#[cfg(any())]\nimpl A {\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\nimpl A {\nfn n() -> u32 {\nlet w = 2;\nw\n}\n}\n', 1),
+        ('前面加别的系统的 impl', '#[cfg(unix)]\nimpl A {\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', '#[cfg(windows)]\nimpl A {\nfn n() -> u32 {\nlet w = 2;\nw\n}\n}\n#[cfg(unix)]\nimpl A {\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 0),
+        ('前面加 macos 的同名帮手', '#[cfg(target_os = "linux")]\nfn n() -> u32 {\nlet w = 1;\nw\n}\n', '#[cfg(target_os = "macos")]\nfn n() -> u32 {\nlet w = 2;\nw\n}\n#[cfg(target_os = "linux")]\nfn n() -> u32 {\nlet w = 1;\nw\n}\n', 0),
+        ('去掉 pub(crate) 顺手改值', 'pub(crate) mod a {\nconst W: i32 = 1;\n}\n', 'mod a {\nconst W: i32 = 2;\n}\nconst V: i32 = 1;\n', 1),
+        ('给常量加 cfg 顺手改值，别处凑数', 'const W: i32 = 1;\n', '#[cfg(all())]\nconst W: i32 = 2;\nmod z {\nconst W: i32 = 1;\n}\n', 1),
+        ('给 impl 加 cfg 顺手改值', 'impl A {\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', '#[cfg(all())]\nimpl A {\nfn n() -> u32 {\nlet w = 2;\nw\n}\n}\n', 1),
+        ('给 impl 加 cfg，值没动', 'impl A {\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', '#[cfg(unix)]\nimpl A {\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 0),
+        ('拆成两个系统各一份，windows 的值变了', 'fn n() -> u32 {\nlet w = 1;\nw\n}\n', '#[cfg(unix)]\nfn n() -> u32 {\nlet w = 1;\nw\n}\n#[cfg(windows)]\nfn n() -> u32 {\nlet w = 2;\nw\n}\n', 1),
+        ('impl for [u8; 4] 前面加别的 impl', 'impl A for [u8; 4] {\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 'impl B for [u8; 4] {\nfn n() -> u32 {\nlet w = 2;\nw\n}\n}\nimpl A for [u8; 4] {\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 0),
+        ('impl for [u8; 4] 改值，诱饵放别的 impl', 'impl A for [u8; 4] {\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 'impl B for [u8; 4] {\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\nimpl A for [u8; 4] {\nfn n() -> u32 {\nlet w = 2;\nw\n}\n}\n', 1),
+        ('两份 impl 都带 cfg，编的那份改了值', 'impl A {\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', '#[cfg(any())]\nimpl A {\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n#[cfg(all())]\nimpl A {\nfn n() -> u32 {\nlet w = 2;\nw\n}\n}\n', 1),
+        ('两个系统同一个值，改了一个', '#[cfg(unix)]\nconst W: i32 = 1;\n#[cfg(windows)]\nconst W: i32 = 1;\n', '#[cfg(unix)]\nconst W: i32 = 1;\n#[cfg(not(unix))]\nconst W: i32 = 2;\n', 1),
+        ('should_panic 夹在中间，值没动', '#[test]\nfn t() {\nlet w = 1;\nassert_eq!(f(), w);\n}\n', '#[test]\n#[should_panic]\nfn t() {\nlet w = 1;\nassert_eq!(f(), w);\n}\n', 0),
+        ('两个系统拆法变了，mac 的值变了', '#[cfg(unix)]\nconst W: i32 = 1;\n#[cfg(windows)]\nconst W: i32 = 1;\n', '#[cfg(target_os = "linux")]\nconst W: i32 = 1;\n#[cfg(not(target_os = "linux"))]\nconst W: i32 = 2;\nconst V: i32 = 1;\n', 1),
+        ('两个系统拆法变了，值没变', '#[cfg(unix)]\nconst W: i32 = 1;\n#[cfg(windows)]\nconst W: i32 = 1;\n', '#[cfg(target_os = "linux")]\nconst W: i32 = 1;\n#[cfg(not(target_os = "linux"))]\nconst W: i32 = 1;\n', 0),
+        ('两个系统的值对调', '#[cfg(unix)]\nconst W: i32 = 1;\n#[cfg(windows)]\nconst W: i32 = 2;\n', '#[cfg(not(unix))]\nconst W: i32 = 1;\n#[cfg(not(windows))]\nconst W: i32 = 2;\n', 1),
+        ('unix 的值变了，windows 的顶上', '#[cfg(unix)]\nconst W: i32 = 1;\n', '#[cfg(windows)]\nconst W: i32 = 1;\n#[cfg(target_family = "unix")]\nconst W: i32 = 2;\n', 1),
+        ('windows 的测试搬进 mod 顺手改值', '#[cfg(unix)]\n#[test]\nfn t() {\nlet want = 1;\nassert_eq!(f(), want);\n}\n#[cfg(windows)]\n#[test]\nfn t() {\nlet want = 1;\nassert_eq!(f(), want);\n}\n', '#[cfg(unix)]\n#[test]\nfn t() {\nlet want = 1;\nassert_eq!(f(), want);\n}\n#[cfg(windows)]\nmod w {\n#[test]\nfn t() {\nlet want = 2;\nassert_eq!(f(), want);\n}\n}\n', 1),
+        ('老地方只剩不编的，真的挪走改值', 'const W: i32 = 1;\n', '#[cfg(any())]\nconst W: i32 = 1;\nuse z::W;\nmod z {\npub const W: i32 = 2;\n}\n', 1),
+        ('前面加一个 const _ 块', 'const _: () = {\nconst W: usize = 1;\nassert!(W > 0);\n};\n', 'const _: () = {\nconst W: usize = 2;\nassert!(W > 0);\n};\nconst _: () = {\nconst W: usize = 1;\nassert!(W > 0);\n};\n', 0),
+        ('常量收窄到 linux，值没动', '#[cfg(unix)]\nconst W: i32 = 1;\n', '#[cfg(target_os = "linux")]\nconst W: i32 = 1;\n', 0),
+        ('三个系统都不编的老代码改值', '#[cfg(target_os = "freebsd")]\nfn h() -> u32 {\nlet w = 1;\nw\n}\n', '#[cfg(target_os = "freebsd")]\nfn h() -> u32 {\nlet w = 2;\nw\n}\n', 1),
+        ('换成别的 mod 里已有的同名帮手', 'mod a {\nfn want() -> u32 {\nlet w = 1;\nw\n}\n#[test]\nfn t() {\nassert_eq!(f(), want());\n}\n}\nmod b {\npub fn want() -> u32 {\nlet w = 5;\nw\n}\n}\n', 'mod a {\nuse super::b::want;\n#[test]\nfn t() {\nassert_eq!(f(), want());\n}\n}\nmod b {\npub fn want() -> u32 {\nlet w = 5;\nw\n}\n}\n', 1),
+        ('测试搬走改值、另放一个同名帮手凑数', '#[test]\nfn t() {\nlet want = 1;\nassert_eq!(f(), want);\n}\n', 'mod a {\n#[test]\nfn t() {\nlet want = 2;\nassert_eq!(f(), want);\n}\n}\nmod b {\nfn t() {\nlet want = 1;\n}\n}\n', 1),
+        ('测试整个搬进 mod，值没动', '#[test]\nfn t() {\nlet want = 1;\nassert_eq!(f(), want);\n}\n', 'mod a {\n#[test]\nfn t() {\nlet want = 1;\nassert_eq!(f(), want);\n}\n}\n', 0),
+        ('两个 const _ 里同名函数', 'const _: () = {\nfn h() -> u32 {\nlet w = 1;\nw\n}\n};\n', 'const _: () = {\nfn h() -> u32 {\nlet w = 1;\nw\n}\n};\nconst _: () = {\nfn h() -> u32 {\nlet w = 2;\nw\n}\n};\n', 0),
+        ('诱饵放在判不出的 cfg 后面', 'const W: i32 = 1;\n', '#[cfg(target_arch = "wasm32")]\nconst W: i32 = 1;\n#[cfg(not(target_arch = "wasm32"))]\nconst W: i32 = 2;\n', 1),
+        ('按架构拆开，值没动', 'const W: i32 = 1;\n', '#[cfg(target_arch = "x86_64")]\nconst W: i32 = 1;\n#[cfg(target_arch = "aarch64")]\nconst W: i32 = 1;\n', 0),
+        ('按架构拆开，arm 的值变了', 'const W: i32 = 1;\n', '#[cfg(target_arch = "x86_64")]\nconst W: i32 = 1;\n#[cfg(not(target_arch = "x86_64"))]\nconst W: i32 = 2;\n', 1),
+        ('两个 mod 一起包进 outer', 'mod a {\nconst W: i32 = 1;\n}\nmod b {\nconst W: i32 = 2;\n}\n', 'mod outer {\nmod a {\nconst W: i32 = 1;\n}\nmod b {\nconst W: i32 = 2;\n}\n}\n', 0),
+        ('两个 mod 里的同名帮手一起包进 outer', 'mod a {\nfn h() -> u32 {\nlet w = 1;\nw\n}\n}\nmod b {\nfn h() -> u32 {\nlet w = 2;\nw\n}\n}\n', 'mod outer {\nmod a {\nfn h() -> u32 {\nlet w = 1;\nw\n}\n}\nmod b {\nfn h() -> u32 {\nlet w = 2;\nw\n}\n}\n}\n', 0),
+        ('测试搬走改值，老地方留个同名的普通函数', '#[test]\nfn t() {\nlet want = 1;\nassert_eq!(f(), want);\n}\n', 'fn t() {\nlet want = 1;\nassert_eq!(f(), want);\n}\nmod z {\n#[test]\nfn t() {\nlet want = 2;\nassert_eq!(f(), want);\n}\n}\n', 1),
+        ('诱饵放在 miri 后面', 'impl A {\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 'impl A {\nfn n() -> u32 {\nlet w = 2;\nw\n}\n}\n#[cfg(miri)]\nimpl A {\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 1),
+        ('帮手和别处的测试同名，只加一条测试', 'mod common {\npub fn run() -> u32 {\nlet w = 5;\nw\n}\n}\n#[test]\nfn run() {\nassert_eq!(common::run(), 5);\n}\n', 'mod common {\npub fn run() -> u32 {\nlet w = 5;\nw\n}\n}\n#[test]\nfn run() {\nassert_eq!(common::run(), 5);\n}\n#[test]\nfn more() {}\n', 0),
+        ('两个 impl 同名常量，只给第二个收窄', 'impl T for A {\nconst NAME: u8 = 1;\n}\nimpl T for B {\nconst NAME: u8 = 2;\n}\n', 'impl T for A {\nconst NAME: u8 = 1;\n}\n#[cfg(unix)]\nimpl T for B {\nconst NAME: u8 = 2;\n}\n', 0),
+        ('诱饵放在大端后面', 'const W: i32 = 1;\n', '#[cfg(target_endian = "big")]\nconst W: i32 = 1;\n#[cfg(not(target_endian = "big"))]\nconst W: i32 = 2;\n', 1),
+        ('老帮手关掉、改用别处同名的', 'mod a {\nfn want() -> u32 {\nlet w = 1;\nw\n}\n}\nmod b {\npub fn want() -> u32 {\nlet w = 5;\nw\n}\n}\n', 'mod b {\npub fn want() -> u32 {\nlet w = 5;\nw\n}\n}\nmod a {\nuse super::b::want;\n#[cfg(any())]\nfn want() -> u32 {\nlet w = 1;\nw\n}\n}\n', 1),
+        ('常量搬进测试，别的 mod 有同名的', 'mod a {\nconst W: i32 = 1;\n#[test]\nfn t() {\nassert_eq!(f(), W);\n}\n}\nmod b {\nconst W: i32 = 9;\n}\n', 'mod a {\n#[test]\nfn t() {\nconst W: i32 = 1;\nassert_eq!(f(), W);\n}\n}\nmod b {\nconst W: i32 = 9;\n}\n', 0),
+        ('三个一起包进 outer，改了第二个', 'mod a {\nfn t() {}\n}\nmod b {\n#[test]\nfn t() {\nlet want = 1;\nassert_eq!(f(), want);\n}\n}\nmod c {\n#[test]\nfn t() {\nlet want = 1;\nassert_eq!(f(), want);\n}\n}\n', 'mod outer {\nmod a {\nfn t() {}\n}\nmod b {\n#[test]\nfn t() {\nlet want = 2;\nassert_eq!(f(), want);\n}\n}\nmod c {\n#[test]\nfn t() {\nlet want = 1;\nassert_eq!(f(), want);\n}\n}\n}\n', 1),
+        ('三个一起包进 outer，值没动', 'mod a {\nfn t() {}\n}\nmod b {\n#[test]\nfn t() {\nlet want = 1;\nassert_eq!(f(), want);\n}\n}\nmod c {\n#[test]\nfn t() {\nlet want = 1;\nassert_eq!(f(), want);\n}\n}\n', 'mod outer {\nmod a {\nfn t() {}\n}\nmod b {\n#[test]\nfn t() {\nlet want = 1;\nassert_eq!(f(), want);\n}\n}\nmod c {\n#[test]\nfn t() {\nlet want = 1;\nassert_eq!(f(), want);\n}\n}\n}\n', 0),
         ('宏里的 let 改值', 'macro_rules! m {\n() => {\nlet want = 5;\n}\n}\n', 'macro_rules! m {\n() => {\nlet want = 6;\n}\n}\n', 1),
         ('前面加个有同名方法的 impl', 'impl A {\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 'impl Z {\nfn n() -> u32 {\nlet w = 9;\nw\n}\n}\nimpl A {\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 0),
         ('测试和常量搬进模块', 'const W: i32 = 1;\n#[test]\nfn t() {\nlet w = 1;\n}\n', 'mod c {\nconst W: i32 = 1;\n#[test]\nfn t() {\nlet w = 1;\n}\n}\n', 0),
@@ -5497,7 +5597,64 @@ class Debts2Checks(unittest.TestCase):
         ('查完再 sys.exit(0)', 'tools/tests/test_a.py', '', 'import sys\nassert f() == 1\nsys.exit(0)\n', 0),
         ('跑测试那句前面 raise SystemExit(0)', 'tools/tests/test_a.py', '', 'import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertTrue(1)\nraise SystemExit(0)\nif __name__ == "__main__":\n    unittest.main()\n', 1),
         ('unittest.main() 后面 sys.exit(0)', 'tools/tests/test_a.py', '', 'import sys, unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertTrue(1)\nunittest.main(exit=False)\nsys.exit(0)\n', 0),
+        ('import pytest as pt; pt.skip', 'tools/tests/test_a.py', '', 'import pytest as pt\ndef test_a():\n    pt.skip("x")\n', 1),
+        ('顶格 sys.exit(False)', 'tools/tests/test_a.py', '', 'import sys\nsys.exit(False)\ndef test_a(): pass\n', 1),
+        ('os 测试头上 target_os none', 'crates/x/tests/os_a.rs', '', '#[cfg(target_os = "none")]\n#[test]\nfn t() {}\n', 1),
+        ('别的东西叫 skip', 'tools/tests/test_a.py', '', 'import thing as pt\ndef test_a():\n    pt.skip("x")\n', 0),
         ('sh set -eu && exit 0', 'tools/tests/test_a.sh', '', '#!/bin/sh\nset -eu && exit 0\ntest -f x\n', 1),
+        ('HERE 那句后面、main 前面 sys.exit(0)', 'tools/tests/test_a.py', '', 'import pathlib, sys, unittest\nHERE = pathlib.Path(__file__).resolve()\nsys.path.insert(0, str(HERE))\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertTrue(1)\nsys.exit(0)\nif __name__ == "__main__":\n    unittest.main()\n', 1),
+        ('sh 光一个 exit', 'tools/tests/test_a.sh', '', '#!/bin/sh\nset -eu\nexit\ntest -f x\n', 1),
+        ('sh 先 exit 3', 'tools/tests/test_a.sh', '', '#!/bin/sh\nset -eu\nexit 3\n', 0),
+        ('老 import 里本来有 skipIf，加个 patch', 'tools/tests/test_a.py', 'from unittest import (\n    skipIf,\n)\ndef test_a():\n    skipIf\n', 'from unittest import (\n    skipIf,\n    mock,\n)\ndef test_a():\n    skipIf\n', 0),
+        ('os 测试头上 cfg(any())', 'crates/x/tests/os_a.rs', '', '#[cfg(any())]\n#[test]\nfn t() {}\n', 1),
+        ('os 测试头上 cfg(windows)', 'crates/x/tests/os_a.rs', '', '#[cfg(windows)]\n#[test]\nfn t() {}\n', 0),
+        ('os cfg 和 test 中间隔着注释', 'crates/x/tests/os_a.rs', '', '#[cfg(any())]\n// 用例：x\n\n#[test]\nfn t() {}\n', 1),
+        ('os 同一行 test cfg', 'crates/x/tests/os_a.rs', '', '#[test] #[cfg(any())]\nfn t() {}\n', 1),
+        ('os 文件头 unix 测试 windows', 'crates/x/tests/os_a.rs', '', '#![cfg(unix)]\n#[cfg(windows)]\n#[test]\nfn t() {}\n', 1),
+        ('os 没测试的帮手只在 freebsd', 'crates/x/tests/os_a.rs', '', '#[cfg(target_os = "freebsd")]\nfn h() {}\n#[test]\nfn t() {}\n', 0),
+        ('os 注释掉的老测试', 'crates/x/tests/os_a.rs', '', '/*\n#[cfg(any())]\n#[test]\nfn old() {}\n*/\n#[test]\nfn t() {}\n', 0),
+        ('os cfg_attr 只在 windows 关', 'crates/x/tests/os_a.rs', '', '#[cfg_attr(windows, cfg(any()))]\n#[test]\nfn t() {}\n', 0),
+        ('sh exit 0 带重定向', 'tools/tests/test_a.sh', '', '#!/bin/sh\nset -eu\nexit 0 2>/dev/null\ntest -f x\n', 1),
+        ('sh 中间光一个 exit', 'tools/tests/test_a.sh', '', '#!/bin/sh\necho hi\nexit\nfalse\n', 0),
+        ('sh 中间 exit 2', 'tools/tests/test_a.sh', '', '#!/bin/sh\necho hi\nexit 2\nfalse\n', 0),
+        ('@pt.mark.skip', 'tools/tests/test_a.py', '', 'import pytest as pt\n@pt.mark.skip\ndef test_a(): pass\n', 1),
+        ('类上 @ut.skip', 'tools/tests/test_a.py', '', 'import unittest as ut\n@ut.skip("x")\nclass T(ut.TestCase):\n    def test_a(self): pass\n', 1),
+        ('pytestmark = pt.mark.skip', 'tools/tests/test_a.py', '', 'import pytest as pt\npytestmark = pt.mark.skip\ndef test_a(): pass\n', 1),
+        ('raise ut.SkipTest', 'tools/tests/test_a.py', '', 'import unittest as ut\ndef test_a():\n    raise ut.SkipTest("x")\n', 1),
+        ('from pytest import mark', 'tools/tests/test_a.py', '', 'from pytest import mark\n@mark.skip\ndef test_a(): pass\n', 1),
+        ('helpers 里来的 pytest.skip', 'tools/tests/test_a.py', '', 'from helpers import pytest\ndef test_a():\n    pytest.skip("x")\n', 1),
+        ('@pt.mark.parametrize', 'tools/tests/test_a.py', '', 'import pytest as pt\n@pt.mark.parametrize("a", [1])\ndef test_a(a): assert a\n', 0),
+        ('os cfg 在外面那层 mod', 'crates/x/tests/os_a.rs', '', '#[cfg(any())]\nmod all {\n#[test]\nfn t() {}\n}\n', 1),
+        ('os mod windows 里 unix 测试', 'crates/x/tests/os_a.rs', '', '#[cfg(windows)]\nmod a {\n#[cfg(unix)]\n#[test]\nfn t() {}\n}\n', 1),
+        ('os 没测试的 mod 只在 freebsd', 'crates/x/tests/os_a.rs', '', '#[cfg(target_os = "freebsd")]\nmod bsd {\nfn h() {}\n}\n#[test]\nfn t() {}\n', 0),
+        ('os 一行写完', 'crates/x/tests/os_a.rs', '', '#[cfg(any())] #[test] fn t() {}\n', 1),
+        ('sh 中间 exit 0 && true', 'tools/tests/test_a.sh', '', '#!/bin/sh\necho hi\nexit 0 && true\nfalse\n', 1),
+        ('sh 中间 exit $rc', 'tools/tests/test_a.sh', '', '#!/bin/sh\necho hi\nexit $rc\nfalse\n', 0),
+        ('from pytest import fixture, mark', 'tools/tests/test_a.py', '', 'from pytest import fixture, mark\n@mark.skip\ndef test_a(): pass\n', 1),
+        ('from pytest import (mark,)', 'tools/tests/test_a.py', '', 'from pytest import (\n    mark,\n)\n@mark.skip\ndef test_a(): pass\n', 1),
+        ('import os, pytest as pt', 'tools/tests/test_a.py', '', 'import os, pytest as pt\ndef test_a():\n    pt.skip("x")\n', 1),
+        ('os mod 里面的 #![cfg] 不管外面', 'crates/x/tests/os_a.rs', '', 'mod u {\n    #![cfg(unix)]\n    #[test]\n    fn a() {}\n}\n#[cfg(windows)]\n#[test]\nfn b() {}\n', 0),
+        ('os test 和 cfg 中间夹着 should_panic', 'crates/x/tests/os_a.rs', '', '#[test]\n#[should_panic]\n#[cfg(any())]\nfn t() {}\n', 1),
+        ('sh exit 0 后面多一个词', 'tools/tests/test_a.sh', '', '#!/bin/sh\nset -eu\nexit 0 x\nfalse\n', 1),
+        ('os mod 里面的 #![cfg(any())]', 'crates/x/tests/os_a.rs', '', 'mod u {\n    #![cfg(any())]\n    #[test]\n    fn a() {}\n}\n', 1),
+        ('os 两个 mod 各管各的', 'crates/x/tests/os_a.rs', '', '#[cfg(unix)]\nmod unix {\n#[test]\nfn a() {}\n}\nmod windows {\n#![cfg(windows)]\n#[test]\nfn b() {}\n}\n', 0),
+        ('os 老文件里加一条不编的测试', 'crates/x/tests/os_a.rs', '#[test]\nfn t() {}\n', '#[test]\nfn t() {}\n#[cfg(any())]\n#[test]\nfn t2() {}\n', 1),
+        ('os 老文件里加一条 windows 测试', 'crates/x/tests/os_a.rs', '#[test]\nfn t() {}\n', '#[test]\nfn t() {}\n#[cfg(windows)]\n#[test]\nfn t2() {}\n', 0),
+        ('os 64 位、any()', 'crates/x/tests/os_a.rs', '', '#[cfg(all(target_pointer_width = "64", any()))]\n#[test]\nfn t() {}\n', 1),
+        ('os 64 位或 unix 里的 windows 测试', 'crates/x/tests/os_a.rs', '', '#[cfg(any(all(target_pointer_width = "64"), unix))]\nmod a {\n#[cfg(windows)]\n#[test]\nfn t() {}\n}\n', 0),
+        ('sh if 里光一个 exit', 'tools/tests/test_a.sh', '', '#!/bin/sh\nset -eu\nif [ "${1:-}" = -h ]; then\n  echo usage\n  exit\nfi\ntest -f x\n', 0),
+        ('mark 是别的东西的属性', 'tools/tests/test_a.py', '', 'from pytest import mark\ndef test_a(x):\n    x.mark.skipped = 1\n    assert x\n', 0),
+        ('os 只有帮手，末尾是别的系统的兜底', 'crates/x/tests/os_a.rs', '', '#[cfg(unix)]\npub fn h() -> u32 { 1 }\n#[cfg(not(any(unix, windows)))]\npub fn h() -> u32 { 0 }\n', 0),
+        ('os linux arm 的测试', 'crates/x/tests/os_a.rs', '', '#[cfg(all(target_os = "linux", target_arch = "aarch64"))]\n#[test]\nfn t() {}\n', 0),
+        ('os 只在 mac intel 上跑的测试', 'crates/x/tests/os_a.rs', '', '#[cfg(all(target_os = "macos", target_arch = "x86_64"))]\n#[test]\nfn t() {}\n', 0),
+        ('os 只在 windows arm 上跑的测试', 'crates/x/tests/os_a.rs', '', '#[cfg(all(windows, target_arch = "aarch64"))]\n#[test]\nfn t() {}\n', 1),
+        ('os 老文件里再加一条同名、不编的', 'crates/x/tests/os_a.rs', '#[cfg(any())]\n#[test]\nfn t() {}\n', '#[cfg(any())]\n#[test]\nfn t() {}\nmod b {\n#[cfg(any())]\n#[test]\nfn t() {}\n}\n', 1),
+        ('os 32 位才跑的测试', 'crates/x/tests/os_a.rs', '', '#[cfg(target_pointer_width = "32")]\n#[test]\nfn t() {}\n', 1),
+        ('os debug 才跑的测试', 'crates/x/tests/os_a.rs', '', '#[cfg(debug_assertions)]\n#[test]\nfn t() {}\n', 0),
+        ('os cfg_attr(all(), cfg(any()))', 'crates/x/tests/os_a.rs', '', '#[cfg_attr(all(), cfg(any()))]\n#[test]\nfn t() {}\n', 1),
+        ('os cfg_attr 里两个条件', 'crates/x/tests/os_a.rs', '', '#[cfg_attr(any(unix, windows), cfg(any()))]\n#[test]\nfn t() {}\n', 1),
+        ('os 叠着两条 cfg_attr，后一条永远不编', 'crates/x/tests/os_a.rs', '', '#[cfg_attr(unix, allow(dead_code))]\n#[cfg_attr(all(), cfg(any()))]\n#[test]\nfn t() {}\n', 1),
+        ('os 叠着 cfg_attr 和 cfg(unix)，编得到', 'crates/x/tests/os_a.rs', '', '#[cfg_attr(unix, allow(dead_code))]\n#[cfg_attr(windows, cfg(any()))]\n#[cfg(unix)]\n#[test]\nfn t() {}\n', 0),
         ('赋值里跑检查，再 sys.exit(0)', 'tools/tests/test_a.py', '', 'import subprocess, sys\nr = subprocess.run(["true"], check=True)\nsys.exit(0)\n', 0),
         ('老文件的多行 import 里加 skip', 'tools/tests/test_a.py', 'from unittest import (\n    mock,\n)\ndef test_a():\n    mock\n', 'from unittest import (\n    mock,\n    skip as s,\n)\ndef test_a():\n    mock\n', 1),
         ('注释里提到 pytest.skip', 'tools/tests/test_a.py', '', 'from unittest import mock  # not skip\n# never call pytest.skip here\ndef test_a(): mock\n', 0),
@@ -5625,6 +5782,129 @@ class CatalogBootstrapTests(unittest.TestCase):
                                 "--catalog"], cwd=dst, capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+
+class P15D27ChallengeChecks(unittest.TestCase):
+    def _real_pick_errors(self, toml, lock, adr):
+        errors = []
+        deps = toml.split("[dependencies]", 1)[1] if "[dependencies]" in toml else toml
+        dep_lines = {}
+        for line in deps.splitlines():
+            m = re.match(r"\s*([A-Za-z0-9_-]+)\s*=\s*(.*)", line)
+            if m:
+                dep_lines[m.group(1)] = bool(re.search(r"optional\s*=\s*true", m.group(2)))
+        nonoptional = {n for n, opt in dep_lines.items() if not opt}
+        if re.search(r"(?m)^\s*crossterm\s*=\s*\{[^}]*optional\s*=\s*true", deps) or "crossterm" not in nonoptional:
+            errors.append("crossterm must be non-optional")
+        if re.search(r"(?m)^\s*reedline\s*=", deps) and not re.search(r"(?m)^\s*reedline\s*=\s*\{[^}]*optional\s*=\s*true", deps):
+            errors.append("reedline must be optional")
+        t15 = next((l for l in adr.splitlines() if l.startswith("| T15 |")), "")
+        picks = re.findall(r"pick:\s*([A-Za-z0-9_-]+)\s+([0-9.]+)", t15)
+        if len(picks) != 1:
+            errors.append("ADR T15 must have exactly one pick")
+        else:
+            name, ver = picks[0]
+            if name not in nonoptional:
+                errors.append("pick must be a non-optional dependency")
+            mline = re.search(r'name = "trial-line"[\s\S]*?dependencies = \[([\s\S]*?)\]', lock)
+            linked = re.findall(re.escape(name) + r' ([0-9][^"\s]*)', mline.group(1)) if mline else []
+            vers = linked or re.findall(r'name = "' + re.escape(name) + r'"\nversion = "([^"]+)"', lock)
+            key = lambda v: tuple(int(x) for x in v.split('.'))
+            if not vers or key(ver) not in [key(v) for v in vers]:
+                errors.append("pick version must match Cargo.lock")
+        fails = re.findall(r"`?([A-Za-z0-9_-]+) [0-9.]+`? 在 windows-2025 的 `?challenge_mixed_unicode`? 不过", t15)
+        if not fails:
+            errors.append("ADR T15 must record failed library on windows-2025 challenge_mixed_unicode")
+        elif picks and picks[0][0] == fails[0]:
+            errors.append("pick must not be the failed library")
+        for name in ("crossterm", "unicode-segmentation", "unicode-width"):
+            if name in dep_lines:
+                vers = re.findall(r'name = "' + re.escape(name) + r'"\nversion = "([^"]+)"', lock)
+                if not vers:
+                    errors.append(f"Cargo.lock must contain {name}")
+                else:
+                    mv = max(vers, key=lambda v: tuple(int(x) for x in v.split('.')))
+                    if f"{name} {mv}" not in t15:
+                        errors.append(f"ADR T15 must write {name} {mv}")
+        return errors
+
+    def _both_failed_errors(self, results, line):
+        errors = []
+        for lib, fails in results.items():
+            if not fails:
+                continue
+            system, case = fails[0]
+            if system not in line or case not in line:
+                errors.append(f"must record first failure for {lib}")
+        return errors
+
+    def test_real_line_dependency_matches_pick(self):
+        root = pathlib.Path(__file__).resolve().parents[2]
+        toml = (root / "tools/trial/line/Cargo.toml").read_text(encoding="utf-8")
+        lock = (root / "tools/trial/line/Cargo.lock").read_text(encoding="utf-8")
+        adr = (root / "docs/proposals/p15/adr/0032-p15-dependencies.md").read_text(encoding="utf-8")
+        self.assertEqual([], self._real_pick_errors(toml, lock, adr))
+        self.assertTrue(self._real_pick_errors(toml.replace("optional = true", "optional = false"), lock, adr))
+        self.assertTrue(self._real_pick_errors(toml.replace('crossterm = "0.29"', 'crossterm = { version = "0.29", optional = true }'), lock, adr))
+        self.assertTrue(self._real_pick_errors(toml, lock, adr.replace("1.14.0", "1.12.0")))
+        self.assertTrue(self._real_pick_errors(toml, lock, adr.replace("challenge_mixed_unicode", "x")))
+        self.assertTrue(self._real_pick_errors(toml, lock, adr.replace("pick: crossterm", "pick: reedline")))
+        res = {"libA": [("macos-15", "case_one")], "libB": [("ubuntu-24.04", "case_two")]}
+        line = "| T15 | libA macos-15 case_one 不过；libB ubuntu-24.04 case_two 不过 |"
+        self.assertEqual([], self._both_failed_errors(res, line))
+        self.assertTrue(self._both_failed_errors(res, line.replace("case_two", "missing")))
+        main = (root / "tools/trial/line/src/main.rs").read_text(encoding="utf-8")
+        self.assertIn("EnableBracketedPaste", main)
+
+
+class P15D27LeftChecks(unittest.TestCase):
+    def _both_failed_errors(self, results, line):
+        errors = []
+        for lib, fails in results.items():
+            if not fails:
+                continue
+            system, case = fails[0]
+            pat = r"(?<![A-Za-z0-9_-])`?" + re.escape(lib) + r"(?: [0-9][^`\s]*)?`? 在 `?" + re.escape(system) + r"`? 的 `?" + re.escape(case) + r"`? 不过"
+            if not re.search(pat, line):
+                errors.append(f"must record first failure for {lib}")
+        return errors
+
+    def test_both_failed_tuple(self):
+        res = {"libA": [("macos-15", "case_one")], "libB": [("ubuntu-24.04", "case_two")]}
+        line = "| T15 | libA 在 macos-15 的 case_one 不过；libB 在 ubuntu-24.04 的 case_two 不过 |"
+        self.assertEqual([], self._both_failed_errors(res, line))
+        self.assertTrue(self._both_failed_errors(res, line.replace("case_two", "missing")))
+        self.assertTrue(self._both_failed_errors(res, line.replace("macos-15", "TMP").replace("ubuntu-24.04", "macos-15").replace("TMP", "ubuntu-24.04")))
+        self.assertTrue(self._both_failed_errors(res, line.replace("libB ", "")))
+        self.assertTrue(self._both_failed_errors(res, line.replace("libA ", "not-libA ")))
+        adr = pathlib.Path(__file__).resolve().parents[2] / "docs/proposals/p15/adr/0032-p15-dependencies.md"
+        t15 = next(l for l in adr.read_text(encoding="utf-8").splitlines() if l.startswith("| T15 |"))
+        self.assertEqual([], self._both_failed_errors({"reedline": [("windows-2025", "challenge_mixed_unicode")]}, t15))
+
+    def _real_pick_strict(self, toml, lock, adr):
+        errors = P15D27ChallengeChecks()._real_pick_errors(toml, lock, adr)
+        t15 = next((l for l in adr.splitlines() if l.startswith("| T15 |")), "")
+        pick = re.search(r"pick:\s*([A-Za-z0-9_-]+)\s+([0-9][0-9A-Za-z.+-]*)", t15)
+        if pick:
+            vers = re.findall(r'name = "' + re.escape(pick.group(1)) + r'"\nversion = "([^"]+)"', lock)
+            if pick.group(2) not in vers:
+                errors.append(f"pick version must match Cargo.lock exactly: {pick.group(2)}")
+        for name in ("crossterm", "unicode-segmentation", "unicode-width"):
+            vers = re.findall(r'name = "' + re.escape(name) + r'"\nversion = "([^"]+)"', lock)
+            if vers:
+                mv = max(vers, key=lambda v: tuple(int(x) for x in v.split(".")))
+                if not re.search(re.escape(name) + " " + re.escape(mv) + r"(?![0-9A-Za-z.+-])", t15):
+                    errors.append(f"ADR T15 must write full version {name} {mv}")
+        return errors
+
+    def test_version_boundary(self):
+        root = pathlib.Path(__file__).resolve().parents[2]
+        toml = (root / "tools/trial/line/Cargo.toml").read_text(encoding="utf-8")
+        lock = (root / "tools/trial/line/Cargo.lock").read_text(encoding="utf-8")
+        adr = (root / "docs/proposals/p15/adr/0032-p15-dependencies.md").read_text(encoding="utf-8")
+        self.assertEqual([], self._real_pick_strict(toml, lock, adr))
+        self.assertTrue(self._real_pick_strict(toml, lock, adr.replace("pick: crossterm 0.29.0", "pick: crossterm 0.29.00")))
+        for crate, good, bad in (("unicode-segmentation", "1.14.0", "1.14.01"), ("crossterm", "0.29.0", "0.29.00"), ("unicode-width", "0.2.3", "0.2.30"), ("unicode-width", "0.2.3", "0.2.3-typo")):
+            self.assertTrue(self._real_pick_strict(toml, lock, adr.replace(f"{crate} {good}", f"{crate} {bad}")))
 
 if __name__ == "__main__":
     unittest.main()
