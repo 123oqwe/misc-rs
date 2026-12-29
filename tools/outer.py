@@ -409,7 +409,6 @@ def _read_seam_log(seam_dir, name):
             except OSError:
                 pass
     return None
-
 def _parse_log(text):
     if text:
         text = text.replace("\\", "/")
@@ -545,7 +544,6 @@ def _strip_code(text, keep_strings=False, drop_cfg_test=True):
             pos = j
         s = "".join(res)
     return s
-
 def area_patterns(reg):
     return reg.get("areas") or {}
 
@@ -2079,6 +2077,8 @@ def cmd_mine(a, root):
             pres, why = run_python_test(root, py[0], py[1], py[2], a.on, name=name)
             if why:
                 continue
+            if pres and pres.get("output"):
+                sys.stdout.write(pres["output"]); sys.stdout.flush()
             res = pres
         if e.get("card") == tid and (own_unmerged or tid not in merged) and res is not None:
             run_commit = data.get("commit") if isinstance(data, dict) else None
@@ -2120,6 +2120,8 @@ def cmd_mine(a, root):
             pres, why = run_python_test(root, py[0], py[1], py[2], a.on, name=name)
             if why:
                 continue
+            if pres and pres.get("output"):
+                sys.stdout.write(pres["output"]); sys.stdout.flush()
             res = pres
         if res is None:
             errors.append(f'"{name}" did not run')
