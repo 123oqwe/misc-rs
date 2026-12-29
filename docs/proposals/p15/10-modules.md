@@ -172,7 +172,7 @@
 打字聊天；批准菜单；收后台消息；粘贴多行算一条。只在终端里才开输入行，管道、脚本照旧一行一条。
 
 - **怎么做**：第 10.2 节 斜杠命令 {#base-10-2}；第 13 节 命令行 {#base-13}；第 15 节 对话里的收尾、消息、总停、批准 {#base-15}。用一部分：`crossterm`（读键）、`unicode-segmentation`、`unicode-width`。要写的：输入行（照决定 0032 的读键规则）；菜单、命令、收信、收工，约 500 行。
-- **在哪测**：`linux`；`macos`（B37 B38 B17 B28 B33 B34 B44）；`windows`（B37 B38 B17 B28 B33 B34 B44）。11 个测试文件，149 个用例：正常 85、出错 28、断电 11、不许误伤 25。
+- **在哪测**：`linux`；`macos`（B37 B38 B17 B28 B33 B34 B44）；`windows`（B37 B38 B17 B28 B33 B34 B44）。11 个测试文件，150 个用例：正常 85、出错 28、断电 11、不许误伤 26。
 - **先失败的**，如：`sigterm_restores_terminal`、`killed_with_a_queued_line_keeps_it_in_history`、`result_file_is_never_half_written`、`sandbox_shell_told_to_use_tool`、`session_shell_denied_says_how`、`private_chat_not_in_history`。
 - **不许误伤**，如：`own_terminal_is_the_user`、`sandbox_shell_can_still_list`、`half_typed_text_survives_message`。
 - **做完的标准**：
