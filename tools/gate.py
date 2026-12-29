@@ -748,11 +748,15 @@ def provenance_errors(nightly_text, release_text):
         for key, lines in suite_jobs:
             steps = _steps(lines)
             for si, step in enumerate(steps):
-                if not any(re.search(r"cargo nextest run --workspace --all-targets", l) for l in step): continue
-                if any(re.match(r"^\s*(?:-\s+)?if:", l) for l in step): errors.append(f"nightly.yml: {key} 的全套测试步骤带了 if: 只在一个系统上跑"); continue
+                if not any(re.search(r"cargo nextest run --workspace --all-targets", l) for l in step):
+                    continue
+                if any(re.match(r"^\s*(?:-\s+)?if:", l) for l in step):
+                    errors.append(f"nightly.yml: {key} 的全套测试步骤带了 if: 只在一个系统上跑")
+                    continue
                 if any("OA_SUITE_RED=yes" in l for l in step):
                     guard = next((st for st in steps[si + 1:] if any('[ "${OA_SUITE_RED:-no}" = no ]' in l for l in st)), None)
-                    if guard is None or any(re.match(r"^\s*(?:-\s+)?(?:if:|continue-on-error:\s*true)", l) for l in guard): errors.append(f"nightly.yml: {key} 的全套失败后没有无条件的判红步骤")
+                    if guard is None or any(re.match(r"^\s*(?:-\s+)?(?:if:|continue-on-error:\s*true)", l) for l in guard):
+                        errors.append(f"nightly.yml: {key} 的全套失败后没有无条件的判红步骤")
         for platform in required:
             if not any(platform in _job_matrix_oses(v) for _, v in suite_jobs):
                 errors.append(f"nightly.yml: 缺 {platform} 全套")
@@ -2084,14 +2088,8 @@ def _scene_due_cases(root, stage):
                     ids[sysname].append(sid)
             elif other_os:
                 excluded[sysname].append(sid)
-    bp = pathlib.Path(root) / "docs" / "tasks" / "blocks.json"
-    if bp.is_file():
-        reg = json.loads(bp.read_text(encoding="utf-8")); assert isinstance(reg, dict), "blocks.json is not an object"
-        for o in [x for x in reg.get("outer") or [] if isinstance(x, dict) and x.get("level") == "eval" and rank(x.get("stage")) is not None and rank(x.get("stage")) <= current and isinstance(x.get("name"), str)]:
-            sid, fn, tests = f"outer:{o.get('card')}", o["name"], [str(t) for t in ((cards.get(o.get("card")) or {}).get("tests") or []) if isinstance(t, str)]
-            for sn in ("linux", "macos", "windows"):
-                if (sid, fn) not in result[sn]: result[sn].append((sid, fn)); ids[sn] += [sid] if sid not in ids[sn] else []
-                real_model[sn].add((sid, fn)); cases_meta[(sid, fn)] = {"card": o.get("card"), "tests": tests, "where": "batch:outer", "python": False}
+    op = pathlib.Path(__file__).resolve().with_name("outer.py")
+    runpy.run_path(str(op))["add_due_eval"](root, stage, result, ids, real_model, cases_meta)
     return {"due": result, "scene_ids": ids, "not_due": not_due, "not_applicable": excluded, "real_model": real_model, "cases": cases_meta}
 def _progressive_raw_states(text):
     out = {}
@@ -4770,6 +4768,7 @@ def selftest_command(argv):
         print(f"selftest: no {tests}", file=sys.stderr)
         return 1
     return subprocess.run([sys.executable, "-I", str(tests), *selectors], cwd=root).returncode
+
 
 def outer_eval_lines(root, merged=None):
     bp = pathlib.Path(root) / "docs/tasks/blocks.json"

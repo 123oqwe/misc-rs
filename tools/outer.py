@@ -262,6 +262,45 @@ def classify_result(res, name, commit=None, expected_commit=None):
     return {"state": "blocked", "reason": f"unknown status {status}"}
 def classify_red(res, name, commit=None, expected_commit=None):
     return classify_result(res, name, commit, expected_commit)
+
+def due_eval_entries(root, stage):
+    ranks = {"0": 0, "1": 1, "2A": 2, "2B": 3, "3": 4, "4": 5, "A": 6, "5": 7, "B": 8}
+    current = ranks.get(stage)
+    if current is None:
+        return []
+    bp = pathlib.Path(root) / "docs/tasks/blocks.json"
+    if not bp.is_file():
+        return []
+    reg = json.loads(bp.read_text(encoding="utf-8"))
+    if not isinstance(reg, dict):
+        raise ValueError("blocks.json is not an object")
+    cards = load_cards(pathlib.Path(root))
+    out = []
+    for o in reg.get("outer") or []:
+        if not isinstance(o, dict) or o.get("level") != "eval":
+            continue
+        sr = ranks.get(str(o.get("stage") or ""))
+        if sr is None or sr > current or not isinstance(o.get("name"), str):
+            continue
+        cid, fn = o.get("card"), o["name"]
+        card = cards.get(cid) or {}
+        tests = [str(t) for t in (card.get("tests") or []) if isinstance(t, str)]
+        case = next((c for c in card.get("cases") or [] if isinstance(c, dict) and c.get("name") == fn), {})
+        where = str(case.get("where") or (f"test:{tests[0]}" if tests else "test:"))
+        out.append((f"outer:{cid}", fn, cid, tests, where))
+    return out
+
+
+def add_due_eval(root, stage, result, ids, real_model, cases_meta):
+    for sid, fn, cid, tests, where in due_eval_entries(root, stage):
+        for sn in ("linux", "macos", "windows"):
+            if (sid, fn) not in result[sn]:
+                result[sn].append((sid, fn))
+            if sid not in ids[sn]:
+                ids[sn].append(sid)
+            real_model[sn].add((sid, fn))
+            cases_meta[(sid, fn)] = {"card": cid, "tests": tests, "where": where, "python": False}
+
 def eval_lines(root, merged=None):
     root = pathlib.Path(root)
     reg = load_registry(root)
