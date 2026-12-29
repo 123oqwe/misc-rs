@@ -606,7 +606,7 @@ def _strip_yaml_comments(text):
             block_indent = dm.end() if dm else indent
     return "\n".join(out)
 def _run_contains(lines, needle):
-    pattern = re.compile( r"^(?: {6}- run:| {8}run:)\s*" + re.escape(needle) + r"(?:\s+--locked)?(?:\s+--no-tests=(?:fail|pass))?(?:\s+--profile ci)?(?:\s+--config-file\s+\S+)?(?:\s+\|\|\s+echo\s+\"OA_SUITE_RED=yes\"\s+>>\s+\"\$GITHUB_ENV\")?\s*$")
+    pattern = re.compile( r"^(?: {6}- run:| {8}run:)\s*" + re.escape(needle) + r"(?:\s+--locked)?(?:\s+--no-tests=fail)?(?:\s+--profile ci)?(?:\s+--config-file\s+\S+)?(?:\s+\|\|\s+echo\s+\"OA_SUITE_RED=yes\"\s+>>\s+\"\$GITHUB_ENV\")?\s*$")
     return any(pattern.match(line) for line in lines)
 def _parse_yaml_list(lines, start, key_indent, rest):
     rest = rest.strip()
@@ -745,10 +745,15 @@ def provenance_errors(nightly_text, release_text):
         errors.append("nightly.yml: 缺三系统全套测试命令")
     else:
         for key, lines in suite_jobs:
-            for step in _steps(lines):
+            steps = _steps(lines)
+            for si, step in enumerate(steps):
                 if any(re.search(r"cargo nextest run --workspace --all-targets", l) for l in step):
                     if any(re.match(r"^\s*(?:-\s+)?if:", l) for l in step):
                         errors.append(f"nightly.yml: {key} 的全套测试步骤带了 if: 只在一个系统上跑")
+                    if any("OA_SUITE_RED=yes" in l for l in step):
+                        guard = next((st for st in steps[si + 1:] if any('[ "${OA_SUITE_RED:-no}" = no ]' in l for l in st)), None)
+                        if guard is None or any(re.match(r"^\s*(?:-\s+)?(?:if:|continue-on-error:\s*true)", l) for l in guard):
+                            errors.append(f"nightly.yml: {key} 的全套失败后没有无条件的判红步骤")
         for platform in required:
             if not any(platform in _job_matrix_oses(v) for _, v in suite_jobs):
                 errors.append(f"nightly.yml: 缺 {platform} 全套")
