@@ -1753,6 +1753,7 @@
       "owns": [],
       "tests": [
         "tools/tests/test_checks.py",
+        "tools/tests/test_selftest_parallel.py",
         "tools/selftest.sh",
         "tools/rails_selftest.sh",
         "tools/card_id.sh",
