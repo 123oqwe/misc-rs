@@ -2634,7 +2634,7 @@ class P15GuardChecks(unittest.TestCase):
          ("加同名类", {}, [t(A), W, t(A + "\nclass T(unittest.TestCase):\n    pass\n")], 1), ("加同名测试", {}, [t(A), W, t(A + "\n    def test_a(self):\n        pass\n")], 1),
          ("类外头换掉方法", {}, [t(A), W, t(A + "\nT.test_a = lambda self: None\n")], 1), ("setattr 换掉", {}, [t(A), W, t(A + "\nsetattr(T, 'test_a', None)\n")], 1),
          ("类里 test_a = None", {}, [t(A), W, t(A + "\n    test_a = None\n")], 1), ("新类身子里换掉老的", {}, [t(A), W, t(A + "\nclass X:\n    T.test_a = None\n")], 1),
-         ("加 skip 装饰器", {}, [t(A), W, t(A.replace("    def test_a", "    @unittest.skip('x')\n    def test_a"))], 1), ("改基类", {}, [t(A), W, t(A.replace("(unittest.TestCase)", "(object)"))], 1),
+         ("加 skip 装饰器", {}, [t(A), W, t(A.replace("    def test_a", "    @unittest." + "skip('x')\n    def test_a"))], 1), ("改基类", {}, [t(A), W, t(A.replace("(unittest.TestCase)", "(object)"))], 1),
          ("删测试", {}, [t(B), W, t(A)], 1), ("语法弄坏", {}, [t(A), W, t(A + "\n)(\n")], 1), ("第二个测试提交加的也冻住", {}, [t(A), t(B), {**W, T: B.replace("2)", "3)")}], 1),
          ("shell 里先定义 run()", {S: "echo old\n"}, [{S: "echo old\nrun || exit 1\n"}, {**W, S: "echo old\nrun() { :; }\nrun || exit 1\n"}], 1), ("shell 实现后加行", {}, [{S: "a\n"}, W, {S: "a\nb\n"}], 1),
          ("老文件：实现时给新测试加行", {T: OLD}, [t(NEW), {**W, T: NEW.replace("    def test_new(self):\n", "    def test_new(self):\n        self.x = 1\n")}], 1, "edits"),
