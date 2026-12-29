@@ -2043,6 +2043,27 @@ class P15GuardChecks(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("docs/proposals/p15/how-checked.json", out)
 
+    def test_scaffold_how_change_wiring_both_scripts(self):
+        def run(named):
+            with tempfile.TemporaryDirectory() as tmp:
+                card = self.card("P15-A02", owns=["crates/a/src/a.rs"], edits=["crates/a/tests/x.rs"],
+                                 tests=["crates/a/tests/x.rs"])
+                card["how"]["change"] = ([{"file": "crates/a/tests/x.rs", "at": "want", "to": "x"}] if named else [])
+                old = "fn want() -> i32 {\n42\n}\n#[test]\nfn t() { assert_eq!(f(), want()); }\n"
+                self.mk_repo(tmp, {"crates/a/src/a.rs": "old\n", "crates/a/tests/x.rs": old}, [card])
+                write(tmp, "crates/a/tests/x.rs", old.replace("42", "43"))
+                self.commit(tmp)
+                write(tmp, "crates/a/src/a.rs", "impl\n")
+                self.commit(tmp)
+                r1 = self.run_tool(tmp, "check_paths.py", "P15-A02")
+                r2 = self.run_tool(tmp, "check_tdd.py", "P15-A02")
+                return r1.returncode, r2.returncode, r1.stdout + r1.stderr + r2.stdout + r2.stderr
+        c1, c2, out = run(True)
+        self.assertEqual((c1, c2), (0, 0), out)
+        c1, c2, out = run(False)
+        self.assertEqual((c1, c2), (1, 1), out)
+        self.assertIn("helper value changed or removed in want", out)
+
     def test_no_lane_scratch_in_main(self):
         with tempfile.TemporaryDirectory() as tmp:
             card = self.card("P15-A02", tests=["crates/a/tests/new.rs"], owns=["crates/a/src/a.rs"])
@@ -5541,6 +5562,18 @@ class FreezeChecks(unittest.TestCase):
             if "allow_funcs" in kw: kw["allow_funcs"] = set(kw["allow_funcs"])
             issues = self.g(old, new, path="crates/x/tests/a.rs", **kw)
             self.assertEqual(bool(issues), bool(red), (name, issues))
+            if red:
+                self.assertTrue(any("helper value changed or removed in " in i or "let literal changed or removed" in i or "raw literal changed or removed" in i for i in issues), (name, issues))
+            self.assertTrue(not any("Traceback" in i for i in issues))
+
+    def test_existing_test_files_unchanged_report_zero(self):
+        root = TOOLS.parent
+        files = sorted(set(root.glob("crates/*/tests/**/*.rs")) | set(root.glob("tests/*/tests/**/*.rs")))
+        self.assertTrue(files)
+        for f in files:
+            rel = f.relative_to(root).as_posix()
+            text = f.read_text(encoding="utf-8", errors="replace")
+            self.assertEqual(self.g(text, text, path=rel), [], rel)
 
     def test_scaffold_for_parses_how_change(self):
         cp = runpy.run_path(str(TOOLS / "check_paths.py"))
@@ -5554,8 +5587,7 @@ class FreezeChecks(unittest.TestCase):
         self.assertEqual(cp["scaffold_for"](card, "crates/a/tests/a.rs"),
                          {"want", "globbed", "loaded_inner", "write_config"})
         self.assertEqual(cp["scaffold_for"](card, "crates/a/tests/b.rs"), {"globbed"})
-        self.assertIn('scaffold=scaffold_for(card, p)', (TOOLS / "check_paths.py").read_text(encoding="utf-8"))
-        self.assertIn('scaffold=CP["scaffold_for"](card, p)', (TOOLS / "check_tdd.py").read_text(encoding="utf-8"))
+
 
 class P15D27ChallengeChecks(unittest.TestCase):
     def _real_pick_errors(self, toml, lock, adr):
