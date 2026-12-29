@@ -89,7 +89,6 @@ def history_state(root):
         return set(), "git history is cut off; set fetch-depth: 0"
     if shallow.strip() == "true":
         return set(), "git history is cut off; set fetch-depth: 0"
-    # 只有一个提交且有外环要判，不把它当成“一条都没到期”
     if n == 1 and load_registry(root).get("outer") and not branch_card(root):
         return set(), "git history is cut off; set fetch-depth: 0"
     _, parents, _ = git(root, "rev-list", "--parents", "-n", "1", "HEAD")
