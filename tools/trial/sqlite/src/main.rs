@@ -191,10 +191,10 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
                 let dst = tmp(&format!("wal-unpinned{i}.db"));
                 copies.push(dst.clone());
                 let mut to = Connection::open(&dst).map_err(|e| e.to_string())?;
+                wait_counter(&cp_moved, &cp_err, moved_before)?;
                 {
                     let b = Backup::new(&live, &mut to).map_err(|e| e.to_string())?;
                     let _ = b.step(1).map_err(|e| e.to_string())?;
-                    wait_counter(&cp_moved, &cp_err, moved_before)?;
                     live.execute("INSERT INTO t(v) VALUES (?1)", [format!("leak{i}")]).map_err(|e| e.to_string())?;
                     finish(&b)?;
                 }
