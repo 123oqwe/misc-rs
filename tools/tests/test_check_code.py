@@ -345,6 +345,12 @@ class CheckCodeTests(unittest.TestCase):
             commit_change(tmp, "tools/tests/test_a.sh", "foo && sleep 5\n")
             self.assertEqual(run_check(tmp).returncode, 1)
 
+    def test_shell_sleep_argument_after_redirection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "sleep >/dev/null 5\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
     def test_shell_sleep_inside_substitution_after_escaped_paren(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
