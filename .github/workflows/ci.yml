@@ -213,6 +213,7 @@ jobs:
         if: steps.card.outputs.id == ''
         env:
           BASE_REF: ${{ github.base_ref }}
+          GH_TOKEN: ${{ github.token }}
         run: python3 -I tools/check_paths.py --no-card --base "origin/$BASE_REF" --head HEAD
       - name: check_tdd.py
         if: steps.card.outputs.id != ''
