@@ -640,9 +640,20 @@ def _func_calls_and_marked(root):
         code = _strip_code(text, keep_strings=False)
         imports = {}
         for mm in re.finditer(r"\buse\s+([^;]+);", code):
-            parts = [x.strip() for x in mm.group(1).split("::")]
-            if len(parts) >= 2 and parts[-1].isidentifier() and parts[-1] != "*":
-                imports[parts[-1]] = parts[-2]
+            txt = mm.group(1).strip()
+            if "{" in txt:
+                pre, rest = txt.split("{", 1)
+                mod = [x for x in pre.split("::") if x][-1] if pre.strip() else ""
+                for item in rest.rsplit("}", 1)[0].split(","):
+                    bits = item.strip().split(" as ")
+                    if bits[0].strip().isidentifier():
+                        imports[bits[-1].strip()] = mod or bits[0].strip()
+            else:
+                parts = [x.strip() for x in txt.split("::")]
+                if len(parts) >= 2 and parts[-1].isidentifier() and parts[-1] != "*":
+                    imports[parts[-1]] = parts[-2]
+        for mm in re.finditer(r"\buse\s+([\w:]+)::(\w+)\s+as\s+(\w+);", code):
+            imports[mm.group(3)] = mm.group(2)
         for lineno, line in enumerate(code.splitlines(), 1):
             for m in re.finditer(r"\b([a-z_][A-Za-z0-9_]*)\s*\(", line):
                 if m.group(1) in imports and (m.start() == 0 or line[m.start()-1] != ":"):
@@ -915,6 +926,7 @@ def scan_errors(root, reg, cards, merged):
     for rel, p in src_files(root):
         text = p.read_text(encoding="utf-8", errors="replace")
         code_all = _strip_code(text, keep_strings=True)
+        code_expr = _strip_code(text, keep_strings=False)
         for lineno, line in enumerate(code_all.splitlines(), 1):
             for m in re.finditer(r'stub!\s*\(\s*"([^"]+)"', line):
                 cid = m.group(1)
@@ -930,14 +942,14 @@ def scan_errors(root, reg, cards, merged):
                 if cid in merged:
                     errors.append(f"{rel}:{lineno}: {cid} is merged but its stub is still there")
                     stub_errors += 1
-        for m in re.finditer(r"\bfn\s+[A-Za-z_][A-Za-z0-9_]*\s*(?:<[^{}]*?>)?\s*\([^)]*\)[^{]*\{([^{}]*)\}", code_all, re.S):
+        for m in re.finditer(r"\bfn\s+[A-Za-z_][A-Za-z0-9_]*\s*(?:<[^{}]*?>)?\s*\([^)]*\)[^{]*\{([^{}]*)\}", code_expr, re.S):
             body = m.group(1).strip()
             if re.fullmatch(r"todo!\s*\([^)]*\)\s*;?", body):
-                ln = code_all[:m.start()].count("\n") + 1
+                ln = code_expr[:m.start()].count("\n") + 1
                 errors.append(f"{rel}:{ln}: empty function uses todo!()")
                 stub_errors += 1
             elif re.fullmatch(r"panic!\s*\(.*\)\s*;?", body, re.S):
-                ln = code_all[:m.start()].count("\n") + 1
+                ln = code_expr[:m.start()].count("\n") + 1
                 errors.append(f"{rel}:{ln}: empty function panics instead of saying not built yet")
                 stub_errors += 1
     for rel in ("tools", "scripts"):
@@ -1686,8 +1698,6 @@ def _proof_lookup(first_tests, name, paths, root):
     if len({(t.get("binary"), t.get("name")) for t in cands}) > 1:
         return None, True
     return cands[0], False
-
-
 def cmd_proof(a, root):
     cards = load_cards(root)
     card = cards.get(a.card)
@@ -1844,8 +1854,6 @@ def cmd_proof(a, root):
     data = {"commit": head, "cases": cases_out}
     out_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return 0
-
-
 def cmd_mine(a, root):
     reg = load_registry(root)
     cards = load_cards(root)
@@ -1937,8 +1945,6 @@ def cmd_mine(a, root):
     for line in infos:
         print(line)
     return 1 if errors else 0
-
-
 def cmd_scan(a, root):
     reg = load_registry(root)
     cards = load_cards(root)
@@ -1952,8 +1958,6 @@ def cmd_scan(a, root):
     if stub_errors == 0:
         print("ok stubs_say_not_yet")
     return 1 if errors else 0
-
-
 def _bridge_rows(root):
     p = pathlib.Path(__file__).resolve().parent.parent / "docs/proposals/p15/check_how.py"
     if p.is_file():
@@ -1967,8 +1971,6 @@ def _bridge_rows(root):
                  first_due="3", selector=f"test_bridge_{n}", file="tests/scenarios/tests/outer_x45.rs",
                  systems=list(ALL_OS), groups=["real"], goal="g", negative="n", evidence_schema="job-v2")
             for n in names]
-
-
 def cmd_report(a, root):
     reg = load_registry(root)
     cards = load_cards(root)
@@ -2063,8 +2065,6 @@ def cmd_report(a, root):
                 ret = 1
         print(f"block/{pid} {state} {desc}")
     return ret
-
-
 def main(argv=None):
     ap = argparse.ArgumentParser(description="外环检查核对")
     ap.add_argument("--root", default=os.environ.get("REPO_ROOT") or str(DEFAULT_ROOT))
