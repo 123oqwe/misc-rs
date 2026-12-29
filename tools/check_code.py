@@ -62,7 +62,103 @@ def _changed(root, base, head):
     return use_base, {p: v for p, v in files.items() if v}, removed
 
 
+def _shell_sub_end(line, start):
+    depth, i, quote = 1, start, None
+    while i < len(line):
+        c = line[i]
+        if quote:
+            if c == "\\" and quote in ('"', '`') and i + 1 < len(line):
+                i += 2
+                continue
+            if c == quote:
+                quote = None
+            i += 1
+            continue
+        if c in ("'", '"', '`'):
+            quote = c
+            i += 1
+            continue
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return len(line)
+
+
+def _shell_code(line):
+    out = []
+    quote = None
+    i = 0
+    while i < len(line):
+        c = line[i]
+        if quote == "'":
+            if c == "'":
+                quote = None
+            i += 1
+            continue
+        if quote == '"':
+            if c == "\\" and i + 1 < len(line):
+                i += 2
+                continue
+            if c == '"':
+                quote = None
+                i += 1
+                continue
+            if line.startswith("$(", i):
+                end = _shell_sub_end(line, i + 2)
+                inner = line[i + 2:end - 1] if line[end - 1:end] == ")" else line[i + 2:end]
+                out.append("(" + _shell_code(inner) + ")")
+                i = end
+                continue
+            if c == "`":
+                end = line.find("`", i + 1)
+                if end < 0:
+                    break
+                out.append("`" + _shell_code(line[i + 1:end]) + "`")
+                i = end + 1
+                continue
+            i += 1
+            continue
+        if c == "#":
+            break
+        if c == "\\" and i + 1 < len(line):
+            out.append(" ")
+            i += 2
+            continue
+        if c == "'":
+            quote = "'"
+            i += 1
+            continue
+        if c == '"':
+            quote = '"'
+            i += 1
+            continue
+        if c == "`":
+            end = line.find("`", i + 1)
+            if end < 0:
+                out.append(c)
+                i += 1
+                continue
+            out.append("`" + _shell_code(line[i + 1:end]) + "`")
+            i = end + 1
+            continue
+        if line.startswith("$(", i):
+            end = _shell_sub_end(line, i + 2)
+            inner = line[i + 2:end - 1] if line[end - 1:end] == ")" else line[i + 2:end]
+            out.append("(" + _shell_code(inner) + ")")
+            i = end
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
 def _strip_code(line, lang):
+    if lang == "sh":
+        return _shell_code(line)
     out = []
     quote = None
     i = 0
