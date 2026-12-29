@@ -324,8 +324,6 @@ def load_results(path, root):
     if not isinstance(data, dict):
         return None, f"unreadable results file: {p}"
     return data, None
-
-
 _TEST_FILE_CACHE = {}
 def _test_file_index(root):
     key = str(root)
@@ -490,7 +488,6 @@ def _parse_log(text):
         elif s.startswith("stub "):
             stubs.add(s[5:].strip().split()[0])
     return {"real": real, "fake": fake, "want": want, "cut": cut, "stubs": stubs}
-
 @functools.lru_cache(maxsize=1024)
 def _strip_code(text, keep_strings=False, drop_cfg_test=True):
     """去掉注释/字符串（可选保留字符串内容），并去掉 #[cfg(test)] 块。"""
@@ -627,8 +624,6 @@ def src_files(root):
             continue
         out.append((rel, p))
     return out
-
-
 _SRC_TEXT_CACHE = {}
 def source_texts(root):
     key = str(root)
@@ -749,7 +744,6 @@ def _call_matches_marker(mod, fn, caller_rel, caller_text, marker):
     if mod not in (marker.get("mods") or set()):
         return False
     return _uses_target(caller_text, caller_rel, marker)
-
 def _marker_called(marker, texts, calls, text_by_rel):
     for caller_rel, target, _ln in calls:
         if "::" not in target:
@@ -775,12 +769,10 @@ def _marker_called(marker, texts, calls, text_by_rel):
                 if not re.search(r"\bfn\s+$", before):
                     return True
     return False
-
 def _git_lines(root, args):
     r = subprocess.run(["git"] + args, cwd=root, capture_output=True, text=True,
                        encoding="utf-8", errors="replace")
     return r.stdout if r.returncode == 0 else ""
-
 def marker_removed_errors(root):
     errs = []
     base = ""
@@ -818,7 +810,6 @@ def marker_removed_errors(root):
             if not current_by_file_fn.get((rel, fn)):
                 errs.append(f'跨块的函数记号没了: {mk.get("log")} ({rel}::{fn})')
     return list(dict.fromkeys(errs))
-
 def compute_cross(root, reg, cards, merged):
     """返回 (uncovered_edges, ambiguous_calls, ambiguous_areas, nobody, marked)."""
     texts = source_texts(root)
