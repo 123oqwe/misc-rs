@@ -53,9 +53,9 @@ def run_outer(root, *args, env=None):
                           capture_output=True, text=True, env=e)
 
 
-def run_plan(root, *args):
+def run_plan(root, *args, env=None):
     return subprocess.run([sys.executable, "-I", str(PLAN), *args, "--root", str(root)],
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, env=env)
 
 
 def mkcase(name="a_case", **kw):
@@ -837,6 +837,13 @@ class OuterPlanAndWhenCase11To19(unittest.TestCase):
     def test_next_version_waits_for_the_last_gate(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
+            binp = root / "bin"
+            binp.mkdir(exist_ok=True)
+            fake = binp / "gh"
+            fake.write_text("#!/bin/sh\nprintf '[{\"status\":\"completed\",\"conclusion\":\"success\"}]\\n'\n", encoding="utf-8")
+            fake.chmod(0o755)
+            genv = {**os.environ, "PATH": str(binp) + os.pathsep + os.environ.get("PATH", ""),
+                    "GITHUB_REPOSITORY": "123oqwe/openagent"}
             git(root, "init", "-b", "main")
             write(root, "docs/tasks/frozen.json", json.dumps({"frozen": [{"glob": "**", "by": "P0-G05"}]}))
             write(root, "docs/tasks/phase0.json", json.dumps({"tasks": [{
@@ -855,7 +862,7 @@ class OuterPlanAndWhenCase11To19(unittest.TestCase):
             git(root, "commit", "-m", "base")
             write(root, "docs/gates/1.md", "Result: pass\nCommit: " + "a" * 40 + "\n")
             # X06 not merged: G05 not listed
-            r = run_plan(root, "next", "--merged", "P15-G01")
+            r = run_plan(root, "next", "--merged", "P15-G01", env=genv)
             selected = [l.strip() for l in r.stdout.splitlines() if l.strip() and " waits for " not in l]
             self.assertNotIn("P15-G05", selected)
             # X06 merged but main red (no acceptance file): not listed
@@ -864,7 +871,7 @@ class OuterPlanAndWhenCase11To19(unittest.TestCase):
             git(root, "add", ".")
             git(root, "commit", "-m", "[P15-X06] gate")
             git(root, "update-ref", "refs/remotes/origin/main", "main")
-            r = run_plan(root, "next", "--from-git")
+            r = run_plan(root, "next", "--from-git", env=genv)
             selected = [l.strip() for l in r.stdout.splitlines() if l.strip() and " waits for " not in l]
             self.assertNotIn("P15-G05", selected)
             # acceptance for wrong commit: not listed
@@ -872,7 +879,7 @@ class OuterPlanAndWhenCase11To19(unittest.TestCase):
             git(root, "add", ".")
             git(root, "commit", "-m", "wrong acceptance")
             git(root, "update-ref", "refs/remotes/origin/main", "main")
-            r = run_plan(root, "next", "--from-git")
+            r = run_plan(root, "next", "--from-git", env=genv)
             selected = [l.strip() for l in r.stdout.splitlines() if l.strip() and " waits for " not in l]
             self.assertNotIn("P15-G05", selected)
             # complete pass: G05 listed
@@ -880,7 +887,7 @@ class OuterPlanAndWhenCase11To19(unittest.TestCase):
             git(root, "add", ".")
             git(root, "commit", "-m", "complete acceptance")
             git(root, "update-ref", "refs/remotes/origin/main", "main")
-            r = run_plan(root, "next", "--from-git")
+            r = run_plan(root, "next", "--from-git", env=genv)
             out = r.stdout + r.stderr
             self.assertEqual(r.returncode, 0, out)
             selected = [l.strip() for l in out.splitlines() if l.strip() and " waits for " not in l]
@@ -891,7 +898,7 @@ class OuterPlanAndWhenCase11To19(unittest.TestCase):
             git(root, "add", ".")
             git(root, "commit", "-m", "[P15-G05] skeleton")
             git(root, "update-ref", "refs/remotes/origin/main", "main")
-            r = run_plan(root, "next", "--from-git")
+            r = run_plan(root, "next", "--from-git", env=genv)
             out = r.stdout + r.stderr
             self.assertIn("P15-G06", out)
 
