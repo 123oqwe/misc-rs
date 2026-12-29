@@ -1183,7 +1183,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
                     said = stub_cards(chk.get("output"), _read_seam_log(seam_dir, name))
                     errors.extend(f"no stub {z} in this run" for z in extra if chk.get("status") != "failed" or z not in said)
         pid = piece_id(e)
-        if lane in ("ci", system) and judged_on(root, cards, e):
+        if lane == "ci" and judged_here(root, cards, e, system, runner_os):
             status["total"][pid] = status["total"].get(pid, 0) + 1
         if lane == "eval":
             continue
@@ -1444,8 +1444,7 @@ def cmd_filter(a, root):
         print(f"登记 {len(entries)} 条，这一遍判 {len(judged)} 条，排除 {len(excluded)} 条", file=sys.stderr)
         names = excluded
         if getattr(a, "not_due", False):
-            names = [n for n in excluded if any(e.get("name") == n and entry_lane(e) != "eval"
-                     and judged_here(root, cards, e, system, getattr(a, "runner_os", None)) for e in entries)]
+            names = [n for n in excluded if any(e.get("name") == n and system in judged_on(root, cards, e) for e in entries)]
         if names:
             expr = " | ".join(f"test(/(^|::){re.escape(n)}$/)" for n in sorted(set(names)))
         elif getattr(a, "not_due", False):
@@ -1463,12 +1462,7 @@ def cmd_filter(a, root):
         return 0
     names = []
     for e in entries:
-        lane = entry_lane(e)
-        if lane == "eval":
-            continue
-        if lane == "ci" and system in entry_systems(e, cards):
-            names.append(e.get("name"))
-        elif lane == system:
+        if system in judged_on(root, cards, e):
             names.append(e.get("name"))
     if names:
         print("(" + " | ".join(f"test(/(^|::){re.escape(n)}$/)" for n in names) + ")")
