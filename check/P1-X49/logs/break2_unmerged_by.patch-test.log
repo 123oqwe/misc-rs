@@ -7,12 +7,12 @@ F
 FAIL: test_waiting_on_an_unmerged_card_is_not_due (__main__.OuterPlanAndWhenCase11To19.test_waiting_on_an_unmerged_card_is_not_due)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/private/tmp/x49-patch-wt/tools/tests/test_outer.py", line 571, in test_waiting_on_an_unmerged_card_is_not_due
+  File "/private/tmp/x49-review-new/pwt/p-break2_unmerged_by/tools/tests/test_outer.py", line 571, in test_waiting_on_an_unmerged_card_is_not_due
     self.assertIn('a needs P15-R12 too: add it to its "by" in this PR', out)
     ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 AssertionError: 'a needs P15-R12 too: add it to its "by" in this PR' not found in 'a needs P15-R12: add it to its "by" in this PR\n"b": P15-R05 is merged but its stub is still there\nP15-L08 was to turn "c" green; it is still red\n"d": P15-M20 is in batch 2B\n"e": the body is not written yet (P15-X33)\nbooks-1  0 of 5 green\n'
 
 ----------------------------------------------------------------------
-Ran 1 test in 2.283s
+Ran 1 test in 1.498s
 
 FAILED (failures=1)

@@ -7,12 +7,12 @@ F
 FAIL: test_card_text_lists_what_it_turns_green (__main__.OuterPlanAndWhenCase11To19.test_card_text_lists_what_it_turns_green)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/private/tmp/x49-patch-wt/tools/tests/test_outer.py", line 802, in test_card_text_lists_what_it_turns_green
+  File "/private/tmp/x49-review-new/pwt/p-fg3_turns_green/tools/tests/test_outer.py", line 802, in test_card_text_lists_what_it_turns_green
     self.assertIn("turns_green", out)
     ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^
 AssertionError: 'turns_green' not found in '# P15-L08：t\n\n## stage\n1\n\n## kind\n\n\n## what\ndo it\n\n## red_cmd\ntrue\n\n## green_cmd\ntrue\n\n## max_lines\n200\n\n## contract\n{\n  "accept": "a",\n  "reject": "b",\n  "groups": [\n    [\n      1\n    ]\n  ],\n  "bad_samples": []\n}\n\n## how\n- say: "做点真事让人用"\n- use: []\n- change: []\n- write: []\n- steps: [{"do": "用 `tools/plan.py` 做事，产出结果", "green": ["a_case"]}]\n- red: "a_case 先红"\n\n## tier\n- normal\n\n## size\n- S\n\n## read\n（无）\n\n## after\n（无）\n\n## covers\n（无）\n\n## scenes\n（无）\n\n## reqs\n（无）\n\n## owns\n（无）\n\n## edits\n（无）\n\n## tests\n（无）\n\n## creates\n（无）\n\n## fixtures\n（无）\n\n## replaces\n（无）\n\n## os\n- linux\n- windows\n\n## evidence\n（无）\n\n## benign\n（无）\n\n## by\n（无）\n\n## because\n（无）\n\n## locks\n（无）\n\n## runs\n（无）\n\n## freezes\n（无）\n\n## optional\n（无）\n\n## network\n（无）\n\n## needs_real\n（无）\n\n## notes\n\n\n## cases\n- name: a_case\n  kind: "ok"\n  rule: null\n  expect: null\n  given: "g"\n  when: "w"\n  then: "确定的结果"\n  where: "self:tools/plan.py check"\n  os: null\n  run: null\n'
 
 ----------------------------------------------------------------------
-Ran 1 test in 0.233s
+Ran 1 test in 0.104s
 
 FAILED (failures=1)

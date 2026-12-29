@@ -7,7 +7,7 @@ F
 FAIL: test_gate_counts_only_what_was_compiled (__main__.OuterGateCase1To10.test_gate_counts_only_what_was_compiled)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/private/tmp/x49-patch-wt/tools/tests/test_outer.py", line 339, in test_gate_counts_only_what_was_compiled
+  File "/private/tmp/x49-review-new/pwt/p-ch_compiled/tools/tests/test_outer.py", line 339, in test_gate_counts_only_what_was_compiled
     self.assertEqual(r.returncode, 0, out)
     ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
 AssertionError: 1 != 0 : "a" is red again in block books (books-1)
@@ -15,6 +15,6 @@ books-1  0 of 1 green
 
 
 ----------------------------------------------------------------------
-Ran 1 test in 4.252s
+Ran 1 test in 2.181s
 
 FAILED (failures=1)

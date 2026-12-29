@@ -1,7 +1,7 @@
 {
   "card": "P1-X49",
-  "base": "46510cc37edb72cbe70bdbeba32fce8fbb1d2083",
-  "head": "a78d5512b38216b007833cc9453640e8aa78660e",
+  "base": "e508db73a0728b99fefcbf411f8fae7df5e1ec9c",
+  "head": "fa1954dcbc9af31ff2444386298ea2914800418e",
   "patches": [
     {
       "id": "break1_fake_crossing",
@@ -55,7 +55,7 @@
       "cases": [
         "block_status_is_written_on_main"
       ],
-      "assertion": "'state=pending' not found in 'api --method POST repos/123oqwe/openagent/statuses/0cdd393e57e946a68ac39819f350ac694be05f1c -f state=success -f context=block/books-1 -f description=0 of 9; not green: b0, b1, b2, b3, b4, b5, b6, b7, b8\\napi --method POST repos/123oqwe/openagent/statuses/0cdd393e57e946a68ac39819f350ac694be05f1c -f state=success -f context=block/graph-1 -f description=0 of 5; not green: g0, g1, g2, g3, g4\\napi --method POST repos/123oqwe/openagent/statuses/0cdd393e57e946a68ac39819f350ac694be05f1c -f state=success -f context=block/permit-1 -f description=0 of 3, 1 waits for P15-B34; not green: p0, p1, p2\\napi --method POST repos/123oqwe/openagent/statuses/0cdd393e57e946a68ac39819f350ac694be05f1c -f state=success -f context=block/packs-3 -f description=0 of 6; not green: test_bridge_published, test_bridge_unpublished, test_bridge_resume_once, test_bridge_callback, test_bridge_receipt, test…\\n'",
+      "assertion": "'state=pending' not found in",
       "patch": "check/P1-X49/patches/first_green/fg2_block_state.patch"
     },
     {
@@ -231,7 +231,7 @@
       "cases": [
         "names_that_come_with_their_bodies"
       ],
-      "assertion": "'P15-X33 is merged but there is no test named \"a\"' not found in 'these results are for 2e3ab6c\\nresults are from a different tree\\nP15-X33 missing test named \"a\"\\nbooks-1  0 of 1 green\\n'",
+      "assertion": "'P15-X33 is merged but there is no test named \"a\"' not found in",
       "patch": "check/P1-X49/patches/challenges/ch_names.patch",
       "passed": true,
       "exit": 0
@@ -270,7 +270,7 @@
       "cases": [
         "mine_answers_for_one_card"
       ],
-      "assertion": "'these results are for 44c1131' not found in 'stale results for 44c1131\\n'",
+      "assertion": "not found in 'stale results for",
       "patch": "check/P1-X49/patches/challenges/ch_half.patch",
       "passed": true,
       "exit": 0
