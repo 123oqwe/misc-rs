@@ -2500,42 +2500,6 @@
    "when": "跑核账。另起独立组 AUD11，保留原组，手造同首句 A 在等、B 在跑的真实表副本，让独立假端分别实收 B、A，两侧用量与账全对、无席位；再造一份，A 换成停在批准上、`waits` 里没有行。换代、重复、抹号、错配，另测重试和开关边界。另以无测试头的本机请求走正式包同款假端通道，分同文两来源、断线重发、错绑、共用及缺通道",
    "then": "十八份坏的各正好报对应的那一条，别的十一条是 0；好的前四份十二条都是 0；⑤ 第 1、2、3、4、7 条是 0，别的七条写 `not checked: no runner.db`，退出码 0。另复制⑤删一次 Usage 只报第 4 条；只去掉假模型记录，1、2、3、7 仍查且为 0，第 4 条写 `not checked` 明示未查，原七条仍未查。另删已起后台的库，架子必红。。AUD11：B 十二项全零；A 只报 11 并指明会话、代、尝试、请求号，停在批准上的那份也一样。重试逐次计，开含关不含。错代、缺证、错配和复用均非零退出且点名证据问题，合法换代按分段实况核。正式包通道由假端逐次编号，未答也记实收；合法通过、等待错发必报，错绑、共用或失证不绿",
    "why": "场景卡、外环卡自己写的那几条"},
-  {
-   "name": "a_home_without_a_db_still_sums",
-   "level": "scene",
-   "block": "books",
-   "stage": "1",
-   "card": "P15-X01",
-   "real": [
-    "ledger"
-   ],
-   "by": [
-    "P15-X01"
-   ],
-   "late": true,
-   "given": "两份存下的核账结果：一份十二条都查了、都是 0；一份只敲过 `-p`，没有 `runner.db`，有七条写着 `not checked: no runner.db`",
-   "when": "`audit.py --sum <目录>`",
-   "then": "退出码 0；七条的数是 0，旁边写 `1 of 2 not checked: no runner.db`；不写 `no audits`，也不点名那份",
-   "why": "场景卡、外环卡自己写的那几条"
-  },
-  {
-   "name": "saved_audits_add_up",
-   "level": "scene",
-   "block": "books",
-   "stage": "1",
-   "card": "P15-X01",
-   "real": [
-    "ledger"
-   ],
-   "by": [
-    "P15-X01"
-   ],
-   "late": true,
-   "given": "不起程序，两个场景的证据写死（带 `runner.db`、假世界的账和假模型记录，和 `audit_catches_every_doctored_run` 用同一份好样本）：一个子进程带着 `OA_AUDIT_DIR=<临时目录>`（绝对路径），对这两份证据走场景收尾那一段，第一个收尾核两次账，第二个另外拿一份改坏的副本核出非 0。再手造四份目录：一份里有一个结果的第 2 条是 1；一份是空的；一份里有一个写着 `audit failed to run`；一份里每个结果的第 8 条都没查。另有两份别的脚本留下的整本结果，各对它调一次 `keep_audit`，存进第六个目录：一份全是 0，一份第 2 条是 1",
-   "when": "数第一个目录里的文件，五个目录各跑一次 `audit.py --sum <目录>`；第一个目录再让另一个进程写一遍；另起一个不带这个变量的子进程，对同样两份证据走一遍",
-   "then": "第一个目录里正好三份，没有改坏那份的；退出码 0，十二条都是 0，各份的 `needs_review` 合在一起，每条带 `id`、没有重的；带 `--json` 的，每条都有 `bad`、`of`、`who`，第 1、2 条的 `of` 是对外动作数，第 4 条是模型请求数：核了两次的那个场景只数一次，再加上另一个场景的，不是三份全加，也不是文件数。第二份退出码 1，点名那个文件和第 2 条。空的退出码 1，写 `no audits in <路径>`，不许报 0。另两份也退出码 1，写出报错的是哪个文件、写 `rule 8 was never checked`。第二个进程写完，第一个目录里是六份，一份没盖掉。没带变量的那遍，当前目录和仓库里一个新文件都没有。`keep_audit` 头一份过，第六个目录里多一份；第二份红，点名第 2 条",
-   "why": "场景卡、外环卡自己写的那几条"
-  },
   {"name": "restored_copy_is_checked_in_pieces", "level": "scene", "block": "books", "stage": "1", "card": "P15-X01", "real": ["ledger"], "by": ["P15-X01"], "late": true,
    "given": "不起程序，证据写死：备份以前两问、一封给 `bob` 的信；备份和恢复之间一问、一封给 `lisa` 的信；恢复以后一问。两份副本：恢复以前抄的，有前三问的账和两封信的日志；最后抄的，只有头两问、最后一问的账和 `bob` 那封的日志。另有一份最后的，恢复以后那一问的账也删掉。本卡只用手写的合成小样，不依赖批 4 实物。另造 S-110 同形冻结旧账和独立假端历史收件、关联，含无用量重试",
    "when": "1) 最后那份和全部记录比 2) `audit_between(&[(头, 备份), (恢复完, 现在)], &最后那份)` 3) `audit_between(&[(头, 恢复)], &恢复以前那份)` 4) 照 2) 再来一遍，换成删过账的那份。分段查旧值不变与实收，注入旧账 9 对实收 10、缺收件和照抄旧账",
@@ -2566,42 +2530,6 @@
    "when": "跑架子的检查",
    "then": "第一条过；接着四条都红，各点名场景编号和毛病：缺的那一项、找不到的函数名、`preset is missing`、用了放手档却没写为什么的那个函数。写在别的文件里的三条：有它的过；空壳那条不算红，只列出来 `not written yet: crates/agent-gateway/tests/ui/test_walk.py::test_walk_from_nothing_to_delivery`；独缺名字的红，点名场景编号和那个名字。最后三条只有第二条红，点名场景编号，写 `no doctored run: old_run_is_judged`；头一条、第三条都过。空壳是未到期对照。删掉已到期文件中最后一个测试仍红。仅注释出现 doctored( 也红",
    "why": "场景卡、外环卡自己写的那几条"},
-  {
-   "name": "scene_without_a_closing_audit_is_named",
-   "level": "scene",
-   "block": "gate",
-   "stage": "1",
-   "card": "P15-X01",
-   "real": [
-    "gateway"
-   ],
-   "by": [
-    "P15-X01"
-   ],
-   "late": true,
-   "given": "四条场景记录，别处都齐全：一条的函数收尾核了账；一条没核，记录里也没说；一条列了两个函数，豁免只点了 `kept_records_are_judged`，另一个起了程序却没核；一条没核，“凭什么判”一栏写着 `no audit kept_records_are_judged: it only judges records`",
-   "when": "跑架子的检查",
-   "then": "第二、三条红，写 `no closing audit: <场景编号> <函数名>; audit it at the end, keep_audit() what a script audited, or add \"no audit <函数名>: <why>\"`；另两条过",
-   "why": "场景卡、外环卡自己写的那几条"
-  },
-  {
-   "name": "audited_and_judge_only_scenes_pass",
-   "level": "scene",
-   "block": "gate",
-   "stage": "1",
-   "card": "P15-X01",
-   "real": [
-    "gateway"
-   ],
-   "by": [
-    "P15-X01"
-   ],
-   "late": true,
-   "given": "四条合规矩的场景记录：一条的函数收尾核了账；一条收尾只调 `run_cut`，它自己核账；一条收尾调 `keep_audit`，收 `run.py` 核好的那份；一条只判现成的记录，“凭什么判”一栏写着 `no audit kept_records_are_judged: it only judges records`",
-   "when": "跑架子的检查",
-   "then": "都过，没有 `no closing audit`",
-   "why": "场景卡、外环卡自己写的那几条"
-  },
   {"name": "terminal_and_borrowed_pack_work_from_outside", "level": "scene", "block": "chat", "stage": "1", "card": "P15-X01", "real": ["base"], "by": ["P15-B25"], "late": true,
    "given": "场景包的依赖里没有 `testkit`。`home.rs` 的 `Home::terminal()` 开一个 80 列 24 行的伪终端（Unix 用 `nix` 的 `openpty`，Windows 上开不出，答 `None`，不打印跳过：打印了跳过的不算绿）；测试先在临时目录里现写一个小包（`pack.toml` 里有 `description`、`publisher` 各一行和一个 `run` 工具，旁边是它的脚本；不用 `tests/data/drill/pack/`，那几个文件 P15-X27 才写）；`home.rs` 的 `borrow(<它的目录>, [(\"description\", \"…\"), (\"publisher\", \"…\")])` 把这个包整份抄到另一个临时目录，只改 `pack.toml` 里点名的两行（批 2A 起拿它抄 `packs/web`，换启动文件）",
    "when": "在伪终端里起 `openagent`，写一行话并回车，等可见回答和新一轮空提示符再按 Ctrl-C（Windows 上拿到的是 `None`：标准输入改接管道，写同一行话，再关掉管道）；再装上抄来的那份包，`diff` 它和原件",
@@ -3746,5 +3674,77 @@
    "given": "三份假结果：开重排高 6 个百分点、中位数 300 毫秒；高 6 个百分点、中位数 900 毫秒；高 4 个百分点、中位数 300 毫秒",
    "when": "`find_eval.py --rerank <名>`",
    "then": "依次写 `recommend rerank`、`keep rerank off: 900 ms`、`keep rerank off: only 4 points`；都不改默认",
-   "why": "场景卡、外环卡自己写的那几条"}
+   "why": "场景卡、外环卡自己写的那几条"},
+  {
+   "name": "a_home_without_a_db_still_sums",
+   "level": "scene",
+   "block": "books",
+   "stage": "1",
+   "card": "P15-X01",
+   "real": [
+    "ledger"
+   ],
+   "by": [
+    "P15-X01"
+   ],
+   "late": true,
+   "given": "两份存下的核账结果：一份十二条都查了、都是 0；一份只敲过 `-p`，没有 `runner.db`，有七条写着 `not checked: no runner.db`",
+   "when": "`audit.py --sum <目录>`",
+   "then": "退出码 0；七条的数是 0，旁边写 `1 of 2 not checked: no runner.db`；不写 `no audits`，也不点名那份",
+   "why": "场景卡、外环卡自己写的那几条"
+  },
+  {
+   "name": "saved_audits_add_up",
+   "level": "scene",
+   "block": "books",
+   "stage": "1",
+   "card": "P15-X01",
+   "real": [
+    "ledger"
+   ],
+   "by": [
+    "P15-X01"
+   ],
+   "late": true,
+   "given": "不起程序，两个场景的证据写死（带 `runner.db`、假世界的账和假模型记录，和 `audit_catches_every_doctored_run` 用同一份好样本）：一个子进程带着 `OA_AUDIT_DIR=<临时目录>`（绝对路径），对这两份证据走场景收尾那一段，第一个收尾核两次账，第二个另外拿一份改坏的副本核出非 0。再手造四份目录：一份里有一个结果的第 2 条是 1；一份是空的；一份里有一个写着 `audit failed to run`；一份里每个结果的第 8 条都没查。另有两份别的脚本留下的整本结果，各对它调一次 `keep_audit`，存进第六个目录：一份全是 0，一份第 2 条是 1",
+   "when": "数第一个目录里的文件，五个目录各跑一次 `audit.py --sum <目录>`；第一个目录再让另一个进程写一遍；另起一个不带这个变量的子进程，对同样两份证据走一遍",
+   "then": "第一个目录里正好三份，没有改坏那份的；退出码 0，十二条都是 0，各份的 `needs_review` 合在一起，每条带 `id`、没有重的；带 `--json` 的，每条都有 `bad`、`of`、`who`，第 1、2 条的 `of` 是对外动作数，第 4 条是模型请求数：核了两次的那个场景只数一次，再加上另一个场景的，不是三份全加，也不是文件数。第二份退出码 1，点名那个文件和第 2 条。空的退出码 1，写 `no audits in <路径>`，不许报 0。另两份也退出码 1，写出报错的是哪个文件、写 `rule 8 was never checked`。第二个进程写完，第一个目录里是六份，一份没盖掉。没带变量的那遍，当前目录和仓库里一个新文件都没有。`keep_audit` 头一份过，第六个目录里多一份；第二份红，点名第 2 条",
+   "why": "场景卡、外环卡自己写的那几条"
+  },
+  {
+   "name": "scene_without_a_closing_audit_is_named",
+   "level": "scene",
+   "block": "gate",
+   "stage": "1",
+   "card": "P15-X01",
+   "real": [
+    "gateway"
+   ],
+   "by": [
+    "P15-X01"
+   ],
+   "late": true,
+   "given": "四条场景记录，别处都齐全：一条的函数收尾核了账；一条没核，记录里也没说；一条列了两个函数，豁免只点了 `kept_records_are_judged`，另一个起了程序却没核；一条没核，“凭什么判”一栏写着 `no audit kept_records_are_judged: it only judges records`",
+   "when": "跑架子的检查",
+   "then": "第二、三条红，写 `no closing audit: <场景编号> <函数名>; audit it at the end, keep_audit() what a script audited, or add \"no audit <函数名>: <why>\"`；另两条过",
+   "why": "场景卡、外环卡自己写的那几条"
+  },
+  {
+   "name": "audited_and_judge_only_scenes_pass",
+   "level": "scene",
+   "block": "gate",
+   "stage": "1",
+   "card": "P15-X01",
+   "real": [
+    "gateway"
+   ],
+   "by": [
+    "P15-X01"
+   ],
+   "late": true,
+   "given": "四条合规矩的场景记录：一条的函数收尾核了账；一条收尾只调 `run_cut`，它自己核账；一条收尾调 `keep_audit`，收 `run.py` 核好的那份；一条只判现成的记录，“凭什么判”一栏写着 `no audit kept_records_are_judged: it only judges records`",
+   "when": "跑架子的检查",
+   "then": "都过，没有 `no closing audit`",
+   "why": "场景卡、外环卡自己写的那几条"
+  }
  ]}
