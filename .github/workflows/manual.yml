@@ -68,7 +68,7 @@ defaults:
 jobs:
 
   provider-live:
-    if: ${{ (inputs.job == 'both' || inputs.job == 'provider-live') && (inputs.batch == '' || inputs.batch == 'none') }}
+    if: ${{ (inputs.job == 'both' || inputs.job == 'provider-live') && (inputs.batch == '' || inputs.batch == 'none') && github.ref == 'refs/heads/main' }}
     environment: g1-manual
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -110,7 +110,7 @@ jobs:
           retention-days: 14
 
   evals-scenarios:
-    if: ${{ inputs.job == 'evals-scenarios' && (inputs.batch == '' || inputs.batch == 'none') }}
+    if: ${{ inputs.job == 'evals-scenarios' && (inputs.batch == '' || inputs.batch == 'none') && github.ref == 'refs/heads/main' }}
     environment: g1-manual
     runs-on: ubuntu-24.04
     timeout-minutes: 90
