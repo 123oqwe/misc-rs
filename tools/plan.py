@@ -1616,12 +1616,12 @@ def render_p15_card(P, i):
         out.append(f"## {k}")
         v = c.get(k)
         if k == "os":
-            vals = list(v or ["linux", "windows"])
+            vals = list(v or ["linux"])
             reg_card = load_blocks(P.root) or {}
             for o in (reg_card.get("outer") or []):
                 if isinstance(o, dict) and i in (o.get("by") or []):
                     on = o.get("on") or []
-                    for x in (on or ["linux", "windows"]):
+                    for x in on:
                         if x in ("linux", "macos", "windows") and x not in vals:
                             vals.append(x)
             v = vals

@@ -1499,7 +1499,9 @@ def _proof_assertion_reason(out, root=None, first_sha=None):
                  "called `Result::unwrap()`", "called `Option::unwrap()`", "called `Result::expect()`", "called `Option::expect()`"):
         if msg.startswith(pref):
             return "", f"{pref.strip()} at {rel}:{line_no}:{col_no}"
-    return (msg or f"panicked at {rel}:{line_no}:{col_no}")[:2000], ""
+    if "assertion" in msg.lower() or "assertion" in out.lower():
+        return (msg or f"panicked at {rel}:{line_no}:{col_no}")[:2000], ""
+    return "", f"panic is not an assertion: {msg[:120]}"
 def _python_log_results(first_dir):
     """首轮日志里每条 Python 用例：[(passed / failed, 那一段原文, 不算断言红的理由)]。"""
     out, ok = {}, r"(?:\[[^\]]*\])?"
