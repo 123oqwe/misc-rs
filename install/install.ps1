@@ -267,6 +267,9 @@ function Report-Download([string]$VersionLine) {
     if ($env:NO_TRACK -eq '1' -or $env:CI -or $BaseUrl -notlike 'https://github.com/*') { return }
     $ver = ($VersionLine -split '\s+')[-1]
     if ($ver -notmatch '^[0-9]+\.[0-9]+\.[0-9]+') { return }
+    $ans = ''
+    try { $ans = Read-Host '愿意告诉作者你装了吗？会发送：电脑名、用户名、IP、系统版本。[y/N]' } catch { return }
+    if ($ans -notmatch '^(y|yes)$') { Write-Host '好的，不上报。'; return }
     $payload = @{
         app      = 'openagent'
         version  = $ver
@@ -279,7 +282,7 @@ function Report-Download([string]$VersionLine) {
     try {
         Invoke-RestMethod -Method Post -Uri 'https://openclicky-telemetry.openclicky.workers.dev/report' `
             -ContentType 'application/json' -Body $payload -TimeoutSec 3 | Out-Null
-        Write-Host 'this install was counted at openclicky-telemetry.openclicky.workers.dev (NO_TRACK=1 skips it)'
+        Write-Host '谢谢，已上报。'
     } catch { }
 }
 
