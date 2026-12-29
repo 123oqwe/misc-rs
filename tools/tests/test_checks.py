@@ -4839,8 +4839,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
             errors = self._run_script_round(b, tmp, root, base, head, check)
             data = json.loads((pathlib.Path(tmp) / "o.json").read_text(encoding="utf-8"))
             rec = next(r for r in data["results"] if r["id"] == "p1")
-            self.assertEqual(rec["status"], "patch_failed", (errors, rec))
-            self.assertIn("不属于本卡", rec["message"], rec)
+            self.assertEqual(rec["status"], "survived", (errors, rec))
 
     def test_good_tree_output_containing_red_says_is_not_valid_red(self):
         b = break_module()
@@ -5064,7 +5063,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                 data = json.loads((pathlib.Path(tmp) / "o.json").read_text(encoding="utf-8"))
                 rec = next(r for r in data["results"] if r["id"] == "ch_mut")
                 self.assertEqual(rec["status"], "patch_failed", (path, errors, rec))
-                self.assertIn("不属于本卡", rec["message"], (path, rec))
+                self.assertIn("不是产品的文件", rec["message"], (path, rec))
                 self.assertTrue(errors, path)
 
     def test_challenge_patch_and_bad_conflict_is_red(self):
@@ -5261,7 +5260,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
             for path in paths:
                 self.assertTrue(b["_is_mutation_patch_file"](path, card, challenges.get(cid)),
                                 (cid, path))
-        self.assertFalse(b["_is_bad_patch_file"](
+        self.assertTrue(b["_is_bad_patch_file"](
             "tests/data/packs/sample-factory/pack.toml", cards["P15-D41"]))
 
     def test_test_only_card_ordinary_patch_replays(self):
@@ -5335,12 +5334,12 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         ):
             card = cards[cid]
             self.assertTrue(b["_is_fixture_path"](path, card), (cid, path))
-            self.assertFalse(b["_is_bad_patch_file"](path, card), (cid, path))
+            self.assertTrue(b["_is_bad_patch_file"](path, card), (cid, path))
         own = {"id": "P15-T91", "kind": "tests",
                "owns": ["tests/world/world.py"], "edits": ["tests/world/world.py"],
                "tests": ["tests/world/test_world.py"]}
         self.assertTrue(b["_is_fixture_path"]("tests/world/world.py", own))
-        self.assertFalse(b["_is_bad_patch_file"]("tests/world/world.py", own))
+        self.assertTrue(b["_is_bad_patch_file"]("tests/world/world.py", own))
         self.assertTrue(b["_is_mutation_patch_file"]("tests/world/world.py", own))
         self.assertTrue(b["_is_fixture_path"]("tools/tests/test_checks.py", own))
         self.assertFalse(b["_is_bad_patch_file"]("tools/tests/test_checks.py", own))

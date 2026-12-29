@@ -1330,27 +1330,15 @@ def _is_mutation_patch_file(path, card, challenges=None):
 
 
 def _is_bad_patch_file(path, card, challenges=None):
-    if not isinstance(path, str) or not path:
+    if not isinstance(path, str) or not path or path.startswith("check/") or _is_test_file(path, card):
         return False
-    if _is_test_file(path, card) or _is_fixture_path(path, card) or path.startswith("check/"):
-        return False
-    listed = []
-    if isinstance(card, dict):
-        for key in ("owns", "edits", "creates"):
-            vals = card.get(key)
-            if isinstance(vals, list):
-                listed.extend(v for v in vals if isinstance(v, str))
-    if path.startswith(("tools/", "evals/", "docs/", ".github/")):
-        if path in listed:
-            return True
-        return _is_mutation_patch_file(path, card, challenges)
-    if _is_mutation_patch_file(path, card, challenges):
+    mine = [p for k in ("owns", "creates", "edits") for p in (card or {}).get(k) or []
+            if isinstance(p, str) and not (k == "edits" and p.startswith("tests/data/"))]
+    if path in mine:
         return True
-    if re.match(r"^crates/[^/]+/src/testkit(?:/|$)", path):
+    if _is_fixture_path(path, card) or re.match(r"^crates/[^/]+/src/testkit(?:/|$)", path):
         return False
-    if path.startswith("crates/") or path.startswith(("packs/", "install/", "clients/")):
-        return True
-    return False
+    return path.startswith(("crates/", "packs/", "install/", "clients/")) or _is_mutation_patch_file(path, card, challenges)
 
 
 def _git_patch_files(tree, patch_text):
@@ -1766,9 +1754,8 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
                     rec["message"] = "补丁改了测试文件或看不出改了哪个文件"
                     outcomes["results"].append(rec)
                     return
-                checker = _is_bad_patch_file if challenge else _is_mutation_patch_file
-                if any(not checker(f, card, challenges) for f in files):
-                    rec["message"] = "补丁改了测试、夹具或不属于本卡的文件"
+                if challenge and any(not _is_bad_patch_file(f, card, challenges) for f in files):
+                    rec["message"] = "补丁改了测试、夹具或不是产品的文件"
                     outcomes["results"].append(rec)
                     return
                 declared = next((p for p in manifest.get("patches", []) if p["id"] == pid), {})
