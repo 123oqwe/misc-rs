@@ -345,6 +345,30 @@ class CheckCodeTests(unittest.TestCase):
             commit_change(tmp, "tools/tests/test_a.sh", "foo && sleep 5\n")
             self.assertEqual(run_check(tmp).returncode, 1)
 
+    def test_shell_sleep_after_time(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "time sleep 5\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_after_timeout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "timeout 5 sleep 6\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_after_nohup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "nohup sleep 5\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_after_assignment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "A=1 sleep 5\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
     def test_shell_sleep_after_backtick(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
@@ -360,7 +384,7 @@ class CheckCodeTests(unittest.TestCase):
     def test_shell_sleep_keyword_in_echo_passes(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
-            commit_change(tmp, "tools/tests/test_a.sh", "echo do sleep\n")
+            commit_change(tmp, "tools/tests/test_a.sh", "echo do sleep 5\n")
             self.assertEqual(run_check(tmp).returncode, 0)
 
     def test_shell_sleep_after_paren(self):
