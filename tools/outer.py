@@ -1609,8 +1609,10 @@ def _python_log_results(first_dir):
             if m:
                 kind, fn = m.group(1), m.group(2)
                 out.setdefault(fn, [])
-                if kind == "FAIL":
+                if kind == "FAIL" and "AssertionError" in text:
                     out[fn].append((True, line[:2000], ""))
+                elif kind == "FAIL":
+                    out[fn].append((False, "", "unittest FAIL without AssertionError"))
                 else:
                     out[fn].append((False, "", f"unittest ERROR at {line.split(' ', 2)[0]}"))
                 continue
