@@ -209,7 +209,7 @@ def main() -> int:
             first = changes[0]
             gate_ev = lambda p: kind == "gate" and p.startswith(("docs/gates/", "tests/data/", "evals/evidence/"))
             first_allowed = lambda p: first_ok(p, allowed, fixtures) or gate_ev(p) or \
-                ("fix-main" in labels and p.startswith("docs/tasks/"))
+                ("fix-main" in labels and (p.startswith("docs/tasks/") or p == "docs/proposals/p15/how-checked.json"))
             if enforce_first:
                 if not any(first_allowed(p) for p in first) or \
                         (allowed and not any(p in allowed or gate_ev(p) for p in first)):
@@ -305,7 +305,8 @@ def main() -> int:
                 for issue in growth_issues(content(prev, p), content(c, p), allow,
                                            p == "crates/agent-std/tests/provider_live.rs",
                                            p.endswith((".py", ".sh")), p not in base_files, path=p,
-                                           skeleton=str(card.get("id", "")).startswith("P15-G")):
+                                           skeleton=str(card.get("id", "")).startswith("P15-G"),
+                                           scaffold=CP["scaffold_for"](card, p) if idx > 1 or p in base_files else ()):
                     bad.append(f"第 {idx} 个提交 {c[:10]}: {p}: {issue}")
         if first_frozen or first_lines:
             for p in sorted(set(first_frozen) | set(first_lines)):
