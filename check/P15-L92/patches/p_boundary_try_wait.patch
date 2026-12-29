@@ -1,0 +1,19 @@
+diff --git a/crates/agent-std/src/env/local_exec.rs b/crates/agent-std/src/env/local_exec.rs
+index 3ff9b250..bfbaea6f 100644
+--- a/crates/agent-std/src/env/local_exec.rs
++++ b/crates/agent-std/src/env/local_exec.rs
+@@ -184,14 +184,6 @@ pub(crate) async fn exec(
+             break;
+         }
+         if cancel_now || timeout_now {
+-            // 截止或取消到了以后，先对领头进程做一次非阻塞的 try_wait；已经退出就记真实退出码。
+-            if let Some(result) = try_wait_leader(&mut tree).await {
+-                match result {
+-                    Ok(status) => exit_status = Some(status),
+-                    Err(error) => wait_error = Some(error),
+-                }
+-                break;
+-            }
+             cancelled = cancel_now;
+             timed_out = timeout_now;
+             tree.kill_tree();

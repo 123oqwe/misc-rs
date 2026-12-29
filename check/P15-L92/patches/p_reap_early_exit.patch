@@ -1,0 +1,13 @@
+diff --git a/crates/agent-cli/src/os_box.rs b/crates/agent-cli/src/os_box.rs
+index cecc7460..ee191402 100644
+--- a/crates/agent-cli/src/os_box.rs
++++ b/crates/agent-cli/src/os_box.rs
+@@ -74,7 +74,7 @@ fn put(args: &[OsString]) -> ExitCode {
+ }
+ 
+ fn reap() -> ExitCode {
+-    if let Err(error) = io::copy(&mut io::stdin().lock(), &mut io::sink()) {
++    if let Err(error) = io::copy(&mut io::Read::take(io::stdin().lock(), 1_048_579), &mut io::sink()) {
+         let _ = writeln!(io::stderr(), "openagent: {error}");
+         return ExitCode::from(1);
+     }

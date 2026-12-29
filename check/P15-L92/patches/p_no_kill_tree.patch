@@ -1,0 +1,12 @@
+diff --git a/crates/agent-std/src/env/os_spawn.rs b/crates/agent-std/src/env/os_spawn.rs
+index cb78f453..a7d532f0 100644
+--- a/crates/agent-std/src/env/os_spawn.rs
++++ b/crates/agent-std/src/env/os_spawn.rs
+@@ -47,7 +47,6 @@ impl ProcessTree {
+ 
+     /// 整组杀掉；组里已经没有进程或杀不了都不报错。
+     pub fn kill_tree(&mut self) {
+-        let _ = self.child.start_kill();
+     }
+ }
+ 

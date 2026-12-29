@@ -1,0 +1,53 @@
+{
+  "card": "P15-L92",
+  "base": "ee63fafff34c9ca15eb340a371d65df3967599a2",
+  "head": "440403c3b355d3431bd37eeff1db4a88b38fc5ee",
+  "patches": [
+    {
+      "id": "p_boundary_try_wait",
+      "file": "crates/agent-std/src/env/local_exec.rs",
+      "line": 187,
+      "reject": false,
+      "cases": ["boundary_exit_keeps_code"],
+      "assertion": "assertion `left == right` failed",
+      "patch": "check/P15-L92/patches/p_boundary_try_wait.patch"
+    },
+    {
+      "id": "p_cancel_drains_no_capture",
+      "file": "crates/agent-std/src/env/local_exec.rs",
+      "line": 429,
+      "reject": false,
+      "cases": ["cancel_drains_queued_chunks_into_capture"],
+      "assertion": "queued chunks must all be drained into capture",
+      "patch": "check/P15-L92/patches/p_cancel_drains_no_capture.patch"
+    },
+    {
+      "id": "p_no_kill_tree",
+      "file": "crates/agent-std/src/env/os_spawn.rs",
+      "line": 50,
+      "reject": true,
+      "cases": ["background_killed"],
+      "assertion": "assertion failed: !layout.t.join(\"late.txt\").exists()",
+      "patch": "check/P15-L92/patches/p_no_kill_tree.patch"
+    },
+    {
+      "id": "p_cancel_kills_no_cancel",
+      "file": "crates/agent-std/src/env/local_exec.rs",
+      "line": 195,
+      "reject": false,
+      "cases": ["cancel_kills"],
+      "assertion": "assertion failed: status.cancelled",
+      "patch": "check/P15-L92/patches/p_cancel_kills_no_cancel.patch"
+    },
+    {
+      "id": "p_reap_early_exit",
+      "file": "crates/agent-cli/src/os_box.rs",
+      "line": 77,
+      "reject": false,
+      "cases": ["reap_waits_for_stdin_eof"],
+      "assertion": "__reap must wait for EOF",
+      "patch": "check/P15-L92/patches/p_reap_early_exit.patch"
+    }
+  ],
+  "challenges": []
+}

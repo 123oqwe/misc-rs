@@ -1,0 +1,12 @@
+diff --git a/crates/agent-std/src/env/local_exec.rs b/crates/agent-std/src/env/local_exec.rs
+index 3ff9b250..2e22ef15 100644
+--- a/crates/agent-std/src/env/local_exec.rs
++++ b/crates/agent-std/src/env/local_exec.rs
+@@ -426,7 +426,6 @@ async fn drain_after_stop(
+                 _ = out.output(stream, bytes.clone()) => {}
+                 _ = std::future::ready(()) => {}
+             }
+-            capture.push(&bytes);
+         }
+     };
+     let _ = tokio::time::timeout(Duration::from_millis(PIPE_DRAIN_TIMEOUT_MS), drain).await;
