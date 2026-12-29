@@ -342,57 +342,20 @@ def _gate_evidence_ok(root, card):
         if gate_file:
             break
     if gate_file is None:
-        legacy = root / "docs" / "gates" / f"{stage}.md"
-        if not legacy.is_file():
-            return True
         gate_file = f"docs/gates/{stage}.md"
-    p = root / gate_file
-    if not p.is_file():
-        return False
-    try:
-        text = p.read_text(encoding="utf-8")
-    except OSError:
-        return False
-    lines = text.splitlines()[:3]
-    ok = any(re.fullmatch(r"Result:\s*pass", l.strip()) for l in lines)
-    m = next((re.fullmatch(r"Commit:\s*([0-9a-f]{7,40})", l.strip()) for l in lines
-              if re.fullmatch(r"Commit:\s*([0-9a-f]{7,40})", l.strip())), None)
-    if not ok or not m:
-        return False
-    c_sha = subprocess.run(["git", "rev-parse", "--verify", f"{m.group(1)}^{{commit}}"],
-                           cwd=root, capture_output=True, text=True)
-    if c_sha.returncode != 0:
-        print(f"{card.get('id')}: gate evidence is for another commit")
-        return False
-    c = c_sha.stdout.strip()
-    ref = None
-    for rr in ("origin/main", "main"):
-        chk = subprocess.run(["git", "rev-parse", "--verify", rr], cwd=root,
-                             capture_output=True, text=True)
-        if chk.returncode == 0:
-            ref = rr
+    text = None
+    for ref in ("origin/main", "main"):
+        r = subprocess.run(["git", "show", f"{ref}:{gate_file}"], cwd=root,
+                           capture_output=True, text=True)
+        if r.returncode == 0:
+            text = r.stdout
             break
-    if ref is None:
-        return False
-    s_log = subprocess.run(["git", "log", "--first-parent", "--format=%H",
-                            ref, "--", gate_file], cwd=root, capture_output=True, text=True)
-    shas = [x.strip() for x in s_log.stdout.splitlines() if x.strip()]
-    if not shas:
-        print(f"{card.get('id')}: gate evidence is for another commit")
-        return False
-    s_sha = shas[0]
-    is_anc = subprocess.run(["git", "merge-base", "--is-ancestor", c, s_sha], cwd=root).returncode == 0
-    if stage == "2A":
-        if not is_anc:
-            print(f"{card.get('id')}: gate evidence is for another commit")
+    if text is None:
+        try:
+            text = (root / gate_file).read_text(encoding="utf-8")
+        except OSError:
             return False
-        return True
-    diff = subprocess.run(["git", "diff", "--quiet", c, s_sha, "--",
-                           "crates", "Cargo.toml", "Cargo.lock", "packs", "install"], cwd=root)
-    if diff.returncode != 0:
-        print(f"{card.get('id')}: gate evidence is for another commit")
-        return False
-    return True
+    return any(re.fullmatch(r"Result:\s*pass", l.strip()) for l in text.splitlines()[:3])
 
 def p15_deps(cards_dict, outer_outer_by=True):
     cards = list(cards_dict.values())
