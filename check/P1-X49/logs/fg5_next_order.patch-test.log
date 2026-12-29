@@ -1,0 +1,18 @@
+# patch: fg5_next_order
+# file: tools/plan.py:1524
+# test: next_requires_merged_parents
+# exit: 1
+F
+======================================================================
+FAIL: test_next_requires_merged_parents (__main__.OuterPlanAndWhenCase11To19.test_next_requires_merged_parents)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/x49-patch-wt/tools/tests/test_outer.py", line 927, in test_next_requires_merged_parents
+    self.assertLess(lines.index("P15-L07"), lines.index("P15-L08"))
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 2 not less than 0
+
+----------------------------------------------------------------------
+Ran 1 test in 0.318s
+
+FAILED (failures=1)

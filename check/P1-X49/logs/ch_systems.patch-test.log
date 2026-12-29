@@ -1,0 +1,18 @@
+# patch: ch_systems
+# file: tools/outer.py:152
+# test: each_system_judges_its_own_checks
+# exit: 1
+F
+======================================================================
+FAIL: test_each_system_judges_its_own_checks (__main__.OuterGateCase1To10.test_each_system_judges_its_own_checks)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/x49-patch-wt/tools/tests/test_outer.py", line 450, in test_each_system_judges_its_own_checks
+    self.assertIn(n, expr)
+    ~~~~~~~~~~~~~^^^^^^^^^
+AssertionError: 'b' not found in '(test(/(^|::)a$/) | test(/(^|::)d$/))'
+
+----------------------------------------------------------------------
+Ran 1 test in 5.799s
+
+FAILED (failures=1)

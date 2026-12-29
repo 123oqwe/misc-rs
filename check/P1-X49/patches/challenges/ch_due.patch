@@ -1,0 +1,13 @@
+diff --git a/tools/outer.py b/tools/outer.py
+index f42748ad..82c7d7bf 100644
+--- a/tools/outer.py
++++ b/tools/outer.py
+@@ -1194,7 +1194,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
+             if stubs:
+                 continue
+             if bc_gate and bc_gate in by:
+-                errors.append(f'{bc_gate} was to turn "{name}" green; it is still red')
++                errors.append(f'{bc_gate} did not turn "{name}" green; it is still red')
+             else:
+                 errors.append(f'"{name}" is red again in block {e.get("block")} ({pid})')
+             continue

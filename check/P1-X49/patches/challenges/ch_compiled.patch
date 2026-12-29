@@ -1,0 +1,13 @@
+diff --git a/tools/outer.py b/tools/outer.py
+index f42748ad..4d9b0502 100644
+--- a/tools/outer.py
++++ b/tools/outer.py
+@@ -93,7 +93,7 @@ def history_state(root):
+         return set(), "git history is cut off; set fetch-depth: 0"
+     _, parents, _ = git(root, "rev-list", "--parents", "-n", "1", "HEAD")
+     parts = parents.split()
+-    base = parts[1] if len(parts) > 2 else "HEAD"
++    base = parts[2] if len(parts) > 2 else "HEAD"
+     rc, log, _ = git(root, "log", "--first-parent", "--format=%s", base)
+     merged = set()
+     def collect(log_text):

@@ -1,0 +1,13 @@
+diff --git a/tools/plan.py b/tools/plan.py
+index 5367075b..447d873a 100644
+--- a/tools/plan.py
++++ b/tools/plan.py
+@@ -429,7 +429,7 @@ def p15_deps(cards_dict, outer_outer_by=True, outer_entries=None):
+     out = {}
+     sk = {s: [c["id"] for c in cards if c.get("stage") == s and c["id"].startswith("P15-G")] for s in P15_STAGES}
+     gate = {s: [c["id"] for c in cards if c.get("kind") == "gate" and c.get("stage") == s] for s in P15_STAGES}
+-    prev = {"1": ["0"], "2A": ["1"], "2B": [], "3": ["2A", "2B"], "4": ["3"], "5": ["4"]}
++    prev = {"1": ["0"], "2A": [], "2B": [], "3": ["2A", "2B"], "4": ["3"], "5": ["4"]}
+     for c in cards:
+         i, st = c["id"], c.get("stage")
+         d = list(c.get("after", []))

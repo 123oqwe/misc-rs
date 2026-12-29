@@ -1,0 +1,18 @@
+# patch: ch_due
+# file: tools/outer.py:1197
+# test: due_check_still_red_blocks
+# exit: 1
+F
+======================================================================
+FAIL: test_due_check_still_red_blocks (__main__.OuterGateCase1To10.test_due_check_still_red_blocks)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/x49-patch-wt/tools/tests/test_outer.py", line 230, in test_due_check_still_red_blocks
+    self.assertIn('P15-L08 was to turn "a" green; it is still red', out)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'P15-L08 was to turn "a" green; it is still red' not found in 'P15-L08 did not turn "a" green; it is still red\nbooks-1  0 of 1 green\n'
+
+----------------------------------------------------------------------
+Ran 1 test in 2.046s
+
+FAILED (failures=1)

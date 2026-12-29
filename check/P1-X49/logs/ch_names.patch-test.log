@@ -1,0 +1,18 @@
+# patch: ch_names
+# file: tools/outer.py:1163
+# test: names_that_come_with_their_bodies
+# exit: 1
+F
+======================================================================
+FAIL: test_names_that_come_with_their_bodies (__main__.OuterCrossCases20To30.test_names_that_come_with_their_bodies)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/x49-patch-wt/tools/tests/test_outer.py", line 1257, in test_names_that_come_with_their_bodies
+    self.assertIn('P15-X33 is merged but there is no test named "a"', out)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'P15-X33 is merged but there is no test named "a"' not found in 'these results are for 2e3ab6c\nresults are from a different tree\nP15-X33 missing test named "a"\nbooks-1  0 of 1 green\n'
+
+----------------------------------------------------------------------
+Ran 1 test in 7.991s
+
+FAILED (failures=1)

@@ -1,0 +1,279 @@
+{
+  "card": "P1-X49",
+  "base": "46510cc37edb72cbe70bdbeba32fce8fbb1d2083",
+  "head": "a78d5512b38216b007833cc9453640e8aa78660e",
+  "patches": [
+    {
+      "id": "break1_fake_crossing",
+      "file": "tools/outer.py",
+      "line": 1232,
+      "reject": false,
+      "cases": [
+        "one_fake_voids_the_crossing"
+      ],
+      "assertion": "0 != 1 : books-1  2 of 2 green",
+      "patch": "check/P1-X49/patches/break/break1_fake_crossing.patch"
+    },
+    {
+      "id": "break2_unmerged_by",
+      "file": "tools/outer.py",
+      "line": 197,
+      "reject": false,
+      "cases": [
+        "waiting_on_an_unmerged_card_is_not_due"
+      ],
+      "assertion": "'a needs P15-R12 too: add it to its \"by\" in this PR' not found in 'a needs P15-R12: add it to its \"by\" in this PR\\n\"b\": P15-R05 is merged but its stub is still there\\nP15-L08 was to turn \"c\" green; it is still red\\n\"d\": P15-M20 is in batch 2B\\n\"e\": the body is not written yet (P15-X33)\\nbooks-1  0 of 5 green\\n'",
+      "patch": "check/P1-X49/patches/break/break2_unmerged_by.patch"
+    },
+    {
+      "id": "reject_compile_as_red",
+      "file": "tools/outer.py",
+      "line": 248,
+      "reject": true,
+      "cases": [
+        "outer_checks_must_be_red_when_registered"
+      ],
+      "assertion": "'red' == 'red' : compile",
+      "patch": "check/P1-X49/patches/reject/reject_compile_as_red.patch"
+    },
+    {
+      "id": "fg1_early_green",
+      "file": "tools/outer.py",
+      "line": 1212,
+      "reject": false,
+      "cases": [
+        "early_green_is_pointed_out"
+      ],
+      "assertion": "'green before its cards: \"a\" (waits for P15-L08). Is the check too loose?' not found in 'books-1  0 of 1 green; \"a\" waits for P15-L08\\ngreen before its cards: \"a\" (waits for P15-L08). Is the check too strict?\\n'",
+      "patch": "check/P1-X49/patches/first_green/fg1_early_green.patch"
+    },
+    {
+      "id": "fg2_block_state",
+      "file": "tools/outer.py",
+      "line": 2033,
+      "reject": false,
+      "cases": [
+        "block_status_is_written_on_main"
+      ],
+      "assertion": "'state=pending' not found in 'api --method POST repos/123oqwe/openagent/statuses/0cdd393e57e946a68ac39819f350ac694be05f1c -f state=success -f context=block/books-1 -f description=0 of 9; not green: b0, b1, b2, b3, b4, b5, b6, b7, b8\\napi --method POST repos/123oqwe/openagent/statuses/0cdd393e57e946a68ac39819f350ac694be05f1c -f state=success -f context=block/graph-1 -f description=0 of 5; not green: g0, g1, g2, g3, g4\\napi --method POST repos/123oqwe/openagent/statuses/0cdd393e57e946a68ac39819f350ac694be05f1c -f state=success -f context=block/permit-1 -f description=0 of 3, 1 waits for P15-B34; not green: p0, p1, p2\\napi --method POST repos/123oqwe/openagent/statuses/0cdd393e57e946a68ac39819f350ac694be05f1c -f state=success -f context=block/packs-3 -f description=0 of 6; not green: test_bridge_published, test_bridge_unpublished, test_bridge_resume_once, test_bridge_callback, test_bridge_receipt, test…\\n'",
+      "patch": "check/P1-X49/patches/first_green/fg2_block_state.patch"
+    },
+    {
+      "id": "fg3_turns_green",
+      "file": "tools/plan.py",
+      "line": 1662,
+      "reject": false,
+      "cases": [
+        "card_text_lists_what_it_turns_green"
+      ],
+      "assertion": "'turns_green' not found in '# P15-L08：t\\n\\n## stage\\n1\\n\\n## kind\\n\\n\\n## what\\ndo it\\n\\n## red_cmd\\ntrue\\n\\n## green_cmd\\ntrue\\n\\n## max_lines\\n200\\n\\n## contract\\n{\\n  \"accept\": \"a\",\\n  \"reject\": \"b\",\\n  \"groups\": [\\n    [\\n      1\\n    ]\\n  ],\\n  \"bad_samples\": []\\n}\\n\\n## how\\n- say: \"做点真事让人用\"\\n- use: []\\n- change: []\\n- write: []\\n- steps: [{\"do\": \"用 `tools/plan.py` 做事，产出结果\", \"green\": [\"a_case\"]}]\\n- red: \"a_case 先红\"\\n\\n## tier\\n- normal\\n\\n## size\\n- S\\n\\n## read\\n（无）\\n\\n## after\\n（无）\\n\\n## covers\\n（无）\\n\\n## scenes\\n（无）\\n\\n## reqs\\n（无）\\n\\n## owns\\n（无）\\n\\n## edits\\n（无）\\n\\n## tests\\n（无）\\n\\n## creates\\n（无）\\n\\n## fixtures\\n（无）\\n\\n## replaces\\n（无）\\n\\n## os\\n- linux\\n- windows\\n\\n## evidence\\n（无）\\n\\n## benign\\n（无）\\n\\n## by\\n（无）\\n\\n## because\\n（无）\\n\\n## locks\\n（无）\\n\\n## runs\\n（无）\\n\\n## freezes\\n（无）\\n\\n## optional\\n（无）\\n\\n## network\\n（无）\\n\\n## needs_real\\n（无）\\n\\n## notes\\n\\n\\n## cases\\n- name: a_case\\n  kind: \"ok\"\\n  rule: null\\n  expect: null\\n  given: \"g\"\\n  when: \"w\"\\n  then: \"确定的结果\"\\n  where: \"self:tools/plan.py check\"\\n  os: null\\n  run: null\\n'",
+      "patch": "check/P1-X49/patches/first_green/fg3_turns_green.patch"
+    },
+    {
+      "id": "fg4_later_batch",
+      "file": "tools/plan.py",
+      "line": 432,
+      "reject": false,
+      "cases": [
+        "later_batch_does_not_wait_for_a_file"
+      ],
+      "assertion": "'P15-X06' not found in {'P15-G05'}",
+      "patch": "check/P1-X49/patches/first_green/fg4_later_batch.patch"
+    },
+    {
+      "id": "fg5_next_order",
+      "file": "tools/plan.py",
+      "line": 1524,
+      "reject": false,
+      "cases": [
+        "next_requires_merged_parents"
+      ],
+      "assertion": "2 not less than 0",
+      "patch": "check/P1-X49/patches/first_green/fg5_next_order.patch"
+    }
+  ],
+  "challenges": [
+    {
+      "id": "ch_due",
+      "kind": "mutation",
+      "when": "pr",
+      "catches": "放过本应拒绝的输入或拒绝正例 due_check_still_red_blocks",
+      "cases": [
+        "due_check_still_red_blocks"
+      ],
+      "assertion": "'P15-L08 was to turn \"a\" green; it is still red' not found in 'P15-L08 did not turn \"a\" green; it is still red\\nbooks-1  0 of 1 green\\n'",
+      "patch": "check/P1-X49/patches/challenges/ch_due.patch",
+      "passed": true,
+      "exit": 0
+    },
+    {
+      "id": "ch_green_back",
+      "kind": "mutation",
+      "when": "pr",
+      "catches": "放过本应拒绝的输入或拒绝正例 green_check_may_not_go_back",
+      "cases": [
+        "green_check_may_not_go_back"
+      ],
+      "assertion": "0 != 1 : \"a\" is red again in block books (books-1)",
+      "patch": "check/P1-X49/patches/challenges/ch_green_back.patch",
+      "passed": true,
+      "exit": 0
+    },
+    {
+      "id": "ch_registered",
+      "kind": "mutation",
+      "when": "pr",
+      "catches": "放过本应拒绝的输入或拒绝正例 registered_check_must_exist",
+      "cases": [
+        "registered_check_must_exist"
+      ],
+      "assertion": "'no test named \"a\"' not found in 'missing test \"a\"\\n\"b\" did not run (skipped)\\n\"c\" did not run (skipped)\\nbooks-1  0 of 3 green\\n'",
+      "patch": "check/P1-X49/patches/challenges/ch_registered.patch",
+      "passed": true,
+      "exit": 0
+    },
+    {
+      "id": "ch_compiled",
+      "kind": "mutation",
+      "when": "pr",
+      "catches": "放过本应拒绝的输入或拒绝正例 gate_counts_only_what_was_compiled",
+      "cases": [
+        "gate_counts_only_what_was_compiled"
+      ],
+      "assertion": "1 != 0 : \"a\" is red again in block books (books-1)",
+      "patch": "check/P1-X49/patches/challenges/ch_compiled.patch",
+      "passed": true,
+      "exit": 0
+    },
+    {
+      "id": "ch_systems",
+      "kind": "mutation",
+      "when": "pr",
+      "catches": "放过本应拒绝的输入或拒绝正例 each_system_judges_its_own_checks",
+      "cases": [
+        "each_system_judges_its_own_checks"
+      ],
+      "assertion": "'b' not found in '(test(/(^|::)a$/) | test(/(^|::)d$/))'",
+      "patch": "check/P1-X49/patches/challenges/ch_systems.patch",
+      "passed": true,
+      "exit": 0
+    },
+    {
+      "id": "ch_stub_red",
+      "kind": "mutation",
+      "when": "pr",
+      "catches": "放过本应拒绝的输入或拒绝正例 outer_checks_must_be_red_when_registered",
+      "cases": [
+        "outer_checks_must_be_red_when_registered"
+      ],
+      "assertion": "'too loose' not found in '\"a\": P15-L07 is merged but its stub is still there\\nP15-L07 was to turn \"b\" green; it is still red\\nc needs P15-A01 too: add it to its \"by\" in this PR\\n\"d\": the body is not written yet (P15-X32)\\nbooks-1  0 of 6 green; \"e\" waits for P15-L08; \"f\" waits for P15-L08\\n'",
+      "patch": "check/P1-X49/patches/challenges/ch_stub_red.patch",
+      "passed": true,
+      "exit": 0
+    },
+    {
+      "id": "ch_next_parents",
+      "kind": "mutation",
+      "when": "pr",
+      "catches": "放过本应拒绝的输入或拒绝正例 next_requires_merged_parents",
+      "cases": [
+        "next_requires_merged_parents"
+      ],
+      "assertion": "'P15-L09' unexpectedly found in ['P15-L07', 'P15-L10', 'P15-L08', 'P15-L09', 'P15-L11', 'P0-G05']",
+      "patch": "check/P1-X49/patches/challenges/ch_next_parents.patch",
+      "passed": true,
+      "exit": 0
+    },
+    {
+      "id": "ch_own_cross",
+      "kind": "mutation",
+      "when": "pr",
+      "catches": "放过本应拒绝的输入或拒绝正例 own_tests_do_not_count_as_a_crossing",
+      "cases": [
+        "own_tests_do_not_count_as_a_crossing"
+      ],
+      "assertion": "0 != 1 : not crossed yet: runner/db -> budget::close",
+      "patch": "check/P1-X49/patches/challenges/ch_own_cross.patch",
+      "passed": true,
+      "exit": 0
+    },
+    {
+      "id": "ch_call_nobody",
+      "kind": "mutation",
+      "when": "pr",
+      "catches": "放过本应拒绝的输入或拒绝正例 a_call_nobody_crossed_holds_the_gate",
+      "cases": [
+        "a_call_nobody_crossed_holds_the_gate"
+      ],
+      "assertion": "0 != 1 : not crossed yet: verify/frame -> approve::later",
+      "patch": "check/P1-X49/patches/challenges/ch_call_nobody.patch",
+      "passed": true,
+      "exit": 0
+    },
+    {
+      "id": "ch_sql",
+      "kind": "mutation",
+      "when": "pr",
+      "catches": "放过本应拒绝的输入或拒绝正例 sql_on_somebody_elses_table_is_red",
+      "cases": [
+        "sql_on_somebody_elses_table_is_red"
+      ],
+      "assertion": "0 != 1 : ok stubs_say_not_yet",
+      "patch": "check/P1-X49/patches/challenges/ch_sql.patch",
+      "passed": true,
+      "exit": 0
+    },
+    {
+      "id": "ch_names",
+      "kind": "mutation",
+      "when": "pr",
+      "catches": "放过本应拒绝的输入或拒绝正例 names_that_come_with_their_bodies",
+      "cases": [
+        "names_that_come_with_their_bodies"
+      ],
+      "assertion": "'P15-X33 is merged but there is no test named \"a\"' not found in 'these results are for 2e3ab6c\\nresults are from a different tree\\nP15-X33 missing test named \"a\"\\nbooks-1  0 of 1 green\\n'",
+      "patch": "check/P1-X49/patches/challenges/ch_names.patch",
+      "passed": true,
+      "exit": 0
+    },
+    {
+      "id": "ch_red_assert",
+      "kind": "mutation",
+      "when": "pr",
+      "catches": "放过本应拒绝的输入或拒绝正例 red_requires_assertion",
+      "cases": [
+        "red_requires_assertion"
+      ],
+      "assertion": "'red' == 'red' : skipped line",
+      "patch": "check/P1-X49/patches/challenges/ch_red_assert.patch",
+      "passed": true,
+      "exit": 0
+    },
+    {
+      "id": "ch_jt02",
+      "kind": "mutation",
+      "when": "pr",
+      "catches": "JT02 替换错误结果仍然过关",
+      "cases": [
+        "outer_checks_must_be_red_when_registered"
+      ],
+      "assertion": "'red' == 'red' : wrong_commit",
+      "patch": "check/P1-X49/patches/challenges/ch_jt02.patch",
+      "passed": true,
+      "exit": 0
+    },
+    {
+      "id": "ch_half",
+      "kind": "mutation",
+      "when": "pr",
+      "catches": "1-half 只看正文已合或唯一绿项就判齐",
+      "cases": [
+        "mine_answers_for_one_card"
+      ],
+      "assertion": "'these results are for 44c1131' not found in 'stale results for 44c1131\\n'",
+      "patch": "check/P1-X49/patches/challenges/ch_half.patch",
+      "passed": true,
+      "exit": 0
+    }
+  ]
+}

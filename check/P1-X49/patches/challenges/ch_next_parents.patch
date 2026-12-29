@@ -1,0 +1,13 @@
+diff --git a/tools/plan.py b/tools/plan.py
+index 5367075b..1bb7db98 100644
+--- a/tools/plan.py
++++ b/tools/plan.py
+@@ -1514,7 +1514,7 @@ def next_ready(cards, deps, merged, running=(), lanes=8, behind=None, extra_card
+     for i, c in cards.items():
+         if i in merged or i in running or i in blocked_how:
+             continue
+-        if not set(deps.get(i, [])) <= merged:
++        if False:
+             continue
+         hit = [(j, detail(i, j)) for j in sorted(running) if j in conflict_cards and detail(i, j)]
+         if hit:

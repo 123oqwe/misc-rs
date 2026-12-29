@@ -1,0 +1,18 @@
+# patch: ch_jt02
+# file: tools/outer.py:231
+# test: outer_checks_must_be_red_when_registered
+# exit: 1
+F
+======================================================================
+FAIL: test_outer_checks_must_be_red_when_registered (__main__.OuterPlanAndWhenCase11To19.test_outer_checks_must_be_red_when_registered)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/x49-patch-wt/tools/tests/test_outer.py", line 757, in test_outer_checks_must_be_red_when_registered
+    self.assertNotEqual(res["state"], "red", k)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'red' == 'red' : wrong_commit
+
+----------------------------------------------------------------------
+Ran 1 test in 0.091s
+
+FAILED (failures=1)

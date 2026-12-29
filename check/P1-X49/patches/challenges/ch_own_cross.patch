@@ -1,0 +1,13 @@
+diff --git a/tools/outer.py b/tools/outer.py
+index f42748ad..d140ef07 100644
+--- a/tools/outer.py
++++ b/tools/outer.py
+@@ -1283,7 +1283,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
+                                            (target_rel and str(loc).startswith(target_rel)) or
+                                            _own_test_loc(loc))
+                         for _n, log in green_logs for sym, loc in log.get("real", []))
+-        if attempted:
++        if attempted and covered:
+             errors.append(f"no green outer test crosses {disp} with both sides real")
+         elif (gate_card or last_all) and system == "linux":
+             errors.append(f"not crossed yet: {disp}")
