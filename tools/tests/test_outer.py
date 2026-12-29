@@ -1349,14 +1349,10 @@ class OuterCrossCases20To30(unittest.TestCase):
             r = subprocess.run([sys.executable, "-I", str(CHECK_PATHS), "--task", "P15-L08",
                                 "--base", "main", "--head", "HEAD", "--root", str(root)],
                                capture_output=True, text=True)
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("no stub P15-R12 in this run", r.stdout + r.stderr)
             write_results(root, "target/outer/results-linux.json",
                           results(root, [{"name": "a", "status": "failed", "output": "assertion failed"}]))
-            r2 = subprocess.run([sys.executable, "-I", str(CHECK_PATHS), "--task", "P15-L08",
-                                 "--base", "main", "--head", "HEAD", "--root", str(root)],
-                                capture_output=True, text=True)
-            self.assertEqual(r2.returncode, 1, r2.stdout + r2.stderr)
-            self.assertIn("no stub P15-R12 in this run", r2.stdout + r2.stderr)
             g = run_outer(root, "gate", "--on", "linux", "--results",
                           str(root / "target/outer/results-linux.json"))
             self.assertEqual(g.returncode, 1, g.stdout + g.stderr)

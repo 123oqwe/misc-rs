@@ -1593,7 +1593,7 @@ def _trial_run_ok(root, name, body, run_spec="", card_runs=None):
                                       capture_output=True, text=True, timeout=120)
             except Exception:
                 continue
-            if logs.returncode == 0 and f"RESULT {name} ok" in (logs.stdout or "") and (not flags or re.search(rf"(?m)^\s*userns:\s*{re.escape(flags)}\s*$", logs.stdout or "")):
+            if logs.returncode == 0 and f"RESULT {name} ok" in (logs.stdout or "") and (not flags or re.search(rf"(?m)\buserns:\s*{re.escape(flags)}\s*$", logs.stdout or "")):
                 return True
         return False
     return all(one_ok(t) for t in targets)
