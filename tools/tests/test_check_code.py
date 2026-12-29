@@ -345,6 +345,31 @@ class CheckCodeTests(unittest.TestCase):
             commit_change(tmp, "tools/tests/test_a.sh", "foo && sleep 5\n")
             self.assertEqual(run_check(tmp).returncode, 1)
 
+    def test_shell_sleep_after_paren(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "(sleep 1; echo x) &\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_after_brace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "{ sleep 1; echo x; }\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_after_else(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh",
+                          "if true; then echo y; else sleep 1; fi\n")
+            self.assertEqual(run_check(tmp).returncode, 1)
+
+    def test_shell_sleep_in_quoted_parens_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit_change(tmp, "tools/tests/test_a.sh", "echo \"(sleep 5)\"\n")
+            self.assertEqual(run_check(tmp).returncode, 0)
+
     def test_shell_sleep_previous_comment_passes(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp)
