@@ -549,7 +549,6 @@ def _strip_code(text, keep_strings=False, drop_cfg_test=True):
             i = j + 1
             continue
         if c == "'" and i + 2 < n:
-            # 字符字面量；不误吞生命周期
             j = i + 1
             if text[j] == "\\":
                 j += 2
@@ -563,7 +562,6 @@ def _strip_code(text, keep_strings=False, drop_cfg_test=True):
         i += 1
     s = "".join(out)
     if drop_cfg_test:
-        # 去掉 #[cfg(test)] 后紧跟的 mod/块，粗略配对花括号
         res = []
         pos = 0
         while True:
@@ -751,7 +749,6 @@ def _marker_called(marker, texts, calls, text_by_rel):
         if _call_matches_marker(mod, fn, caller_rel, text_by_rel.get(caller_rel, ""), marker):
             return True
     fn = marker.get("fn", "")
-    # unqualified call / method call / table reference counts where module matches
     for rel, text in texts:
         code = _strip_code(text, keep_strings=False)
         if not fn:
@@ -907,7 +904,6 @@ def compute_cross(root, reg, cards, merged):
 def scan_errors(root, reg, cards, merged):
     errors = []
     stub_errors = 0
-    # stubs / empty fn
     for rel, p in src_files(root):
         text = p.read_text(encoding="utf-8", errors="replace")
         for lineno, line in enumerate(text.splitlines(), 1):
@@ -936,7 +932,6 @@ def scan_errors(root, reg, cards, merged):
                 ln = text[:m.start()].count("\n") + 1
                 errors.append(f"{rel}:{ln}: empty function panics instead of saying not built yet")
                 stub_errors += 1
-    # empty shell scripts
     for rel in ("tools", "scripts"):
         d = root / rel
         if not d.is_dir():
@@ -961,6 +956,8 @@ def scan_errors(root, reg, cards, merged):
         text = p.read_text(encoding="utf-8", errors="replace")
         code = _strip_code(text, keep_strings=True)
         for m in SQL_RE.finditer(code):
+            if m.group(0).lstrip().upper().startswith("UPDATE") and not re.match(r"\s+SET\b", code[m.end():], re.I):
+                continue
             table = m.group(1).lower().strip("\"'`")
             table_lookup = next((t for t in tables if t.lower() == table), None)
             if table_lookup is None:
@@ -1217,6 +1214,9 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
         if text is None:
             continue
         log = _parse_log(text)
+        for wrong, line in stub_says(e, log["stubs"], merged, cards):
+            if wrong:
+                errors.append(line)
         for w in sorted(log["want"]):
             if w not in log["cut"]:
                 errors.append(f'the cut in "{name}" was never reached')
@@ -1417,9 +1417,9 @@ def cmd_filter(a, root):
         elif lane == system:
             names.append(e.get("name"))
     if names:
-        print("(" + " | ".join(f"test({n})" for n in names) + ")")
+        print("(" + " | ".join(f"test(/(^|::){re.escape(n)}$/)" for n in names) + ")")
     else:
-        print("all()")
+        print("none()")
     return 0
 
 
