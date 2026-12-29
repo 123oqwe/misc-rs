@@ -97,6 +97,41 @@ def _strip_code(line, lang):
     return "".join(out)
 
 
+def _strip_lines(lines, lang):
+    if lang != "py":
+        return [_strip_code(line, lang) for line in lines]
+    out, triple = [], None
+    for line in lines:
+        res, quote, i = [], None, 0
+        while i < len(line):
+            if triple:
+                if line.startswith(triple, i):
+                    triple, i = None, i + 3
+                else:
+                    i += 1
+                continue
+            c = line[i]
+            if quote:
+                if c == "\\" and i + 1 < len(line):
+                    i += 2
+                else:
+                    if c == quote:
+                        quote = None
+                    i += 1
+                continue
+            if c == "#":
+                break
+            if line.startswith('"""', i) or line.startswith("'''", i):
+                triple, i = line[i:i + 3], i + 3
+                continue
+            if c in ("'", '"'):
+                quote, i = c, i + 1
+                continue
+            res.append(c)
+            i += 1
+        out.append("".join(res))
+    return out
+
 def _comment_text(line, lang):
     quote = None
     i = 0
@@ -271,7 +306,7 @@ def _rule_crash(root, mb, head, files):
     pats = (("unwrap(", r"\bunwrap\s*\("), ("expect(", r"\bexpect\s*\("),
             ("panic!", r"\bpanic!\s*\("), ("unreachable!", r"\bunreachable!\s*\("))
     for path, added in files.items():
-        if not path.startswith("crates/") or "/src/" not in path or not path.endswith(".rs"):
+        if not path.startswith("crates/") or "/src/" not in path or "/src/testkit/" in path or not path.endswith(".rs"):
             continue
         new = _show(root, head, path) or ""
         lines = new.splitlines()
@@ -302,8 +337,9 @@ def _rule_dropped(root, mb, head, files):
             continue
         new = _show(root, head, path) or ""
         lines = new.splitlines()
+        code_lines = _strip_lines(lines, lang)
         for line_no, line in added:
-            code = _strip_code(line, lang)
+            code = code_lines[line_no - 1] if line_no - 1 < len(code_lines) else _strip_code(line, lang)
             bad = False
             if lang == "rs" and re.search(r"\blet\s+_\s*=", code):
                 bad = True
@@ -312,7 +348,7 @@ def _rule_dropped(root, mb, head, files):
             idx = line_no - 1
             raw = lines[idx] if idx < len(lines) else line
             prev = lines[idx - 1] if idx > 0 else ""
-            if lang == "py" and code.strip() == "pass" and re.match(r"^\s*except\b.*:\s*$", _strip_code(prev, "py")):
+            if lang == "py" and code.strip() == "pass" and idx > 0 and re.match(r"^\s*except\b.*:\s*$", code_lines[idx - 1]):
                 bad = True
             if lang == "py" and re.match(r"^\s*except\b.*:\s*$", code):
                 nxt = lines[line_no] if line_no < len(lines) else ""
@@ -330,15 +366,16 @@ def _rule_dropped(root, mb, head, files):
 def _rule_test_sleep(root, mb, head, files):
     errors = []
     for path, added in files.items():
-        if not (re.search(r"(^|/)tests?/", path) or pathlib.PurePosixPath(path).name.startswith("test_")):
+        if not (re.search(r"(^|/)tests?/", path) or "/src/testkit/" in path or pathlib.PurePosixPath(path).name.startswith("test_")):
             continue
         lang = ("rs" if path.endswith(".rs") else "py" if path.endswith(".py")
                 else "sh" if path.endswith(".sh") else None)
         if not lang:
             continue
         lines = (_show(root, head, path) or "").splitlines()
+        code_lines = _strip_lines(lines, lang)
         for line_no, line in added:
-            code = _strip_code(line, lang)
+            code = code_lines[line_no - 1] if line_no - 1 < len(code_lines) else _strip_code(line, lang)
             if not re.search(r"\bsleep\s*\(", code):
                 continue
             prev = lines[line_no - 2] if line_no > 1 else ""
