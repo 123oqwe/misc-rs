@@ -171,8 +171,8 @@
 
 打字聊天；批准菜单；收后台消息；粘贴多行算一条。只在终端里才开输入行，管道、脚本照旧一行一条。
 
-- **怎么做**：第 10.2 节 斜杠命令 {#base-10-2}；第 13 节 命令行 {#base-13}；第 15 节 对话里的收尾、消息、总停、批准 {#base-15}。用一部分：`reedline 0.53.0`（先过试验 T15）；`crossterm`。要写的：输入行接线；菜单、命令、收信、收工，约 500 行。
-- **在哪测**：`linux`；`macos`（B37 B38 B17 B28 B33 B34 B44）；`windows`（B37 B38 B17 B28 B33 B34 B44）。11 个测试文件，146 个用例：正常 82、出错 28、断电 11、不许误伤 25。
+- **怎么做**：第 10.2 节 斜杠命令 {#base-10-2}；第 13 节 命令行 {#base-13}；第 15 节 对话里的收尾、消息、总停、批准 {#base-15}。用一部分：`crossterm`（读键）、`unicode-segmentation`、`unicode-width`。要写的：输入行（照决定 0032 的读键规则）；菜单、命令、收信、收工，约 500 行。
+- **在哪测**：`linux`；`macos`（B37 B38 B17 B28 B33 B34 B44）；`windows`（B37 B38 B17 B28 B33 B34 B44）。11 个测试文件，149 个用例：正常 85、出错 28、断电 11、不许误伤 25。
 - **先失败的**，如：`sigterm_restores_terminal`、`killed_with_a_queued_line_keeps_it_in_history`、`result_file_is_never_half_written`、`sandbox_shell_told_to_use_tool`、`session_shell_denied_says_how`、`private_chat_not_in_history`。
 - **不许误伤**，如：`own_terminal_is_the_user`、`sandbox_shell_can_still_list`、`half_typed_text_survives_message`。
 - **做完的标准**：
@@ -239,7 +239,7 @@
 工作区能写，私钥、云账号和浏览器登录看不见（`gh`、npm 这类登录默认看得到，谨慎档才藏），网络照常或按名单。一份路径规则，换算成 macOS 的规则文字和 Linux 的参数；`git commit`、装依赖、起本地服务照常。
 
 - **怎么做**：第 2 节 开工前定好范围 {#box-2}；第 3 节 能写哪、看不到哪 {#box-3}；第 4 节 macOS 的隔离 {#box-4}；第 5 节 Linux 的隔离 {#box-5}；第 8.2 节 收紧 {#box-8-2}；第 12.3 节 时限和退回 {#box-12-3}。用一部分：系统的 `sandbox-exec`、发行版的 `bwrap`、`landlock 0.4.8`（只管抽象 socket）、`systemd-run`（Linux 上限内存、CPU）。要写的：路径规则、换算、隔离里的帮手，约 860 行。
-- **在哪测**：`linux`；`macos`（E01 E33 E02 E03 E06 E07 E29 E26 E38 E28 E31 E34）；`windows`（E01 E02 E03 E26 E38 E28 E31 E34）；`tools`（E29）。20 个测试文件，217 个用例：正常 77、出错 73、断电 10、不许误伤 57。
+- **在哪测**：`linux`；`macos`（E01 E33 E02 E03 E06 E07 E29 E26 E38 E28 E31 E34）；`windows`（E01 E02 E03 E26 E38 E28 E31 E34）；`tools`（E29）。20 个测试文件，218 个用例：正常 77、出错 73、断电 10、不许误伤 58。
 - **先失败的**，如：`put_killed_leaves_old_file`、`os_bwrap_parent_killed_no_leftover`、`reopen_uses_current_config`、`view_config_hide_beats_spec_write`、`symlink_and_segments_are_compared_right`、`resolve_text_for_each_answer`。
 - **不许误伤**，如：`prompt_text_that_looks_like_subcommand_still_chats`、`git_dir_in_root_stays_writable_for_commands`、`dot_github_still_writable`。
 - **做完的标准**：
@@ -345,7 +345,7 @@ Windows 走容器或 WSL2；要更强的换 gVisor、Kata、苹果 `container`�
 超时、取消、被杀以后，一个进程、一个容器都不留（macOS 上自己脱离进程组的，强杀后可能留下）；命令能放后台。一个小看门进程；锁文件判断主人还在不在。
 
 - **怎么做**：第 10 节 后台进程 {#box-10}；第 11 节 bash 加固 {#box-11}；第 12 节 生命周期：租约、强杀不残留、清理 {#box-12}。用一部分：`nix`、标准库的文件锁、`process-wrap`（一期已有）。要写的：看门进程、租约、清理、后台表。
-- **在哪测**：`linux`；`macos`（E08 E20 E21 E23 E32）；`windows`（E08 E20 E21 E23 E32）。9 个测试文件，81 个用例：正常 27、出错 23、断电 10、不许误伤 21。
+- **在哪测**：`linux`；`macos`（E08 E20 E21 E23 E32）；`windows`（E08 E20 E21 E23 E32）。9 个测试文件，82 个用例：正常 27、出错 24、断电 10、不许误伤 21。
 - **先失败的**，如：`os_kill9_host_no_orphans`、`os_kill9_host_container_removed`、`real_program_reap_kills_what_was_listed`、`hung_container_engine_does_not_block_ready`、`refused_container_engine_is_waited_for_too`、`reaper_ignores_garbage_lines`。
 - **不许误伤**，如：`chat_session_starts_no_process`、`lease_live_instance_untouched`、`second_instance_does_not_clean_first`。
 - **做完的标准**：

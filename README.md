@@ -3,7 +3,7 @@
 Rust 写的可持久 agent harness：一份结构只追加的事件日志是唯一真相，内核只做决定，运行时只管执行。命令叫 `openagent`（cargo 的包名是 `agent-cli`），macOS、Linux、Windows 都支持。交互模式、`-p` 单次运行、`sessions`、`list`、`doctor` 都能用；`--resume`、`--continue`、`--approve`、`--reject`、`--end`、`--max-steps`、`--max-cost`、`--model`、`--profile` 这些参数见 `openagent --help`。
 
 ## 怎么装
-仓库公开时一条命令装好，私有时（现在）两条命令：先下载发布包，再从下载的目录装；命令原文只在 [install/README.md](install/README.md)。
+一条命令装好；命令原文只在 [install/README.md](install/README.md)。
 
 ## 安全边界
 - 没有沙箱。批准一条 `bash`，它就有你的全部用户权限，也能上网。

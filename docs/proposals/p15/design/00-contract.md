@@ -36,7 +36,7 @@
 
 **1.5 版（12-22 晚）改了什么**：六份“现成的能不能直接用”和两份反方都看完了（`接口裁决_五个方面.md` 第八部分）。约定里动的只有几处：
 
-- 对话的输入行按试验 T15 定用 `crossterm` 自己写读键（`reedline` 只留可选对照），放第 1 批；查剩余空间用 `fs4`；本机、远程的 MCP 都走 `rmcp`，先过试验 T16（第 3 节）。
+- 对话的输入行按试验 T15 定用 `crossterm` 自己写读键，放第 1 批；查剩余空间用 `fs4`；本机、远程的 MCP 都走 `rmcp`，先过试验 T16（第 3 节）。
 - 外部服务反过来问你的话，原样给你看，只有你能答；程序、模型、授权都不替你答（第 7、15 节）。
 - 没有隔离的机器上，`git` 的只读命令也要先看这个仓库“朴不朴素”（`act.md` P-106）；有隔离时一个字不变。
 
@@ -115,9 +115,9 @@
 | `agent-std` | runtime | `ignore =0.4.35`、`similar =3.3.0`、`htmd =0.8.1`（先过试验 T6，不过就换 `legible`）、`rmcp`（落地那天满两周、不低于 3.17.0 的版本；不开默认功能；远程、本机都用它；本机那半先过试验 T16，它做不到的那几件在 `mcp/link.rs` 里自己写）、`landlock =0.4.8`（只在 Linux）、`getrandom =0.4.4`、`semver =1.0.28`（锁文件里已有）、`encoding_rs =0.8.44`（读 GBK 的网页）、`jiff =1.1.1`、`fs4 =1.1.1`（留第一份存档点以前看剩余空间，`act.md` P-80）；`reqwest` 加开 `multipart`（传音频和文件）；第 2A 批加 `zip`（只开 `deflate`，MIT）、`tar`、`flate2`（MIT 或 Apache-2.0，都取落地那天满两周的版本）：从网址装技能和包（`base.md` 9.6），和 `monty =1.7.0`（Rust 写的 Python 子集，脚本里叫工具用，`tools.md` T-114；MIT 加 Python-2.0.1，`deny.toml` 只给它一个开例外；先过试验 T17，不过就换 `rquickjs =0.15.0`），和 `rten =0.28.0`（在本机跑检索的小模型，`find.md` K-8；不开默认功能，只开 `onnx_format`，多 18 个包，全是 Rust；MIT 或 Apache-2.0；先过试验 T19） |
 | `agent-runner`（新） | flow、runtime、std、client | `rusqlite =0.44.0`（只开 `bundled`、`backup`；`testkit` 特性另开 `trace`，数语句用，不进发布程序）、`croner =5.1.0`（只开 `jiff`）、`jiff =1.1.1`、`hmac =0.13.0`、`fs4 =1.1.1`（同一版，也只用它查剩余空间）；`futures-util`、`ignore`、`subtle`、`base64`、`regex`（都已在依赖图里） |
 | `agent-gateway`（新） | runner | `axum =0.8.9`（只开 `http1`、`tokio`）、`getrandom`；第 4 批加 `tokio-tungstenite =0.30.0`（只开 `handshake`，四家聊天平台的长连接；加密走已有的 `tokio-rustls`）、`aws-lc-rs`（已在依赖图里，解企业微信的文件）；测试另用 `agent-client`（第 3 批起，设备的契约测试直接调它的 `node::run`） |
-| `agent-cli` | runtime、std、flow、client、runner、gateway | `crossterm`（读键、读密钥时关回显；自己的直接依赖，和选不选 `reedline` 无关）；`reedline =0.53.0`（对话的输入行；试验 T15 有一段不过就不加它，输入行用 `crossterm` 自己写）。选了 `reedline`，`crossterm` 就和它用同一版；没选，用试验里跑过的那一版；第 3 批加 `jiff`、`encoding_rs`、`getrandom`（上面几行里的同一版：当设备用时算那台的“昨天”、读 GBK、造令牌） |
+| `agent-cli` | runtime、std、flow、client、runner、gateway | `crossterm =0.29.0`（读键、读密钥时关回显；对话的输入行也用它自己写，试验 T15 定的）、`unicode-segmentation =1.14.0`、`unicode-width =0.2.3`（光标按看到的一个字挪、算一个字占几列）；第 3 批加 `jiff`、`encoding_rs`、`getrandom`（上面几行里的同一版：当设备用时算那台的“昨天”、读 GBK、造令牌） |
 
-- 上面共 20 个新库；要先过试验的，用哪个、哪一版照决定 0032 的 `pick:` 那几行，和这张表不一样时，由加它的那张骨架卡一起改这张表。`base64`、`subtle`、`regex`、`sha2`、`nix`（特性 `process signal user fs resource term`，第 2A 批起再加 `sched mount`，只有 `agent-std/src/env/os_inside.rs` 用：帮手换进别的隔离间、在里面挂目录；`term` 只有测试件开伪终端用；`resource` 只有 `agent-cli/src/os_limits.rs` 用，改能同时打开的文件数，`gateway.md` S-131）、`semver`、`futures-util` 已经在依赖图里，都改成直接依赖，不多带包；`crossterm` 也写成直接依赖，选了 `reedline` 就不多带包。`landlock` 换掉了原来选的 `seccompiler`：拦本机 socket 会弄坏 Python 3.14 的多进程和 `tsx`（`box.md` 第 5 节）。`rustls` 也在批 1 骨架改成直接依赖，`agent-std` 的 `tokio` 同时开 `net`：“谨慎”档的出网代理（P15-E13）要听端口、看第一个包。出处和没选谁：`工作底稿/Rust选型/_裁决.md`。
+- 上面共 22 个新库；要先过试验的，用哪个、哪一版照决定 0032 的 `pick:` 那几行，和这张表不一样时，由加它的那张骨架卡一起改这张表。`base64`、`subtle`、`regex`、`sha2`、`nix`（特性 `process signal user fs resource term`，第 2A 批起再加 `sched mount`，只有 `agent-std/src/env/os_inside.rs` 用：帮手换进别的隔离间、在里面挂目录；`term` 只有测试件开伪终端用；`resource` 只有 `agent-cli/src/os_limits.rs` 用，改能同时打开的文件数，`gateway.md` S-131）、`semver`、`futures-util` 已经在依赖图里，都改成直接依赖，不多带包。`landlock` 换掉了原来选的 `seccompiler`：拦本机 socket 会弄坏 Python 3.14 的多进程和 `tsx`（`box.md` 第 5 节）。`rustls` 也在批 1 骨架改成直接依赖，`agent-std` 的 `tokio` 同时开 `net`：“谨慎”档的出网代理（P15-E13）要听端口、看第一个包。出处和没选谁：`工作底稿/Rust选型/_裁决.md`。
 - 走 `sqlx` 的 SQLite 库（duroxide、apalis、fang 都是）眼下和 `rusqlite` 编不进同一个程序：两边都要链接 `sqlite3`，Cargo 只许有一份，而两边要的版本范围不重叠。这是读依赖声明得来的，试验 T1 里让 Cargo 真解一次。以后有人想加这类库，先看这一条（`工作底稿/框架能不能用/工作流和长任务.md` 3.8）。
 - `agent-flow` 不依赖内核。理由：它只认“这次尝试成功、失败、不明”，不认会话事件。二期、三期也能单独拿它用。
 - 每加一个库，按 ADR-0022 记：为什么要、多带几个包、不要它的话自己写多少行。上面这张表之外的，写进“要改约定”。每个模块用现成的哪一家、不用谁、怎么退，总表在 `11_现成的用哪些.md`。
