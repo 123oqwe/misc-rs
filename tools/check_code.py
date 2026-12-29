@@ -34,23 +34,32 @@ def _changed(root, base, head):
     if diff.returncode:
         raise RuntimeError(diff.stderr.strip() or "git diff failed")
     files = {}
+    removed = {}
     cur = None
     line_no = 0
+    h_plus, h_minus = [], []
+    def flush():
+        for (p, ln, _x), old in zip(h_plus, h_minus):
+            removed[(p, ln)] = old
     for line in diff.stdout.splitlines():
         if line.startswith("+++ b/"):
+            flush(); h_plus, h_minus = [], []
             cur = line[6:]
             files.setdefault(cur, [])
         elif line.startswith("@@ "):
+            flush(); h_plus, h_minus = [], []
             m = re.search(r"\+(\d+)(?:,\d+)?", line)
             line_no = int(m.group(1)) if m else 0
         elif cur is not None and line.startswith("+"):
             files[cur].append((line_no, line[1:]))
+            h_plus.append((cur, line_no, line[1:]))
             line_no += 1
         elif cur is not None and line.startswith("-"):
-            continue
+            h_minus.append(line[1:])
         elif cur is not None and not line.startswith("\\"):
             line_no += 1
-    return use_base, {p: v for p, v in files.items() if v}
+    flush()
+    return use_base, {p: v for p, v in files.items() if v}, removed
 
 
 def _strip_code(line, lang):
@@ -71,13 +80,44 @@ def _strip_code(line, lang):
             break
         if lang == "rs" and line[i:i + 2] == "//":
             break
-        if c in ("'", '"'):
+        if lang == "rs" and c == "'":
+            m = re.match(r"'(?:\\.|[^'\\])'", line[i:])
+            if m:
+                i += m.end()
+                continue
+            out.append(c)
+            i += 1
+            continue
+        if c == '"':
             quote = c
             i += 1
             continue
         out.append(c)
         i += 1
     return "".join(out)
+
+
+def _comment_text(line, lang):
+    quote = None
+    i = 0
+    while i < len(line):
+        c = line[i]
+        if quote:
+            if c == "\\" and i + 1 < len(line):
+                i += 2
+                continue
+            if c == quote:
+                quote = None
+            i += 1
+            continue
+        if lang in ("py", "sh") and c == "#":
+            return line[i:]
+        if lang == "rs" and line[i:i + 2] == "//":
+            return line[i:]
+        if c in ("'", '"') and not (lang == "rs" and c == "'" and not re.match(r"'(?:\\.|[^'\\])'", line[i:])):
+            quote = c
+        i += 1
+    return ""
 
 
 CP = runpy.run_path(str(pathlib.Path(__file__).resolve().with_name("check_paths.py")))
@@ -154,6 +194,8 @@ def _rust_test_lines(lines):
                 pending = 0
             elif ch == "}" and stack:
                 stack.pop()
+        if pending and ";" in code and "{" not in code:
+            pending = 0
         if any(stack) or in_test:
             marks.add(i)
     return marks
@@ -208,16 +250,16 @@ def _rule_file_len(root, mb, head, files):
     return errors
 
 
-def _rule_line_width(root, mb, head, files):
+def _rule_line_width(root, mb, head, files, removed):
     errors = []
     for path, added in files.items():
         if not path.endswith((".rs", ".py", ".sh")):
             continue
-        old_long = [l for l in (_show(root, mb, path) or "").splitlines() if len(l) > 120]
         for line_no, line in added:
             if len(line) <= 120:
                 continue
-            if any(difflib.SequenceMatcher(None, old, line).ratio() >= 0.8 for old in old_long):
+            old = removed.get((path, line_no))
+            if old is not None and len(old) > 120 and difflib.SequenceMatcher(None, old, line).ratio() >= 0.8:
                 continue
             errors.append(f"{path}:{line_no}: line too long（{len(line)} 字符）："
                           f"折行到 120 字符以内")
@@ -243,7 +285,7 @@ def _rule_crash(root, mb, head, files):
             if not hit:
                 continue
             prev = lines[idx - 1] if idx > 0 else ""
-            if "// 走不到：" in prev:
+            if "走不到：" in _comment_text(prev, "rs"):
                 continue
             errors.append(f"{path}:{line_no}: crash-prone `{hit}` in product code："
                           f"返回错误；真走不到就在上一行写 // 走不到：<为什么>")
@@ -267,16 +309,18 @@ def _rule_dropped(root, mb, head, files):
                 bad = True
             if lang == "py" and re.search(r"^\s*except\b.*:\s*pass\b", code):
                 bad = True
+            idx = line_no - 1
+            raw = lines[idx] if idx < len(lines) else line
+            prev = lines[idx - 1] if idx > 0 else ""
+            if lang == "py" and code.strip() == "pass" and re.match(r"^\s*except\b.*:\s*$", _strip_code(prev, "py")):
+                bad = True
             if lang == "py" and re.match(r"^\s*except\b.*:\s*$", code):
                 nxt = lines[line_no] if line_no < len(lines) else ""
                 if nxt.strip() == "pass":
                     bad = True
             if not bad:
                 continue
-            idx = line_no - 1
-            raw = lines[idx] if idx < len(lines) else line
-            prev = lines[idx - 1] if idx > 0 else ""
-            if comments[lang] in raw or comments[lang] in prev:
+            if _comment_text(raw, lang) or _comment_text(prev, lang):
                 continue
             errors.append(f"{path}:{line_no}: dropped error without reason："
                           f"同一行或上一行写 {comments[lang]} <为什么可以丢>")
@@ -298,7 +342,7 @@ def _rule_test_sleep(root, mb, head, files):
             if not re.search(r"\bsleep\s*\(", code):
                 continue
             prev = lines[line_no - 2] if line_no > 1 else ""
-            if "等：" in prev or "等：" in line:
+            if "等：" in _comment_text(prev, lang) or "等：" in _comment_text(line, lang):
                 continue
             errors.append(f"{path}:{line_no}: sleep in test without reason：上一行写 // 等：<在等什么>")
     return errors
@@ -312,11 +356,11 @@ def main(argv=None):
     a = ap.parse_args(argv)
     root = pathlib.Path(a.root).resolve()
     try:
-        mb, files = _changed(root, a.base, a.head)
+        mb, files, removed = _changed(root, a.base, a.head)
         errs = []
         errs += _rule_function_len(root, mb, a.head, files)
         errs += _rule_file_len(root, mb, a.head, files)
-        errs += _rule_line_width(root, mb, a.head, files)
+        errs += _rule_line_width(root, mb, a.head, files, removed)
         errs += _rule_crash(root, mb, a.head, files)
         errs += _rule_dropped(root, mb, a.head, files)
         errs += _rule_test_sleep(root, mb, a.head, files)
