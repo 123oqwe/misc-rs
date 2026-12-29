@@ -89,7 +89,7 @@ def _words(lines):
         starts = top[1] is None and k and words[k - 1] in "{,}"
         if top[0] == "{" and w == "..":
             top[2][".."] = True
-        elif top[0] == "{" and starts and after[:1] == [":"] and w.isidentifier() and w not in top[2]:
+        elif top[0] == "{" and starts and w.isidentifier() and w not in top[2] and (after[:1] == [":"] or after[:1] in ([",", "}"],)):
             top[1] = (next(UNIT_IDS), None); top[2][w] = True; top[3].append(top[1])
         elif top[0] == "match" and starts and w != "}":
             top[1] = (next(UNIT_IDS), top[2].setdefault("match", next(UNIT_IDS))); top[3].append(top[1])

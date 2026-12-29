@@ -449,18 +449,20 @@ SH
     "find:sh -c 'echo x > ff.txt && find . -maxdepth 1 -name ff.txt | grep -q ff.txt'"
     "diff:sh -c 'echo x > d1.txt && echo x > d2.txt && diff d1.txt d2.txt'"
     "sort:sh -c 'printf \"b\\na\\n\" | sort > sort.out && printf \"a\\nb\\n\" > sort.exp && diff sort.out sort.exp'"
-    "pipuser:sh -c 'H=\"\$HOME/.oa-piphone\"; sh pip_install_user.sh \"\$PWD\" \"\$H\" && find \"\$H\" -name oademo.py | grep -q oademo.py'"
+    "pipuser:sh -c 'H=\"\$PIPHOME\"; sh pip_install_user.sh \"\$PWD\" \"\$H\" && find \"\$H\" -name oademo.py | grep -q oademo.py'"
   )
   local entry label cmd direct_rc sand_rc ok=1
   for entry in "${cmds[@]}"; do
     label=${entry%%:*}; cmd=${entry#*:}
-    rm -rf "$H_REAL/.oa-piphone"
-    (cd "$WORK" && HOME="$H_REAL" bash -c "$cmd") >/dev/null 2>"$TRIAL/direct99.err"; direct_rc=$?
-    rm -rf "$H_REAL/.oa-piphone"
-    (cd "$WORK" && HOME="$H_REAL" macos_run "$profile" /bin/bash -c "$cmd") >/dev/null 2>"$TRIAL/sand99.err"; sand_rc=$?
+    local pipdir=""
+    if [ "$label" = pipuser ]; then pipdir=$(mktemp -d "$H_REAL/.oa-piphone.XXXXXX") || { ok=0; echo "DETAIL challenge daily $label mktemp failed"; continue; }; fi
+    (cd "$WORK" && HOME="$H_REAL" && { [ -z "$pipdir" ] || export PIPHOME="$pipdir/h"; } && bash -c "$cmd") >/dev/null 2>"$TRIAL/direct99.err"; direct_rc=$?
+    if [ "$label" = pipuser ]; then rm -rf "$pipdir"; pipdir=$(mktemp -d "$H_REAL/.oa-piphone.XXXXXX") || { ok=0; echo "DETAIL challenge daily $label mktemp failed"; continue; }; fi
+    (cd "$WORK" && HOME="$H_REAL" && { [ -z "$pipdir" ] || export PIPHOME="$pipdir/h"; } && macos_run "$profile" /bin/bash -c "$cmd") >/dev/null 2>"$TRIAL/sand99.err"; sand_rc=$?
     echo "CHALLENGE daily $label direct=$direct_rc sandbox=$sand_rc"
     if [ "$label" = pipuser ]; then
-      if [ "$direct_rc" -eq 0 ] && [ "$sand_rc" -ne 0 ] && grep -qE 'Operation not permitted|Permission denied|Read-only file system' "$TRIAL/sand99.err" && grep -qF "$H_REAL/.oa-piphone" "$TRIAL/sand99.err"; then echo "CHALLENGE daily $label expected=blocked ok"; else ok=0; echo "DETAIL challenge daily $label expected blocked err=$(tr '\n' ' ' < "$TRIAL/sand99.err")"; fi
+      if [ "$direct_rc" -eq 0 ] && [ "$sand_rc" -ne 0 ] && grep -qE 'Operation not permitted|Permission denied|Read-only file system' "$TRIAL/sand99.err" && grep -qF "$pipdir/h" "$TRIAL/sand99.err"; then echo "CHALLENGE daily $label expected=blocked ok"; else ok=0; echo "DETAIL challenge daily $label expected blocked err=$(tr '\n' ' ' < "$TRIAL/sand99.err")"; fi
+      rm -rf "$pipdir"
     elif ! judge_daily "$direct_rc" "$sand_rc"; then
       ok=0
       echo "DETAIL challenge daily $label direct_err=$(tr '\n' ' ' < "$TRIAL/direct99.err") sand_err=$(tr '\n' ' ' < "$TRIAL/sand99.err")"
