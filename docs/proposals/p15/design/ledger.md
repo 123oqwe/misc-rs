@@ -22,7 +22,7 @@
 | ART-01 | 12 | L13、L14、L23、V16 |
 | LOOP-09 | 13 | L01 |
 
-写法说明：文中“会话”指 Gateway 里跑的会话，“对话”指你在终端里直接开的那个（它不碰 `runner.db`，约定 3.1）。行数都是估计。钱的单位是微元（百万分之一美元）。代码块里的类型和函数都是 `pub`，省了不写。
+写法说明：文中“会话”指 Gateway 里跑的会话，“对话”指你在终端里直接开的那个（它平常不开 `runner.db`，少数几处只读打开，约定 3.1）。行数都是估计。钱的单位是微元（百万分之一美元）。代码块里的类型和函数都是 `pub`，省了不写。
 
 ## 1 账户和预留 {#ledger-1}
 
@@ -809,7 +809,7 @@ async fn catch_up(core: &Core) -> Result<(), ApiError>; // 先清掉内存那份
 
 **直接对话怎么办**
 
-- L-82 对话主循环每秒读一次文件，有新的 `all`，或者 `project:<目录>` 盖得住这个对话的工作目录 → 当前这一轮照停法停（`now` 是 `Cancel{Now}`，`drain` 是 `Cancel{Graceful}`），打印 `Everything was stopped. Send a message to go on in this chat; background work stays stopped until "openagent resume --all".`；停的是目录，头一句换成 `Work in /w/acme was stopped.`，末尾的命令换成 `openagent resume project:/w/acme`。写成项目名字、编号的，要查库才知道是哪个目录，自己进程里的对话不开库，这两种管不到它。
+- L-82 对话主循环每秒读一次文件，有新的 `all`，或者 `project:<目录>` 盖得住这个对话的工作目录 → 当前这一轮照停法停（`now` 是 `Cancel{Now}`，`drain` 是 `Cancel{Graceful}`），打印 `Everything was stopped. Send a message to go on in this chat; background work stays stopped until "openagent resume --all".`；停的是目录，头一句换成 `Work in /w/acme was stopped.`，末尾的命令换成 `openagent resume project:/w/acme`。写成项目名字、编号的，要查库才知道是哪个目录，自己进程里的对话平常不开库，也不为查这个去开，这两种管不到它。
   - **它起的后台命令也停。** `now`：这一轮停稳以后，把 `Env::jobs()` 里还在跑的各停一次（`JobOp::Stop`，`box.md` E-84），再打一行 `Also stopped: python3 upload.py; npm run dev.`。`drain`：不停，只列出来：`Still running in the background: python3 upload.py. Close this chat to stop it.`。每条写命令的前 80 个字，最多 5 条，多的写 `and 2 more`；没有后台命令就没有这一行。之后你再发消息，本机的活照干（L-83），停掉的不会自己再起。
   - **会话自己的 MCP 服务也退，浏览器一样**（第 2A 批起，P15-B44：第 1 批还没有连接池）：`now` 停稳以后照 `connect.md` C-20 退掉，标了 `share` 的共用那份不动；下次用到自己再起，照 C-11 在结果前面加 `[crm was restarted; anything it kept open is gone]`。`drain` 不退。
   - 接进 Gateway 的聊天由 `chat` 执行器做同样的事（`runner.md` R-120）：先停、把这一行写成会话里的一条 `Custom{owner: "session", kind: "stopped", {text}}`，看着它的终端、网页都画得出来，再关会话；`drain` 而后台命令还在跑的，会话先开着，等它们自己退了再关。
@@ -831,7 +831,7 @@ async fn catch_up(core: &Core) -> Result<(), ApiError>; // 先清掉内存那份
 
 **为什么**
 
-- 放文件不放库：对话不开库，Gateway 没开时也没人能写库，而“停”必须在最坏的时候也管用。
+- 放文件不放库：对话平常不开库，Gateway 没开时也没人能写库，而“停”必须在最坏的时候也管用。
 - 停完在对话里还能干活：多半是出了问题，要用它来查。授权在放开时一次问完：那时你在场。
 - 连模型调用一起停：旧规格只拦有副作用的调用（`docs/04-spec/15-phase3.md:202-215`），花费不停。
 

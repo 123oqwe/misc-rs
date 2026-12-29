@@ -16,7 +16,7 @@
    "size": "M",
    "what": "写出来的流程有没有环、依赖对不对、停不停得下来；该走的步走没走、该写的限制写没写。判法先过 `flow check`，再过 `flow try`，再逐项核清单：只查结构，“一步全包”也能满分。",
    "covers": ["EVAL-08"],
-   "read": ["04-11-2"],
+   "read": ["04-11-2", "04-9-2"],
    "cases": [
     {"name": "flow_bank_has_twenty", "kind": "ok",
      "given": "`make_flow.jsonl`",
