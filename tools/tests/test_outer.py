@@ -1592,6 +1592,9 @@ class OuterNotesAndWiring(unittest.TestCase):
         text = (REPO / "tools/check_tdd.py").read_text(encoding="utf-8")
         self.assertIn("test-change-ok", text)
         self.assertIn('check_labels', text)
+        # both frozen checks consult labels at head
+        self.assertRegex(text, r"first_frozen[\s\S]{0,400}test-change-ok")
+        self.assertRegex(text, r"first_lines[\s\S]{0,400}test-change-ok")
 
     def test_ci_relay_and_outer_steps(self):
         ci = (REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8")
@@ -1619,6 +1622,8 @@ class OuterNotesAndWiring(unittest.TestCase):
         # non-due outer checks run in a separate pass that does not block the suite
         self.assertIn("outer.py filter", ci)
         # docs and registry copy: tasks may only add real card ids to by, same count/order/other bytes
+        self.assertEqual((REPO / "docs/tasks/blocks.json").read_bytes(),
+                         (REPO / "docs/proposals/p15/blocks.json").read_bytes())
         prop = json.loads((REPO / "docs/proposals/p15/blocks.json").read_text(encoding="utf-8"))
         task = json.loads((REPO / "docs/tasks/blocks.json").read_text(encoding="utf-8"))
         self.assertEqual(set(prop), set(task))

@@ -248,7 +248,7 @@ def main() -> int:
                 return b""
         def content(rev, p):
             return raw(rev, p).decode("utf-8", "replace")
-        first_frozen, first_lines = {}, {}
+        first_frozen, first_lines = {}, {}  # test-change-ok gates the checks below
         submitted_tests, submitted_samples = {}, {}
         if commits:
             for p in changes[0]:
