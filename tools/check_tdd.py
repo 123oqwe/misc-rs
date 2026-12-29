@@ -111,7 +111,11 @@ def _merged_ok(root, c, parents, p, text):  # 合并主干：和 git 自己合�
         o, a, b, m = (_py_names(text(rev, p)) for rev in (base, *parents[:2], c))
     except (SyntaxError, ValueError):
         return False
-    return all(len(v) <= max(len(a.get(k, [])), len(b.get(k, []))) and all(x in a.get(k, []) + b.get(k, []) for x in v)
+    def cap(k):
+        if k[1] is None:
+            return len(o.get(k, [])) + sum(max(0, len(side.get(k, [])) - len(o.get(k, []))) for side in (a, b))
+        return max(len(a.get(k, [])), len(b.get(k, [])))
+    return all(len(v) <= cap(k) and all(x in a.get(k, []) + b.get(k, []) for x in v)
                for k, v in m.items()) and \
         all(x in m.get(k, []) for side in (a, b) for k, v in side.items() for x in v if x not in o.get(k, []))
 def late_changes(root, commits, changes, guarded, scaffold, is_impl, text):  # 开始写实现以后，交过的 Python、shell 测试不许动
@@ -322,7 +326,7 @@ def main() -> int:
                 return b""
         def content(rev, p):
             return raw(rev, p).decode("utf-8", "replace")
-        guarded = {p for p in raw_tests if p.endswith((".py", ".sh")) and not (p in base_files and "test-change-ok" in labels)}
+        guarded = {p for p in (raw_tests | {q for q in allowed if test_like(q)}) if p.endswith((".py", ".sh")) and not (p in base_files and "test-change-ok" in labels)}
         scaffold = {p for k in ("edits", "owns") for p in card.get(k) or [] if isinstance(p, str) and p in base_files}
         is_impl = lambda p: not (test_like(p) or first_ok(p, raw_tests, fixtures) or
                                  (kind == "gate" and p.startswith(("docs/gates/", "tests/data/", "evals/evidence/"))) or
