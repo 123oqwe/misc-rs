@@ -114,15 +114,15 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
             let writer_h = std::thread::spawn(move || {
                 let w = Connection::open(&sp).unwrap();
                 w.execute_batch("PRAGMA wal_autocheckpoint=1; PRAGMA synchronous=NORMAL;").ok();
-                fn file_hash(p: &std::path::Path) -> u64 { use std::hash::{Hash, Hasher}; let mut h = std::collections::hash_map::DefaultHasher::new(); std::fs::read(p).unwrap_or_default().hash(&mut h); h.finish() }
-                let mut prev_hash = file_hash(&sp);
+                fn file_hash(p: &std::path::Path) -> Option<u64> { use std::hash::{Hash, Hasher}; let data = std::fs::read(p).ok()?; let mut h = std::collections::hash_map::DefaultHasher::new(); data.hash(&mut h); Some(h.finish()) }
+                let mut prev_hash = file_hash(&sp).unwrap_or(0);
                 let mut n = 0u64;
                 while !s2.load(Ordering::Relaxed) {
                     if w.execute("INSERT INTO t(v) VALUES (?1)", [format!("live{n}")]).is_ok() {
                         let k = w2.fetch_add(1, Ordering::Relaxed) + 1;
                         if k % 200 == 0 {
                             match w.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))) {
-                                Ok((0, _, _)) => { let h = file_hash(&sp); if h != prev_hash { cm2.fetch_add(1, Ordering::Relaxed); prev_hash = h; } cp2.fetch_add(1, Ordering::Relaxed); }
+                                Ok((0, _, _)) => { if let Some(h) = file_hash(&sp) { if h != prev_hash { cm2.fetch_add(1, Ordering::Relaxed); prev_hash = h; } } cp2.fetch_add(1, Ordering::Relaxed); }
                                 Ok(_) => {}
                                 Err(_) => { ce2.store(true, Ordering::Relaxed); }
                             }
