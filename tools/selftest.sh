@@ -6,11 +6,14 @@ fail() { echo "FAILED: $1"; failed=1; }
 
 python3 -I - <<'PY' || failed=1
 import ast
+import os
 import pathlib
 import re
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 
 def only_comments(path):
@@ -76,40 +79,81 @@ def ran_count(text):
     return sum(int(n) for n in re.findall(r"Ran (\d+) tests?", text))
 
 
+def limit_seconds():
+    try:
+        value = float(os.environ.get("OA_SELFTEST_LIMIT", "480"))
+    except ValueError:
+        return 480.0
+    return value if value > 0 else 480.0
+
+
 def spawn(path, work):
     name = path.name
     runs = []
     groups = shards(path) if name == "test_checks.py" else []
+    opts = {"start_new_session": True} if os.name == "posix" else {}
     if groups:
         for i, group in enumerate(groups):
             out = work / f"{name}.{i}.out"
             fh = out.open("wb")
             proc = subprocess.Popen(
-                ["python3", "-I", str(path), "-v", *group],
+                ["python3", "-I", "-u", str(path), "-v", *group],
                 stdout=fh,
                 stderr=subprocess.STDOUT,
+                **opts,
             )
-            runs.append((proc, fh, out))
+            runs.append((proc, fh, out, list(group)))
         return runs
     out = work / f"{name}.out"
     fh = out.open("wb")
     proc = subprocess.Popen(
-        ["python3", "-I", "-m", "unittest", "discover", "-s", "tools/tests",
+        ["python3", "-I", "-u", "-m", "unittest", "discover", "-s", "tools/tests",
          "-p", name, "-v"],
         stdout=fh,
         stderr=subprocess.STDOUT,
+        **opts,
     )
-    runs.append((proc, fh, out))
+    classes = [row[0] for row in class_rows(path)]
+    runs.append((proc, fh, out, classes))
     return runs
+
+
+def stop_tree(proc):
+    if os.name == "posix":
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+
+
+# 等：每个子进程最多等 OA_SELFTEST_LIMIT 秒（默认 480），超时连它起的进程一起停。
+def wait_one(proc, deadline):
+    remaining = deadline - time.monotonic()
+    if remaining > 0:
+        try:
+            return proc.wait(timeout=remaining), False
+        except subprocess.TimeoutExpired:
+            pass
+    stop_tree(proc)
+    try:
+        return proc.wait(timeout=5), True
+    except subprocess.TimeoutExpired:
+        return -9, True
 
 
 def main():
     files = sorted(pathlib.Path("tools/tests").glob("test_*.py"))
+    limit = limit_seconds()
     pending = []
     with tempfile.TemporaryDirectory() as tmp:
         work = pathlib.Path(tmp)
         for path in files:
             pending.append((path, spawn(path, work)))
+        deadline = time.monotonic() + limit
         chunks = []
         failures = []
         details = []
@@ -119,14 +163,27 @@ def main():
             parts = []
             rc_any = 0
             counts = 0
-            for proc, fh, out in runs:
-                rc = proc.wait()
+            timeouts = []
+            for proc, fh, out, classes in runs:
+                rc, killed = wait_one(proc, deadline)
                 fh.close()
-                if rc != 0:
-                    rc_any = rc
                 text = out.read_text(encoding="utf-8", errors="replace")
                 parts.append(text)
                 counts += ran_count(text)
+                if killed:
+                    where = " ".join(classes)
+                    line = f"TIMED OUT: python {path}" + (f" {where}" if where else "")
+                    timeouts.append(line)
+                elif rc != 0:
+                    rc_any = rc
+            text = "".join(parts)
+            if timeouts:
+                if text and not text.endswith("\n"):
+                    text += "\n"
+                text += "".join(line + "\n" for line in timeouts)
+                chunks.append((path.name, text))
+                failures.append(path)
+                continue
             expected = expected_count(path.name)
             if expected is None:
                 ok_count = False
@@ -139,7 +196,6 @@ def main():
                     details.append(
                         f"python {path}: 跑了 {counts} 条，unittest 数是 {expected} 条"
                     )
-            text = "".join(parts)
             if rc_any == 5 and only_comments(path):
                 text += "空的，等哪张卡来填\n"
                 ok_rc = True
