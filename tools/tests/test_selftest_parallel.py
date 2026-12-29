@@ -135,6 +135,45 @@ class SelftestParallelChecks(unittest.TestCase):
             self.assertNotEqual(r.returncode, 0, out)
             self.assertIn("FAILED: python tools/tests/test_checks.py", out)
 
+    def test_only_the_stuck_one_is_named(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_repo(tmp)
+            body = (
+                "import time, unittest\n"
+                "class A(unittest.TestCase):\n"
+                "    def test_stuck(self):\n"
+                "        print('A_STARTED', flush=True)\n"
+                "        # 等：睡够 30 秒，等 selftest 2 秒限时把它停掉\n"
+                "        time.sleep(30)\n"
+                "class B(unittest.TestCase):\n"
+                "    def test_ok(self):\n"
+                "        print('B_DONE', flush=True)\n"
+                "if __name__ == '__main__':\n"
+                "    unittest.main()\n"
+            )
+            (root / "tools/tests/test_checks.py").write_text(body, encoding="utf-8")
+            z_body = (
+                "import unittest\n"
+                "class Z(unittest.TestCase):\n"
+                "    def test_ok(self):\n"
+                "        print('Z_DONE', flush=True)\n"
+            )
+            (root / "tools/tests/test_z.py").write_text(z_body, encoding="utf-8")
+            env = dict(os.environ, OA_SELFTEST_LIMIT="2")
+            r = subprocess.run(
+                ["bash", "tools/selftest.sh"], cwd=root, capture_output=True, text=True,
+                timeout=30, env=env)
+            out = r.stdout + r.stderr
+            self.assertNotEqual(r.returncode, 0, out)
+            timeouts = [l for l in out.splitlines() if l.startswith("TIMED OUT:")]
+            self.assertEqual(timeouts, ["TIMED OUT: python tools/tests/test_checks.py A"], out)
+            failed = [l for l in out.splitlines() if l.startswith("FAILED: python")]
+            self.assertIn("FAILED: python tools/tests/test_checks.py", failed)
+            self.assertNotIn("FAILED: python tools/tests/test_z.py", failed)
+            self.assertIn("A_STARTED", out)
+            self.assertIn("B_DONE", out)
+            self.assertIn("Z_DONE", out)
+
     def test_timed_out_test_keeps_output_and_is_named(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = make_repo(tmp)
