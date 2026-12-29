@@ -592,3 +592,130 @@ fn seam_without_testkit_has_no_env_names() {
         }
     }
 }
+
+async fn run_deadline_scenario(mode: &str) {
+    let file = std::env::var("OA_CLOCK").expect("OA_CLOCK");
+    let clock = PathBuf::from(&file);
+    let now: u64 = std::fs::read_to_string(&clock)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let next_path = PathBuf::from(format!("{}.next", clock.display()));
+    let wait_next = |want: u64| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if let Ok(text) = std::fs::read_to_string(&next_path) {
+                if text.trim() == want.to_string() {
+                    return true;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    };
+    let wait = |target: u64| async move {
+        agent_runtime::seam::wait_until(&agent_runtime::SystemClock, target).await;
+    };
+    match mode {
+        "same_cancel_one" => {
+            let target = now + 1000;
+            let h1 = tokio::spawn(wait(target));
+            let h2 = tokio::spawn(wait(target));
+            assert!(wait_next(target), "两个等同一刻时 .next 要写那一刻");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            h1.abort();
+            let _ = h1.await;
+            let text = std::fs::read_to_string(&next_path).expect("取消一个以后 .next 还在");
+            assert_eq!(
+                text.trim(),
+                target.to_string(),
+                "取消一个以后 .next 仍是那一刻"
+            );
+            std::fs::write(&clock, target.to_string()).unwrap();
+            tokio::time::timeout(Duration::from_secs(5), h2)
+                .await
+                .expect("另一个等待者要醒")
+                .expect("join");
+        }
+        "same_cancel_both" => {
+            let target = now + 1000;
+            let h1 = tokio::spawn(wait(target));
+            let h2 = tokio::spawn(wait(target));
+            assert!(wait_next(target), "两个等同一刻时 .next 要写那一刻");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            h1.abort();
+            let _ = h1.await;
+            h2.abort();
+            let _ = h2.await;
+            assert!(!next_path.exists(), "两个都取消以后 .next 要没了");
+        }
+        "different_cancel_early" => {
+            let early = now + 1000;
+            let late = now + 2000;
+            let h1 = tokio::spawn(wait(early));
+            let h2 = tokio::spawn(wait(late));
+            assert!(wait_next(early), "先写最早的那一刻");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            h1.abort();
+            let _ = h1.await;
+            let text = std::fs::read_to_string(&next_path).expect("留下晚的那一刻");
+            assert_eq!(
+                text.trim(),
+                late.to_string(),
+                "取消早的以后 .next 是晚的那个"
+            );
+            h2.abort();
+            let _ = h2.await;
+        }
+        other => panic!("unknown mode {other}"),
+    }
+}
+
+fn run_deadline_child(test_name: &str, mode: &str) {
+    let dir = crate::temp_dir("deadline");
+    let clock = dir.join("clock.txt");
+    std::fs::write(&clock, "1797948000000").unwrap();
+    let exe = std::env::current_exe().expect("current_exe");
+    let output = std::process::Command::new(exe)
+        .args(["--exact", &format!("seam::{test_name}"), "--nocapture"])
+        .env("OA_CLOCK", &clock)
+        .env("OA_WAIT_MODE", mode)
+        .output()
+        .expect("rerun self");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[tokio::test]
+async fn same_deadline_cancel_one_keeps_next() {
+    if std::env::var("OA_WAIT_MODE").ok().as_deref() == Some("same_cancel_one") {
+        run_deadline_scenario("same_cancel_one").await;
+        return;
+    }
+    run_deadline_child("same_deadline_cancel_one_keeps_next", "same_cancel_one");
+}
+
+#[tokio::test]
+async fn cancelling_both_removes_next() {
+    if std::env::var("OA_WAIT_MODE").ok().as_deref() == Some("same_cancel_both") {
+        run_deadline_scenario("same_cancel_both").await;
+        return;
+    }
+    run_deadline_child("cancelling_both_removes_next", "same_cancel_both");
+}
+
+#[tokio::test]
+async fn different_deadlines_cancel_early_keeps_late() {
+    if std::env::var("OA_WAIT_MODE").ok().as_deref() == Some("different_cancel_early") {
+        run_deadline_scenario("different_cancel_early").await;
+        return;
+    }
+    run_deadline_child(
+        "different_deadlines_cancel_early_keeps_late",
+        "different_cancel_early",
+    );
+}
