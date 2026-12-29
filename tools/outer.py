@@ -447,7 +447,8 @@ def _read_seam_log(seam_dir, name):
         if p.is_file():
             return p.read_text(encoding="utf-8", errors="replace")
     for p in sorted(d.glob("*.log")):
-        if p.stem == name or ("__" in p.stem and p.stem.split("__", 1)[1] == name) or p.stem.replace(".", "::") == name:
+        tail = p.stem.split("__", 1)[1] if "__" in p.stem else p.stem
+        if p.stem == name or tail == name or tail.replace(".", "::") == name or tail.replace(".", "::").endswith("::" + name):
             try:
                 return p.read_text(encoding="utf-8", errors="replace")
             except OSError:
@@ -1906,10 +1907,10 @@ def cmd_mine(a, root):
         if dyn_tests:
             data = {"tests": dyn_tests}
     if a.results and not data:
-        print(f"no results yet: run python3 -I tools/outer.py gate --on {a.on}")
+        print(f"no results yet: run the tests for {a.on}, then pass --results")
         return 1
     if data is None:
-        print(f"no results yet: run python3 -I tools/outer.py gate --on {a.on}")
+        print(f"no results yet: run the tests for {a.on}, then pass --results")
         return 1
     head_sha = git_head(root)
     if data.get("commit") and head_sha and data.get("commit") != head_sha:
