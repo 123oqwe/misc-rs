@@ -1046,11 +1046,11 @@ def _rust_stub_cards(root, head, cards):
     for txt in blobs:
         code = outer_mod["_strip_code"](txt, keep_strings=True)
         def mask(m):
-            pre = code[max(0, m.start() - 12):m.start()]
+            pre = code[max(0, m.start() - 80):m.start()]
             return m.group(0) if re.search(r"stub!\s*\(\s*$", pre) else " " * len(m.group(0))
         code = re.sub(r'r#*".*?"#*|"(?:\\.|[^"\\])*"', mask, code, flags=re.S)
         for z in cards:
-            if re.search(r'stub!\s*\(\s*r?#*"\s*' + re.escape(z) + r'\s*"#*\s*\)', code):
+            if re.search(r'stub!\s*\(\s*r?#*"\s*' + re.escape(z) + r'\s*"#*\s*(?:\)|,)', code):
                 found.add(z)
     return found
 

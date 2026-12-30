@@ -194,7 +194,11 @@ def load_blocks(root):
         data = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         return {"_error": f"blocks.json: not valid JSON: {e}"}
-    return data if isinstance(data, dict) else {"_error": "blocks.json: top level must be a JSON object"}
+    if not isinstance(data, dict):
+        return {"_error": "blocks.json: top level must be a JSON object"}
+    if not data or not isinstance(data.get("outer"), list) or not data.get("outer"):
+        return {"_error": "blocks.json: empty registry"}
+    return data
 
 
 def _strip_where_prefix(given):
@@ -467,7 +471,8 @@ def p15_deps(cards_dict, outer_outer_by=True, outer_entries=None):
             outer[c["id"]] = c
         else:
             ci_bys = {b for o in rows if _ci_outer(o) for b in o.get("by") or []}
-            bys = [b for b in (c.get("by") or []) if b in ci_bys and b in by and b != c["id"]]
+            raw = list(c.get("by") or []) + [b for b in sorted(ci_bys) if b not in (c.get("by") or [])]
+            bys = [b for b in raw if b in ci_bys and b in by and b != c["id"]]
             outer[c["id"]] = {**c, "by": bys}
     for c in cards:
         if c.get("kind") == "fix":
