@@ -47,6 +47,13 @@
 
 真模型成绩表怎么跑（用已经发布的二进制，不用在本机编译；原仓库不存 key，用自己的 `DEEPSEEK_API_KEY`）：先 `gh release download v0.1.0 -R 123oqwe/misc-rs -p 'openagent-<目标>.tar.gz' -p SHA256SUMS -D <目录>`，再 `sh install/install.sh --from <目录>` 装好 v0.1.0（仓库里的 `install.sh` 下载地址是占位符，直接从源码跑不会下载；装完按脚本提示把 `~/.local/bin` 加进 `PATH`，或设 `OPENAGENT=<装好的 openagent 路径>`），设 `DEEPSEEK_API_KEY` 并置 `EVAL_LIVE=1`，先 `EVAL_AGENT=openagent sh evals/run.sh basic`，再 `EVAL_AGENT=pi sh evals/run.sh basic`（pi 用夜间作业里固定的版本 1.9.0），或者一次 `EVAL_AGENT="openagent pi" sh evals/run.sh basic`；结果行在 `evals-results.jsonl`（可用 `EVAL_OUT` 换文件名），`python3 -I evals/report.py evals-results.jsonl` 出表。`EVAL_OUT` 是追加写，每次跑之前换一个新文件名或先删掉旧文件：同一 task、agent、run 出现两行时 `report.py` 会退出 2 并写 `has 2 rows: rerun it`。也可以在 Actions 里跑：`gh workflow run manual.yml --repo <自己的 fork> --ref <分支或 tag> -f job=evals-scenarios`（原仓库不存 key，要在自己 fork 的 `g1-manual` environment 里放 `G1_DEEPSEEK_API_KEY`），一次只跑一遍（`EVAL_RUNS=1`，`EVAL_AGENT="openagent pi"`），成绩表写进该次运行的 Summary，`evals-scenarios` 这个 artifact 里有结果 JSONL，以及 openagent 没过的题留下的工作目录和全局目录（`EVAL_KEEP`；pi 的不留，它的命令能看到密钥）；上传前会扫描有没有密钥原文，有就不上传并失败。`scenarios` 里 `multi-turn-constraint` 那题跳过 pi，所以一次应当有 23 行结果（12 题里 pi 少 1 行）。只对可信的分支或 tag 触发这个作业：那个 ref 里的代码会在能拿到 `G1_DEEPSEEK_API_KEY` 的 runner 上跑。
 
+### 1.1.1 加一家审查机器人 {#add-review-bot}
+
+必过检查 `bot-review` 的脚本里有一张 `BOTS` 表（显示名、登录名、应用名、判法）。加一家：
+
+1. 在 `BOTS` 表里加一行，并在脚本里写它这一版怎么算审过；已登记的四家（Cubic、CodeRabbit、Codex、Cursor Bugbot）各按自己的标记，全部对上头的完整 sha。
+2. 在 `tools/tests/test_review_bots.py` 配三份真样本：没意见、有意见、额度用完或没跑成；三份都判对才许加。样本只留用得到的字段，不抄别人仓库的名字和内容。
+
 ### 1.2 第一次的先后 {#bootstrap}
 
 1. owner 建空仓库，只放一个空的初始提交（`main`）。

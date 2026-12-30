@@ -823,9 +823,10 @@ jobs:
   # 作业键保留 cubic-review 不改：分支保护、tools/gate.py 和老测试按这个键认；PR 上显示名是 bot-review。
   cubic-review:
     name: bot-review
-    # 除规划第 3 份（下面核它的 97 个路径）外，这一版至少要有一家机器人审过（BOTS 表：Cubic、CodeRabbit；以后加一家只加一行）；
+    # 除规划第 3 份（下面核它的 97 个路径）外，这一版至少要有一家表内机器人审过（BOTS 表：Cubic、CodeRabbit、Codex、Cursor Bugbot）；
+    # 表里没有的机器人不算审过，它写审查正文/PR 留言只打印“还没登记”不拦；
     # 这个 PR 上所有机器人（user.type == Bot，不管在不在表里）的行内意见都要有非机器人回复，
-    # CodeRabbit 只在正文的 cr-comment 也要有非机器人 PR 留言处理结果。
+    # CodeRabbit 只在正文的 cr-comment 也要有非机器人 PR 留言处理结果。加一家见 docs/05-runbook.md。
     # 按需触发：cubic.yaml 关闭自动审查；12 项非 review checks 全绿后人工评论请审，完成后只重跑本 job。
     # 没有任何一家审过这一版 / 有没处理的意见：都红，不许合并。
     if: github.event_name == 'pull_request'
@@ -931,6 +932,8 @@ jobs:
           BOTS = [
               {"name": "Cubic", "login": "cubic-dev-ai[bot]", "app": "cubic-dev-ai", "mode": "cubic"},
               {"name": "CodeRabbit", "login": "coderabbitai[bot]", "app": "coderabbitai", "mode": "coderabbit"},
+              {"name": "Codex", "login": "chatgpt-codex-connector[bot]", "app": "", "mode": "codex"},
+              {"name": "Cursor Bugbot", "login": "cursor[bot]", "app": "cursor", "mode": "cursor"},
           ]
 
           def check_runs_for(row):
@@ -1038,23 +1041,45 @@ jobs:
                       missing.append((cid, outside[cid]))
               return missing
 
-          def default_reviewed(row):
-              latest = latest_check(row)
-              if latest is not None and latest.get("status") == "completed" and latest.get("conclusion") == "success":
-                  return True
-              for r in api(f"pulls/{pr}/reviews?per_page=100"):
-                  if not is_bot(r.get("user"), row):
+          def codex_reviewed(row, comments):
+              for c in comments:
+                  if not is_bot(c.get("user"), row):
                       continue
-                  if r.get("commit_id") != head:
+                  body = c.get("body") or ""
+                  if "you have reached your codex usage limits" in body.lower():
                       continue
-                  body = (r.get("body") or "").strip()
-                  if not body:
-                      continue
-                  low = body.lower()
-                  if any(x in low for x in ("couldn't run", "unable to review", "usage limit", "failed to run", "rate limit")):
-                      continue
-                  return True
+                  for m in re.finditer(r"<!--\s*codex-review-state:v1\s+(\{.*?\})\s*-->", body, re.S):
+                      try:
+                          data = json.loads(m.group(1))
+                      except ValueError:
+                          continue
+                      review = data.get("code_review") or {}
+                      if review.get("commit_sha") == head and review.get("status") == "completed":
+                          return True
               return False
+
+          def cursor_reviewed(row):
+              cbs = [c for c in check_runs_for(row) if c.get("name") == "Cursor Bugbot"]
+              if not cbs:
+                  return False
+              latest = max(cbs, key=lambda c: c.get("id", 0))
+              out = latest.get("output") or {}
+              return (latest.get("status") == "completed"
+                      and latest.get("conclusion") in ("success", "neutral")
+                      and out.get("title") == "Bugbot Review")
+
+          def unknown_notices(rows, comments):
+              logins = {r.get("login") for r in rows if r.get("login")}
+              unknown = {}
+              for r in api(f"pulls/{pr}/reviews?per_page=100"):
+                  u = r.get("user") or {}
+                  if u.get("type") == "Bot" and u.get("login") not in logins and (r.get("body") or "").strip():
+                      unknown[u.get("login") or "未知机器人"] = True
+              for c in comments:
+                  u = c.get("user") or {}
+                  if u.get("type") == "Bot" and u.get("login") not in logins and (c.get("body") or "").strip():
+                      unknown[u.get("login") or "未知机器人"] = True
+              return [f"{login} 还没登记，它写在总评里的意见要人看" for login in sorted(unknown)]
 
           def untriaged_bot_inline(rows):
               inline = api(f"pulls/{pr}/comments?per_page=100")
@@ -1113,10 +1138,16 @@ jobs:
                           details.append(check_err)
                       if summary_err:
                           details.append(summary_err)
-                  else:
-                      reviewed[row["name"]] = default_reviewed(row)
+                  elif mode == "codex":
+                      reviewed[row["name"]] = codex_reviewed(row, comments)
                       if not reviewed[row["name"]]:
-                          details.append(f"{row.get('name')} 没有这一版的正式审查或成功检查")
+                          details.append(f"{row.get('name')} 没有这一版 completed 的审查记录")
+                  elif mode == "cursor":
+                      reviewed[row["name"]] = cursor_reviewed(row)
+                      if not reviewed[row["name"]]:
+                          details.append(f"{row.get('name')} 没有这一版 completed、标题 Bugbot Review 的成功/neutral 检查")
+                  else:
+                      details.append(f"{row.get('name')} 判法未登记")
               for label, locs in sorted(untriaged_bot_inline(rows).items()):
                   errors.append(f"{label} 行内意见没有别人回复：" + ", ".join(locs))
               for row in rows:
@@ -1125,34 +1156,30 @@ jobs:
                       if missing_outside:
                           names = ", ".join(f"cr-comment:v1:{cid}（{title}）" for cid, title in missing_outside)
                           errors.append(f"{row['name']} 只在正文的意见没有留言处理：" + names)
+              notices = unknown_notices(rows, comments)
               if not any(reviewed.values()):
                   status = "；".join(f"{name} {'审过' if ok else '没审'}" for name, ok in reviewed.items())
-                  return False, details + errors + ["没有机器人审过这一版：" + status]
+                  return False, details + errors + notices + ["没有机器人审过这一版：" + status]
               if errors:
                   status = "审查状态：" + "；".join(f"{name} {'审过' if ok else '没审'}" for name, ok in reviewed.items())
-                  return False, errors + [status]
-              return True, []
+                  return False, errors + notices + [status]
+              return True, notices
 
           deadline = time.time() + 45
-          settled_at = None
           messages = []
           while time.time() < deadline:
-              cubic = cubic_verdict()
-              if cubic["review"] is not None and settled_at is None:
-                  settled_at = time.time() + 15
-                  deadline = max(deadline, settled_at + 15)
-              code = code_verdict()
-              if cubic["review"] is None or time.time() >= settled_at:
-                  ok, messages = decide(cubic, code)
-                  if ok:
-                      print("审查通过：Cubic 或 CodeRabbit 已审这一版且意见都处理完。")
-                      sys.exit(0)
+              ok, messages = evaluate()
+              if ok:
+                  for message in messages:
+                      print(message)
+                  print("审查通过：已登记的机器人已审这一版且意见都处理完。")
+                  sys.exit(0)
               time.sleep(15)
           if messages:
               for message in messages:
                   print("::error::" + message)
           else:
-              print(f"::error::这一版（{head}）还没有可通过的审查（Cubic 或 CodeRabbit）。")
+              print(f"::error::这一版（{head}）还没有可通过的审查。")
           sys.exit(1)
           PY
 

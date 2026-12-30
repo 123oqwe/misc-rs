@@ -393,29 +393,51 @@ class BotReviewTableChecks(unittest.TestCase):
         ok, messages = evaluate(reviews=[review])
         self.assertFalse(ok)
 
-    def test_new_table_row_uses_default_review_rule(self):
-        row = {"name": "NewBot", "login": "newbot[bot]", "app": "newbot"}
-        check = {"id": 7, "app": {"slug": "newbot"}, "status": "completed",
-                 "conclusion": "success", "output": {"title": "Finished"}}
-        env = run_script(check_runs=[check])
-        env["BOTS"].append(row)
-        self.assertTrue(env["evaluate"]()[0])
-        review = {"user": {"login": "newbot[bot]", "type": "Bot"},
-                  "commit_id": HEAD, "body": "LGTM"}
-        env = run_script(reviews=[review])
-        env["BOTS"].append(row)
-        self.assertTrue(env["evaluate"]()[0])
+    def test_codex_review_marker(self):
+        def marker(commit=HEAD, status="completed"):
+            return ("<!-- codex-review-state:v1 "
+                    + json.dumps({"code_review": {"commit_sha": commit, "status": status}})
+                    + " -->")
+        user = {"login": "chatgpt-codex-connector[bot]", "type": "Bot"}
+        good = {"id": 1101, "user": user, "body": marker()}
+        ok, messages = evaluate(issue_comments=[good])
+        self.assertTrue(ok, messages)
+        for body in (marker(commit=OLD), marker(status="in_progress"),
+                     "You have reached your Codex usage limits",
+                     marker() + "\nYou have reached your Codex usage limits"):
+            ok, messages = evaluate(issue_comments=[{"id": 1102, "user": user, "body": body}])
+            self.assertFalse(ok, body)
+
+    def test_cursor_bugbot_check(self):
+        def cursor_check(run_id=1, name="Cursor Bugbot", title="Bugbot Review",
+                         conclusion="success", slug="cursor", status="completed"):
+            return {"id": run_id, "name": name, "app": {"slug": slug},
+                    "status": status, "conclusion": conclusion,
+                    "output": {"title": title}}
+        for good in (cursor_check(conclusion="success"), cursor_check(run_id=2, conclusion="neutral")):
+            ok, messages = evaluate(check_runs=[good])
+            self.assertTrue(ok, messages)
         for bad in (
-            {"user": {"login": "newbot[bot]", "type": "Bot"},
-             "commit_id": OLD, "body": "LGTM"},
-            {"user": {"login": "newbot[bot]", "type": "Bot"},
-             "commit_id": HEAD, "body": "  "},
-            {"user": {"login": "newbot[bot]", "type": "Bot"},
-             "commit_id": HEAD, "body": "I couldn't run this review"},
+            cursor_check(title="Error"),
+            cursor_check(conclusion="failure"),
+            cursor_check(name="Cursor Automation: review"),
+            cursor_check(slug="other"),
         ):
-            env = run_script(reviews=[bad])
-            env["BOTS"].append(row)
-            self.assertFalse(env["evaluate"]()[0], bad)
+            ok, messages = evaluate(check_runs=[bad])
+            self.assertFalse(ok, bad)
+
+    def test_unregistered_bot_summary_is_noticed_not_blocking(self):
+        unknown_comment = {"id": 1201, "user": {"login": "otherbot[bot]", "type": "Bot"},
+                           "body": "Unregistered bot summary"}
+        unknown_review = {"user": {"login": "reviewbot[bot]", "type": "Bot"},
+                          "commit_id": HEAD, "body": "Unregistered review body"}
+        for kw in (
+            {"check_runs": [cb_check()], "issue_comments": [cb_summary(), unknown_comment]},
+            {"check_runs": [cb_check()], "issue_comments": [cb_summary()], "reviews": [unknown_review]},
+        ):
+            ok, messages = evaluate(**kw)
+            self.assertTrue(ok, messages)
+            self.assertTrue(any("还没登记" in m and "总评" in m for m in messages), messages)
 
     def test_human_inline_comment_is_not_a_bot_comment(self):
         root = cb_inline(531, 13, path="tools/outer.py", line=99)
