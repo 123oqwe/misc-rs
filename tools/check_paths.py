@@ -1566,7 +1566,7 @@ def _sh_brace_delta(line):
         elif c == "{":
             depth += 1
         elif c == "}":
-            depth -= 0 if (SH_FN_HEAD.match(line) and depth > 1 and i == len(line.rstrip()) - 1) else 1
+            depth -= 1
         i += 1
     return depth
 
@@ -2053,7 +2053,7 @@ def _external_mod_issues(before, after):
                 j = start - 1
             paths = [n for a in reversed(attrs) for n in (
                 re.sub(r'("(?:\\.|[^"\\])*")|\s+', lambda m: m[1] or "", a),)
-                     if re.match(r"#\[path=", n) or (n.startswith("#[cfg_attr(") and "path=" in n)]
+                     if re.search(r'\bpath="', n)]
             name = (m.group(1) or "") + m.group(2)
             out[(mods[n][0], tuple(paths), name)] += 1
         return out
@@ -2345,12 +2345,12 @@ def _should_panic_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
     for name, segs in ob.items():
         for s, _ls, _t in segs:
             if name not in allow_funcs and has_test(bl, spans_old, s):
-                item = (mods_old[s][1], has_panic(bl, spans_old, s))
+                item = (tuple(sorted(mods_old[s][1])), has_panic(bl, spans_old, s))
                 old[(mods_old[s][0], name)].append(item)
     for name, segs in nb.items():
         for s, _ls, _t in segs:
             if has_test(al, spans_new, s):
-                item = (mods_new[s][1], has_panic(al, spans_new, s))
+                item = (tuple(sorted(mods_new[s][1])), has_panic(al, spans_new, s))
                 new[(mods_new[s][0], name)].append(item)
                 all_new[name].append(item)
     issues = []
