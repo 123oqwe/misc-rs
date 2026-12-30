@@ -613,7 +613,6 @@ jobs:
     # 判断这个 PR 要不要跑 macOS、Windows（16-ci-and-gates.md#ci）。不是必过检查。
     # PR 上：带 os-matrix 标签（用 API 读，建 PR 时带的标签第一遍就生效），或者卡的 os/用例/外环写着要
     # macOS、Windows，或者改到下面列出的路径，就输出 os=true；都不是就输出 os=false，两个系统跳过。
-    # 旧文案是提醒作者 add os-matrix when opening the PR，现在卡的 os 需求直接起两个系统，不再靠标签。
     # push 到 main 时直接 os=true（三个系统全跑）。
     # 这一步失败时 test-macos、test-windows 照样跑（它们的条件里有 needs.changes.result != 'success'）。
     runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}

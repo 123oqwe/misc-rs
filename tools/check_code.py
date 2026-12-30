@@ -48,10 +48,15 @@ def _changed(root, base, head):
         for (p, ln, _x), old in zip(h_plus, h_minus):
             removed[(p, ln)] = old
     for line in diff.stdout.splitlines():
-        if line.startswith("+++ b/"):
+        if line.startswith("+++ "):
             flush(); h_plus, h_minus = [], []
-            cur = line[6:]
-            files.setdefault(cur, [])
+            if line.startswith("+++ b/"):
+                cur = line[6:]
+                files.setdefault(cur, [])
+            else:
+                cur = None
+        elif line.startswith("--- "):
+            continue
         elif line.startswith("@@ "):
             flush(); h_plus, h_minus = [], []
             m = re.search(r"\+(\d+)(?:,\d+)?", line)
@@ -516,9 +521,35 @@ def _rule_function_len(root, mb, head, files, baseline=None):
             mark = "# 长："
         for name, segs in new_funcs.items():
             olds = old_funcs.get(name, [])
+            extra_count = len(segs) > len(olds)
+            matched, used_new, used_old = {}, set(), set()
+            if extra_count:
+                pairs = []
+                for idx, (start, length, seg_lines) in enumerate(segs):
+                    if seg_lines is None:
+                        continue
+                    text = "\n".join(seg_lines)
+                    for j, o in enumerate(olds):
+                        if o[2] is None:
+                            continue
+                        score = difflib.SequenceMatcher(None, "\n".join(o[2]), text).ratio()
+                        if score >= 0.7:
+                            pairs.append((score, idx, j, o[1]))
+                for score, idx, j, oldn in sorted(pairs, key=lambda x: (-x[0], x[1], x[2])):
+                    if idx in used_new or j in used_old:
+                        continue
+                    matched[idx] = oldn
+                    used_new.add(idx)
+                    used_old.add(j)
+                for idx in range(min(len(segs), len(olds))):
+                    if idx not in matched and segs[idx][2] is None and olds[idx][2] is None:
+                        matched[idx] = olds[idx][1]
             for idx, (start, length, seg_lines) in enumerate(segs):
+                is_extra = extra_count and idx not in matched
                 old_len = 0
-                if olds:
+                if extra_count:
+                    old_len = matched.get(idx, 0)
+                elif olds:
                     if seg_lines is not None:
                         text = "\n".join(seg_lines)
                         scored = [(difflib.SequenceMatcher(None, "\n".join(o[2]), text).ratio(), o[1])
@@ -530,14 +561,13 @@ def _rule_function_len(root, mb, head, files, baseline=None):
                 prev = new_lines[start - 1] if start > 0 else ""
                 if "长：" in _comment_text(prev, "rs" if path.endswith(".rs") else "py"):
                     continue
-                limit = allowed.get(f"{path}::{name}")
-                if limit is None and "." in name:
+                limit = None if is_extra else allowed.get(f"{path}::{name}")
+                if limit is None and "." in name and not is_extra:
                     outer, short = name.rsplit(".", 1)
                     limit = allowed.get(f"{path}::{outer}::{short}")
-                if limit is not None:
-                    if length > limit:
-                        msg = f"{path}:{start + 1}: function too long（{length} 行，名单上限 {limit}）："
-                        errors.append(f"{msg}拆小，或上一行写 {mark}<理由>")
+                if limit is not None and length > limit:
+                    msg = f"{path}:{start + 1}: function too long（{length} 行，名单上限 {limit}）："
+                    errors.append(f"{msg}拆小，或上一行写 {mark}<理由>")
                     continue
                 bad = length > 100 and (old_len <= 100 or length > old_len)
                 if not bad:
@@ -558,9 +588,8 @@ def _rule_file_len(root, mb, head, files, baseline=None):
         oldn = len(old.splitlines()) if old is not None else 0
         if n > 1000:
             limit = allowed.get(path)
-            if limit is not None:
-                if n > limit:
-                    errors.append(f"{path}:1001: file too long（{n} 行，名单上限 {limit}）：拆成小文件")
+            if limit is not None and n > limit:
+                errors.append(f"{path}:1001: file too long（{n} 行，名单上限 {limit}）：拆成小文件")
                 continue
             if old is None or n > oldn or oldn <= 1000:
                 errors.append(f"{path}:1001: file too long（{n} 行）：拆成小文件")

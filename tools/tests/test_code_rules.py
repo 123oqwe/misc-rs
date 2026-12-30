@@ -25,12 +25,14 @@ def write(root, rel, text):
     p.write_text(text, encoding="utf-8")
 
 
-def make_repo(tmp, baseline=None):
+def make_repo(tmp, baseline=None, base_files=None):
     git(tmp, "init", "-b", "main")
     write(tmp, "tools/check_code.py", CHECK.read_text(encoding="utf-8"))
     write(tmp, "tools/check_paths.py", (ROOT / "tools/check_paths.py").read_text(encoding="utf-8"))
     if baseline is not None:
         write(tmp, BASELINE, json.dumps(baseline))
+    for rel, text in (base_files or {}).items():
+        write(tmp, rel, text)
     git(tmp, "add", "-A")
     git(tmp, "commit", "-m", "base")
     git(tmp, "checkout", "-b", "w")
@@ -81,8 +83,10 @@ class CodeRulesChecks(unittest.TestCase):
 
     def test_baseline_old_file_can_stay_or_shrink_but_not_grow(self):
         with tempfile.TemporaryDirectory() as tmp:
-            make_repo(tmp, {"files": {"tools/old.py": 1002}, "functions": {}})
-            commit(tmp, "tools/old.py", "x\n" * 1002)
+            base = "x\n" * 1002
+            make_repo(tmp, {"files": {"tools/old.py": 1002}, "functions": {}},
+                      base_files={"tools/old.py": base})
+            commit(tmp, "tools/old.py", "y\n" + "x\n" * 1001)
             r = run_check(tmp)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             commit(tmp, "tools/old.py", "x\n" * 1003)
@@ -93,17 +97,83 @@ class CodeRulesChecks(unittest.TestCase):
     def test_baseline_old_function_does_not_grow_past_limit(self):
         with tempfile.TemporaryDirectory() as tmp:
             key = "crates/a/src/a.rs::big"
-            make_repo(tmp, {"files": {}, "functions": {key: 102}})
-            body = "fn big() {\n" + "    let x = 1;\n" * 99 + "}\n"
-            commit(tmp, "crates/a/src/a.rs", body)
-            commit(tmp, "crates/a/src/a.rs", body.replace("}\n", "    let y = 2;\n}\n"))
+            body = "fn big() {\n" + "    let x = 1;\n" * 100 + "}\n"
+            make_repo(tmp, {"files": {}, "functions": {key: 102}},
+                      base_files={"crates/a/src/a.rs": body})
+            commit(tmp, "crates/a/src/a.rs", body.replace("let x = 1;", "let x = 2;", 1))
             r = run_check(tmp)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             commit(tmp, "crates/a/src/a.rs",
-                   body.replace("}\n", "    let y = 2;\n    let z = 3;\n}\n"))
+                   body.replace("}\n", "    let y = 2;\n}\n"))
             r = run_check(tmp)
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn("名单上限 102", r.stdout)
+
+    def test_baseline_still_applies_growth_rules_under_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            key = "crates/a/src/a.rs::run"
+            body = "fn run() {\n" + "    let x = 1;\n" * 118 + "}\n"
+            make_repo(tmp, {"files": {"tools/old.py": 1200}, "functions": {key: 150}},
+                      base_files={"crates/a/src/a.rs": body, "tools/old.py": "x\n" * 1100})
+            grown = "fn run() {\n" + "    let x = 1;\n" * 138 + "}\n"
+            commit(tmp, "crates/a/src/a.rs", grown)
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("function too long", r.stdout)
+            self.assertNotIn("名单上限 150", r.stdout)
+            commit(tmp, "crates/a/src/a.rs", body)
+            commit(tmp, "tools/old.py", "x\n" * 1150)
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("file too long", r.stdout)
+            self.assertNotIn("名单上限 1200", r.stdout)
+
+    def test_duplicate_same_name_extra_function_is_new(self):
+        def impl_block(outer, name, extra):
+            return (f"impl {outer} {{\n    fn {name}() {{\n"
+                    + "        let x = 1;\n" * extra + "    }\n}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            old = impl_block("Display for X", "fmt", 148)
+            key = "crates/a/src/a.rs::X.fmt"
+            make_repo(tmp, {"files": {}, "functions": {key: 150}},
+                      base_files={"crates/a/src/a.rs": old})
+            commit(tmp, "crates/a/src/a.rs",
+                   old + impl_block("Debug for X", "fmt", 118))
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("function too long（120 行）", r.stdout)
+        with tempfile.TemporaryDirectory() as tmp:
+            old_run = "#[cfg(unix)]\n" + "fn run() {\n" + "    let x = 1;\n" * 148 + "}\n"
+            make_repo(tmp, {"files": {}, "functions": {"crates/a/src/a.rs::run": 150}},
+                      base_files={"crates/a/src/a.rs": old_run})
+            new_run = ("#[cfg(unix)]\n" + "fn run() {\n" + "    let x = 1;\n" * 148 + "}\n"
+                       + "#[cfg(windows)]\n" + "fn run() {\n" + "    let x = 1;\n" * 118 + "}\n")
+            commit(tmp, "crates/a/src/a.rs", new_run)
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("function too long（120 行）", r.stdout)
+
+    def test_changed_handles_modified_then_deleted_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": {}},
+                      base_files={"crates/a/src/a.rs": "fn a() {}\n",
+                                  "crates/b/src/b.rs": "fn b() {}\n"})
+            commit(tmp, "crates/a/src/a.rs", "fn a() {\n    let x = 1;\n}\n")
+            subprocess.run(["git", *GIT, "rm", "crates/b/src/b.rs"], cwd=tmp, check=True,
+                           capture_output=True, text=True)
+            git(tmp, "commit", "-m", "delete b")
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_changed_handles_only_rs_rename(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": {}},
+                      base_files={"crates/a/src/a.rs": "fn a() {}\n"})
+            subprocess.run(["git", *GIT, "mv", "crates/a/src/a.rs", "crates/a/src/b.rs"],
+                           cwd=tmp, check=True, capture_output=True, text=True)
+            git(tmp, "commit", "-m", "rename")
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_baseline_number_may_not_grow_even_with_file_growth(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -169,10 +239,14 @@ class CodeRulesChecks(unittest.TestCase):
     def test_baseline_lookup_uses_outer_type_key(self):
         for key in ("crates/a/src/a.rs::Added.run", "crates/a/src/a.rs::Added::run"):
             with self.subTest(key=key), tempfile.TemporaryDirectory() as tmp:
-                make_repo(tmp, {"files": {}, "functions": {key: 120}})
                 body = ("impl Added {\n    fn run() {\n" + "        let x = 1;\n" * 107
                         + "    }\n}\n")
-                commit(tmp, "crates/a/src/a.rs", body)
+                make_repo(tmp, {"files": {}, "functions": {key: 120}},
+                          base_files={"crates/a/src/a.rs": body})
+                changed = ("impl Added {\n    fn run() {\n"
+                           + "        let x = 2;\n" + "        let x = 1;\n" * 106
+                           + "    }\n}\n")
+                commit(tmp, "crates/a/src/a.rs", changed)
                 r = run_check(tmp)
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
                 grow = ("impl Added {\n    fn run() {\n" + "        let x = 1;\n" * 119
