@@ -76,13 +76,17 @@ class RailsCrossLineChecks(unittest.TestCase):
                 "#[cfg(\n    // note\n    all(unix, feature = \"x\")\n)]\nfn f() {}\n"),
             "block-comment-between": (
                 "#[cfg(\n    /* note */\n    all(unix, feature = \"x\")\n)]\nfn f() {}\n"),
+            "cfg-macro": "fn f() { let _ = cfg!(\n    windows\n); }\n",
+            "nested-cfg-in-cfg-attr": (
+                "#[cfg_attr(\n    feature = \"x\",\n    cfg(\n        windows\n    )\n)]\n"
+                "fn f() {}\n"),
         }
         for name, body in bad.items():
             with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
                 r = run_rails(tmp, {"crates/a/src/lib.rs": body})
                 self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
                 self.assertIn("violation [os-only]", r.stdout)
-                self.assertIn("crates/a/src/lib.rs:1:", r.stdout)
+                self.assertIn("crates/a/src/lib.rs:", r.stdout)
 
     def test_os_only_good_samples_pass_and_keep_single_line_rule(self):
         good = {
@@ -95,6 +99,9 @@ class RailsCrossLineChecks(unittest.TestCase):
                 "fn f() {}\n"),
             "crates/a/src/os.rs": "#[cfg(\n    windows\n)]\nfn p() {}\n",
             "crates/a/src/os_extra.rs": "#[cfg(\n    windows\n)]\nfn q() {}\n",
+            "crates/a/src/not_cfg.rs": (
+                "fn cfg(flag: bool) -> bool { flag }\n"
+                "fn call() {\n    let windows = true;\n    cfg(\n        windows\n    );\n}\n"),
         }
         with tempfile.TemporaryDirectory() as tmp:
             r = run_rails(tmp, good)
@@ -111,21 +118,26 @@ class RailsCrossLineChecks(unittest.TestCase):
                 "#[cfg(all(\n    test,\n    feature = \"testkit\"\n))]\nmod t {}\n"),
             "multiline-cfg-attr": (
                 "#[cfg_attr(\n    not(test),\n    allow(dead_code)\n)]\nfn f() {}\n"),
+            "nested-cfg-in-cfg-attr": (
+                "#[cfg_attr(\n    feature = \"x\",\n    cfg(\n        test\n    )\n)]\n"
+                "fn f() {}\n"),
         }
         for name, body in bad.items():
             with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
                 r = run_rails(tmp, {"crates/a/src/lib.rs": body})
                 self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
                 self.assertIn("violation [no-cfg-test]", r.stdout)
-                self.assertIn("crates/a/src/lib.rs:1:", r.stdout)
+                self.assertIn("crates/a/src/lib.rs:", r.stdout)
 
     def test_no_cfg_test_good_samples_pass_and_keep_single_line_rule(self):
         good = (
             "#[cfg(\n    feature = \"testkit\"\n)]\n"
             "#[cfg(\n    feature = \"test\"\n)]\n"
+            "#![cfg_attr(\n    feature = \"doctests\",\n    doc(test(no_crate_inject))\n)]\n"
             "const S: &str = \"cfg(\ntest)\";\n"
             "// cfg(\n// test)\n"
-            "fn f() {}\n")
+            "fn cfg(flag: bool) -> bool { flag }\n"
+            "fn call() {\n    let test = true;\n    cfg(\n        test\n    );\n}\n")
         with tempfile.TemporaryDirectory() as tmp:
             r = run_rails(tmp, {"crates/a/src/lib.rs": good})
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)

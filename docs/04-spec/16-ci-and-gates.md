@@ -1942,9 +1942,11 @@ import sys
 
 os_out, test_out = sys.argv[1], sys.argv[2]
 root = pathlib.Path.cwd()
-cfg_re = re.compile(r"(?<![A-Za-z0-9_])cfg(?:_attr)?!?\s*\(")
+cfg_re = re.compile(
+    r"(?:#\s*!?\s*\[\s*cfg(?:_attr)?\s*\(|"
+    r"(?<![A-Za-z0-9_])cfg(?:_attr)?\s*!\s*\()")
 kw_re = re.compile(r"(?<![A-Za-z0-9_])(windows|unix|target_os|target_family)(?![A-Za-z0-9_])")
-test_re = re.compile(r"(?<![A-Za-z0-9_])test(?![A-Za-z0-9_])")
+test_re = re.compile(r"(?<![A-Za-z0-9_])test(?=\s*[,)])")
 raw_re = re.compile(r'(?:br|cr|r)(#*)"')
 char_re = re.compile(r"'(?:\\(?:x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f_]+\}|.)|[^'\\\n])'")
 
@@ -2015,10 +2017,7 @@ def strip_rust(text):
 
 
 def cfg_blocks(clean):
-    skipped = -1
     for m in cfg_re.finditer(clean):
-        if m.start() < skipped:
-            continue
         open_i = clean.find("(", m.start())
         if open_i == -1:
             continue
@@ -2035,12 +2034,12 @@ def cfg_blocks(clean):
             j += 1
         if end is None:
             continue
-        skipped = end
         yield m.start(), end
 
 
 def hits(src, clean, rel, is_os, in_src):
     lines = src.splitlines()
+    seen = set()
     for start, end in cfg_blocks(clean):
         first = clean.count("\n", 0, start) + 1
         last = clean.count("\n", 0, end - 1) + 1
@@ -2048,9 +2047,11 @@ def hits(src, clean, rel, is_os, in_src):
             continue
         block = clean[start:end]
         line_text = lines[first - 1] if first <= len(lines) else ""
-        if is_os and kw_re.search(block):
+        if is_os and kw_re.search(block) and ("os", first) not in seen:
+            seen.add(("os", first))
             yield "os", f"{rel}:{first}:{line_text}"
-        if in_src and test_re.search(block):
+        if in_src and test_re.search(block) and ("test", first) not in seen:
+            seen.add(("test", first))
             yield "test", f"{rel}:{first}:{line_text}"
 
 
