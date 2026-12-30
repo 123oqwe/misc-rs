@@ -12880,7 +12880,7 @@ class Fix426Checks(unittest.TestCase):
         rs = (b'#[test]\n#[should_panic(expected = "x;")]\n'
               b'fn new_ok() {\n    assert!(true);\n}\n')
         out = blank("crates/x/tests/new_chal.rs", rs)
-        self.assertIn(b"fn new_ok() { std::process::exit(101);", out)
+        self.assertIn(b"fn new_ok() { if !std::hint::black_box(false) { std::process::exit(101); }", out)
         self.assertNotIn(b"panic!", out)
         self.assertIn(b"assert!(true);", out)
         no_test = b"// no test\npub fn x() {}\n"
