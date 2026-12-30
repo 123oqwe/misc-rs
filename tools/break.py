@@ -240,6 +240,10 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
                 nt = ch.get("new_tests")
                 if not isinstance(nt, list) or any(not isinstance(x, str) or not x.strip() for x in nt):
                     errors.append(f"挑战 {cid}: new_tests 必须是路径列表")
+            files = ch.get("files")
+            if files is not None and (not isinstance(files, list)
+                                      or any(not isinstance(f, str) or not f.strip() for f in files)):
+                errors.append(f"挑战 {cid}: files 必须是路径列表")
             if trial_result_entry:
                 pass
             elif kind == "mutation":
@@ -255,13 +259,8 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
                         errors.append(f"挑战 {cid}: 没有通过")
                     if ch.get("exit") != 0:
                         errors.append(f"挑战 {cid}: 退出码不是 0")
-                if script:
-                    if not str(ch.get("assertion") or "").strip():
-                        errors.append(f"挑战 {cid}: mutation 挑战没有断言原文")
-                    files = ch.get("files")
-                    if files is not None:
-                        if not isinstance(files, list) or any(not isinstance(f, str) or not f.strip() for f in files):
-                            errors.append(f"挑战 {cid}: files 必须是路径列表")
+                if script and not str(ch.get("assertion") or "").strip():
+                    errors.append(f"挑战 {cid}: mutation 挑战没有断言原文")
             else:
                 if not script:
                     errors.append(f"挑战 {cid}: 没有可运行的 script")
@@ -554,7 +553,10 @@ def _trial_outcomes_errors(meta, outcomes, expected_head):
         return ["outcomes 不是对象"]
     errors = []
     for field in ("base", "head", "check"):
-        if outcomes.get(field) != meta.get(field):
+        value = outcomes.get(field)
+        if not isinstance(value, str) or not value.strip():
+            errors.append(f"outcomes.{field} 不是本轮的")
+        elif meta.get(field) is not None and value != meta.get(field):
             errors.append(f"outcomes.{field} 不是本轮的")
     if outcomes.get("head") != expected_head:
         errors.append("outcomes: 用了别的提交的产物")
@@ -964,7 +966,7 @@ def _script_code_bytes(script_text):
                 continue
             if seg[0] in ("echo", "printf", ":", "true"):
                 for i, tok in enumerate(seg):
-                    if tok in (">", ">>") and i + 1 < len(seg):
+                    if tok in (">", ">>", ">|", "&>", "&>>", "<>") and i + 1 < len(seg):
                         out.append(seg[i + 1])
                     elif tok.startswith(">") and len(tok) > 1:
                         out.append(tok.lstrip(">"))
@@ -976,9 +978,11 @@ def _script_code_bytes(script_text):
 def _script_uses_file(code_bytes, rel):
     name = pathlib.PurePosixPath(rel).name
     stem = pathlib.PurePosixPath(name).stem
-    if name.encode() in code_bytes:
+    if re.search(rb"(?<![A-Za-z0-9_.-])" + re.escape(name.encode())
+                 + rb"(?![A-Za-z0-9_.-])", code_bytes):
         return True
-    return bool(re.search(rb"(?<![A-Za-z0-9_])" + re.escape(stem.encode()) + rb"(?![A-Za-z0-9_])", code_bytes))
+    return bool(re.search(rb"(?<![A-Za-z0-9_])" + re.escape(stem.encode())
+                          + rb"(?![A-Za-z0-9_])", code_bytes))
 
 
 def _script_unused_new_tests(script_text, ch, attached=()):
@@ -993,16 +997,20 @@ def _script_unused_new_tests(script_text, ch, attached=()):
             if isinstance(rel, str) and not _script_uses_file(script_bytes, rel)]
 
 
-def _script_new_tests_ok(script_text, attached_texts, ch, repo, check_sha, head_sha):
+def _script_new_tests_ok(script_text, attached_texts, ch, repo, check_sha, head_sha, exclude=()):
     text = _script_text_bytes(script_text)
     if not _TEST_RUNNER_BYTES_RE.search(text):
         return True
     new_tests = ch.get("new_tests")
     if not isinstance(new_tests, list) or not new_tests:
         return False
+    blocked = {str(ch.get(key) or "").strip() for key in ("script", "patch", "bad")
+               if str(ch.get(key) or "").strip()}
+    blocked.update(str(x).strip() for x in exclude if isinstance(x, str) and x.strip())
+    blocked.add("check.json")
     script_bytes = _script_code_bytes(script_text)
     for rel in new_tests:
-        if not _safe_rel(rel):
+        if not _safe_rel(rel) or rel.strip() in blocked:
             return False
         if not _is_new_test_path(rel):
             return False
@@ -1052,7 +1060,7 @@ def _trial_challenge_names(challenges, manifest_chs):
         if not name:
             continue
         bound = None
-        if not c.get("id") and manifest_chs:
+        if manifest_chs:
             for i, mc in enumerate(manifest_chs):
                 if i in used:
                     continue
@@ -1129,8 +1137,13 @@ def _lines_outside_html_comments(body):
 
 
 def _trial_challenge_errors(manifest, challenges, pr_body=None, card_id=None):
-    errors = [f"挑战 {i}: 不是对象" for i, c in enumerate(manifest.get("challenges") or [])
-              if isinstance(manifest, dict) and isinstance(manifest.get("challenges"), list) and not isinstance(c, dict)]
+    errors = []
+    raw_chs = manifest.get("challenges") if isinstance(manifest, dict) else None
+    if raw_chs is not None and not isinstance(raw_chs, list):
+        errors.append("check.json: challenges 必须是列表")
+    elif isinstance(raw_chs, list):
+        errors += [f"挑战 {i}: 不是对象" for i, c in enumerate(raw_chs)
+                   if not isinstance(c, dict)]
     manifest_chs = _trial_manifest_challenges(manifest)
     names = _trial_challenge_names(challenges, manifest_chs)
     body = pr_body
@@ -1146,7 +1159,7 @@ def _trial_challenge_errors(manifest, challenges, pr_body=None, card_id=None):
                 errors.append(f"挑战 {mid}: 重复")
             seen_ids.add(mid)
     for i, mc in enumerate(manifest_chs):
-        if not mc.get("id") and not _is_result_only_challenge(mc):
+        if not mc.get("id"):
             label = mc.get("catches") or mc.get("script") or i
             errors.append(f"挑战 {label}: 没有 id")
     trusted_ids = []
@@ -1484,7 +1497,7 @@ def _git_patch_files(tree, patch_text):
 
 
 def _script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
-                   mutation=False, challenges=None):
+                   mutation=False, challenges=None, exclude=()):
     script_rel = str(ch.get("script") or "").strip()
     rec = {"id": cid, "commit": head_sha, "command": "script:" + script_rel,
            "patch_applied": False, "compiled": False, "exit": 1, "command_exit": 1,
@@ -1504,7 +1517,8 @@ def _script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
         rec["challenge_error"] = "never went red"
         return rec
     attached = []
-    for rel in (ch.get("files") or []):
+    files = ch.get("files") if isinstance(ch.get("files"), list) else []
+    for rel in files:
         if _safe_rel(rel):
             data = _show_bytes(repo, check_sha, rel)
             if data is not None:
@@ -1515,7 +1529,8 @@ def _script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
         rec["message"] = msg
         rec["challenge_error"] = msg
         return rec
-    if not _script_new_tests_ok(script_text, attached, ch, repo, check_sha, head_sha):
+    if not _script_new_tests_ok(script_text, attached, ch, repo, check_sha, head_sha,
+                                exclude=exclude):
         rec["message"] = "script reruns existing tests"
         rec["challenge_error"] = "reruns tests that are already there"
         return rec
@@ -1814,6 +1829,14 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
                         contents[digest] = p.get("id")
     if errors:
         return errors
+    reserved = set()
+    for item in list(manifest.get("patches", [])) + list(manifest.get("challenges", [])):
+        if not isinstance(item, dict):
+            continue
+        for key in ("patch", "bad", "script"):
+            rel = item.get(key)
+            if isinstance(rel, str) and rel.strip():
+                reserved.add(rel.strip())
     cmd = card.get("green_cmd") or "true"
     if _has_shell_pipe(cmd):
         errors.append("green_cmd 经过管道，退出码不可信")
@@ -1941,7 +1964,7 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
                         elif has_script:
                             outcomes["results"].append(_script_record(
                                 repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
-                                mutation=True, challenges=challenges))
+                                mutation=True, challenges=challenges, exclude=reserved))
                         elif has_cases:
                             patch_ref = ch.get("patch")
                             assertion = ch.get("assertion") or ""
@@ -1962,7 +1985,7 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
                     else:
                         outcomes["results"].append(_script_record(
                             repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
-                            mutation=False, challenges=challenges))
+                            mutation=False, challenges=challenges, exclude=reserved))
             rc_after, out_after, timed_after = _run_cmd(tree, cmd, env=run_env)
             outcomes["baseline_after"] = {
                 "status": "ok" if rc_after == 0 and not timed_after else "fail",
@@ -2073,13 +2096,15 @@ def main(argv=None):
             selected.append(p["id"])
             expected[p["id"]] = {"cases": p.get("cases") or [], "assertion": p.get("assertion") or ""}
         for ch in manifest.get("challenges", []):
+            cid = ch.get("id") if isinstance(ch, dict) else None
             if _is_result_only_challenge(ch):
                 if trial:
+                    if not cid:
+                        label = ch.get("catches") if isinstance(ch, dict) and ch.get("catches") else "?"
+                        errors.append(f"挑战 {label}: 没有 id")
                     continue
-                cid = ch.get("id") if isinstance(ch, dict) else None
                 errors.append(f"挑战 {cid}: 缺少 script 或 cases")
-            cid = ch.get("id") if isinstance(ch, dict) else None
-            if not cid and not _is_result_only_challenge(ch):
+            if not cid:
                 label = ch.get("catches") if isinstance(ch, dict) and ch.get("catches") else "?"
                 errors.append(f"挑战 {label}: 没有 id")
             if cid and cid not in expected:
