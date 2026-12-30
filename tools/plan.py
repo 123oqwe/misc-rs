@@ -228,7 +228,9 @@ def blocks_scope_errors(root, cards):
             errors.append(f"{name}: no case named {name} on {cid}")
             continue
         by_card.setdefault(cid, set()).add(name)
-        if o.get("given") != _strip_where_prefix(case.get("given")) or \
+        gv = case.get("given")
+        gv = _strip_where_prefix(gv) if isinstance(gv, str) else gv
+        if o.get("given") != gv or \
                 o.get("when") != case.get("when") or o.get("then") != case.get("then"):
             errors.append(f"{name}: given, when and then must match the {cid} case word for word")
     for cid, card in cards.items():
@@ -1858,7 +1860,11 @@ class Plan:
             p15_basic_errors(self.p15_raw + list(self.batch0.values()), old_phase, self.errors)
             self.p15_basic_errors = self.errors[before_p15:]
             try:
-                reg = load_blocks(self.root) or {}
+                reg = load_blocks(self.root)
+                if isinstance(reg, dict) and reg.get("_error"):
+                    self.errors.append(reg["_error"])
+                    reg = {}
+                reg = reg or {}
                 self.p15_deps = p15_deps(self.p15_all, outer_entries=(reg.get("outer") or []))
                 self.p15_deps = registry_body_deps(self.root, self.p15_all, self.p15_deps)
                 self.p15_behind = p15_behind(self.p15_all, self.p15_deps)

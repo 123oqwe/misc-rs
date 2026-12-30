@@ -1,6 +1,8 @@
 //! 性能报告（docs/04-spec/16-ci-and-gates.md#perf）：存储各操作、工具读大文件、exec 大输出的耗时随规模怎么变。
 //! 日志直接用 `encode_line` 写文件造（每行一问一答两条，和驱动的批次差不多大），不走真会话。
 //! `OA_PERF` 没设时每个测试立即通过；`quick` 是每个 PR 跑的档，`full` 是手动跑的档。
+//! 比两组大小的（`store.list`）：两组先都写好，再轮流挨着量，量三轮取比值在中间的那轮；别先量完一组再写另一组，
+//! 云端机器忽快忽慢，隔开量会把快慢算进比值。
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -152,7 +154,7 @@ async fn store_list_vs_log_size() {
     if std::env::var_os("OA_PERF").is_none() {
         return;
     }
-    let mut bests = Vec::new();
+    let mut sets = Vec::new();
     for each in [10usize, 2000] {
         let temp = TempDir::new("list");
         let dir = os::real_path(&temp.path).expect("real path");
@@ -165,23 +167,34 @@ async fn store_list_vs_log_size() {
                 1_700_000_000_000 + i,
             );
         }
-        let store = store_at(&dir);
-        let mut best = Duration::MAX;
+        sets.push((each, temp, dir, bytes));
+    }
+    // 两组都写好了再量，轮流挨着量：机器忽快忽慢时两组一起变，不会只抬高一边。
+    let mut rounds = Vec::new();
+    for _ in 0..3 {
+        let mut best = [Duration::MAX; 2];
         for _ in 0..3 {
-            let t = Instant::now();
-            let metas = store.list().await.expect("list");
-            best = best.min(t.elapsed());
-            assert_eq!(metas.len(), 100);
-            for i in 0..100u64 {
-                let id = format!("s{i}");
-                assert!(metas.iter().any(|meta| meta.id.0 == id), "missing {id}");
+            for (least, (_, _, dir, _)) in best.iter_mut().zip(&sets) {
+                let store = store_at(dir);
+                let t = Instant::now();
+                let metas = store.list().await.expect("list");
+                *least = (*least).min(t.elapsed());
+                assert_eq!(metas.len(), 100);
+                for i in 0..100u64 {
+                    let id = format!("s{i}");
+                    assert!(metas.iter().any(|meta| meta.id.0 == id), "missing {id}");
+                }
             }
         }
-        let best_ms = ms(best);
-        bests.push(best_ms);
+        let bests = best.map(ms);
+        rounds.push((bests[1] / bests[0], bests));
+    }
+    rounds.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (_, bests) = rounds[1];
+    for ((each, _, _, bytes), best_ms) in sets.iter().zip(bests) {
         println!(
             "PERF store.list sessions=100 events_each={each} total_mb={:.1} best_ms={best_ms:.1}",
-            bytes as f64 / 1e6,
+            *bytes as f64 / 1e6,
         );
     }
     assert!(

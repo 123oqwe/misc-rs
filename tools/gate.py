@@ -246,7 +246,7 @@ def route_table(ci_text, event, os_true, variables, ref=None):
         elif key in ("test-macos", "test-windows"):
             runs = event != "pull_request" or bool(os_true)
         out[name] = {"key": key, "runner": runner, "runs": runs}
-    return out
+    return out | {"cubic-review": out["bot-review"]} if "bot-review" in out and "cubic-review" not in out else out
 def assign_slots(jobs, slots):
     free = [s for s in sorted(slots, key=lambda s: s["name"]) if not s.get("busy")]
     used = set()
@@ -304,15 +304,15 @@ def requeue_after_removal(runs, removed_label):
             actions.append({"action": "rerun", "run": r["id"], "head": head, "expect_label": fallback})
     return actions
 def check_jobs_run(ci_text, event, os_true, sha, results, expected=None, pure_test=False, ref=None):
+    if event == "push" and not ref: return ["推送要写 --ref"]
     errors = []
     table = route_table(ci_text, event, os_true, {}, ref=ref)
-    if results.get("sha") != sha:
-        errors.append("results: 提交号与要核的提交不同")
+    if results.get("sha") != sha: errors.append("results: 提交号与要核的提交不同")
     attempt = results.get("run_attempt", 1)
     got = results.get("jobs", {})
     all_os = ["linux", "macos", "windows"]
     for name, info in sorted(table.items()):
-        entry = got.get(name)
+        entry = got.get(name) or got.get({"cubic-review": "bot-review", "bot-review": "cubic-review"}.get(name, name))
         if entry is None:
             if info["runs"]:
                 errors.append(f"{name}: 缺少这一项")
@@ -734,8 +734,8 @@ def provenance_errors(nightly_text, release_text):
             if not re.match(r"^  [a-z0-9-]+:\s*$", raw):
                 errors.append(f"nightly.yml: 认不出的作业名或写法：{raw.strip()}")
     for label, text in (("nightly.yml", clean_nightly), ("release.yml", clean_release)):
-        if re.search(r"vars\.[A-Z0-9_]*RUNNER\b", text):
-            errors.append(f"{label}: 读了执行机变量")
+        if re.search(r"vars\.[A-Z0-9_]*RUNNER\b", text): errors.append(f"{label}: 读了执行机变量")
+        if label == "nightly.yml" and re.search(r"(?m)^[ \t]*shell:(?![ \t]*bash[ \t]*$)", text): errors.append(f"{label}: shell 必须正好是 bash")
     clean_prefix, clean_blocks = _nightly_jobs(clean_nightly)
     raw_prefix, raw_blocks = _nightly_jobs(nightly_text)
     if _has_secret_usage("\n".join(raw_prefix)):
@@ -750,12 +750,12 @@ def provenance_errors(nightly_text, release_text):
             for si, step in enumerate(steps):
                 if not _run_contains(step, "cargo nextest run --workspace --all-targets"):
                     continue
-                if any(re.match(r"^\s*(?:-\s+)?if:", l) for l in step):
-                    errors.append(f"nightly.yml: {key} 的全套测试步骤带了 if: 只在一个系统上跑")
+                if any(re.match(r"^\s*(?:-\s+)?(?:if|continue-on-error):", l) for l in step) or any(re.match(r"^    continue-on-error:", l) for l in lines):
+                    errors.append(f"nightly.yml: {key} 的全套测试步骤带了 if: 或 continue-on-error: 只在一个系统上跑")
                     continue
                 if any("OA_SUITE_RED=yes" in l for l in step):
-                    guard = next((st for st in steps[si + 1:] if any('[ "${OA_SUITE_RED:-no}" = no ]' in l for l in st)), None)
-                    if guard is None or any(re.match(r"^\s*(?:-\s+)?(?:if:|continue-on-error:\s*true)", l) for l in guard):
+                    guard = next((st for st in steps[si + 1:] if [re.sub(r"\s+#.*$", "", l.strip()) for l in st if l.strip() and not l.strip().startswith("#")] == ['- name: outer.py gate (nightly)', 'run: |', 'if [ "${{ matrix.os }}" = "macos-15" ]; then sys=macos; elif [ "${{ matrix.os }}" = "windows-2025" ]; then sys=windows; else sys=linux; fi', 'python3 -I tools/outer.py gate --on nightly --runner-os "$sys" --results "$RUNNER_TEMP/junit-nightly" --seam-log "$OA_SEAM_LOG"', '[ "${OA_SUITE_RED:-no}" = no ]', 'shell: bash']), None)
+                    if guard is None:
                         errors.append(f"nightly.yml: {key} 的全套失败后没有无条件的判红步骤")
         for platform in required:
             if not any(platform in _job_matrix_oses(v) for _, v in suite_jobs):
@@ -836,14 +836,14 @@ def _parity_inspect(root, source_sha, ref, private):
     jobs = doc.get("jobs", [])
     if len(jobs) != doc.get("total_count") or len(jobs) != len(JOBS_PARITY):
         errors.append("jobs.json: 作业数量不对")
-    names = {j.get("name") for j in jobs}
+    names = {"cubic-review" if j.get("name") == "bot-review" else j.get("name") for j in jobs}
     if names != JOBS_PARITY:
         errors.append("jobs.json: 作业名单不对")
     if len({j.get("id") for j in jobs}) != len(jobs):
         errors.append("jobs.json: 作业编号重复")
     observed = {}
     for job in jobs:
-        name = job.get("name")
+        name = "cubic-review" if job.get("name") == "bot-review" else job.get("name")
         if (job.get("run_id") != run.get("id") or job.get("run_attempt") != run.get("run_attempt") or job.get("head_sha") != ref or job.get("status") != "completed"
                 or type(job.get("id")) is not int):
             errors.append(f"{name}: run 或结果字段不对")
@@ -2210,7 +2210,7 @@ def _ev_step1(root, stage_dir, stage, candidate, ctx):
         not_run_entries = []
         scene_pass = True
         if scene_info is not None:
-            real_set = scene_info.get("real_model", {}).get(sysname, set())
+            real_set = scene_info.get("real_model", {}).get(sysname, set()); outer_mod = runpy.run_path(str(pathlib.Path(__file__).resolve().with_name("outer.py")))
             for sid in sorted({sid for sid, _fn in scene_info["due"].get(sysname, [])}):
                 fns = sorted({fn for s, fn in scene_info["due"].get(sysname, []) if s == sid})
                 states = []
@@ -2222,7 +2222,8 @@ def _ev_step1(root, stage_dir, stage, candidate, ctx):
                         pending_gate.append((sid, fn, where))
                         continue
                     state = None
-                    if not where.startswith("batch:"):
+                    if (sid, fn) in real_set and (bs := outer_mod["batch_real_state"](root, stage, candidate, fn)) in ("pass", "fail"): state = bs
+                    if state is None and not where.startswith("batch:"):
                         paths = cm.get("tests") or []
                         py_paths = [p for p in paths if p.endswith(".py")] or None
                         if cm.get("python"):

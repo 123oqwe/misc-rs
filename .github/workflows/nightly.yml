@@ -82,7 +82,9 @@ jobs:
       - name: three-system full suite
         run: cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci --config-file "$RUNNER_TEMP/nextest-nightly.toml" || echo "OA_SUITE_RED=yes" >> "$GITHUB_ENV"
       - name: keep full-suite junit
-        run: cp target/nextest/ci/junit.xml "$RUNNER_TEMP/junit-nightly.xml" || true
+        run: |
+          mkdir -p "$RUNNER_TEMP/junit-nightly"
+          cp target/nextest/ci/junit.xml "$RUNNER_TEMP/junit-nightly/junit.xml" || true
       - name: outer.py not-due checks (nightly)
         continue-on-error: true
         timeout-minutes: 20
@@ -90,11 +92,14 @@ jobs:
           if [ "$OA_OUTER_NOT_DUE" = "yes" ]; then
             cargo nextest run --workspace --all-targets --locked --no-tests=pass --profile ci --config-file "$RUNNER_TEMP/nextest-outer.toml"
           fi
+      - name: keep non-due junit
+        run: cp target/nextest/ci/junit.xml "$RUNNER_TEMP/junit-nightly/junit-non-due.xml" || true
       - name: outer.py gate (nightly)
         run: |
           if [ "${{ matrix.os }}" = "macos-15" ]; then sys=macos; elif [ "${{ matrix.os }}" = "windows-2025" ]; then sys=windows; else sys=linux; fi
-          python3 -I tools/outer.py gate --on nightly --runner-os "$sys" --results "$RUNNER_TEMP/junit-nightly.xml" --seam-log "$OA_SEAM_LOG"
+          python3 -I tools/outer.py gate --on nightly --runner-os "$sys" --results "$RUNNER_TEMP/junit-nightly" --seam-log "$OA_SEAM_LOG"
           [ "${OA_SUITE_RED:-no}" = no ]
+        shell: bash
       - name: doc tests
         run: cargo test --workspace --doc --locked
 

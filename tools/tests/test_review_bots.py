@@ -57,6 +57,21 @@ def evaluate(**kwargs):
     return env["evaluate"]()
 
 
+_raw_evaluate = evaluate
+
+
+def evaluate(**kwargs):
+    inject_codex = kwargs.pop("inject_codex", True)
+    if inject_codex:
+        comments = list(kwargs.get("issue_comments", ()))
+        if not any(
+                (c.get("user") or {}).get("login") == "chatgpt-codex-connector[bot]"
+                for c in comments):
+            comments.append(codex_ok(commit=kwargs.get("head", HEAD)))
+        kwargs["issue_comments"] = comments
+    return _raw_evaluate(**kwargs)
+
+
 def cb_check(run_id=20, title="Finished", status="completed", conclusion="success",
              slug="coderabbitai"):
     return {
@@ -156,6 +171,33 @@ def cubic_bad_check():
         "conclusion": "failure",
         "output": {"summary": "monthly usage limit reached"},
     }
+
+
+def codex_ok(comment_id=900, commit=HEAD, has_findings=False):
+    body = ("<!-- codex-review-state:v1 "
+            + json.dumps({"code_review": {"commit_sha": commit, "status": "completed",
+                                          "has_any_findings": has_findings}})
+            + " -->")
+    return {"id": comment_id,
+            "user": {"login": "chatgpt-codex-connector[bot]", "type": "Bot"},
+            "body": body}
+
+
+def codex_comment(cid=1600, commit=HEAD, status="completed", has_findings=False,
+                  login="chatgpt-codex-connector[bot]", utype="Bot", body=None):
+    if body is None:
+        body = ("<!-- codex-review-state:v1 "
+                + json.dumps({"code_review": {"commit_sha": commit, "status": status,
+                                              "has_any_findings": has_findings}})
+                + " -->")
+    return {"id": cid, "user": {"login": login, "type": utype}, "body": body}
+
+
+def codex_inline(comment_id, path="tools/outer.py", line=100, commit=HEAD):
+    return {"id": comment_id, "in_reply_to_id": None,
+            "user": {"login": "chatgpt-codex-connector[bot]", "type": "Bot"},
+            "path": path, "line": line, "original_line": line,
+            "commit_id": commit, "original_commit_id": commit, "body": "P1: fix"}
 
 
 class ReviewBotsChecks(unittest.TestCase):
@@ -377,7 +419,8 @@ class ReviewBotsChecks(unittest.TestCase):
             issue_comments=[cb_summary()],
             reviews=[cubic],
         )
-        self.assertTrue(ok, messages)
+        self.assertFalse(ok)
+        self.assertTrue(any("CodeRabbit 没审" in m for m in messages), messages)
 
     def test_failed_coderabbit_check_keeps_head_outside_finding(self):
         marker = "40e7b1714f0c4b63d300ac1d"
@@ -460,6 +503,287 @@ class ReviewBotsChecks(unittest.TestCase):
             with self.subTest(kw=kw):
                 ok, _ = evaluate(**kw)
                 self.assertFalse(ok)
+
+
+class BotReviewTableChecks(unittest.TestCase):
+    def test_unknown_bot_inline_comment_needs_human_reply(self):
+        root = {
+            "id": 901, "in_reply_to_id": None,
+            "user": {"login": "otherbot[bot]", "type": "Bot"},
+            "path": "tools/other.py", "line": 12, "original_line": 12,
+            "commit_id": HEAD, "original_commit_id": HEAD, "body": "P2: check this",
+        }
+        ok, messages = evaluate(
+            check_runs=[cb_check()], issue_comments=[cb_summary(), codex_ok()], inline=[root],
+        )
+        self.assertFalse(ok)
+        self.assertTrue(any("tools/other.py:12" in m for m in messages), messages)
+        ok, messages = evaluate(
+            check_runs=[cb_check()], issue_comments=[cb_summary(), codex_ok()],
+            inline=[root, reply(902, 901)],
+        )
+        self.assertTrue(ok, messages)
+
+    def test_only_unknown_bot_reviewed_is_red(self):
+        check = {"id": 5, "app": {"slug": "newbot"}, "status": "completed",
+                 "conclusion": "success", "output": {"title": "Finished"}}
+        ok, messages = evaluate(check_runs=[check])
+        self.assertFalse(ok)
+        review = {"user": {"login": "newbot[bot]", "type": "Bot"},
+                  "commit_id": HEAD, "body": "Looks fine"}
+        ok, messages = evaluate(reviews=[review])
+        self.assertFalse(ok)
+
+    def test_cursor_bugbot_check(self):
+        def cursor_check(run_id=1, name="Cursor Bugbot", title="Bugbot Review",
+                         conclusion="success", slug="cursor", status="completed"):
+            return {"id": run_id, "name": name, "app": {"slug": slug},
+                    "status": status, "conclusion": conclusion,
+                    "output": {"title": title}}
+        ok, messages = evaluate(
+            check_runs=[cursor_check(conclusion="success")], inject_codex=False,
+        )
+        self.assertFalse(ok, messages)
+        self.assertEqual("CodeRabbit 没审；Codex 没请", messages[0])
+        neutral_root = {"id": 1402, "in_reply_to_id": None,
+                        "user": {"login": "cursor[bot]", "type": "Bot"},
+                        "path": "tools/outer.py", "line": 21, "original_line": 21,
+                        "commit_id": HEAD, "original_commit_id": HEAD, "body": "P2: edge case"}
+        for check, inline in (
+            (cursor_check(conclusion="success"), []),
+            (cursor_check(run_id=2, conclusion="neutral"), [neutral_root, reply(1403, 1402)]),
+        ):
+            ok, messages = evaluate(
+                check_runs=[check, cb_check()], issue_comments=[cb_summary(), codex_ok()],
+                inline=inline,
+            )
+            self.assertTrue(ok, messages)
+        for bad in (
+            cursor_check(title="Error"),
+            cursor_check(conclusion="failure"),
+            cursor_check(name="Cursor Automation: review"),
+            cursor_check(slug="other"),
+        ):
+            ok, messages = evaluate(
+                check_runs=[bad, cb_check()], issue_comments=[cb_summary(), codex_ok()],
+            )
+            self.assertTrue(ok, bad)
+
+    def test_unregistered_bot_summary_is_noticed_not_blocking(self):
+        unknown_comment = {"id": 1201, "user": {"login": "otherbot[bot]", "type": "Bot"},
+                           "body": "Unregistered bot summary"}
+        unknown_review = {"user": {"login": "reviewbot[bot]", "type": "Bot"},
+                          "commit_id": HEAD, "body": "Unregistered review body"}
+        for kw in (
+            {"check_runs": [cb_check()], "issue_comments": [cb_summary(), codex_ok(), unknown_comment]},
+            {"check_runs": [cb_check()], "issue_comments": [cb_summary(), codex_ok()],
+             "reviews": [unknown_review]},
+        ):
+            ok, messages = evaluate(**kw)
+            self.assertTrue(ok, messages)
+            self.assertTrue(any("还没登记" in m and "总评" in m for m in messages), messages)
+
+    def test_human_inline_comment_is_not_a_bot_comment(self):
+        root = cb_inline(531, 13, path="tools/outer.py", line=99)
+        root["user"] = {"login": "123oqwe", "type": "User"}
+        ok, messages = evaluate(
+            check_runs=[cb_check()], issue_comments=[cb_summary(), codex_ok()], inline=[root],
+        )
+        self.assertTrue(ok, messages)
+
+    def test_failure_names_reviewed_and_unhandled(self):
+        root = {
+            "id": 903, "in_reply_to_id": None,
+            "user": {"login": "otherbot[bot]", "type": "Bot"},
+            "path": "tools/other.py", "line": 3, "original_line": 3,
+            "commit_id": HEAD, "original_commit_id": HEAD, "body": "fix",
+        }
+        ok, messages = evaluate(
+            check_runs=[cb_check()], issue_comments=[cb_summary(), codex_ok()], inline=[root],
+        )
+        self.assertFalse(ok)
+        text = "\n".join(messages)
+        self.assertEqual("CodeRabbit 审过；Codex 审过", messages[0])
+        self.assertIn("tools/other.py:3", text)
+
+    def test_gate_accepts_both_display_names(self):
+        import runpy
+        g = runpy.run_path(str(ROOT / "tools" / "gate.py"))
+        ci = CI.read_text(encoding="utf-8")
+        table = g["route_table"](ci, "pull_request", False, {})
+        self.assertIn("cubic-review", table)
+        self.assertIn("bot-review", table)
+        self.assertEqual(table["cubic-review"]["key"], "cubic-review")
+        self.assertEqual(table["bot-review"]["key"], "cubic-review")
+        self.assertEqual(table["cubic-review"]["runner"], table["bot-review"]["runner"])
+
+
+class FindingsClaimChecks(unittest.TestCase):
+    def test_cursor_bugbot_neutral_without_inline_is_red(self):
+        check = {"id": 1401, "name": "Cursor Bugbot", "app": {"slug": "cursor"},
+                 "status": "completed", "conclusion": "neutral",
+                 "output": {"title": "Bugbot Review"}}
+        ok, messages = evaluate(
+            check_runs=[check, cb_check()], issue_comments=[cb_summary(), codex_ok()],
+        )
+        self.assertFalse(ok)
+        self.assertTrue(any("它说有意见，还没看到" in m for m in messages), messages)
+
+    def test_cursor_bugbot_neutral_with_inline_is_green(self):
+        check = {"id": 1401, "name": "Cursor Bugbot", "app": {"slug": "cursor"},
+                 "status": "completed", "conclusion": "neutral",
+                 "output": {"title": "Bugbot Review"}}
+        root = {"id": 1402, "in_reply_to_id": None,
+                "user": {"login": "cursor[bot]", "type": "Bot"},
+                "path": "tools/outer.py", "line": 21, "original_line": 21,
+                "commit_id": HEAD, "original_commit_id": HEAD,
+                "body": "P2: edge case"}
+        ok, messages = evaluate(
+            check_runs=[check, cb_check()], issue_comments=[cb_summary(), codex_ok()],
+            inline=[root, reply(1403, 1402)],
+        )
+        self.assertTrue(ok, messages)
+
+
+class CodexReviewChecks(unittest.TestCase):
+    def eval_both(self, issue_comments=(), inline=()):
+        return evaluate(
+            check_runs=[cb_check()],
+            issue_comments=[cb_summary(), *issue_comments],
+            inline=inline,
+            inject_codex=False,
+        )
+
+    def test_not_requested_is_red(self):
+        ok, messages = self.eval_both()
+        self.assertFalse(ok)
+        self.assertEqual("CodeRabbit 审过；Codex 没请", messages[0])
+
+    def test_running_is_red(self):
+        ok, messages = self.eval_both([codex_comment(status="running")])
+        self.assertFalse(ok)
+        self.assertTrue(any("在跑" in m for m in messages), messages)
+
+    def test_failed_is_red(self):
+        ok, messages = self.eval_both([codex_comment(status="failed")])
+        self.assertFalse(ok)
+        self.assertTrue(any("没跑成" in m for m in messages), messages)
+
+    def test_quota_exhausted_is_red(self):
+        comment = codex_comment(body="You have reached your Codex usage limits")
+        ok, messages = self.eval_both([comment])
+        self.assertFalse(ok)
+        self.assertTrue(any("额度用完了，要 owner 定" in m for m in messages), messages)
+
+    def test_quota_then_completed_is_green(self):
+        quota = codex_comment(cid=1610, body="You have reached your Codex usage limits")
+        done = codex_comment(cid=1611)
+        ok, messages = self.eval_both([quota, done])
+        self.assertTrue(ok, messages)
+
+    def test_old_completed_then_quota_is_red(self):
+        old = codex_comment(cid=1612, commit=OLD)
+        quota = codex_comment(cid=1613, body="You have reached your Codex usage limits")
+        ok, messages = self.eval_both([old, quota])
+        self.assertFalse(ok)
+        self.assertTrue(any("额度用完了，要 owner 定" in m for m in messages), messages)
+
+    def test_old_version_is_red(self):
+        ok, messages = self.eval_both([codex_comment(commit=OLD)])
+        self.assertFalse(ok)
+        self.assertTrue(any("旧版" in m and "没请" in m for m in messages), messages)
+
+    def test_imposter_is_red(self):
+        for comment in (
+            codex_comment(login="otherbot[bot]"),
+            codex_comment(login="chatgpt-codex-connector[bot]", utype="User"),
+        ):
+            ok, messages = self.eval_both([comment])
+            self.assertFalse(ok)
+            self.assertTrue(any("没请" in m for m in messages), messages)
+
+    def test_claims_findings_without_inline_is_red(self):
+        ok, messages = self.eval_both([codex_comment(has_findings=True)])
+        self.assertFalse(ok)
+        self.assertTrue(any("它说有意见，还没看到" in m for m in messages), messages)
+
+    def test_unreplied_inline_is_red(self):
+        root = codex_inline(1601, path="tools/outer.py", line=33)
+        ok, messages = self.eval_both([codex_comment()], inline=[root])
+        self.assertFalse(ok)
+        self.assertTrue(any("tools/outer.py:33" in m and "没回" in m for m in messages), messages)
+
+    def test_bot_reply_does_not_count(self):
+        root = codex_inline(1602, path="tools/outer.py", line=34)
+        bot_reply = reply(1603, 1602, login="otherbot[bot]", utype="Bot")
+        ok, messages = self.eval_both([codex_comment()], inline=[root, bot_reply])
+        self.assertFalse(ok)
+        self.assertTrue(any("tools/outer.py:34" in m and "没回" in m for m in messages), messages)
+
+    def test_clean_completed_is_green(self):
+        ok, messages = self.eval_both([codex_comment()])
+        self.assertTrue(ok, messages)
+
+    def test_all_inline_handled_is_green(self):
+        root = codex_inline(1604, path="tools/outer.py", line=35)
+        ok, messages = self.eval_both(
+            [codex_comment(has_findings=True)],
+            inline=[root, reply(1605, 1604)],
+        )
+        self.assertTrue(ok, messages)
+
+    def test_old_version_inline_needs_human_reply(self):
+        root = codex_inline(1606, path="tools/outer.py", line=36, commit=OLD)
+        ok, messages = self.eval_both([codex_comment()], inline=[root])
+        self.assertFalse(ok)
+        ok, messages = self.eval_both([codex_comment()], inline=[root, reply(1607, 1606)])
+        self.assertTrue(ok, messages)
+
+    def test_only_coderabbit_reviewed_is_red(self):
+        ok, messages = evaluate(
+            check_runs=[cb_check()], issue_comments=[cb_summary()], inject_codex=False,
+        )
+        self.assertFalse(ok)
+        self.assertEqual("CodeRabbit 审过；Codex 没请", messages[0])
+
+    def test_both_reviewed_and_replies_is_green(self):
+        cbroot = cb_inline(1620, 41, path="tools/outer.py", line=40)
+        cxroot = codex_inline(1621, path="tools/outer.py", line=41)
+        ok, messages = self.eval_both(
+            [codex_comment(has_findings=True)],
+            inline=[cbroot, cxroot, reply(1622, 1620), reply(1623, 1621)],
+        )
+        self.assertTrue(ok, messages)
+
+
+class ReviewDocsChecks(unittest.TestCase):
+    def test_runbook_setup_installs_coderabbit_and_codex(self):
+        text = (ROOT / "docs/05-runbook.md").read_text(encoding="utf-8")
+        row = next(line for line in text.splitlines() if line.startswith("| 11 |"))
+        self.assertIn("CodeRabbit", row)
+        self.assertIn("Codex", row)
+        self.assertNotIn("cubic-dev-ai", row)
+        self.assertNotIn("@cubic", row)
+        self.assertIn("12 项非 review checks 全绿、CodeRabbit 审完这一版且它的意见都处理完", row)
+        self.assertNotIn("和 `bot-review` 都绿", row)
+
+    def test_runbook_ask_prereqs_and_rerun_codex_review(self):
+        text = (ROOT / "docs/05-runbook.md").read_text(encoding="utf-8")
+        self.assertIn("等 12 项非 review checks 全绿、CodeRabbit 审完这一版且它的意见都处理完", text)
+        self.assertIn("重跑 `bot-review` 作业", text)
+        self.assertIn("没有意见就直接重跑", text)
+        self.assertIn("同一版一直 `Review cancelled`，重叫没用，停下，写进给 Claude 的交接", text)
+        self.assertLess(text.index("都不是真的就逐条回清楚"), text.index("重跑 `bot-review` 作业"))
+        self.assertNotIn("Codex 审完后重跑 `bot-review` 作业", text)
+        self.assertNotIn("检查全绿、CodeRabbit 审完这一版、它的意见都处理完，才跑", text)
+
+    def test_authoritative_workflow_uses_coderabbit_then_codex(self):
+        text = (ROOT / "docs/proposals/p15/06-workflow.md").read_text(encoding="utf-8")
+        self.assertIn("CodeRabbit 推上去就审；它的意见改完、别的检查全绿，再请 Codex 做最后一审；两家都没有真的了，重跑 bot-review", text)
+        self.assertIn("CodeRabbit 与 Codex 审查及合后主干失败阻断", text)
+        self.assertIn("请 CodeRabbit、Codex 审查", text)
+        self.assertNotIn("再请一次 Cubic", text)
+        self.assertNotIn("按一期仅重跑 cubic-review", text)
 
 
 if __name__ == "__main__":
