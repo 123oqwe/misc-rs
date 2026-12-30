@@ -72,7 +72,7 @@ def _parse_test_log_entries(text):
             current = []
             continue
         m = re.match(r"^\s*(\S+\.py)::(.+?)\s+(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)"
-                     r"(?:\s+\[\s*\d+\s*%\s*\])?(?:\s+(?:in\s+)?\d+(?:\.\d+)?s)?\s*$", line)
+                     r"(?:\s+\(.*\))?(?:\s+\[\s*\d+\s*%\s*\])?(?:\s+(?:in\s+)?\d+(?:\.\d+)?s)?\s*$", line)
         if m:
             tail = m.group(2).split("[", 1)[0].rsplit("::", 1)[-1]
             state = {"PASSED": "pass", "XFAIL": "pass", "FAILED": "fail", "ERROR": "fail", "XPASS": "fail", "SKIPPED": "skipped"}[m.group(3)]
@@ -101,6 +101,10 @@ def _parse_test_log_entries(text):
             record("", m.group(1), state)
             last = [("", m.group(1))]
             current = []
+            continue
+        if (re.match(r"^\s*\S+\.py::", line)
+                and re.search(r"\b(?:PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)\b", line)):
+            entries.append(("", "__unrecognized__", line.strip()))
     return status, entries
 def _parse_test_log(text):
     return _parse_test_log_entries(text)[0]
@@ -240,6 +244,9 @@ def _ev_step1(root, stage_dir, stage, candidate, ctx):
             docs[f"{sysname}.json"] = ({"commit": candidate, "run": meta.get("run"), "result": "fail", "message": f"{sysname}: raw output is empty", "scenes": {}}, "")
             continue
         statuses, entries = _parse_test_log_entries(raw_text)
+        for _prog, name, raw_line in entries:
+            if name == "__unrecognized__":
+                errors.append((1, f"{sysname}: 认不得的行: {raw_line}"))
         test_status[sysname] = statuses
         test_entries[sysname] = entries
         if sysname == "linux":
@@ -256,6 +263,10 @@ def _ev_step1(root, stage_dir, stage, candidate, ctx):
                         python_status = {"__error__": "fail"}
                     elif ptext.strip():
                         python_status, python_entries = _parse_test_log_entries(ptext)
+                        for _prog, name, raw_line in python_entries:
+                            if name == "__unrecognized__":
+                                errors.append((1, f"python: 认不得的行: {raw_line}"))
+                                python_status["__error__"] = "fail"
                         if pmeta.get("exit_code") != 0:
                             python_status["__error__"] = "fail"
             elif py_due:

@@ -185,8 +185,44 @@ class Issue474Checks(unittest.TestCase):
             "tests/test_x.py::test_x[ok] PASSED\n"
             "FAILED tests/test_x.py::test_x[expected FAILED] - AssertionError\n")
         self.assertEqual(g["_entries_state"](entries, "test_x", ["tests/test_x.py"]), "fail")
+        for line, want in (
+            ("tests/test_x.py::test_x[b] SKIPPED (理由) [100%]\n", "skipped"),
+            ("tests/test_x.py::test_x[c] SKIPPED (will be PASSED)\n", "skipped"),
+            ("tests/test_x.py::test_x[d] XPASS (flaky PASSED) [100%]\n", "fail"),
+        ):
+            with self.subTest(reason_line=line):
+                _s, entries = g["_parse_test_log_entries"](line)
+                self.assertEqual(g["_entries_state"](entries, "test_x", ["tests/test_x.py"]), want)
+        _s, entries = g["_parse_test_log_entries"](
+            "tests/test_x.py::test_x[a] PASSED\n"
+            "tests/test_x.py::test_x[b] SKIPPED (no key)\n")
+        self.assertEqual(g["_entries_state"](entries, "test_x", ["tests/test_x.py"]), "skipped")
+        _s, entries = g["_parse_test_log_entries"](
+            "tests/test_x.py::test_x PASSED trailing junk\n")
+        self.assertTrue(any(name == "__unrecognized__" for _p, name, _line in entries), entries)
         self.assertEqual(g["_entries_state"]([("x.py", "test_y[a]", "pass"), ("x.py", "test_y[b]", "pass")],
                                              "test_y", ["x.py"]), "pass")
+
+    def test_unrecognized_result_line_is_reported(self):
+        g = __import__("runpy").run_path(str(TOOLS / "gate.py"))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            d = root / "target/gate/1"
+            d.mkdir(parents=True)
+            base = {"commit": SHA, "start": "2026-12-28T00:00:00Z",
+                    "end": "2026-12-28T00:00:01Z", "exit_code": 0}
+            write_json(d / "step1-linux.meta.json", dict(base, raw="step1-linux.raw.log"))
+            (d / "step1-linux.raw.log").write_text(
+                "        PASS [ 0.1s] tests/all::test_j01\n", encoding="utf-8")
+            write_json(d / "step1-python.meta.json", dict(base, raw="step1-python.raw.log"))
+            (d / "step1-python.raw.log").write_text(
+                "tests/test_x.py::test_x PASSED trailing junk\n", encoding="utf-8")
+            ctx = {"docs": {}, "errors": [], "not_due": [], "test_status": {},
+                   "prog": {}, "ca": {}, "pending_gate": []}
+            g["_ev_step1"](root, d, "1", SHA, ctx)
+            joined = "\n".join(msg for _step, msg in ctx["errors"])
+            self.assertIn("认不得的行", joined)
+            self.assertIn("trailing junk", joined)
 
     def test_check_jobs_run_bad_jobs_shape_reports_error(self):
         g = __import__("runpy").run_path(str(TOOLS / "gate.py"))
