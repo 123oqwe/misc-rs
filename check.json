@@ -1,0 +1,56 @@
+{
+  "card": "P15-L95",
+  "base": "e86763d124aa9ebb8e0a8779bf3960bda9966696",
+  "head": "68ca0e29183671fb73b61f8e0f458999d5b747a8",
+  "patches": [
+    {
+      "id": "p_cancel_not_true",
+      "file": "crates/agent-std/src/env/local_exec.rs",
+      "line": 195,
+      "reject": false,
+      "cases": [
+        "cancel_kills"
+      ],
+      "assertion": "assertion failed: status.cancelled",
+      "patch": "check/P15-L95/patches/p_cancel_not_true.patch"
+    },
+    {
+      "id": "p_cancel_ignored",
+      "file": "crates/agent-std/src/env/local_exec.rs",
+      "line": 186,
+      "reject": false,
+      "cases": [
+        "cancel_kills"
+      ],
+      "assertion": "exec returns within 5 seconds",
+      "patch": "check/P15-L95/patches/p_cancel_ignored.patch"
+    },
+    {
+      "id": "p_stop_without_kill",
+      "file": "crates/agent-std/src/env/local_exec.rs",
+      "line": 197,
+      "reject": true,
+      "cases": [
+        "cancel_kills"
+      ],
+      "assertion": "exec returns within 5 seconds",
+      "patch": "check/P15-L95/patches/p_stop_without_kill.patch"
+    }
+  ],
+  "challenges": [],
+  "zero_enumeration": {
+    "all": {
+      "head": "68ca0e29183671fb73b61f8e0f458999d5b747a8",
+      "diff_paths": [
+        "crates/agent-std/tests/env_local.rs"
+      ],
+      "exclusions": [
+        {
+          "path": "crates/agent-std/tests/env_local.rs",
+          "reason": "只改测试命令与说明，没有产品代码变动"
+        }
+      ],
+      "digest": "5835b58ff106465b547e7855276f3d71add35bb407ebb9c56523cfbd03809a04"
+    }
+  }
+}
