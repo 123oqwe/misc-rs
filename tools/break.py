@@ -848,8 +848,11 @@ def _baseline_result(rc, out, timed, head):
     rec = {"status": "ok" if rc == 0 and not timed else "fail", "exit": rc,
            "commit": head, "command_exit": rc}
     if rc != 0 or timed:
+        text = str(out)
         rec["timed"] = bool(timed)
-        rec["output_tail"] = "\n".join(str(out).splitlines()[-40:])
+        names = set(_parse_failures(text)) | set(re.findall(r"(?m)^\s*(?:FAIL|ERROR):\s+(test_\w+)", text))
+        if names: rec["failed_tests"] = sorted(names)
+        rec["output_tail"] = "\n".join(text.splitlines()[-40:])
     return rec
 
 
@@ -857,8 +860,10 @@ def _baseline_failure_lines(label, rec):
     if rec.get("status") == "ok":
         return []
     timed = "是（timeout）" if rec.get("timed") else "否"
-    lines = [f"{label}退出码：{rec.get('exit')}", f"{label}超时：{timed}",
-             f"{label}输出最后 40 行："]
+    lines = [f"{label}退出码：{rec.get('exit')}", f"{label}超时：{timed}"]
+    if rec.get("failed_tests"):
+        lines.append(f"{label}红了的测试：" + "、".join(rec["failed_tests"]))
+    lines.append(f"{label}输出最后 40 行：")
     lines.extend((rec.get("output_tail") or "").splitlines())
     return lines
 
@@ -984,17 +989,22 @@ def _blank_py(text):
     except (SyntaxError, UnicodeDecodeError):
         return text
     funcs = _py_test_nodes(tree)
-    if not funcs:
-        return text
-    lines = text.splitlines(keepends=True)
-    edits = {}
+    if not funcs: return text
+    lines, edits = text.splitlines(keepends=True), {}
     for fn in funcs:
-        if not fn.body:
-            continue
+        if not fn.body: continue
         first = fn.body[0]
-        idx, col = first.lineno - 1, first.col_offset
-        if 0 <= idx < len(lines):
-            edits.setdefault(idx, set()).add(col)
+        start = min([first.lineno] + [d.lineno for d in getattr(first, "decorator_list", [])])
+        idx = start - 1
+        if not 0 <= idx < len(lines): continue
+        if idx and first.lineno - 1 == idx and lines[idx - 1].rstrip(b"\r\n").endswith(b"\\"):
+            old = lines[idx - 1]
+            base = old.rstrip(b"\r\n")[:-1].rstrip(b" \t")
+            ending = old[len(old.rstrip(b"\r\n")):]
+            lines[idx - 1] = base + b" " + _BLANK_RAISE.strip() + b"; \\" + ending
+            continue
+        edits.setdefault(idx, set()).add(
+            first.col_offset if start == first.lineno else len(lines[idx]) - len(lines[idx].lstrip(b" \t")))
     for idx in sorted(edits, reverse=True):
         line = lines[idx]
         for col in sorted(edits[idx], reverse=True):
@@ -1008,7 +1018,12 @@ def _blank_py(text):
                     lines[idx:idx + 1] = [head + b"\n", indent + _BLANK_RAISE, indent + rest]
             else:
                 lines.insert(idx, prefix + _BLANK_RAISE)
-    return b"".join(lines)
+    out = b"".join(lines)
+    try:
+        ast.parse(out.decode("utf-8"))
+    except (SyntaxError, UnicodeDecodeError):
+        return text
+    return out
 
 
 def _script_text_bytes(value):
@@ -1033,10 +1048,11 @@ def _is_new_test_path(rel):
 
 
 def _script_new_tests_ok(script_text, attached_texts, ch, repo, check_sha, head_sha, exclude=()):
-    if not any(_TEST_RUNNER_BYTES_RE.search(_script_text_bytes(t))
-               for t in [script_text, *(attached_texts or ())]):
-        return True
     new_tests = ch.get("new_tests")
+    declared = isinstance(new_tests, list) and bool(new_tests)
+    if not declared and not any(_TEST_RUNNER_BYTES_RE.search(_script_text_bytes(t))
+                                for t in [script_text, *(attached_texts or ())]):
+        return True
     if not isinstance(new_tests, list) or not new_tests:
         return False
     blocked = {str(ch.get(key) or "").strip() for key in ("script", "patch", "bad")
@@ -1067,13 +1083,13 @@ def _trial_is_pr_entry(c):
 
 
 def _trial_entry_matches(c, mc):
-    if c.get("catches") and mc.get("catches") == c.get("catches"):
-        return True
-    if c.get("case") and (mc.get("case") == c.get("case") or mc.get("id") == c.get("case")):
-        return True
-    if c.get("id") and mc.get("id") == c.get("id"):
-        return True
-    return False
+    if c.get("catches"):
+        return mc.get("catches") == c.get("catches")
+    if mc.get("catches"):
+        return False
+    if c.get("case"):
+        return mc.get("case") == c.get("case") or mc.get("id") == c.get("case")
+    return bool(c.get("id")) and mc.get("id") == c.get("id")
 
 
 def _trial_case_entry(c):
@@ -1301,7 +1317,8 @@ def _script_dest_paths(ch):
 def _blank_test(rel, text):
     """把新测试改成一跑就红，别的字一个不动。真跑到它的脚本一定红；只提名字、只读文件、把失败吞掉的，照样绿。"""
     if rel.endswith(".rs"):
-        out, n = _RS_TEST_FN_RE.subn(rb"\1 std::process::exit(101);", text)
+        out, n = _RS_TEST_FN_RE.subn(
+            rb"\1 if !std::hint::black_box(false) { std::process::exit(101); }", text)
         return out if n else b'compile_error!("new test blanked out");\n' + text
     if rel.endswith(".py"):
         return _blank_py(text)
@@ -1546,7 +1563,7 @@ def _is_bad_patch_file(path, card, challenges=None):
     if not isinstance(path, str) or not path or path.startswith("check/") or _is_test_file(path, card):
         return False
     ships = lambda p: p.startswith(("crates/", "packs/", "install/", "clients/")) and not re.match(r"^crates/[^/]+/src/testkit(?:/|$)", p) \
-        and not _is_test_file(p, card)
+        and not _is_test_file(p, card) and pathlib.PurePosixPath(p).name not in ("AGENTS.md", "README.md")
     mine = [p for k in ("owns", "creates", "edits") for p in (card or {}).get(k) or [] if isinstance(p, str)]
     fixed = [p for p in (card or {}).get("fixtures") or [] if isinstance(p, str)]
     def listed(p):
@@ -1613,25 +1630,22 @@ def _git_patch_files(tree, patch_text):
 def _script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
                    mutation=False, challenges=None, exclude=()):
     script_rel = str(ch.get("script") or "").strip()
-    rec = {"id": cid, "commit": head_sha, "command": "script:" + script_rel,
-           "patch_applied": False, "compiled": False, "exit": 1, "command_exit": 1,
-           "status": "not_run", "failed_test": "", "failed_cases": [], "message": "",
-           "before_exit": None, "patched_exit": None, "restored_exit": None,
-           "before_output": "", "patched_output": "", "restored_output": "",
+    rec = {"id": cid, "commit": head_sha, "command": "script:" + script_rel, "patch_applied": False,
+           "compiled": False, "exit": 1, "command_exit": 1, "status": "not_run", "failed_test": "",
+           "failed_cases": [], "message": "", "before_exit": None, "patched_exit": None,
+           "restored_exit": None, "before_output": "", "patched_output": "", "restored_output": "",
            "challenge_error": ""}
     script_text = _show_bytes(repo, check_sha, script_rel) if script_rel else None
     if script_text is None:
         rec["message"] = "missing script"
         rec["challenge_error"] = "never went red"
         return rec
-    bad_rel = str(ch.get("patch") or "").strip()
-    red_says = str(ch.get("assertion") or "").strip()
+    bad_rel, red_says = str(ch.get("patch") or "").strip(), str(ch.get("assertion") or "").strip()
     if not bad_rel or not red_says:
         rec["message"] = "missing bad patch or red_says"
         rec["challenge_error"] = "never went red"
         return rec
-    attached = []
-    files = ch.get("files") if isinstance(ch.get("files"), list) else []
+    attached, files = [], ch.get("files") if isinstance(ch.get("files"), list) else []
     for rel in files:
         if _safe_rel(rel) and not rel.lower().endswith(_DATA_ATTACH_SUFFIXES):
             data = _show_bytes(repo, check_sha, rel)
@@ -1642,8 +1656,7 @@ def _script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
         rec["message"] = "script reruns existing tests"
         rec["challenge_error"] = "reruns tests that are already there"
         return rec
-    blank_rels = ((ch.get("new_tests") or []) if any(_TEST_RUNNER_BYTES_RE.search(_script_text_bytes(t))
-                  for t in [script_text, *attached]) else [])
+    blank_rels = list(ch["new_tests"]) if isinstance(ch.get("new_tests"), list) else []
     for rel in blank_rels:
         data = _show_bytes(repo, check_sha, rel)
         if data is None or not _has_test_declaration(rel, data):
@@ -1743,6 +1756,10 @@ def _script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
             finally:
                 if ref:
                     _git(repo, "update-ref", "-d", ref)
+            if not timed and _is_compile_error(out):
+                rec["status"], rec["message"] = "compile_error", out[-1800:]
+                rec["challenge_error"] = f"blanked test did not compile: {rel}"
+                return rec
             if rc == 0 or timed:
                 rec["message"] = out[-1800:]
                 rec["challenge_error"] = f"{script_rel} never runs {rel}"
