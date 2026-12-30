@@ -14,17 +14,26 @@ import subprocess
 import sys
 import tempfile
 import time
+import tokenize
+
+
+def read_source(path):
+    with tokenize.open(path) as fh:
+        return fh.read()
 
 
 def only_comments(path):
-    lines = path.read_text(encoding="utf-8").splitlines()
+    try:
+        lines = read_source(path).splitlines()
+    except (OSError, SyntaxError, UnicodeDecodeError):
+        return False
     return all(not line.strip() or line.lstrip().startswith("#") for line in lines)
 
 
 def class_rows(path):
     try:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-    except SyntaxError:
+        tree = ast.parse(read_source(path))
+    except (OSError, SyntaxError, UnicodeDecodeError):
         return []
     rows = []
     for i, node in enumerate(tree.body):
@@ -58,27 +67,6 @@ def shards(path):
     return [sorted(group, key=lambda name: order[name]) for group in bins]
 
 
-def expected_count(name):
-    script = (
-        "import sys, unittest\n"
-        "suite = unittest.defaultTestLoader.discover('tools/tests', pattern=sys.argv[1])\n"
-        "print(suite.countTestCases())\n"
-    )
-    proc = subprocess.run(
-        ["python3", "-I", "-c", script, name],
-        text=True,
-        capture_output=True,
-    )
-    if proc.returncode != 0:
-        return None
-    lines = proc.stdout.strip().splitlines()
-    return int(lines[-1]) if lines and lines[-1].isdigit() else None
-
-
-def ran_count(text):
-    return sum(int(n) for n in re.findall(r"Ran (\d+) tests?", text))
-
-
 def limit_seconds():
     try:
         value = float(os.environ.get("OA_SELFTEST_LIMIT", "480"))
@@ -87,7 +75,70 @@ def limit_seconds():
     return value if value > 0 else 480.0
 
 
-def spawn(path, work):
+def expected_count(name):
+    script = (
+        "import sys, unittest\n"
+        "suite = unittest.defaultTestLoader.discover('tools/tests', pattern=sys.argv[1])\n"
+        "print(suite.countTestCases())\n"
+    )
+    opts = {"start_new_session": True} if os.name == "posix" else {}
+    proc = subprocess.Popen(
+        ["python3", "-I", "-c", script, name],
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        **opts,
+    )
+    try:
+        out, _err = proc.communicate(timeout=limit_seconds())
+    except subprocess.TimeoutExpired:
+        stop_tree(proc)
+        try:
+            proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        return None
+    if proc.returncode != 0:
+        return None
+    lines = out.strip().splitlines()
+    return int(lines[-1]) if lines and lines[-1].isdigit() else None
+
+
+RUNNER_SOURCE = '''import importlib.util
+import pathlib
+import sys
+import unittest
+
+
+def main():
+    count_path, mode, *rest = sys.argv[1:]
+    sys.path.insert(0, "tools/tests")
+    if mode == "discover":
+        suite = unittest.defaultTestLoader.discover("tools/tests", pattern=rest[0])
+    else:
+        file_path = rest[0]
+        mod_name = pathlib.Path(file_path).stem
+        spec = importlib.util.spec_from_file_location(mod_name, file_path)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[mod_name] = mod
+        spec.loader.exec_module(mod)
+        tests = []
+        for cls_name in rest[1:]:
+            tests.extend(unittest.defaultTestLoader.loadTestsFromTestCase(getattr(mod, cls_name)))
+        suite = unittest.TestSuite(tests)
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    pathlib.Path(count_path).write_text(str(result.testsRun), encoding="utf-8")
+    if result.wasSuccessful():
+        sys.exit(0 if result.testsRun > 0 else 5)
+    sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
+'''
+
+
+def spawn(path, work, runner):
     name = path.name
     runs = []
     groups = shards(path) if name == "test_checks.py" else []
@@ -95,30 +146,63 @@ def spawn(path, work):
     if groups:
         for i, group in enumerate(groups):
             out = work / f"{name}.{i}.out"
+            count = work / f"{name}.{i}.count"
             fh = out.open("wb")
             proc = subprocess.Popen(
-                ["python3", "-I", "-u", str(path), "-v", *group],
+                ["python3", "-I", "-u", str(runner), str(count), "classes", str(path), *group],
                 stdout=fh,
                 stderr=subprocess.STDOUT,
                 **opts,
             )
-            runs.append((proc, fh, out, list(group)))
+            runs.append((proc, fh, out, count, list(group)))
         return runs
     out = work / f"{name}.out"
+    count = work / f"{name}.count"
     fh = out.open("wb")
     proc = subprocess.Popen(
-        ["python3", "-I", "-u", "-m", "unittest", "discover", "-s", "tools/tests",
-         "-p", name, "-v"],
+        ["python3", "-I", "-u", str(runner), str(count), "discover", name],
         stdout=fh,
         stderr=subprocess.STDOUT,
         **opts,
     )
     classes = [row[0] for row in class_rows(path)]
-    runs.append((proc, fh, out, classes))
+    runs.append((proc, fh, out, count, classes))
     return runs
 
 
+def child_pids(root_pid):
+    if os.name != "posix":
+        return []
+    try:
+        out = subprocess.run(
+            ["ps", "-eo", "pid=,ppid="], capture_output=True, text=True, timeout=5
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    children = {}
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+            children.setdefault(int(parts[1]), []).append(int(parts[0]))
+    found = []
+    seen = {root_pid}
+    stack = [(root_pid, 0)]
+    while stack:
+        pid, depth = stack.pop()
+        for child in children.get(pid, []):
+            if child not in seen:
+                seen.add(child)
+                found.append((child, depth + 1))
+                stack.append((child, depth + 1))
+    return found
+
+
 def stop_tree(proc):
+    for pid, _depth in sorted(child_pids(proc.pid), key=lambda item: -item[1]):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
     if os.name == "posix":
         try:
             os.killpg(proc.pid, signal.SIGKILL)
@@ -154,8 +238,10 @@ def main():
     pending = []
     with tempfile.TemporaryDirectory() as tmp:
         work = pathlib.Path(tmp)
+        runner = work / "runner.py"
+        runner.write_text(RUNNER_SOURCE, encoding="utf-8")
         for path in files:
-            pending.append((path, spawn(path, work)))
+            pending.append((path, spawn(path, work, runner)))
         deadline = time.monotonic() + limit
         chunks = []
         failures = []
@@ -166,13 +252,17 @@ def main():
             parts = []
             rc_any = 0
             counts = 0
+            count_missing = False
             timeouts = []
-            for proc, fh, out, classes in runs:
+            for proc, fh, out, count_path, classes in runs:
                 rc, killed = wait_one(proc, deadline)
                 fh.close()
                 text = out.read_text(encoding="utf-8", errors="replace")
                 parts.append(text)
-                counts += ran_count(text)
+                try:
+                    counts += int(count_path.read_text(encoding="utf-8").strip())
+                except (OSError, ValueError):
+                    count_missing = True
                 if killed:
                     where = " ".join(classes)
                     line = f"TIMED OUT: python {path}" + (f" {where}" if where else "")
@@ -194,8 +284,10 @@ def main():
             else:
                 total_expected += expected
                 total_ran += counts
-                ok_count = counts == expected
-                if not ok_count:
+                ok_count = not count_missing and counts == expected
+                if count_missing:
+                    details.append(f"python {path}: unittest 没写出条数")
+                elif not ok_count:
                     details.append(
                         f"python {path}: 跑了 {counts} 条，unittest 数是 {expected} 条"
                     )
