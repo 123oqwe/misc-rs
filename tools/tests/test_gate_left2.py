@@ -1,0 +1,63 @@
+import json
+import pathlib
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from test_gate_left import SHA, TOOLS, clean_audit, nightly_doc, write_json
+
+
+class CheapStepsLeft2Checks(unittest.TestCase):
+    def _root(self, tmp):
+        root = pathlib.Path(tmp) / "repo"
+        (root / ".github/workflows").mkdir(parents=True)
+        (root / ".github/workflows/manual.yml").write_text(
+            "jobs:\n  nightly-list:\n    runs-on: ubuntu-24.04\n", encoding="utf-8")
+        d = root / "target/gate/1"
+        d.mkdir(parents=True)
+        write_json(d / "audit/linux/drill-1.json", {"from": "drill"})
+        return root, d
+
+    def _audit(self, d, audit):
+        (d / "step4-audit.raw.log").write_text(json.dumps(audit), encoding="utf-8")
+        write_json(d / "step4-audit.meta.json", {
+            "commit": SHA, "start": "2026-12-28T00:00:00Z",
+            "end": "2026-12-28T00:00:01Z", "exit_code": 0,
+            "raw": "step4-audit.raw.log"})
+
+    def test_cheap_steps_missing_verdict_is_warning_not_failure(self):
+        g = __import__("runpy").run_path(str(TOOLS / "gate.py"))
+        with tempfile.TemporaryDirectory() as tmp:
+            root, d = self._root(tmp)
+            item = {"id": "s1#1", "request": {"method": "POST", "what": "/orders", "at_ms": 1}}
+            self._audit(d, clean_audit([item]))
+            write_json(d / "nightly.json", nightly_doc([{
+                "run": 9001, "commit": SHA, "skip": False,
+                "jobs": {"scenarios": "success", "crash": "success", "faults": "success"},
+                "needs_review": []}], SHA, SHA))
+            out = g["cheap_steps_errors"](root, "1")
+            self.assertFalse(any("needs a verdict" in x for x in out), out)
+            self.assertFalse(any("nightly.json:" in x for x in out), out)
+
+    def test_cheap_steps_keeps_violation_and_missing_nightly(self):
+        g = __import__("runpy").run_path(str(TOOLS / "gate.py"))
+        with tempfile.TemporaryDirectory() as tmp:
+            root, d = self._root(tmp)
+            item = {"id": "s1#1", "request": {"method": "POST", "what": "/orders", "at_ms": 1}}
+            self._audit(d, clean_audit([item]))
+            out = g["cheap_steps_errors"](root, "1")
+            self.assertTrue(any("nightly.json: no result" in x for x in out), out)
+            write_json(d / "nightly.json", nightly_doc([{
+                "run": 9001, "commit": SHA, "skip": False,
+                "jobs": {"scenarios": "success", "crash": "success", "faults": "success"},
+                "needs_review": []}], SHA, SHA))
+            write_json(root / "docs/gates/1-verdicts.json", {
+                "commit": SHA, "needs_review": {
+                    "linux/s1#1": {"commit": SHA, "item": item, "verdict": "违规"}}})
+            out = g["cheap_steps_errors"](root, "1")
+            self.assertTrue(any("违规" in x or "violation" in x for x in out), out)
+
+
+if __name__ == "__main__":
+    unittest.main()

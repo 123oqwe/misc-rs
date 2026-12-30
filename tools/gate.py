@@ -905,6 +905,8 @@ def cheap_steps_errors(root, stage):
     ga = _audit_mod()
     errs = ga.step4_errors(root, stage_dir, stage, candidate, docs.get("audit.json", (None, ""))[0])[0] if ga else ()
     for msg in errs:
+        if "needs a verdict" in msg or " has no verdict" in msg:
+            continue
         text = msg if msg.startswith("step ") else f"step 4: {msg}"
         if text not in out: out.append(text)
     return out

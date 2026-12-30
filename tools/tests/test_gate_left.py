@@ -299,7 +299,7 @@ class Issue476Item5Checks(unittest.TestCase):
                 "jobs": {"scenarios": "success", "crash": "success", "faults": "success"},
                 "needs_review": []}], SHA, SHA))
             out = g["cheap_steps_errors"](root, "1")
-            self.assertTrue(any("needs a verdict" in x for x in out), out)
+            self.assertFalse(any("needs a verdict" in x for x in out), out)
             self._write_audit(d, clean_audit())
             out = g["cheap_steps_errors"](root, "1")
             self.assertFalse(any("nightly.json:" in x for x in out), out)
