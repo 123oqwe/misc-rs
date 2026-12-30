@@ -2741,6 +2741,10 @@ class X49Round3Checks(unittest.TestCase):
             data, err = mod["load_results"](d, root)
             self.assertIsNone(data)
             self.assertIn("bad.xml", err or "")
+            (d / "bad.xml").unlink(); (d / "bad.json").write_text("{broken", encoding="utf-8")
+            data, err = mod["load_results"](d, root)
+            self.assertIsNone(data)
+            self.assertIn("bad.json", err or "")
 
     def test_seam_log_uses_result_binary_and_full_name(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2794,6 +2798,26 @@ class X49Round3Checks(unittest.TestCase):
             r = run_outer(root, "proof", "--card", "P15-X09", "--breaks", str(bp))
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn("another head", r.stdout + r.stderr)
+            # bad first_sha expected commit
+            write_results(root, "target/tdd/first/junit.json", results(root, {"a": "passed"}))
+            r = run_outer(root, "proof", "--card", "P15-X09", "--first", "target/tdd/first",
+                          env={"first_sha": "0" * 40})
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("first-round result", r.stdout + r.stderr)
+            # break record commit mismatch
+            head = _git(root, "rev-parse", "HEAD").stdout.strip()
+            bp.write_text(json.dumps({"head": head, "results": [{"commit": "0" * 40, "status": "caught"}]}))
+            r = run_outer(root, "proof", "--card", "P15-X09", "--breaks", str(bp))
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("another commit", r.stdout + r.stderr)
+            bp.write_text(json.dumps({"results": []}))
+            r = run_outer(root, "proof", "--card", "P15-X09", "--breaks", str(bp))
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("missing head", r.stdout + r.stderr)
+            bp.write_text(json.dumps({"head": head, "results": [{"status": "caught"}]}))
+            r = run_outer(root, "proof", "--card", "P15-X09", "--breaks", str(bp))
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("missing commit", r.stdout + r.stderr)
 
 
     def test_empty_blocks_registry_is_error(self):
