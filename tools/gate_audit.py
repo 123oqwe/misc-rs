@@ -21,11 +21,23 @@ WALK_NAME = "test_walk_from_nothing_to_delivery"
 WALK_BROWSERS = ("chromium", "webkit", "firefox")
 WALK_SIZES = ("1280x800", "390x844")
 PREVIOUS_GATE = {"2A": "1", "2B": "2A", "3": "2B", "4": "3", "A": "4", "B": "A"}
+GIT_ID = re.compile(r"^[0-9a-fA-F]{7,40}$")
+TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$")
+CONCLUSIONS = {"success", "failure", "cancelled", "skipped", "neutral", "timed_out",
+               "action_required", "stale", "startup_failure"}
+STATUSES = {"queued", "in_progress", "completed", "waiting", "requested", "pending"}
+JOB_VALUES = CONCLUSIONS | STATUSES
 
+def canon(value): return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
-def canon(value):
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-
+def _commit_id(value): return isinstance(value, str) and GIT_ID.fullmatch(value) is not None
+def _ts(value): return isinstance(value, str) and TS_RE.fullmatch(value) is not None
+def _pos_int(value): return isinstance(value, int) and not isinstance(value, bool) and value > 0
+def _nonneg_int(value): return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+def _conclusion_ok(value):
+    return value is None or (isinstance(value, str) and (not value.strip() or value.strip().lower() in CONCLUSIONS))
+def _status_ok(value):
+    return isinstance(value, str) and value.strip().lower() in STATUSES
 
 def commit_of(doc):
     if not isinstance(doc, dict):
@@ -36,20 +48,13 @@ def commit_of(doc):
             return value.strip()
     return ""
 
-
 def is_new_audit(doc):
-    if not isinstance(doc, dict):
-        return False
-    return (isinstance(doc.get("systems"), dict) or isinstance(doc.get("errors"), list)
-            or any(name in doc for name in SYSTEMS))
-
+    return isinstance(doc, dict) and (isinstance(doc.get("systems"), dict)
+                                      or isinstance(doc.get("errors"), list) or any(n in doc for n in SYSTEMS))
 
 def strict_mode(root, stage_dir, doc):
-    if is_new_audit(doc):
-        return True
-    if (pathlib.Path(stage_dir) / "nightly.json").is_file():
-        return True
-    if (pathlib.Path(stage_dir) / "verdicts.json").is_file():
+    stage = pathlib.Path(stage_dir)
+    if is_new_audit(doc) or (stage / "nightly.json").is_file() or (stage / "verdicts.json").is_file():
         return True
     manual = pathlib.Path(root) / ".github" / "workflows" / "manual.yml"
     if manual.is_file():
@@ -58,7 +63,6 @@ def strict_mode(root, stage_dir, doc):
         except OSError:
             return False
     return False
-
 
 def _sum_errors(system, doc):
     errors = []
@@ -92,15 +96,13 @@ def _sum_errors(system, doc):
             detail = ""
             if who:
                 first = who[0] if isinstance(who[0], dict) else {}
-                what = first.get("what") or first.get("file") or canon(who[0])
-                detail = f" ({what})"
+                detail = f" ({first.get('what') or first.get('file') or canon(who[0])})"
             errors.append(f"audit.json: {system}: rule {key}: bad {bad}{detail}")
     if "needs_review" not in doc:
         errors.append(f"audit.json: {system}: missing needs_review")
     elif not isinstance(doc.get("needs_review"), list):
         errors.append(f"audit.json: {system}: needs_review is not a list")
     return errors
-
 
 def _walk_combos(files):
     found = set()
@@ -116,7 +118,6 @@ def _walk_combos(files):
                     found.add((browser, size))
     return found
 
-
 def _files_under(directory, root=None):
     if not directory.is_dir():
         return []
@@ -124,13 +125,11 @@ def _files_under(directory, root=None):
     return [str(p.relative_to(base)).replace("\\", "/")
             for p in directory.rglob("*") if p.is_file()]
 
-
 def _real_linux_audit_dir(stage_dir):
     stage_dir = pathlib.Path(stage_dir)
     if stage_dir.parent.name == "gate" and stage_dir.parent.parent.name == "target":
         return stage_dir.parent.parent / "audit" / stage_dir.name / "linux"
     return None
-
 
 def walk_files_of(doc, stage_dir):
     files = []
@@ -149,14 +148,12 @@ def walk_files_of(doc, stage_dir):
         files.extend(_files_under(real))
     return files
 
-
 def _drill_present(linux, stage_dir):
     for item in walk_files_of(linux, stage_dir):
         name = pathlib.Path(str(item)).name.lower()
         if any(word in name for word in ("drill", "door", "consumer", "step2")):
             return True
     return False
-
 
 def audit_doc_errors(doc, stage, candidate, stage_dir):
     errors = []
@@ -198,7 +195,6 @@ def audit_doc_errors(doc, stage, candidate, stage_dir):
         errors.append("no audit from the drill")
     return errors
 
-
 def load_verdicts(root, stage_dir, stage):
     paths = [pathlib.Path(root) / "docs" / "gates" / f"{stage}-verdicts.json",
              pathlib.Path(stage_dir) / "verdicts.json"]
@@ -217,15 +213,11 @@ def load_verdicts(root, stage_dir, stage):
         return doc, ""
     return {}, ""
 
-
 def _section(verdicts, name):
     if not isinstance(verdicts, dict):
         return {}
     value = verdicts.get(name)
-    if isinstance(value, (dict, list)):
-        return value
-    return {}
-
+    return value if isinstance(value, (dict, list)) else {}
 
 def _find_entry(section, keys):
     keys = [str(k) for k in keys if k]
@@ -244,7 +236,6 @@ def _find_entry(section, keys):
                     return item
     return None
 
-
 def _entry_commit_ok(entry, top_commit, candidate):
     if not isinstance(entry, dict) or not top_commit:
         return False
@@ -255,14 +246,12 @@ def _entry_commit_ok(entry, top_commit, candidate):
         return False
     return True
 
-
 def _verdict_word(entry):
     for key in ("verdict", "conclusion", "result"):
         value = entry.get(key)
         if isinstance(value, str) and value.strip():
             return value.strip()
     return ""
-
 
 def _request_line(item):
     item = item if isinstance(item, dict) else {}
@@ -271,7 +260,6 @@ def _request_line(item):
     path = str(request.get("what") or request.get("path") or request.get("url") or "?")
     at = request.get("at_ms", request.get("at", request.get("time", "?")))
     return f"{method} {path} at {at}"
-
 
 def _check_review_item(key, item, verdicts, top_commit, candidate):
     section = _section(verdicts, "needs_review")
@@ -290,14 +278,12 @@ def _check_review_item(key, item, verdicts, top_commit, candidate):
         return [f"step 4: {key}: bad verdict {word or '(missing)'}"], None
     return [], f"step 4: needs_review {key}: {word}"
 
-
 def _job_conclusion(value):
     if isinstance(value, dict):
         value = value.get("conclusion", value.get("status", value.get("result")))
     if value is None:
         return "missing"
     return str(value).strip().lower() or "missing"
-
 
 def _job_key(name):
     low = str(name or "").strip().lower()
@@ -311,10 +297,7 @@ def _job_key(name):
         return "scenarios"
     return low.replace(" ", "-")
 
-
-def _is_success(conclusion):
-    return conclusion in ("success", "passed", "pass", "ok")
-
+def _is_success(conclusion): return conclusion in ("success", "passed", "pass", "ok")
 
 def _nightly_verdict_ok(entry, top_commit, candidate):
     if not isinstance(entry, dict) or not _entry_commit_ok(entry, top_commit, candidate):
@@ -330,12 +313,32 @@ def _nightly_verdict_ok(entry, top_commit, candidate):
     green = (entry.get("green_run") or entry.get("later_green_run") or entry.get("green")
              or entry.get("green_run_id") or entry.get("later_green") or entry.get("green_run_number"))
     green_text = str(green if green is not None else "").strip()
-    if not re.fullmatch(r"[0-9a-fA-F]{7,40}", fix) and not reason_text:
-        return None
-    if not green_text:
+    if (not re.fullmatch(r"[0-9a-fA-F]{7,40}", fix) and not reason_text) or not green_text:
         return None
     return f"{fix or reason_text} green_run={green_text}"
 
+def _review_item_errors(item, where, need_system):
+    if not isinstance(item, dict):
+        return [f"{where} is not an object"]
+    errs = []
+    if not isinstance(item.get("id"), str) or not item["id"].strip():
+        errs.append(f"{where}: bad id")
+    system = item.get("system")
+    if (system is not None or need_system) and (not isinstance(system, str) or system not in SYSTEMS):
+        errs.append(f"{where}: bad system")
+    req = item.get("request")
+    if req is not None and not isinstance(req, dict):
+        errs.append(f"{where}: request is not an object")
+    elif isinstance(req, dict):
+        for key in ("method", "what", "path", "url"):
+            if key in req and (not isinstance(req[key], str) or not req[key].strip()):
+                errs.append(f"{where}: bad request {key}")
+        if "at_ms" in req and not _nonneg_int(req["at_ms"]):
+            errs.append(f"{where}: bad request at_ms")
+        for key in ("at", "time"):
+            if key in req and not (_nonneg_int(req[key]) or (isinstance(req[key], str) and req[key].strip())):
+                errs.append(f"{where}: bad request {key}")
+    return errs
 
 def _nightly_review_items(run):
     items = run.get("needs_review") if isinstance(run.get("needs_review"), list) else []
@@ -349,26 +352,18 @@ def _nightly_review_items(run):
         out.append((ident, system, item))
     return out
 
-
 def _nightly_jobs(run):
     jobs = run.get("jobs") if isinstance(run, dict) else None
     if isinstance(jobs, list):
-        jobs = {row.get("name"): row.get("conclusion") for row in jobs if isinstance(row, dict)}
+        jobs = {row.get("name"): row.get("conclusion", row.get("status", row.get("result")))
+                for row in jobs if isinstance(row, dict)}
     return jobs if isinstance(jobs, dict) else {}
 
-
 def _need_walk(run, stage):
-    if STAGE_RANK.get(str(stage), 0) < STAGE_RANK.get("4", 5):
-        return False
-    return run.get("walk_due") is not False
-
+    return (STAGE_RANK.get(str(stage), 0) >= STAGE_RANK.get("4", 5) and run.get("walk_due") is not False)
 
 def _run_jobs_by_key(run):
-    by_key = {}
-    for name, value in _nightly_jobs(run).items():
-        by_key[_job_key(name)] = _job_conclusion(value)
-    return by_key
-
+    return {_job_key(name): _job_conclusion(value) for name, value in _nightly_jobs(run).items()}
 
 def _run_is_green(run, stage):
     if not isinstance(run, dict) or run.get("skip") is not False:
@@ -379,7 +374,6 @@ def _run_is_green(run, stage):
         required.append("walk")
     return all(job in by_key and _is_success(by_key[job]) for job in required)
 
-
 def _last_green_run(runs, stage):
     last = ""
     for run in runs or []:
@@ -387,29 +381,50 @@ def _last_green_run(runs, stage):
             last = str(run.get("commit") or last)
     return last
 
+def _manifest_jobs_errors(raw_jobs, rid):
+    if not isinstance(raw_jobs, (dict, list)):
+        return [f"nightly.json: run {rid} jobs is missing or not an object"]
+    rows = raw_jobs if isinstance(raw_jobs, list) else [{"name": k, "conclusion": v} for k, v in raw_jobs.items()]
+    errs = []
+    for j, row in enumerate(rows, 1):
+        name = row.get("name") if isinstance(row, dict) else None
+        if not isinstance(name, str) or not name.strip():
+            errs.append(f"nightly.json: run {rid} jobs: bad job row {j}")
+            continue
+        val = row.get("conclusion", row.get("status", row.get("result")))
+        if not isinstance(val, str) or val.strip().lower() not in JOB_VALUES:
+            errs.append(f"nightly.json: run {rid} job {name}: bad conclusion")
+    return errs
 
-def _check_nightly_run(run, verdicts, top_commit, candidate, stage, last_green, errors, lines):
-    rid = str(run.get("run", run.get("id", "")))
-    if not rid:
-        errors.append("nightly.json: run has no id")
+def _check_nightly_run(run, idx, verdicts, top_commit, candidate, stage, last_green, errors, lines):
+    raw_rid = run.get("run") if run.get("run") is not None else run.get("id")
+    if not _pos_int(raw_rid):
+        what = "no id" if raw_rid in (None, "") else "bad id"
+        errors.append(f"nightly.json: run row {idx} has {what}")
         return
-    sha = str(run.get("commit") or "")
-    if not sha:
-        errors.append(f"nightly.json: run {rid} has no commit")
+    rid = str(raw_rid)
+    commit = run.get("commit")
+    if not _commit_id(commit):
+        errors.append(f"nightly.json: run {rid} commit is missing or not a commit id")
     if not isinstance(run.get("skip"), bool):
         errors.append(f"nightly.json: run {rid} skip is missing or not a boolean")
-    if not isinstance(run.get("needs_review"), list):
+    reviews = run.get("needs_review")
+    if not isinstance(reviews, list):
         errors.append(f"nightly.json: run {rid} needs_review is missing or not a list")
-    if run.get("skip") is True:
-        if not sha or sha != last_green:
-            errors.append(f"nightly: run {rid} says skip but {sha[:7] or sha} is not the last green commit")
     else:
-        raw_jobs = run.get("jobs")
-        if not isinstance(raw_jobs, (dict, list)):
-            errors.append(f"nightly.json: run {rid} jobs is missing or not an object")
-        elif isinstance(raw_jobs, list) and any(
-                not isinstance(row, dict) or not row.get("name") for row in raw_jobs):
-            errors.append(f"nightly.json: run {rid} jobs: bad job row")
+        for i, item in enumerate(reviews, 1):
+            where = f"nightly.json: run {rid} needs_review item {i}"
+            errors.extend(_review_item_errors(item, where, True))
+    errors.extend(_manifest_jobs_errors(run.get("jobs"), rid))
+    if "walk_due" in run and not isinstance(run.get("walk_due"), bool):
+        errors.append(f"nightly.json: run {rid} walk_due is not a boolean")
+    if "created_at" in run and not _ts(run.get("created_at")):
+        errors.append(f"nightly.json: run {rid} created_at is not a timestamp")
+    if "conclusion" in run and not _conclusion_ok(run.get("conclusion")):
+        errors.append(f"nightly.json: run {rid} conclusion is not a run conclusion")
+    if run.get("skip") is True and (not commit or commit != last_green):
+        errors.append(f"nightly: run {rid} says skip but {commit[:7] or commit} is not the last green commit")
+    if run.get("skip") is not True:
         by_key = _run_jobs_by_key(run)
         need_walk = STAGE_RANK.get(str(stage), 0) >= STAGE_RANK.get("4", 5)
         for job in TRACKED_JOBS:
@@ -435,22 +450,23 @@ def _check_nightly_run(run, verdicts, top_commit, candidate, stage, last_green, 
         if line:
             lines.append(line)
 
-
 def nightly_errors(nightly, verdicts, stage, candidate):
     errors = []
     lines = []
-    if nightly is None:
-        return ["nightly.json: no result: nobody collected the nightly runs"], []
     if not isinstance(nightly, dict):
         return ["nightly.json: no result: nobody collected the nightly runs"], []
-    header = commit_of(nightly)
-    if candidate and not header:
-        errors.append("nightly.json: missing commit")
-    elif candidate and header != candidate:
+    commit = nightly.get("commit")
+    if not _commit_id(commit):
+        errors.append("nightly.json: commit is missing or not a commit id")
+    elif candidate and commit != candidate:
         errors.append("nightly.json: result is for another commit")
+    if not _commit_id(nightly.get("from")):
+        errors.append("nightly.json: from is missing or not a commit id")
     runs = nightly.get("runs")
-    if not isinstance(runs, list) or not runs:
-        return errors + ["nightly.json: no result: nobody collected the nightly runs"], lines
+    if not isinstance(runs, list):
+        return errors + ["nightly.json: runs is missing or not a list"], lines
+    if not runs:
+        return errors + ["nightly.json: runs is empty"], lines
     top_commit = str(verdicts.get("commit") or "") if isinstance(verdicts, dict) else ""
     if isinstance(verdicts, dict) and verdicts and not top_commit:
         errors.append(f"{stage}-verdicts.json: missing commit")
@@ -458,17 +474,17 @@ def nightly_errors(nightly, verdicts, stage, candidate):
         errors.append(f"{stage}-verdicts.json: verdicts are for another commit")
     computed = _last_green_run(runs, stage)
     declared = nightly.get("last_green")
-    if not isinstance(declared, str):
-        errors.append("nightly.json: missing last_green")
+    if not isinstance(declared, str) or (declared and not _commit_id(declared)):
+        errors.append("nightly.json: last_green is missing or not a commit id")
     elif declared != computed:
         errors.append(f"nightly.json: last_green {declared[:7]} does not match runs' last green {computed[:7]}")
     seq_last = ""
-    for run in runs:
+    for idx, run in enumerate(runs, 1):
         if not isinstance(run, dict):
-            errors.append("nightly.json: bad run row")
+            errors.append(f"nightly.json: run row {idx} is not an object")
             continue
         seq_last = str(run.get("commit") or seq_last) if _run_is_green(run, stage) else seq_last
-        _check_nightly_run(run, verdicts, top_commit, candidate, stage, seq_last, errors, lines)
+        _check_nightly_run(run, idx, verdicts, top_commit, candidate, stage, seq_last, errors, lines)
     return errors, lines
 
 def _nightly_from_disk(stage_dir):
@@ -479,7 +495,6 @@ def _nightly_from_disk(stage_dir):
         return json.loads(path.read_text(encoding="utf-8")), ""
     except (OSError, ValueError) as exc:
         return None, f"nightly.json: cannot read: {exc}"
-
 
 def step4_errors(root, stage_dir, stage, candidate, audit_doc=None):
     if audit_doc is None:
@@ -530,11 +545,9 @@ def step4_errors(root, stage_dir, stage, candidate, audit_doc=None):
         lines.extend(nlines)
     return errors, lines
 
-
 def report_lines(root, stage, stage_dir, candidate, audit_doc=None):
     _errors, lines = step4_errors(root, stage_dir, stage, candidate, audit_doc)
     return lines
-
 
 def sum_systems(root, stage, commit, audit_dir):
     root = pathlib.Path(root)
@@ -578,7 +591,6 @@ def sum_systems(root, stage, commit, audit_dir):
         doc[system] = sub
     return doc, errors
 
-
 def merge_audits(stage_dir, commit, stage):
     directory = pathlib.Path(stage_dir)
     doc = {"commit": commit}
@@ -605,7 +617,6 @@ def merge_audits(stage_dir, commit, stage):
         doc["errors"] = errors
     return doc, errors
 
-
 def _gh_json(root, repo, endpoint, timeout=60):
     try:
         proc = subprocess.run(["gh", "api", f"repos/{repo}/{endpoint}"], cwd=str(root),
@@ -620,7 +631,6 @@ def _gh_json(root, repo, endpoint, timeout=60):
     except ValueError as exc:
         return None, f"gh api {endpoint}: invalid JSON: {exc}"
 
-
 def _gh_bytes(root, repo, endpoint, timeout=120):
     try:
         proc = subprocess.run(["gh", "api", f"repos/{repo}/{endpoint}"], cwd=str(root),
@@ -633,7 +643,6 @@ def _gh_bytes(root, repo, endpoint, timeout=120):
         return None, f"gh api {endpoint} failed (exit {proc.returncode})" + (f": {tail}" if tail else "")
     return proc.stdout, ""
 
-
 def _git_text(root, *args):
     try:
         proc = subprocess.run(["git", *args], cwd=str(root), capture_output=True, text=True, timeout=30)
@@ -642,7 +651,6 @@ def _git_text(root, *args):
     if proc.returncode != 0:
         return None
     return proc.stdout.strip()
-
 
 def _previous_candidate(root, prev):
     doc = pathlib.Path(root) / "docs" / "gates" / f"{prev}.md"
@@ -661,13 +669,11 @@ def _previous_candidate(root, prev):
             return ""
     return ""
 
-
 def _main_ref(root):
     for ref in ("origin/main", "main", "HEAD"):
         if _git_text(root, "rev-parse", "--verify", f"{ref}^{{commit}}"):
             return ref
     return ""
-
 
 def _card_commit(root, card):
     ref = _main_ref(root)
@@ -683,13 +689,11 @@ def _card_commit(root, card):
             return sha
     return ""
 
-
 def _base_commit(root, stage):
     if str(stage) == "1":
         return _card_commit(root, "P15-D03")
     prev = PREVIOUS_GATE.get(str(stage))
     return _previous_candidate(root, prev) if prev else ""
-
 
 def _missing_base_error(stage):
     if str(stage) == "1":
@@ -697,12 +701,10 @@ def _missing_base_error(stage):
     prev = PREVIOUS_GATE.get(str(stage), "")
     return f"nightly: batch {stage} base candidate from batch {prev} is empty"
 
-
 def _is_ancestor(root, ancestor, descendant):
     if not ancestor or not descendant:
         return False
     return _git_text(root, "merge-base", "--is-ancestor", ancestor, descendant) is not None
-
 
 def _candidate_commit(root, stage, explicit):
     if explicit:
@@ -718,13 +720,10 @@ def _candidate_commit(root, stage, explicit):
             return ""
     return _git_text(root, "rev-parse", "HEAD") or ""
 
-
 def _range_set(root, base, candidate):
     if not base or not candidate:
         return None
-    if _git_text(root, "cat-file", "-e", f"{base}^{{commit}}") is None:
-        return None
-    if _git_text(root, "cat-file", "-e", f"{candidate}^{{commit}}") is None:
+    if any(_git_text(root, "cat-file", "-e", f"{name}^{{commit}}") is None for name in (base, candidate)):
         return None
     revs = _git_text(root, "rev-list", f"{base}..{candidate}")
     if revs is None:
@@ -733,9 +732,9 @@ def _range_set(root, base, candidate):
     allowed.update((base, candidate))
     return allowed
 
-
 def _fetch_runs(root, repo):
     runs = []
+    in_git = _git_text(root, "rev-parse", "--git-dir") is not None
     for page in range(1, 21):
         data, err = _gh_json(root, repo, f"actions/workflows/nightly.yml/runs?per_page=100&page={page}")
         if err:
@@ -745,18 +744,33 @@ def _fetch_runs(root, repo):
         for row in data["workflow_runs"]:
             if not isinstance(row, dict):
                 return None, "nightly: query failed: workflow_runs row is not an object"
-            if not row.get("id") and not row.get("run_number"):
-                return None, "nightly: query failed: workflow run row has no id"
-            sha = str(row.get("head_sha") or "").strip()
-            if not re.fullmatch(r"[0-9a-fA-F]{7,40}", sha):
-                rid = row.get("id") or row.get("run_number")
+            raw_id = row.get("id") if row.get("id") is not None else row.get("run_number")
+            if not _pos_int(raw_id):
+                what = "no id" if raw_id is None or raw_id == "" else "bad id"
+                return None, f"nightly: query failed: workflow run row has {what}"
+            rid = str(raw_id)
+            sha = row.get("head_sha")
+            if not isinstance(sha, str):
+                what = "no head_sha" if sha is None else "bad head_sha"
+                return None, f"nightly: run {rid} has {what}"
+            sha = sha.strip()
+            if not sha:
+                return None, f"nightly: run {rid} has no head_sha"
+            if not _commit_id(sha) or (in_git and _git_text(root, "cat-file", "-e", f"{sha}^{{commit}}") is None):
                 return None, f"nightly: run {rid} has bad head_sha"
+            if not _ts(row.get("created_at")):
+                return None, f"nightly: run {rid} has bad created_at"
+            if "updated_at" in row and not _ts(row.get("updated_at")):
+                return None, f"nightly: run {rid} has bad updated_at"
+            if "conclusion" not in row or not _conclusion_ok(row.get("conclusion")):
+                return None, f"nightly: run {rid} has bad conclusion"
+            if "status" in row and not _status_ok(row.get("status")):
+                return None, f"nightly: run {rid} has bad status"
         runs.extend(data["workflow_runs"])
         if len(data["workflow_runs"]) < 100:
             break
     runs.sort(key=lambda r: str(r.get("created_at") or r.get("updated_at") or ""))
     return runs, ""
-
 
 def _run_jobs(root, repo, run_id):
     data, err = _gh_json(root, repo, f"actions/runs/{run_id}/jobs?per_page=100")
@@ -765,17 +779,22 @@ def _run_jobs(root, repo, run_id):
     if not isinstance(data, dict) or not isinstance(data.get("jobs"), list):
         return None, f"nightly: run {run_id} jobs: response has no jobs list"
     jobs = {}
-    for row in data["jobs"]:
-        if not isinstance(row, dict) or not row.get("name"):
-            return None, f"nightly: run {run_id} jobs: bad job row"
+    for idx, row in enumerate(data["jobs"], 1):
+        if not isinstance(row, dict) or not isinstance(row.get("name"), str) or not row["name"].strip():
+            return None, f"nightly: run {run_id} jobs: bad job row {idx}"
+        name = row["name"].strip()
+        status = row.get("status")
+        if status is not None and not _status_ok(status):
+            return None, f"nightly: run {run_id} job {name}: bad status"
         conclusion = row.get("conclusion")
-        if conclusion is None:
-            conclusion = row.get("status")
-        if conclusion is None:
-            return None, f"nightly: run {run_id} job {row.get('name')}: missing conclusion or status"
-        jobs[_job_key(row.get("name"))] = str(conclusion or "")
+        if conclusion is None and status is None:
+            return None, f"nightly: run {run_id} job {name}: missing conclusion or status"
+        if conclusion is not None and (not isinstance(conclusion, str)
+                                       or conclusion.strip().lower() not in CONCLUSIONS):
+            return None, f"nightly: run {run_id} job {name}: bad conclusion"
+        value = (status if conclusion is None else conclusion).strip()
+        jobs[_job_key(name)] = value
     return jobs, ""
-
 
 def _collect_artifact_reviews(zdata, artifact_name, filename):
     items = []
@@ -800,27 +819,20 @@ def _collect_artifact_reviews(zdata, artifact_name, filename):
                     return None, (f"nightly: artifact {artifact_name} {info.filename}: "
                                   "needs_review is missing or not a list")
                 for index, item in enumerate(doc["needs_review"], 1):
-                    if not isinstance(item, dict):
-                        return None, (f"nightly: artifact {artifact_name} {info.filename}: "
-                                      f"needs_review item {index} is not an object")
-                    ident = item.get("id") or f"{pathlib.Path(info.filename).name}#{index}"
-                    system = str(item.get("system") or _system_from_name(artifact_name) or "linux")
-                    copy = dict(item)
-                    copy["system"] = system
-                    copy["id"] = str(ident)
-                    items.append(copy)
+                    where = f"nightly: artifact {artifact_name} {info.filename}: needs_review item {index}"
+                    ierrs = _review_item_errors(item, where, False)
+                    if ierrs:
+                        return None, "; ".join(ierrs)
+                    ident = item["id"]
+                    system = item.get("system") or _system_from_name(artifact_name) or "linux"
+                    items.append(dict(item, system=system, id=str(ident)))
     except (OSError, RuntimeError, zipfile.BadZipFile) as exc:
         return None, f"nightly: artifact {artifact_name}: zip read failed: {exc}"
     return items, ""
 
-
 def _system_from_name(name):
     low = str(name or "").lower()
-    for system in SYSTEMS:
-        if system in low:
-            return system
-    return ""
-
+    return next((system for system in SYSTEMS if system in low), "")
 
 def _run_reviews(root, repo, run_id):
     data, err = _gh_json(root, repo, f"actions/runs/{run_id}/artifacts?per_page=100")
@@ -829,15 +841,15 @@ def _run_reviews(root, repo, run_id):
     if not isinstance(data, dict) or not isinstance(data.get("artifacts"), list):
         return None, f"nightly: run {run_id} artifacts: response has no artifacts list"
     reviews = []
-    for art in data["artifacts"]:
-        if not isinstance(art, dict) or not isinstance(art.get("name"), str) or not art.get("name"):
-            return None, f"nightly: run {run_id} artifacts: bad artifact row"
-        name = art["name"]
+    for idx, art in enumerate(data["artifacts"], 1):
+        if not isinstance(art, dict) or not isinstance(art.get("name"), str) or not art["name"].strip():
+            return None, f"nightly: run {run_id} artifacts: bad artifact row {idx}"
+        name = art["name"].strip()
         if "audit" not in name.lower():
             continue
         aid = art.get("id")
-        if aid is None:
-            return None, f"nightly: run {run_id} artifact {name}: missing id"
+        if not _pos_int(aid):
+            return None, f"nightly: run {run_id} artifact {name}: {'missing id' if aid is None else 'bad id'}"
         zdata, zerr = _gh_bytes(root, repo, f"actions/artifacts/{aid}/zip")
         if zerr:
             return None, zerr
@@ -847,13 +859,15 @@ def _run_reviews(root, repo, run_id):
         reviews.extend(items)
     return reviews, ""
 
-
 def _nightly_run_row(root, repo, raw):
-    rid = str(raw.get("id") or raw.get("run_number") or "")
-    if not rid:
-        return None, "nightly: run has no id"
-    if not str(raw.get("head_sha") or "").strip():
-        return None, f"nightly: run {rid} has no head_sha"
+    raw_id = raw.get("id") if raw.get("id") is not None else raw.get("run_number")
+    if not _pos_int(raw_id):
+        return None, f"nightly: run {raw_id} has no id or bad id"
+    rid = str(raw_id)
+    sha = raw.get("head_sha")
+    if not isinstance(sha, str) or not _commit_id(sha.strip()):
+        return None, f"nightly: run {rid} has no head_sha or bad head_sha"
+    sha = sha.strip()
     jobs, jerr = _run_jobs(root, repo, rid)
     if jerr:
         return None, jerr
@@ -862,16 +876,9 @@ def _nightly_run_row(root, repo, raw):
         return None, rerr
     conclusions = [jobs[key] for key in TRACKED_JOBS if key in jobs]
     skipped = bool(conclusions) and all(c.strip().lower() in ("skipped", "neutral", "") for c in conclusions)
-    return {
-        "run": raw.get("id") or rid,
-        "commit": str(raw.get("head_sha") or ""),
-        "created_at": str(raw.get("created_at") or ""),
-        "conclusion": str(raw.get("conclusion") or ""),
-        "skip": skipped,
-        "jobs": jobs,
-        "needs_review": reviews,
-    }, ""
-
+    return {"run": raw_id, "commit": sha, "created_at": str(raw.get("created_at") or ""),
+            "conclusion": str(raw.get("conclusion") or ""), "skip": skipped,
+            "jobs": jobs, "needs_review": reviews}, ""
 
 def build_nightly(root, stage, commit, base, repo):
     if not base:
@@ -888,11 +895,7 @@ def build_nightly(root, stage, commit, base, repo):
     runs_all, err = _fetch_runs(root, repo)
     if err:
         return None, err
-    selected = []
-    for raw in runs_all:
-        sha = str(raw.get("head_sha") or "")
-        if sha in allowed:
-            selected.append(raw)
+    selected = [raw for raw in runs_all if str(raw.get("head_sha") or "") in allowed]
     rows = []
     s20 = _card_commit(root, "P15-S20")
     for raw in selected:
@@ -909,7 +912,6 @@ def build_nightly(root, stage, commit, base, repo):
         "runs": rows,
     }, ""
 
-
 def _write_atomic(path, text):
     path = pathlib.Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -925,7 +927,6 @@ def _write_atomic(path, text):
             # 删临时文件失败不该遮住原来的写入错误
             pass
         raise
-
 
 def nightly_command(args):
     root = pathlib.Path(getattr(args, "root", ".") or ".")
@@ -956,7 +957,6 @@ def nightly_command(args):
     sys.stdout.write(text)
     return 0
 
-
 def systems_command(args):
     root = pathlib.Path(getattr(args, "root", ".") or ".")
     commit = getattr(args, "commit", "") or os.environ.get("GITHUB_SHA") or ""
@@ -970,7 +970,6 @@ def systems_command(args):
     for err in errors:
         print(err, file=sys.stderr)
     return 1 if errors else 0
-
 
 def cli_command(name, argv):
     parser = argparse.ArgumentParser(description=f"gate.py {name}")
@@ -989,7 +988,6 @@ def cli_command(name, argv):
         parser.add_argument("--commit", default="")
         return systems_command(parser.parse_args(argv))
     return merge_command(parser.parse_args(argv))
-
 
 def merge_command(args):
     doc, errors = merge_audits(getattr(args, "dir", "") or str(pathlib.Path("target") / "gate" / args.stage),

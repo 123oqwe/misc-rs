@@ -1,3 +1,4 @@
+import copy
 import importlib.util
 import io
 import json
@@ -787,6 +788,208 @@ class GateAuditChecks(unittest.TestCase):
         self.assertIsNone(runs)
         self.assertIn("9001", err)
         self.assertIn("bad head_sha", err)
+
+    def test_nightly_manifest_fields_are_checked(self):
+        base = nightly_doc()
+        cases = [
+            ("commit missing", lambda d: d.pop("commit"), "commit is missing"),
+            ("commit bad", lambda d: d.__setitem__("commit", "xyz"), "not a commit id"),
+            ("from missing", lambda d: d.pop("from"), "from is missing"),
+            ("from bad", lambda d: d.__setitem__("from", "xyz"), "from is missing or not a commit id"),
+            ("last_green bad", lambda d: d.__setitem__("last_green", "xyz"), "last_green is missing"),
+            ("runs not list", lambda d: d.__setitem__("runs", "x"), "runs is missing or not a list"),
+            ("runs empty", lambda d: d.__setitem__("runs", []), "runs is empty"),
+            ("row not object", lambda d: d.__setitem__("runs", [1]), "run row 1 is not an object"),
+            ("id missing", lambda d: d["runs"][0].pop("run"), "has no id"),
+            ("id zero", lambda d: d["runs"][0].__setitem__("run", 0), "has bad id"),
+            ("id bool", lambda d: d["runs"][0].__setitem__("run", True), "has bad id"),
+            ("id string", lambda d: d["runs"][0].__setitem__("run", "9001"), "has bad id"),
+            ("commit missing", lambda d: d["runs"][0].pop("commit"), "commit is missing or not a commit id"),
+            ("commit bad", lambda d: d["runs"][0].__setitem__("commit", "xyz"), "run 9001 commit is missing"),
+            ("jobs missing", lambda d: d["runs"][0].pop("jobs"), "jobs is missing or not an object"),
+            ("job bad value", lambda d: d["runs"][0]["jobs"].__setitem__("scenarios", 7), "bad conclusion"),
+            ("job null", lambda d: d["runs"][0]["jobs"].__setitem__("crash", None), "job crash: bad conclusion"),
+            ("jobs bad row", lambda d: d["runs"][0].__setitem__("jobs", [{"name": 7}]),
+             "bad job row 1"),
+            ("walk_due bad", lambda d: d["runs"][0].__setitem__("walk_due", "false"),
+             "walk_due is not a boolean"),
+            ("created_at bad", lambda d: d["runs"][0].__setitem__("created_at", "yesterday"),
+             "created_at is not a timestamp"),
+            ("conclusion bad", lambda d: d["runs"][0].__setitem__("conclusion", "banana"),
+             "conclusion is not a run conclusion"),
+            ("review not object", lambda d: d["runs"][0].__setitem__("needs_review", [1]),
+             "needs_review item 1 is not an object"),
+            ("review id missing", lambda d: d["runs"][0].__setitem__("needs_review",
+             [{"system": "linux"}]), "needs_review item 1: bad id"),
+            ("review system missing", lambda d: d["runs"][0].__setitem__("needs_review",
+             [{"id": "s1#1"}]), "needs_review item 1: bad system"),
+            ("review request bad", lambda d: d["runs"][0].__setitem__("needs_review",
+             [{"id": "s1#1", "system": "linux", "request": "x"}]), "request is not an object"),
+            ("review method bad", lambda d: d["runs"][0].__setitem__("needs_review",
+             [{"id": "s1#1", "system": "linux", "request": {"method": 7}}]), "bad request method"),
+            ("review at bad", lambda d: d["runs"][0].__setitem__("needs_review",
+             [{"id": "s1#1", "system": "linux", "request": {"at_ms": -1}}]), "bad request at_ms"),
+            ("review time bad", lambda d: d["runs"][0].__setitem__("needs_review",
+             [{"id": "s1#1", "system": "linux", "request": {"time": []}}]), "bad request time"),
+        ]
+        for label, mutate, want in cases:
+            with self.subTest(label=label):
+                doc = copy.deepcopy(base)
+                mutate(doc)
+                root, stage_dir = self.build("1", nightly=doc)
+                errors, _lines = self.errors(root, stage_dir, "1")
+                joined = "\n".join(errors)
+                self.assertIn(want, joined, (label, errors))
+        item = dict(review_item("s1#1"), system="linux")
+        doc = nightly_doc(runs=[{"run": 9001, "commit": SHA, "skip": False,
+                                  "jobs": {"scenarios": "success", "crash": "success",
+                                           "faults": "success"}, "needs_review": [item]}])
+        verdicts = verdicts_doc(needs_review={
+            "9001/linux/s1#1": {"commit": SHA, "item": review_item("s1#1"), "verdict": "ok"}})
+        root, stage_dir = self.build("1", nightly=doc, verdicts=verdicts)
+        errors, _lines = self.errors(root, stage_dir, "1")
+        self.assertEqual(errors, [], errors)
+
+    def test_gh_run_fields_are_checked(self):
+        mod = load_audit_tool()
+        real_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=str(TOOLS.parent),
+                                           text=True).strip()
+        base = {"id": 9001, "head_sha": real_sha, "created_at": "2026-12-28T02:00:00Z",
+                "updated_at": "2026-12-28T02:01:00Z", "conclusion": "success", "status": "completed"}
+        cases = [
+            ("id missing", lambda r: (r.pop("id"), r.pop("run_number", None)), "has no id"),
+            ("id zero", lambda r: r.__setitem__("id", 0), "has bad id"),
+            ("id bool", lambda r: r.__setitem__("id", True), "has bad id"),
+            ("id string", lambda r: r.__setitem__("id", "9001"), "has bad id"),
+            ("head_sha missing", lambda r: r.pop("head_sha"), "has no head_sha"),
+            ("head_sha int", lambda r: r.__setitem__("head_sha", 7), "bad head_sha"),
+            ("head_sha bad fmt", lambda r: r.__setitem__("head_sha", "not-a-sha"), "bad head_sha"),
+            ("head_sha unknown", lambda r: r.__setitem__("head_sha", "d" * 40), "bad head_sha"),
+            ("created_at missing", lambda r: r.pop("created_at"), "bad created_at"),
+            ("created_at bad", lambda r: r.__setitem__("created_at", "yesterday"), "bad created_at"),
+            ("updated_at bad", lambda r: r.__setitem__("updated_at", 7), "bad updated_at"),
+            ("conclusion missing", lambda r: r.pop("conclusion"), "bad conclusion"),
+            ("conclusion bad", lambda r: r.__setitem__("conclusion", "banana"), "bad conclusion"),
+            ("conclusion type", lambda r: r.__setitem__("conclusion", 7), "bad conclusion"),
+            ("status bad", lambda r: r.__setitem__("status", "sleeping"), "bad status"),
+        ]
+        orig = mod._gh_json
+        try:
+            for label, mutate, want in cases:
+                with self.subTest(label=label):
+                    row = copy.deepcopy(base)
+                    mutate(row)
+                    mod._gh_json = lambda *a, **k: ({"workflow_runs": [row]}, "")
+                    runs, err = mod._fetch_runs(TOOLS.parent, "o/r")
+                    self.assertIsNone(runs, label)
+                    self.assertIn(want, err or "", (label, err))
+            row = dict(base, conclusion=None)
+            mod._gh_json = lambda *a, **k: ({"workflow_runs": [row]}, "")
+            runs, err = mod._fetch_runs(TOOLS.parent, "o/r")
+            self.assertEqual(err, "", runs)
+            self.assertEqual(len(runs or []), 1)
+        finally:
+            mod._gh_json = orig
+
+    def test_gh_jobs_artifacts_and_artifact_items_are_checked(self):
+        mod = load_audit_tool()
+        orig_json, orig_bytes = mod._gh_json, mod._gh_bytes
+        job_cases = [
+            ("name int", {"name": 7, "conclusion": "success"}, "bad job row 1"),
+            ("name blank", {"name": " ", "conclusion": "success"}, "bad job row 1"),
+            ("conclusion type", {"name": "scenarios", "conclusion": 7}, "bad conclusion"),
+            ("conclusion unknown", {"name": "scenarios", "conclusion": "banana"}, "bad conclusion"),
+            ("conclusion empty", {"name": "scenarios", "conclusion": ""}, "bad conclusion"),
+            ("status type", {"name": "scenarios", "conclusion": None, "status": 7}, "bad status"),
+            ("status unknown", {"name": "scenarios", "conclusion": None, "status": "sleeping"}, "bad status"),
+            ("status with conclusion", {"name": "scenarios", "conclusion": "success", "status": 7},
+             "bad status"),
+        ]
+        try:
+            for label, row, want in job_cases:
+                with self.subTest(job=label):
+                    mod._gh_json = lambda *a, **k: ({"jobs": [row]}, "")
+                    jobs, err = mod._run_jobs(TOOLS.parent, "o/r", 9001)
+                    self.assertIsNone(jobs, label)
+                    self.assertIn(want, err or "", (label, err))
+            mod._gh_json = lambda *a, **k: ({"jobs": [{"name": "scenarios", "conclusion": None,
+                                                       "status": "in_progress"}]}, "")
+            jobs, err = mod._run_jobs(TOOLS.parent, "o/r", 9001)
+            self.assertEqual(err, "")
+            self.assertEqual(jobs.get("scenarios"), "in_progress")
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as z:
+                z.writestr("a.json", json.dumps({"needs_review": []}))
+            mod._gh_bytes = lambda *a, **k: (buf.getvalue(), "")
+            for label, aid, want in (("zero", 0, "bad id"), ("negative", -1, "bad id"),
+                                     ("bool", True, "bad id"), ("string", "7", "bad id")):
+                with self.subTest(artifact=label):
+                    mod._gh_json = lambda *a, **k: (
+                        {"artifacts": [{"id": aid, "name": "nightly-audit-linux"}]}, "")
+                    reviews, err = mod._run_reviews(TOOLS.parent, "o/r", 9001)
+                    self.assertIsNone(reviews, label)
+                    self.assertIn(want, err or "", (label, err))
+
+            def zip_doc(doc):
+                b = io.BytesIO()
+                with zipfile.ZipFile(b, "w") as z:
+                    z.writestr("a.json", json.dumps(doc))
+                return b.getvalue()
+
+            base_item = {"id": "a.json#1", "system": "linux", "request": review_item()["request"]}
+            for label, item, want in (
+                ("id missing", {"system": "linux"}, "bad id"),
+                ("id int", dict(base_item, id=7), "bad id"),
+                ("system bad", dict(base_item, system="solaris"), "bad system"),
+                ("request bad", dict(base_item, request="x"), "request is not an object"),
+                ("method bad", dict(base_item, request={"method": 7}), "bad request method"),
+                ("at bad", dict(base_item, request={"at_ms": -1}), "bad request at_ms"),
+                ("time bad", dict(base_item, request={"time": []}), "bad request time"),
+            ):
+                with self.subTest(item=label):
+                    items, err = mod._collect_artifact_reviews(
+                        zip_doc({"needs_review": [item]}), "nightly-audit-linux", "7")
+                    self.assertIsNone(items, label)
+                    self.assertIn(want, err or "", (label, err))
+            items, err = mod._collect_artifact_reviews(
+                zip_doc({"needs_review": [base_item]}), "nightly-audit-linux", "7")
+            self.assertEqual(err, "", items)
+            self.assertEqual(items[0]["system"], "linux")
+        finally:
+            mod._gh_json, mod._gh_bytes = orig_json, orig_bytes
+
+    def test_gate_stage_cli_reports_nightly_schema_errors(self):
+        for label, mutate, want in (
+            ("top from", lambda d: d.__setitem__("from", "xyz"), "from is missing or not a commit id"),
+            ("row created", lambda d: d["runs"][0].__setitem__("created_at", "yesterday"),
+             "run 9001 created_at is not a timestamp"),
+        ):
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp) / "repo"
+                (root / "tools").mkdir(parents=True)
+                for name in ("gate.py", "gate_audit.py"):
+                    (root / "tools" / name).write_text(
+                        (TOOLS / name).read_text(encoding="utf-8"), encoding="utf-8")
+                stage_dir = root / "target" / "gate" / "1"
+                stage_dir.mkdir(parents=True)
+                write_json(stage_dir / "candidate.json", {"commit": SHA})
+                write_json(stage_dir / "audit" / "linux" / "drill-1.json",
+                           {"rules": {}, "needs_review": []})
+                raw = audit_doc()
+                write_json(stage_dir / "audit.json", raw)
+                meta = {"commit": SHA, "start": "2026-12-28T00:00:00Z",
+                        "end": "2026-12-28T00:01:00Z", "exit_code": 0,
+                        "raw": "step4-audit.raw.log"}
+                write_json(stage_dir / "step4-audit.meta.json", meta)
+                (stage_dir / "step4-audit.raw.log").write_text(json.dumps(raw), encoding="utf-8")
+                nightly = nightly_doc()
+                mutate(nightly)
+                write_json(stage_dir / "nightly.json", nightly)
+                proc = subprocess.run(
+                    [sys.executable, "-I", str(root / "tools" / "gate.py"), "--stage", "1",
+                     "--root", str(root)], cwd=root, capture_output=True, text=True)
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertIn("step 4: nightly.json: " + want, (proc.stdout + proc.stderr))
 
 
 if __name__ == "__main__":
