@@ -151,30 +151,54 @@ def _git_out(root, *args):
         return None
     return proc.stdout.strip() if proc.returncode == 0 else None
 
-def _fix_in_green(root, fix, green):
-    if not fix or not green:
-        return False
-    if fix.lower() == green.lower():
+def _resolve_commit(root, rev):
+    out = _git_out(root, "rev-parse", "--verify", f"{rev}^{{commit}}")
+    return out.strip().lower() if out else None
+
+def _same_commit(root, a, b):
+    if str(a).strip().lower() == str(b).strip().lower():
         return True
     if _git_out(root, "rev-parse", "--git-dir") is None:
+        return False
+    fa, fb = _resolve_commit(root, str(a).strip()), _resolve_commit(root, str(b).strip())
+    return fa is not None and fa == fb
+
+def _fix_in_green(root, fix, green, red=None):
+    if not fix or not green:
+        return False
+    if _git_out(root, "rev-parse", "--git-dir") is None:
+        if fix.lower() == green.lower():
+            return True
+        if red and fix.lower() == str(red).strip().lower():
+            return False
         return None
-    if _git_out(root, "cat-file", "-e", f"{fix}^{{commit}}") is None:
+    fix_full = _resolve_commit(root, fix)
+    green_full = _resolve_commit(root, green)
+    if fix_full is None or green_full is None:
         return False
-    if _git_out(root, "cat-file", "-e", f"{green}^{{commit}}") is None:
-        return False
-    if _git_out(root, "merge-base", "--is-ancestor", fix, green) is not None:
+    if red:
+        red_full = _resolve_commit(root, red)
+        if red_full is None:
+            return False
+        if fix_full == red_full:
+            return False
+        if _git_out(root, "merge-base", "--is-ancestor", fix_full, red_full) is not None:
+            return False
+    if fix_full == green_full:
         return True
-    mb = _git_out(root, "merge-base", fix, green)
+    if _git_out(root, "merge-base", "--is-ancestor", fix_full, green_full) is not None:
+        return True
+    mb = _git_out(root, "merge-base", fix_full, green_full)
     if not mb:
         return False
-    names = _git_out(root, "-c", "core.quotepath=false", "diff", "--name-only", "-z", mb, fix)
+    names = _git_out(root, "-c", "core.quotepath=false", "diff", "--name-only", "-z", mb, fix_full)
     if names is None:
         return False
     files = [x for x in names.split("\0") if x]
     if not files:
         return False
     try:
-        proc = subprocess.run(["git", "diff", "--quiet", fix, green, "--", *files],
+        proc = subprocess.run(["git", "diff", "--quiet", fix_full, green_full, "--", *files],
                               cwd=str(root), capture_output=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         return False
@@ -201,11 +225,15 @@ def _nightly_verdict_ok(entry, top_commit, candidate, later_green=None,
         return None
     if not fix_text and not reason_text:
         return None
-    if fix_text and red_commit and fix_text.strip().lower() == str(red_commit).strip().lower():
-        return None
+    if fix_text and red_commit:
+        if root is not None:
+            if _same_commit(root, fix_text, red_commit):
+                return None
+        elif fix_text.strip().lower() == str(red_commit).strip().lower():
+            return None
     if fix_text and root is not None and green_commits:
         green_commit = str(green_commits.get(green_id) or "")
-        if _fix_in_green(root, fix_text, green_commit) is False:
+        if _fix_in_green(root, fix_text, green_commit, red_commit or None) is False:
             return None
     return f"{fix_text or reason_text} green_run={green_id}"
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""#476 每晚清单剩下的 4 处：修好的提交要真在后来绿的那晚里、每晚核账每系统齐、重跑每一次都收、skip 只认 picker。"""
+"""#476 每晚清单剩下的 4 处：修好的提交要真在后来绿的那晚里、每晚核账每系统齐、
+重跑每一次都收、skip 只认 picker。"""
 import io
 import json
 import pathlib
@@ -89,7 +90,8 @@ class NightlyLeftChecks(unittest.TestCase):
 
             def run_with(verdict, green_commit, fixed_by, green_id=9002):
                 red_run = {"run": 9001, "commit": red, "skip": False, "jobs": red_jobs(), "needs_review": []}
-                green_run = {"run": 9002, "commit": green_commit, "skip": False, "jobs": green_jobs(), "needs_review": []}
+                green_run = {"run": 9002, "commit": green_commit, "skip": False,
+                             "jobs": green_jobs(), "needs_review": []}
                 doc = {"commit": green_commit, "from": base, "last_green": green_commit, "runs": [red_run, green_run]}
                 entry = {"commit": green_commit, "green_run": green_id}
                 if fixed_by is not None:
@@ -101,10 +103,16 @@ class NightlyLeftChecks(unittest.TestCase):
 
             # 样本：写红的那个提交自己，后来绿了也不算
             self.assertTrue(run_with(None, squash_green, red), "fixed_by=red 不应通过")
+            # 短号写红的那个提交也不应通过
+            self.assertTrue(run_with(None, squash_green, red[:12]), "fixed_by=red 短号不应通过")
+            # 很早就在代码里的提交（红的提交的祖先）不应通过
+            self.assertTrue(run_with(None, squash_green, base), "fixed_by=老提交不应通过")
             # 样本：写一个不相干的提交，后来绿了也不算
             self.assertTrue(run_with(None, squash_green, unrelated), "fixed_by=unrelated 不应通过")
             # 正常：压成一个提交合进去的修复要认
             self.assertEqual(run_with(None, squash_green, fix), [])
+            # 正常：短号解析后也要认
+            self.assertEqual(run_with(None, squash_green, fix[:12]), [])
             # 正常：修复本身在后来绿的那晚的历史里
             self.assertEqual(run_with(None, merged_green, fix), [])
             # 正常：架子坏了的走 reason，不要求 fixed_by
@@ -131,7 +139,8 @@ class NightlyLeftChecks(unittest.TestCase):
                 mod._gh_bytes = lambda *a, **k: (z, "")
                 # 一份核账产物都没有
                 artifact_sets["artifacts"] = []
-                row, err = mod._nightly_run_row(root, "o/r", {"id": 9001, "head_sha": "a" * 40, "conclusion": "failure"})
+                row, err = mod._nightly_run_row(
+                    root, "o/r", {"id": 9001, "head_sha": "a" * 40, "conclusion": "failure"})
                 self.assertIsNone(row)
                 self.assertIn("linux", err or "")
                 self.assertIn("windows", err or "")
@@ -140,7 +149,8 @@ class NightlyLeftChecks(unittest.TestCase):
                     {"id": 1, "name": "nightly-audit-ubuntu-24.04"},
                     {"id": 2, "name": "nightly-audit-macos-15"},
                 ]
-                row, err = mod._nightly_run_row(root, "o/r", {"id": 9001, "head_sha": "a" * 40, "conclusion": "failure"})
+                row, err = mod._nightly_run_row(
+                    root, "o/r", {"id": 9001, "head_sha": "a" * 40, "conclusion": "failure"})
                 self.assertIsNone(row)
                 self.assertIn("windows", err or "")
                 # 正常：三个系统都有
@@ -149,7 +159,8 @@ class NightlyLeftChecks(unittest.TestCase):
                     {"id": 2, "name": "nightly-audit-macos-15"},
                     {"id": 3, "name": "nightly-audit-windows-2025"},
                 ]
-                row, err = mod._nightly_run_row(root, "o/r", {"id": 9001, "head_sha": "a" * 40, "conclusion": "failure"})
+                row, err = mod._nightly_run_row(
+                    root, "o/r", {"id": 9001, "head_sha": "a" * 40, "conclusion": "failure"})
                 self.assertEqual(err, "")
                 self.assertEqual(row["needs_review"], [])
             finally:
@@ -199,6 +210,40 @@ class NightlyLeftChecks(unittest.TestCase):
             finally:
                 mod._gh_json, mod._gh_bytes = orig_json, orig_bytes
 
+    def test_jobs_pagination_uses_total_count_and_rejects_incomplete(self):
+        mod = load_audit_tool()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            orig = mod._gh_json
+            seen = []
+            first = [{"name": f"job{i}", "conclusion": "success", "run_attempt": 1} for i in range(100)]
+            second = [{"name": "job100", "conclusion": "success", "run_attempt": 1}]
+            def fake_json(root_arg, repo, endpoint, timeout=60):
+                seen.append(endpoint)
+                if endpoint.endswith("page=1"):
+                    return {"total_count": 101, "jobs": first}, ""
+                if endpoint.endswith("page=2"):
+                    return {"total_count": 101, "jobs": second}, ""
+                return None, "unexpected endpoint " + endpoint
+            mod._gh_json = fake_json
+            try:
+                jobs, _attempts, err = mod._run_jobs_full(root, "o/r", 9001)
+                self.assertEqual(err, "")
+                self.assertEqual(len(jobs), 101)
+                self.assertTrue(any("page=2" in e for e in seen), seen)
+                def incomplete(root_arg, repo, endpoint, timeout=60):
+                    if endpoint.endswith("page=1"):
+                        return {"total_count": 150, "jobs": first}, ""
+                    if endpoint.endswith("page=2"):
+                        return {"total_count": 150, "jobs": []}, ""
+                    return None, "unexpected endpoint " + endpoint
+                mod._gh_json = incomplete
+                jobs, _attempts, err = mod._run_jobs_full(root, "o/r", 9001)
+                self.assertIsNone(jobs)
+                self.assertIn("150", err or "")
+            finally:
+                mod._gh_json = orig
+
     def test_skip_needs_nightly_pick_output_skip(self):
         mod = load_audit_tool()
         with tempfile.TemporaryDirectory() as tmp:
@@ -228,7 +273,7 @@ class NightlyLeftChecks(unittest.TestCase):
             try:
                 # 作业全跳过但 picker 没输出 skip：前面的步骤坏了，不能当正常跳过
                 arts["list"] = artifacts
-                arts["logs"] = zip_bytes({"1_job.txt": "cancelled\n"})
+                arts["logs"] = zip_bytes({"1_job.txt": "\ufeff2026-12-30T02:44:06.1154290Z cancelled\n"})
                 raw_base = {"id": 9001, "head_sha": commit, "conclusion": "cancelled",
                             "created_at": "2026-12-28T02:00:00Z"}
                 row, err = mod._nightly_run_row(root, "o/r", raw_base)
@@ -239,7 +284,8 @@ class NightlyLeftChecks(unittest.TestCase):
                 self.assertTrue(any("9001" in e and "scenarios" in e for e in errs), errs)
                 # 正常：nightly_pick.py run 真输出了 skip（跳过的那晚不要求核账）
                 arts["list"] = []
-                arts["logs"] = zip_bytes({"1_job.txt": "nightly_pick.py run\nskip\n"})
+                arts["logs"] = zip_bytes({"1_job.txt": "\ufeff2026-12-30T02:44:06.1154290Z nightly_pick.py run\n"
+                                                      "2026-12-30T02:44:07.1154290Z skip\n"})
                 row, err = mod._nightly_run_row(root, "o/r", dict(raw_base, conclusion="success"))
                 self.assertEqual(err, "", err)
                 self.assertTrue(row["skip"])

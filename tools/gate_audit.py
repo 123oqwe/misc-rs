@@ -561,14 +561,37 @@ def _fetch_runs(root, repo, allowed=None):
     return runs, ""
 
 def _run_jobs_full(root, repo, run_id):
-    data, err = _gh_json(root, repo, f"actions/runs/{run_id}/jobs?filter=all&per_page=100")
-    if err:
-        return None, None, err
-    if not isinstance(data, dict) or not isinstance(data.get("jobs"), list):
-        return None, None, f"nightly: run {run_id} jobs: response has no jobs list"
+    rows = []
+    total = None
+    page = 1
+    while True:
+        data, err = _gh_json(root, repo, f"actions/runs/{run_id}/jobs?filter=all&per_page=100&page={page}")
+        if err:
+            return None, None, err
+        if not isinstance(data, dict) or not isinstance(data.get("jobs"), list):
+            return None, None, f"nightly: run {run_id} jobs: response has no jobs list"
+        if "total_count" in data:
+            tc = data["total_count"]
+            if not _nonneg_int(tc):
+                return None, None, f"nightly: run {run_id} jobs: bad total_count"
+            if total is None:
+                total = tc
+            elif total != tc:
+                return None, None, f"nightly: run {run_id} jobs: total_count changed while paging"
+        page_rows = data["jobs"]
+        rows.extend(page_rows)
+        if total is None:
+            break
+        if len(rows) >= total:
+            break
+        if not page_rows:
+            return None, None, f"nightly: run {run_id} jobs: got {len(rows)} of {total}"
+        page += 1
+        if page > 1000:
+            return None, None, f"nightly: run {run_id} jobs: got {len(rows)} of {total}"
     jobs = {}
     attempts = {}
-    for idx, row in enumerate(data["jobs"], 1):
+    for idx, row in enumerate(rows, 1):
         if not isinstance(row, dict) or not isinstance(row.get("name"), str) or not row["name"].strip():
             return None, None, f"nightly: run {run_id} jobs: bad job row {idx}"
         name = row["name"].strip()
@@ -639,6 +662,11 @@ def _system_from_name(name):
         return "windows"
     return ""
 
+def _log_line(line):
+    line = line.lstrip("\ufeff")
+    line = re.sub(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z[ \t]?", "", line)
+    return line.lstrip("\ufeff").strip()
+
 def _picker_skip(root, repo, run_id):
     data, err = _gh_bytes(root, repo, f"actions/runs/{run_id}/logs")
     if err or not data:
@@ -652,7 +680,7 @@ def _picker_skip(root, repo, run_id):
                     text = archive.read(info).decode("utf-8", "replace")
                 except (OSError, RuntimeError, zipfile.BadZipFile):
                     continue
-                if any(line.strip() == "skip" for line in text.splitlines()):
+                if any(_log_line(line) == "skip" for line in text.splitlines()):
                     return True
     except (OSError, RuntimeError, zipfile.BadZipFile):
         return False
