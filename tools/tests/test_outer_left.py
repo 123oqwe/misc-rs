@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""#468 的外环修复用例：从 test_outer.py 分出来，登记在 P1-X15。"""
+import json
+import pathlib
+import sys
+import tempfile
+import time
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import test_outer as T
+from test_outer import (
+    entry,
+    git,
+    init_repo,
+    mkcard,
+    outer_cards,
+    outer_mod,
+    outer_repo,
+    results,
+    run_outer,
+    seam_file,
+    write,
+    write_results,
+)
+
+class Issue468Checks(unittest.TestCase):
+    def test_summary_regex_is_linear_and_normal_summaries_unchanged(self):
+        mod = outer_mod()
+        class R:
+            def __init__(self, rc, out=""):
+                self.returncode, self.stdout, self.stderr = rc, out, ""
+        normal = [
+            ("1 passed in 0.01s\n", 0, "passed"),
+            ("1 passed, 1 warning in 0.01s\n", 0, "passed"),
+            ("6 passed in 0.02s\n", 0, "passed"),
+            ("1 failed in 0.04s\n", 1, "failed"),
+            ("1 passed, 1 failed in 0.05s\n", 1, "failed"),
+            ("1 passed, 1 failed, 1 skipped in 0.03s\n", 1, "failed"),
+            ("1 skipped in 0.01s\n", 4, "error"),
+            ("1 passed, 1 skipped in 0.03s\n", 4, "error"),
+            ("1 xfailed in 0.02s\n", 0, "error"),
+            ("1 failed in 65.12s (0:01:05)\n", 1, "failed"),
+            ("1 skipped in 65.12s (0:01:05)\n", 4, "error"),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            p = root / "t.py"; p.write_text("def test_a(): pass\n", encoding="utf-8")
+            real = mod["subprocess"].run
+            try:
+                for text, rc, want in normal:
+                    mod["subprocess"].run = lambda *a, _r=R(rc, text), **k: _r
+                    got, _ = mod["run_python_test"](root, p, None, "test_a", "linux", name="a")
+                    self.assertEqual(got["status"], want, (text, got))
+                big = ",".join(["word"] * 10000) + ", 1 failed in 0.01s\n"
+                mod["subprocess"].run = lambda *a, _r=R(1, big), **k: _r
+                start = time.monotonic()
+                got, _ = mod["run_python_test"](root, p, None, "test_a", "linux", name="a")
+                elapsed = time.monotonic() - start
+                self.assertEqual(got["status"], "failed")
+                self.assertLess(elapsed, 1.0, elapsed)
+            finally:
+                mod["subprocess"].run = real
+
+    def test_marker_moved_to_other_function_is_red(self):
+        mod = outer_mod()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "r"
+            rel = "crates/agent-runner/src/budget/close.rs"
+            init_repo(root, {rel: 'pub fn close() { mark!("budget::close"); }\n',
+                             "docs/tasks/blocks.json": json.dumps({"outer": []})}, branch="task/X")
+            write(root, rel, 'pub fn close() {}\npub fn other() { mark!("budget::close"); }\n')
+            git(root, "add", ".")
+            git(root, "commit", "-m", "move marker")
+            errs = mod["marker_removed_errors"](root)
+            self.assertTrue(any("budget::close" in e and "close" in e for e in errs), errs)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "r"
+            rel = "crates/agent-runner/src/budget/close.rs"
+            init_repo(root, {rel: 'pub fn close() { mark!("budget::close"); }\n',
+                             "docs/tasks/blocks.json": json.dumps({"outer": []})}, branch="task/X")
+            write(root, rel, 'pub fn close() { mark!("budget::close"); }\npub fn other() {}\n')
+            git(root, "add", ".")
+            git(root, "commit", "-m", "keep marker")
+            self.assertEqual(mod["marker_removed_errors"](root), [])
+
+    def test_short_mark_in_comment_or_string_is_not_real(self):
+        h = T.OuterCrossCases20To30("test_own_tests_do_not_count_as_a_crossing")
+        def go(body, want_hint):
+            with tempfile.TemporaryDirectory() as tmp:
+                src = {"crates/agent-runner/src/db/end.rs": "fn x() { budget::close(1); }\n",
+                       "crates/agent-runner/src/budget/mod.rs": body}
+                cards = outer_cards() + [mkcard("P15-R01", stage="1", owns=["crates/agent-runner/src/db/end.rs"]),
+                                          mkcard("P15-L03", stage="1", owns=["crates/agent-runner/src/budget/mod.rs"])]
+                root = h.scan_repo(tmp, src, entries=[entry("a", card="P15-X07", by=["P15-R01", "P15-L03"])],
+                                   cards=cards, merged=["P15-R01", "P15-L03", "P15-X07"])
+                write_results(root, "target/outer/results-linux.json", results(root, [{"name": "a", "status": "passed", "output": ""}]))
+                seam_file(root, "a", ["fn budget::close real crates/agent-runner/src/budget/mod.rs:2"] * 30)
+                r = run_outer(root, "gate", "--results", str(root / "target/outer/results-linux.json"), "--seam-log", str(root / "target/seam"))
+                out = r.stdout + r.stderr
+                self.assertEqual('记号要写全：mark!("budget::close")' in out, want_hint, out)
+        go('pub fn close() { // mark!("close")\n    mark!("budget::close"); let _s = "mark!(\\"close\\")"; }\n', False)
+        go('pub fn close() { mark!("close"); }\n', True)
+
+    def test_local_function_is_not_a_wildcard_call(self):
+        mod = outer_mod()
+        files = {
+            "crates/agent-runner/src/budget/close.rs": 'pub fn close() { mark!("budget::close"); }\n',
+            "crates/agent-runner/src/verify/frame.rs": "use crate::budget::*;\nfn close() {}\n",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            for rel, text in files.items():
+                write(root, rel, text)
+            calls = mod["_func_calls_and_marked"](root)
+            self.assertNotIn("budget::close", [t for _r, t, _n in calls])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            for rel, text in {**files, "crates/agent-runner/src/verify/frame.rs": "use crate::budget::*;\nfn f() { close(); }\n"}.items():
+                write(root, rel, text)
+            calls = mod["_func_calls_and_marked"](root)
+            self.assertIn("budget::close", [t for _r, t, _n in calls])
+
+    def test_unique_method_name_alone_is_ambiguous_not_crossing(self):
+        mod = outer_mod()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = outer_repo(tmp, [], outer_cards(), files={
+                "crates/agent-runner/src/budget/probe.rs": 'impl EnvProbe { pub fn refresh(&self) { mark!("EnvProbe::refresh"); } }\n',
+                "crates/agent-runner/src/verify/frame.rs": "fn f(x: External) { x.refresh(); }\n"})
+            unc, amb = mod["compute_cross"](root, mod["load_registry"](root), mod["load_cards"](root), set())[:2]
+            self.assertNotIn("EnvProbe::refresh", [t for _, t in unc])
+            self.assertTrue(any(".refresh(" in a for a in amb), amb)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = outer_repo(tmp, [], outer_cards(), files={
+                "crates/agent-runner/src/budget/probe.rs": 'impl EnvProbe { pub fn refresh(&self) { mark!("EnvProbe::refresh"); } }\n',
+                "crates/agent-runner/src/verify/frame.rs": "fn f(x: EnvProbe) { x.refresh(); }\n"})
+            unc, _amb = mod["compute_cross"](root, mod["load_registry"](root), mod["load_cards"](root), set())[:2]
+            self.assertIn("EnvProbe::refresh", [t for _, t in unc])
+
+    def test_run_tests_now_uses_card_file_and_reports_file(self):
+        mod = outer_mod()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            write(root, "tests/a.py", "import unittest\nclass T(unittest.TestCase):\n    def test_same(self): pass\nif __name__ == '__main__': unittest.main()\n")
+            write(root, "tests/b.py", "import unittest\nclass T(unittest.TestCase):\n    def test_same(self): self.fail('own broke')\nif __name__ == '__main__': unittest.main()\n")
+            dyn, err = mod["run_tests_now"](root, ["same"], "linux", python_only=True, paths={"same": ["tests/b.py"]})
+            self.assertIsNone(err)
+            self.assertEqual(len(dyn), 1, dyn)
+            self.assertEqual(dyn[0]["status"], "failed", dyn)
+            self.assertTrue(str(dyn[0].get("file", "")).endswith("tests/b.py"), dyn)
+            dyn2, err2 = mod["run_tests_now"](root, ["same"], "linux", python_only=True, paths={"same": ["tests/a.py"]})
+            self.assertIsNone(err2)
+            self.assertEqual(dyn2[0]["status"], "passed", dyn2)
+
+
+if __name__ == "__main__":
+    unittest.main()
