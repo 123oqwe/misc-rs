@@ -1,8 +1,8 @@
 diff --git a/tools/outer.py b/tools/outer.py
-index f42748ad..9491454f 100644
+index 1a8c7625..28c5736d 100644
 --- a/tools/outer.py
 +++ b/tools/outer.py
-@@ -1229,7 +1229,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
+@@ -1323,7 +1323,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
          for f in [x for x in bad_fakes if x in given_e]:
              infos.append(f'"{name}" replaces {f} as its given allows; that crossing is not counted')
              log["real"] = [r for r in log["real"] if f not in r]
@@ -10,4 +10,4 @@ index f42748ad..9491454f 100644
 +        bad_fakes = []
          if bad_fakes:
              log["real"] = []
-             for f in bad_fakes:
+             LAST_GATE_BAD.add(name)
