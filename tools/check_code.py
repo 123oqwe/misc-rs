@@ -439,13 +439,14 @@ def _load_baseline(raw):
 
 def _baseline_at(root, rev):
     if not rev:
-        return {"files": {}, "functions": {}}
-    return _load_baseline(_show(root, rev, BASELINE))
+        return {"files": {}, "functions": {}}, False
+    raw = _show(root, rev, BASELINE)
+    return _load_baseline(raw), raw is not None
 
 
-def _baseline_grow_errors(old, new):
+def _baseline_grow_errors(old, new, old_present=None):
     errors = []
-    has_old = bool(old["files"] or old["functions"])
+    has_old = bool(old["files"] or old["functions"]) if old_present is None else old_present
     for sec in ("files", "functions"):
         for key, val in new[sec].items():
             if key not in old[sec]:
@@ -651,9 +652,15 @@ def main(argv=None):
     root = pathlib.Path(a.root).resolve()
     try:
         mb, files, removed = _changed(root, a.base, a.head)
-        old_base = _baseline_at(root, mb)
-        new_base = _load_baseline(_show(root, a.head, BASELINE))
-        errs = _baseline_grow_errors(old_base, new_base)
+        old_base, old_present = _baseline_at(root, mb)
+        raw_new = _show(root, a.head, BASELINE)
+        errs = []
+        if old_present and raw_new is None:
+            errs.append(f"少了 {BASELINE}：不能删名单文件")
+            new_base = old_base
+        else:
+            new_base = _load_baseline(raw_new)
+        errs += _baseline_grow_errors(old_base, new_base, old_present)
         errs += _rule_function_len(root, mb, a.head, files, new_base)
         errs += _rule_file_len(root, mb, a.head, files, new_base)
         errs += _rule_line_width(root, mb, a.head, files, removed)

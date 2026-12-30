@@ -136,6 +136,25 @@ class CodeRulesChecks(unittest.TestCase):
             self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
             self.assertIn("check_code.py 没跑成", r.stderr)
 
+    def test_missing_baseline_at_head_is_red(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {"tools/old.py": 1002}, "functions": {}})
+            commit(tmp, "README.md", "x\n")
+            git(tmp, "rm", BASELINE)
+            git(tmp, "commit", "-m", "delete baseline")
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("少了 docs/proposals/p15/12-coding-baseline.json", r.stdout + r.stderr)
+
+    def test_empty_base_baseline_still_rejects_new_entries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": {}})
+            commit(tmp, "tools/new.py", "x\n" * 1001)
+            commit(tmp, BASELINE, json.dumps({"files": {"tools/new.py": 1001}, "functions": {}}))
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("名单只许减", r.stdout)
+
     def test_ci_runs_check_code_on_pr_diff(self):
         ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         tb = ci.split("  task-branch:", 1)[1].split("\n  model:", 1)[0]
