@@ -1,6 +1,8 @@
 """写代码规矩、出卡印规矩和 check_code 名单/CI 接线的自测。"""
 import json
 import pathlib
+import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -140,6 +142,73 @@ class CodeRulesChecks(unittest.TestCase):
         self.assertIn('python3 -I tools/check_code.py --base "origin/$BASE_REF" --head HEAD', tb)
         spec = (ROOT / "docs/04-spec/16-ci-and-gates.md").read_text(encoding="utf-8")
         self.assertIn("tools/check_code.py", spec)
+
+    def fn_spans(self, src, via_code=False):
+        cp = runpy.run_path(str(ROOT / "tools/check_paths.py"))
+        lines = src.splitlines()
+        if via_code:
+            cc = runpy.run_path(str(ROOT / "tools/check_code.py"))
+            lines = cc["_strip_lines"](lines, "rs")
+            lines = [re.sub(r'^(\s*(?:pub(?:\([^)]*\))?\s+)?)extern\s+(?:"[^"]*"\s+)?(fn\b)',
+                            r'\1\2', x) for x in lines]
+        out = {}
+        for name, segs in cp["_fn_blocks"](lines).items():
+            out[name] = [(s, len(ls)) for s, ls, _t in segs]
+        return out
+
+    def crossline_lines(self):
+        return [
+            "fn write_models() {",
+            "    let text = format!(",
+            "        \"[models.fake]\\n\\",
+            "         key = {{ env = \\\"X\\\" }}\\n\\",
+            "         caps = {{ a = true }}\\n\",",
+            "    );",
+            "}",
+            "fn after_one() {",
+            "    let x = 1;",
+            "}",
+            "fn after_two() {",
+            "    let y = 2;",
+            "}",
+        ]
+
+    def test_crossline_string_keeps_functions_and_lengths(self):
+        src = "\n".join(self.crossline_lines())
+        for via_code in (False, True):
+            with self.subTest(via_code=via_code):
+                spans = self.fn_spans(src, via_code=via_code)
+                self.assertEqual(spans.get("write_models"), [(0, 7)])
+                self.assertEqual(spans.get("after_one"), [(7, 3)])
+                self.assertEqual(spans.get("after_two"), [(10, 3)])
+        split = "\n".join(["fn split_braces() {", '    let s = "a {{\\', 'b }";',
+                            "    let x = 1;", "}"])
+        self.assertEqual(self.fn_spans(split).get("split_braces"), [(0, 5)])
+
+    def test_swallowed_long_function_is_named(self):
+        lines = [
+            *self.crossline_lines()[:7],
+            "fn big_after_string() {",
+            *["    let x = 1;"] * 99,
+            "}",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            commit(tmp, "crates/a/src/a.rs", "\n".join(lines) + "\n")
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn(f"crates/a/src/a.rs:{len(lines) - 101 + 1}: function too long", r.stdout)
+
+    def test_bc_prefixed_raw_strings_keep_function_lengths(self):
+        for prefix in ("b", "c"):
+            with self.subTest(prefix=prefix):
+                head = '    let prefix = ' + prefix + 'r#"{"jsonrpc":"2.0","id":1,"result":""#;'
+                suffix = '    let suffix = ' + prefix + 'r#""}}"#;'
+                lines = ["fn raw_prefix() {", head, suffix, *["    let x = 1;"] * 16,
+                         "}", "fn after_raw() {", "    let y = 2;", "}"]
+                spans = self.fn_spans("\n".join(lines))
+                self.assertEqual(spans.get("raw_prefix"), [(0, 20)])
+                self.assertEqual(spans.get("after_raw"), [(20, 3)])
 
 
 if __name__ == "__main__":
