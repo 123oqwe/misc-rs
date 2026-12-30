@@ -901,7 +901,13 @@ def cheap_steps_errors(root, stage):
                     candidate = _commit_of(doc)
                     break
     docs, errors, _nd, _ts = _raw_stage_evidence(root, stage_dir, stage, candidate)
-    return _cheap_steps_report(root, stage, stage_dir, candidate, docs, errors)
+    out = _cheap_steps_report(root, stage, stage_dir, candidate, docs, errors)
+    ga = _audit_mod()
+    errs = ga.step4_errors(root, stage_dir, stage, candidate, docs.get("audit.json", (None, ""))[0])[0] if ga else ()
+    for msg in errs:
+        text = msg if msg.startswith("step ") else f"step 4: {msg}"
+        if text not in out: out.append(text)
+    return out
 
 if __name__ == "__main__":
     sys.exit(main())

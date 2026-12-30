@@ -344,19 +344,31 @@ class GateAuditChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp) / "repo"
             root.mkdir()
+            subprocess.run(["git", "init", "-b", "main"], cwd=root, check=True, capture_output=True)
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t", "commit",
+                            "--allow-empty", "-m", "base"], cwd=root, check=True, capture_output=True)
+            base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, check=True,
+                                  capture_output=True, text=True).stdout.strip()
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t", "commit",
+                            "--allow-empty", "-m", "candidate"], cwd=root, check=True, capture_output=True)
+            cand = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, check=True,
+                                  capture_output=True, text=True).stdout.strip()
             fake = pathlib.Path(tmp) / "bin"
             fake.mkdir()
+            called = pathlib.Path(tmp) / "gh-called"
             gh = fake / "gh"
-            gh.write_text("#!/bin/sh\necho 'gh failed' >&2\nexit 1\n", encoding="utf-8")
+            gh.write_text("#!/bin/sh\nprintf called > " + str(called) + "\necho 'gh failed' >&2\nexit 1\n",
+                          encoding="utf-8")
             gh.chmod(0o755)
             env = dict(os.environ, PATH=str(fake) + os.pathsep + os.environ.get("PATH", ""),
                        GH_REPO="owner/repo", GITHUB_REPOSITORY="owner/repo", GH_TOKEN="tok")
             out = root / "nightly.json"
             proc = subprocess.run(
                 [sys.executable, "-I", str(TOOLS / "gate.py"), "nightly", "--stage", "1",
-                 "--root", str(root), "--commit", SHA, "--from", OTHER, "--out", str(out)],
+                 "--root", str(root), "--commit", cand, "--from", base, "--out", str(out)],
                 cwd=root, env=env, capture_output=True, text=True)
             self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertTrue(called.exists(), "fake gh was not called")
             self.assertFalse(out.exists())
             leftovers = [p.name for p in root.iterdir() if p.name.startswith("nightly")]
             self.assertEqual(leftovers, [])
@@ -387,7 +399,16 @@ class GateAuditChecks(unittest.TestCase):
                 "elif '/actions/runs/9001/jobs' in ep:\n"
                 "    print(json.dumps({'jobs': [{'name': 'explore', 'conclusion': 'success'}]}))\n"
                 "elif '/actions/runs/9001/artifacts' in ep:\n"
-                "    print(json.dumps({'artifacts': []}))\n"
+                "    print(json.dumps({'artifacts': [\n"
+                "        {'id': 1, 'name': 'nightly-audit-ubuntu-24.04'},\n"
+                "        {'id': 2, 'name': 'nightly-audit-macos-15'},\n"
+                "        {'id': 3, 'name': 'nightly-audit-windows-2025'}]}))\n"
+                "elif '/actions/artifacts/' in ep:\n"
+                "    import io, zipfile, sys\n"
+                "    b = io.BytesIO()\n"
+                "    with zipfile.ZipFile(b, 'w') as z:\n"
+                "        z.writestr('a.json', json.dumps({'needs_review': []}))\n"
+                "    sys.stdout.buffer.write(b.getvalue())\n"
                 "else:\n"
                 "    print('{}')\n" % cand,
                 encoding="utf-8",
@@ -571,6 +592,14 @@ class GateAuditChecks(unittest.TestCase):
                 {"name": "faults", "conclusion": "success"},
             ]}
             orig = mod._gh_json
+            orig_bytes = mod._gh_bytes
+            z = io.BytesIO()
+            with zipfile.ZipFile(z, "w") as archive:
+                archive.writestr("a.json", json.dumps({"needs_review": []}))
+            artifacts = {"artifacts": [
+                {"id": 1, "name": "nightly-audit-ubuntu-24.04"},
+                {"id": 2, "name": "nightly-audit-macos-15"},
+                {"id": 3, "name": "nightly-audit-windows-2025"}]}
 
             def fake(root_arg, repo, endpoint, timeout=60):
                 if endpoint.startswith("actions/workflows/nightly.yml/runs"):
@@ -578,14 +607,15 @@ class GateAuditChecks(unittest.TestCase):
                 if endpoint.startswith("actions/runs/9001/jobs") or endpoint.startswith("actions/runs/9002/jobs"):
                     return jobs, ""
                 if "/artifacts" in endpoint:
-                    return {"artifacts": []}, ""
+                    return artifacts, ""
                 return None, "unexpected endpoint " + endpoint
 
             mod._gh_json = fake
+            mod._gh_bytes = lambda *a, **k: (z.getvalue(), "")
             try:
                 doc, err = mod.build_nightly(root, "4", cand, base, "owner/repo")
             finally:
-                mod._gh_json = orig
+                mod._gh_json, mod._gh_bytes = orig, orig_bytes
             self.assertEqual(err, "")
             rows = {r["run"]: r for r in doc["runs"]}
             self.assertFalse(rows[9001]["walk_due"])

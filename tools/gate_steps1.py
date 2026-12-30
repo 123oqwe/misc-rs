@@ -12,6 +12,29 @@ from gate_release import (DRILL_FILES, _git
 from gate_steps2 import (_no_mutants_messages, _verdicts_doc, _verdicts_entries
 )
 
+_PYTEST_WORDS = {
+    "PASSED": "pass", "XFAIL": "pass", "FAILED": "fail", "ERROR": "fail",
+    "XPASS": "fail", "SKIPPED": "skipped",
+}
+_PYTEST_RANK = {"PASSED": 0, "XFAIL": 0, "SKIPPED": 1, "FAILED": 2, "ERROR": 2, "XPASS": 2}
+
+def pytest_outcome_state(rest):
+    words = re.findall(r"(?<=\s)(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)(?=\s|$)", rest)
+    if not words:
+        return None
+    worst = max(words, key=lambda w: _PYTEST_RANK[w])
+    rem = re.sub(r"(?<=\s)(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)(?=\s|$)", " ", rest)
+    prev = None
+    while rem != prev:
+        prev = rem
+        rem = re.sub(r"\([^()]*\)", " ", rem)
+        rem = re.sub(r"\[[^\[\]]*\]", " ", rem)
+        rem = re.sub(r"\bin\s+\d+(?:\.\d+)?s\b", " ", rem)
+        rem = re.sub(r"\b\d+(?:\.\d+)?s\b", " ", rem)
+    if rem.strip() and not rest.lstrip().startswith(("[" , "FAILED")):
+        return None
+    return _PYTEST_WORDS[worst]
+
 def _parse_test_log_entries(text):
     entries = []
     status = {}
@@ -71,18 +94,34 @@ def _parse_test_log_entries(text):
             last = [(prog, name)]
             current = []
             continue
-        m = re.match(r"^(\S+\.py)::([\w.\[\]:-]+)\s+(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)\b", line)
+        m = re.match(r"^\s*(\S+\.py)::([^\s\[]+)", line)
         if m:
             tail = m.group(2).rsplit("::", 1)[-1]
-            state = {"PASSED": "pass", "XFAIL": "pass", "FAILED": "fail", "ERROR": "fail", "XPASS": "fail", "SKIPPED": "skipped"}[m.group(3)]
+            rest = line[m.end():]
+            state = pytest_outcome_state(rest)
+            if state is None:
+                only = rest.strip()
+                prev = None
+                while only != prev:
+                    prev = only
+                    only = re.sub(r"\[[^\[\]]*\]", "", only)
+                if not only.strip():
+                    continue
+                entries.append(("", "__unrecognized__", line.strip()))
+                continue
             record(m.group(1), tail, state)
             last = [(m.group(1), tail)]
             current = []
             continue
-        m = re.match(r"^FAILED\s+(\S+\.py)::([\w.\[\]:-]+)\b", line)
+        m = re.match(r"^\s*FAILED\s+(\S+\.py)::([^\s\[]+)", line)
         if m:
             tail = m.group(2).rsplit("::", 1)[-1]
-            record(m.group(1), tail, "fail")
+            rest = line[m.end():]
+            state = pytest_outcome_state(" FAILED " + rest.lstrip())
+            if state is None:
+                entries.append(("", "__unrecognized__", line.strip()))
+                continue
+            record(m.group(1), tail, state)
             last = [(m.group(1), tail)]
             current = []
             continue
@@ -100,13 +139,18 @@ def _parse_test_log_entries(text):
             record("", m.group(1), state)
             last = [("", m.group(1))]
             current = []
+            continue
+        if (re.match(r"^\s*\S+\.py::", line)
+                and re.search(r"\b(?:PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)\b", line)):
+            entries.append(("", "__unrecognized__", line.strip()))
     return status, entries
 def _parse_test_log(text):
     return _parse_test_log_entries(text)[0]
 def _entries_state(entries, fn, paths=None):
     states = []
     for prog, name, state in entries:
-        if not _fn_matches(name, fn):
+        clean = re.sub(r"\[[^\]]*\]$", "", str(name))
+        if not _fn_matches(clean, fn):
             continue
         if paths and not any(_prog_matches(prog, path) for path in paths):
             continue
@@ -238,6 +282,9 @@ def _ev_step1(root, stage_dir, stage, candidate, ctx):
             docs[f"{sysname}.json"] = ({"commit": candidate, "run": meta.get("run"), "result": "fail", "message": f"{sysname}: raw output is empty", "scenes": {}}, "")
             continue
         statuses, entries = _parse_test_log_entries(raw_text)
+        for _prog, name, raw_line in entries:
+            if name == "__unrecognized__":
+                errors.append((1, f"{sysname}: 认不得的行: {raw_line}"))
         test_status[sysname] = statuses
         test_entries[sysname] = entries
         if sysname == "linux":
@@ -254,6 +301,10 @@ def _ev_step1(root, stage_dir, stage, candidate, ctx):
                         python_status = {"__error__": "fail"}
                     elif ptext.strip():
                         python_status, python_entries = _parse_test_log_entries(ptext)
+                        for _prog, name, raw_line in python_entries:
+                            if name == "__unrecognized__":
+                                errors.append((1, f"python: 认不得的行: {raw_line}"))
+                                python_status["__error__"] = "fail"
                         if pmeta.get("exit_code") != 0:
                             python_status["__error__"] = "fail"
             elif py_due:
@@ -503,6 +554,7 @@ def _step7_collect_runs(stage_dir, candidate, errors):
     perf_msg = []
     perf_logs = []
     perf_run_ids = []
+    indexed_metrics = []
     perf_metas = [stage_dir / f"step7-perf-{i}.meta.json" for i in range(1, 4)]
     for i, mpath in enumerate(perf_metas, 1):
         if not mpath.is_file():
@@ -538,6 +590,13 @@ def _step7_collect_runs(stage_dir, candidate, errors):
             perf_msg.append(f"run {i}: cannot read PERF values")
             continue
         perf_runs.append(metrics)
+        indexed_metrics.append((i, metrics))
+    if indexed_metrics:
+        all_keys = set().union(*(d.keys() for _i, d in indexed_metrics))
+        for run_no, metrics in indexed_metrics:
+            for key in sorted(all_keys - set(metrics)):
+                perf_ok = False
+                perf_msg.append(f"run {run_no}: missing {key}")
     return perf_runs, perf_ok, perf_msg, perf_logs, perf_run_ids
 
 

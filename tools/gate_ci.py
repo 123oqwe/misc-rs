@@ -312,6 +312,8 @@ def check_jobs_run(ci_text, event, os_true, sha, results, expected=None, pure_te
         errors.append("results: 提交号与要核的提交不同")
     attempt = results.get("run_attempt", 1)
     got = results.get("jobs", {})
+    if not isinstance(got, dict) or not got:
+        return errors + ["results: jobs is missing, empty, or not an object"]
     all_os = ["linux", "macos", "windows"]
     for name, info in sorted(table.items()):
         entry = got.get(name) or got.get({"cubic-review": "bot-review", "bot-review": "cubic-review"}.get(name, name))
