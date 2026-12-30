@@ -40,7 +40,7 @@
 | 补丁 | 位置 | 用例 | 断言原文（截断/稳定片段） |
 |---|---|---|---|
 | `fg1_early_green` | `tools/outer.py:1212` | `early_green_is_pointed_out` | `'green before its cards: "a" ... Is the check too loose?' not found in ...` |
-| `fg2_block_state` | `tools/outer.py:2033` | `block_status_is_written_on_main` | `'state=pending' not found in` |
+| `fg2_block_state` | `tools/outer.py:2279` | `block_status_is_written_on_main` | `'state=pending' not found in` |
 | `fg3_turns_green` | `tools/plan.py:1662` | `card_text_lists_what_it_turns_green` | `'turns_green' not found in ...` |
 | `fg4_later_batch` | `tools/plan.py:432` | `later_batch_does_not_wait_for_a_file` | `'P15-X06' not found in {'P15-G05'}` |
 | `fg5_next_order` | `tools/plan.py:1524` | `next_requires_merged_parents` | `2 not less than 0` |

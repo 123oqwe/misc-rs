@@ -50,7 +50,7 @@
     {
       "id": "fg2_block_state",
       "file": "tools/outer.py",
-      "line": 2033,
+      "line": 2279,
       "reject": false,
       "cases": [
         "block_status_is_written_on_main"
