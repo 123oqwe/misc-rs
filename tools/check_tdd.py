@@ -99,25 +99,25 @@ def _py_call_name(n):
         return f"{base}.{n.attr}" if base else n.attr
     return ""
 
+# 只记顶层/类里的方法，里层函数不记到方法头上
 def _bad_py_calls(src):
     try:
         tree = ast.parse(src)
     except (SyntaxError, ValueError):
         return set()
-    bad = set()
     def hits(node):
         for x in ast.walk(node):
             if isinstance(x, ast.Call):
                 parts = _py_call_name(x.func).split(".")
-                if "setattr" in parts or "patch" in parts:
+                if "setattr" in parts or "delattr" in parts or "patch" in parts:
                     return True
         return False
+    bad = set()
     def walk(body, scope):
         for n in body:
             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 if hits(n):
                     bad.add((scope, n.name))
-                walk(n.body, scope)
             elif isinstance(n, ast.ClassDef):
                 if hits(n):
                     bad.add((scope, n.name))

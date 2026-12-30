@@ -11816,7 +11816,7 @@ class P413BaitChecks(unittest.TestCase):
             ("test raise SystemExit(0)", "", "def test_a():\n    raise SystemExit(0)\n", 0),
             ("with assertRaises SystemExit 0", "", "import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        with self.assertRaises(SystemExit):\n            raise SystemExit(0)\n", 0),
             ("except SystemExit 0", "", "try:\n    raise SystemExit(0)\nexcept SystemExit:\n    pass\ndef test_a(): pass\n", 0),
-            ("os._exit inside test", "", "import os\ndef test_a():\n    os._exit(0)\n", 0),
+            ("os._exit inside test", "", "import os\ndef test_a():\n    os._exit(0)\n", 1),
         ]
         for name, old, new, red in cases:
             out = self.g(old, new, (), False, True, False, path='tools/tests/test_x.py')
@@ -11864,7 +11864,7 @@ class P413BaitChecks(unittest.TestCase):
             self.assertEqual(bool(out), bool(red), (name, out))
         rust = [
             ('moved test changed + decoy', 'mod a {\n#[test]\nfn t() {\nlet w = 1;\nassert_eq!(f(), w);\n}\n}\n', 'mod m {\n#[test]\nfn t() {\nlet w = 2;\nassert_eq!(f(), w);\n}\n}\nmod z {\n#[test]\nfn t() {\nlet w = 1;\nassert_eq!(f(), w);\n}\n}\n', 1),
-            ('moved const changed + decoy', 'mod a {\nconst W: i32 = 1;\n}\n', 'mod m {\nconst W: i32 = 2;\n}\nmod z {\nconst W: i32 = 1;\n}\n', 1),
+            ('moved const changed + decoy', 'mod a {\nconst W: i32 = 1;\n}\n', 'mod a {\n}\nmod m {\nconst W: i32 = 2;\n}\nmod z {\nconst W: i32 = 1;\n}\n', 1),
             ('moved const unchanged', 'mod a {\nconst W: i32 = 1;\n#[test]\nfn t() {\nlet w = 1;\n}\n}\n', 'mod a {\n#[test]\nfn keep() {}\n}\nmod m {\nconst W: i32 = 1;\n#[test]\nfn t() {\nlet w = 1;\n}\n}\n', 0),
             ('cfg feature decoy', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n43\n}\n#[cfg(feature = "x")]\nfn want() -> i32 {\n42\n}\n', 1),
             ('cfg_attr nested never built', '#[test]\nfn t() {}\n', '#[cfg_attr(any(all(unix), windows), cfg(any()))]\n#[test]\nfn t() {}\n', 1),
