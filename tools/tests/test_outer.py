@@ -2908,5 +2908,21 @@ class X49Round3Checks(unittest.TestCase):
             self.assertNotEqual(text, nightly)
             self.assertGreater(len(mod["provenance_errors"](text, release)), len(orig))
 
+
+    def test_nightly_suite_failure_and_defaults_shell_checked(self):
+        mod = _load(GATE)
+        nightly = NIGHTLY.read_text(encoding="utf-8")
+        release = (REPO / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        orig = mod["provenance_errors"](nightly, release)
+        suite = '|| echo "OA_SUITE_RED=yes" >> "$GITHUB_ENV"'
+        dropped = nightly.replace(' ' + suite, '', 1).replace(
+            '      - name: three-system full suite\n        run:',
+            '      - name: three-system full suite\n        continue-on-error: true\n        run:', 1)
+        self.assertNotEqual(dropped, nightly)
+        self.assertGreater(len(mod["provenance_errors"](dropped, release)), len(orig))
+        shell = nightly.replace('defaults:\n  run:\n    shell: bash', 'defaults:\n  run:\n    shell: bash {0}', 1)
+        self.assertNotEqual(shell, nightly)
+        self.assertGreater(len(mod["provenance_errors"](shell, release)), len(orig))
+
 if __name__ == "__main__":
     unittest.main()

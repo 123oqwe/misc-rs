@@ -736,6 +736,7 @@ def provenance_errors(nightly_text, release_text):
     for label, text in (("nightly.yml", clean_nightly), ("release.yml", clean_release)):
         if re.search(r"vars\.[A-Z0-9_]*RUNNER\b", text):
             errors.append(f"{label}: 读了执行机变量")
+        if label == "nightly.yml" and re.search(r"(?m)^[ \t]*shell:(?![ \t]*bash[ \t]*$)", text): errors.append(f"{label}: shell 必须正好是 bash")
     clean_prefix, clean_blocks = _nightly_jobs(clean_nightly)
     raw_prefix, raw_blocks = _nightly_jobs(nightly_text)
     if _has_secret_usage("\n".join(raw_prefix)):
@@ -750,8 +751,8 @@ def provenance_errors(nightly_text, release_text):
             for si, step in enumerate(steps):
                 if not _run_contains(step, "cargo nextest run --workspace --all-targets"):
                     continue
-                if any(re.match(r"^\s*(?:-\s+)?if:", l) for l in step):
-                    errors.append(f"nightly.yml: {key} 的全套测试步骤带了 if: 只在一个系统上跑")
+                if any(re.match(r"^\s*(?:-\s+)?(?:if:|continue-on-error:\s*true)", l) for l in step) or not any("OA_SUITE_RED=yes" in l for l in step):
+                    errors.append(f"nightly.yml: {key} 的全套测试步骤带了 if:/continue-on-error 或没记下失败")
                     continue
                 if any("OA_SUITE_RED=yes" in l for l in step):
                     guard = next((st for st in steps[si + 1:] if [re.sub(r"\s+#.*$", "", l.strip()) for l in st if l.strip() and not l.strip().startswith("#")] == ['- name: outer.py gate (nightly)', 'run: |', 'if [ "${{ matrix.os }}" = "macos-15" ]; then sys=macos; elif [ "${{ matrix.os }}" = "windows-2025" ]; then sys=windows; else sys=linux; fi', 'python3 -I tools/outer.py gate --on nightly --runner-os "$sys" --results "$RUNNER_TEMP/junit-nightly" --seam-log "$OA_SEAM_LOG"', '[ "${OA_SUITE_RED:-no}" = no ]']), None)
