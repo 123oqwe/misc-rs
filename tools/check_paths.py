@@ -1006,7 +1006,7 @@ def check_labels(root, head):
             pass
     if not pr:
         return errors, valid, seen
-    repo = os.environ.get("GITHUB_REPOSITORY") or "123oqwe/openagent"
+    repo = os.environ.get("GITHUB_REPOSITORY") or "123oqwe/misc-rs"
     owner = repo.split("/", 1)[0]
     head_sha = gout(root, "rev-parse", head).strip()
     commit_ts = int(gout(root, "log", "-1", "--format=%ct", head).strip())

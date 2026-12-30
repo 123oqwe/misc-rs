@@ -11630,6 +11630,8 @@ class Debts2Checks(unittest.TestCase):
             fix["edits"] = ["tools/plan.py"]
             p.write_text(json.dumps({"tasks": [fix]}, ensure_ascii=False), encoding="utf-8")
             r2 = run_plan(root, "check")
+            self.assertEqual(r2.returncode, 1, r2.stdout + r2.stderr)
+            self.assertIn("check_how: 缺挑战 P15-L90", r2.stdout + r2.stderr)
             self.assertNotIn("搜不到", r2.stdout + r2.stderr)
 
 
