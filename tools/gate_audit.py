@@ -324,10 +324,10 @@ def _review_item_errors(item, where, need_system):
     if not isinstance(item.get("id"), str) or not item["id"].strip():
         errs.append(f"{where}: bad id")
     system = item.get("system")
-    if (system is not None or need_system) and (not isinstance(system, str) or system not in SYSTEMS):
+    if ("system" in item or need_system) and (not isinstance(system, str) or system not in SYSTEMS):
         errs.append(f"{where}: bad system")
     req = item.get("request")
-    if req is not None and not isinstance(req, dict):
+    if "request" in item and not isinstance(req, dict):
         errs.append(f"{where}: request is not an object")
     elif isinstance(req, dict):
         for key in ("method", "what", "path", "url"):
@@ -420,10 +420,12 @@ def _check_nightly_run(run, idx, verdicts, top_commit, candidate, stage, last_gr
         errors.append(f"nightly.json: run {rid} walk_due is not a boolean")
     if "created_at" in run and not _ts(run.get("created_at")):
         errors.append(f"nightly.json: run {rid} created_at is not a timestamp")
-    if "conclusion" in run and not _conclusion_ok(run.get("conclusion")):
+    concl = run.get("conclusion")
+    if "conclusion" in run and (not isinstance(concl, str) or not _conclusion_ok(concl)):
         errors.append(f"nightly.json: run {rid} conclusion is not a run conclusion")
     if run.get("skip") is True and (not commit or commit != last_green):
-        errors.append(f"nightly: run {rid} says skip but {commit[:7] or commit} is not the last green commit")
+        shown = commit[:7] if isinstance(commit, str) else str(commit)
+        errors.append(f"nightly: run {rid} says skip but {shown} is not the last green commit")
     if run.get("skip") is not True:
         by_key = _run_jobs_by_key(run)
         need_walk = STAGE_RANK.get(str(stage), 0) >= STAGE_RANK.get("4", 5)
@@ -784,7 +786,7 @@ def _run_jobs(root, repo, run_id):
             return None, f"nightly: run {run_id} jobs: bad job row {idx}"
         name = row["name"].strip()
         status = row.get("status")
-        if status is not None and not _status_ok(status):
+        if "status" in row and not _status_ok(status):
             return None, f"nightly: run {run_id} job {name}: bad status"
         conclusion = row.get("conclusion")
         if conclusion is None and status is None:
@@ -845,11 +847,11 @@ def _run_reviews(root, repo, run_id):
         if not isinstance(art, dict) or not isinstance(art.get("name"), str) or not art["name"].strip():
             return None, f"nightly: run {run_id} artifacts: bad artifact row {idx}"
         name = art["name"].strip()
-        if "audit" not in name.lower():
-            continue
         aid = art.get("id")
         if not _pos_int(aid):
             return None, f"nightly: run {run_id} artifact {name}: {'missing id' if aid is None else 'bad id'}"
+        if "audit" not in name.lower():
+            continue
         zdata, zerr = _gh_bytes(root, repo, f"actions/artifacts/{aid}/zip")
         if zerr:
             return None, zerr
