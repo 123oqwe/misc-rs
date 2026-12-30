@@ -344,7 +344,7 @@ def _step1_scene_states(root, scene_info, sysname, statuses, entries, python_ent
     else:
         scenes = {str(k): str(v) for k, v in statuses.items() if "::" not in str(k)}
         scene_pass = all(str(v) == "pass" for v in scenes.values()) if scenes else False
-        return scenes, not_run_entries, scene_pass
+    return scenes, not_run_entries, scene_pass
 
 
 def _ev_step1(root, stage_dir, stage, candidate, ctx):
@@ -699,72 +699,156 @@ def _ev_step6(root, stage, stage_dir, candidate, ctx):
             "message": "; ".join(mut_msgs)[-1500:],
             "survivors": survivors,
         }, "")
+def _perf_metrics_from_lines(lines):
+    metrics = {}
+    for line in lines:
+        parts = line.split()
+        label = parts[1] if len(parts) > 1 else "perf"
+        config = []
+        measured = []
+        for tok in parts[2:]:
+            if "=" not in tok:
+                continue
+            k, v = tok.split("=", 1)
+            if (k == "ms" or k.endswith("_ms") or k.endswith("_s") or k.endswith("_mb") or k.startswith("us_per_") or k.startswith("copies_per_")
+                    or k.startswith("copy_bytes_per_")):
+                measured.append((k, v))
+            else:
+                config.append(tok)
+        bracket = f"[{','.join(config)}]" if config else ""
+        for k, v in measured:
+            try:
+                val = float(v)
+            except ValueError:
+                continue
+            key = f"{label}{bracket}.{k}"
+            metrics[key] = max(metrics[key], val) if key in metrics else val
+    return metrics
+
+def _step7_collect_runs(stage_dir, candidate, errors):
+    perf_runs = []
+    perf_ok = True
+    perf_msg = []
+    perf_logs = []
+    perf_run_ids = []
+    perf_metas = [stage_dir / f"step7-perf-{i}.meta.json" for i in range(1, 4)]
+    for i, mpath in enumerate(perf_metas, 1):
+        if not mpath.is_file():
+            perf_ok = False
+            perf_msg.append(f"run {i}: no result")
+            continue
+        meta = _meta_load(mpath)
+        if not _meta_common(meta, candidate, 7, f"perf run {i}", errors):
+            perf_ok = False
+            perf_msg.append(f"run {i}: meta is not readable")
+            continue
+        if meta.get("run") not in (None, ""):
+            perf_run_ids.append(str(meta.get("run")))
+        raw_text, _ = _meta_raw_text(stage_dir, meta, f"step7-perf-{i}.raw.log")
+        if raw_text is None or not raw_text.strip():
+            errors.append((7, f"perf: run {i}: raw output missing"))
+            perf_ok = False
+            perf_msg.append(f"run {i}: raw output missing")
+            continue
+        perf_logs.append(raw_text)
+        lines = [l for l in raw_text.splitlines() if l.startswith("PERF ")]
+        if not lines:
+            perf_ok = False
+            perf_msg.append(f"run {i}: no PERF lines")
+            continue
+        if meta.get("exit_code") != 0:
+            perf_ok = False
+            perf_msg.append(f"run {i}: exited {meta.get('exit_code')}")
+            continue
+        metrics = _perf_metrics_from_lines(lines)
+        if not metrics:
+            perf_ok = False
+            perf_msg.append(f"run {i}: cannot read PERF values")
+            continue
+        perf_runs.append(metrics)
+    return perf_runs, perf_ok, perf_msg, perf_logs, perf_run_ids
+
+def _step7_baseline(root, stage, med, perf_ok, perf_msg):
+    prev_map = {"1": None, "2A": "1", "2B": "2A", "3": "2B", "4": "3", "A": "4", "B": "A"}
+    prev_batch = prev_map.get(stage)
+    baseline_note = "没有基线"
+    baseline_missing = True
+    slowdown = None
+    reason = ""
+    lines_toml = pathlib.Path(root) / "docs" / "perf" / "lines.toml"
+    if prev_batch is not None and lines_toml.is_file():
+        try:
+            tdoc = _toml(lines_toml)
+            def section_for(name):
+                for key in (name, f"batch_{name}", f"stage_{name}"):
+                    sec = tdoc.get(key)
+                    if isinstance(sec, dict):
+                        return sec
+                for parent in ("batch", "batches", "stages"):
+                    sub = tdoc.get(parent)
+                    if isinstance(sub, dict) and isinstance(sub.get(name), dict):
+                        return sub[name]
+                return None
+            prev_sec = section_for(prev_batch)
+            if isinstance(prev_sec, dict):
+                base = prev_sec.get("metrics") if isinstance(prev_sec.get("metrics"), dict) else prev_sec
+                pct = []
+                for k in sorted(base):
+                    if isinstance(base.get(k), (int, float)) and k not in med:
+                        perf_ok = False
+                        perf_msg.append(f"missing metric from baseline: {k}")
+                for k, v in med.items():
+                    if isinstance(base.get(k), (int, float)) and base.get(k) > 0:
+                        pct.append((v - base.get(k)) / base.get(k) * 100.0)
+                if pct:
+                    slowdown = max(pct)
+                    baseline_missing = False
+                    baseline_note = f"compared with batch {prev_batch}"
+            cur_sec = section_for(stage)
+            if isinstance(cur_sec, dict) and isinstance(cur_sec.get("reason"), str):
+                reason = cur_sec["reason"].strip()
+        except Exception as exc:
+            baseline_note = "没有基线"
+            baseline_missing = True
+    elif prev_batch is None:
+        baseline_note = "没有基线"
+        baseline_missing = True
+    return baseline_note, baseline_missing, slowdown, reason, perf_ok
+
+def _step7_ux(stage, perf_logs):
+    ux = {}
+    observations = {}
+    due_ux = UX_BY_STAGE.get(stage, [])
+    all_ok = True
+    for key in due_ux:
+        findings = []
+        for run_no, text in enumerate(perf_logs, 1):
+            matches = [line.strip() for line in text.splitlines() if re.search(r"(?<![A-Za-z0-9_])" + re.escape(key) + r"(?![A-Za-z0-9_])", line)]
+            if not matches:
+                findings.append(("fail", f"run {run_no}: no {key} line"))
+                continue
+            for line in matches:
+                low = line.lower()
+                if re.search(r"(?<![a-z0-9_])(fail|failed|failure|error)(?![a-z0-9_])", low):
+                    findings.append(("fail", line))
+                elif re.search(r"(?<![a-z0-9_])(pass|passed|ok|success|green)(?![a-z0-9_])", low):
+                    findings.append(("pass", line))
+                else:
+                    findings.append(("fail", line))
+        ok = bool(findings) and all(state == "pass" for state, _line in findings)
+        ux[key] = "pass" if ok else "fail"
+        obs = "; ".join(line[:300] for _state, line in findings if line)
+        observations[key] = obs if obs else f"no {key} observation recorded"
+        if not ok:
+            all_ok = False
+    return ux, observations, all_ok
+
 def _ev_step7(root, stage, stage_dir, candidate, ctx):
     docs, errors = ctx["docs"], ctx["errors"]
     # step 7 perf 3 runs
     perf_metas = [stage_dir / f"step7-perf-{i}.meta.json" for i in range(1, 4)]
     if any(p.is_file() for p in perf_metas):
-        perf_runs = []
-        perf_ok = True
-        perf_msg = []
-        perf_logs = []
-        perf_run_ids = []
-        for i, mpath in enumerate(perf_metas, 1):
-            if not mpath.is_file():
-                perf_ok = False
-                perf_msg.append(f"run {i}: no result")
-                continue
-            meta = _meta_load(mpath)
-            if not _meta_common(meta, candidate, 7, f"perf run {i}", errors):
-                perf_ok = False
-                perf_msg.append(f"run {i}: meta is not readable")
-                continue
-            if meta.get("run") not in (None, ""):
-                perf_run_ids.append(str(meta.get("run")))
-            raw_text, _ = _meta_raw_text(stage_dir, meta, f"step7-perf-{i}.raw.log")
-            if raw_text is None or not raw_text.strip():
-                errors.append((7, f"perf: run {i}: raw output missing"))
-                perf_ok = False
-                perf_msg.append(f"run {i}: raw output missing")
-                continue
-            perf_logs.append(raw_text)
-            lines = [l for l in raw_text.splitlines() if l.startswith("PERF ")]
-            if not lines:
-                perf_ok = False
-                perf_msg.append(f"run {i}: no PERF lines")
-                continue
-            if meta.get("exit_code") != 0:
-                perf_ok = False
-                perf_msg.append(f"run {i}: exited {meta.get('exit_code')}")
-                continue
-            metrics = {}
-            for line in lines:
-                parts = line.split()
-                label = parts[1] if len(parts) > 1 else "perf"
-                config = []
-                measured = []
-                for tok in parts[2:]:
-                    if "=" not in tok:
-                        continue
-                    k, v = tok.split("=", 1)
-                    if (k == "ms" or k.endswith("_ms") or k.endswith("_s") or k.endswith("_mb") or k.startswith("us_per_") or k.startswith("copies_per_")
-                            or k.startswith("copy_bytes_per_")):
-                        measured.append((k, v))
-                    else:
-                        config.append(tok)
-                bracket = f"[{','.join(config)}]" if config else ""
-                for k, v in measured:
-                    try:
-                        val = float(v)
-                    except ValueError:
-                        continue
-                    key = f"{label}{bracket}.{k}"
-                    metrics[key] = max(metrics[key], val) if key in metrics else val
-            if not metrics:
-                perf_ok = False
-                perf_msg.append(f"run {i}: cannot read PERF values")
-                continue
-            perf_runs.append(metrics)
+        perf_runs, perf_ok, perf_msg, perf_logs, perf_run_ids = _step7_collect_runs(stage_dir, candidate, errors)
         med = {}
         if perf_runs:
             keys = set().union(*(d.keys() for d in perf_runs))
@@ -772,74 +856,11 @@ def _ev_step7(root, stage, stage_dir, candidate, ctx):
                 vals = sorted(d[k] for d in perf_runs if k in d)
                 if vals:
                     med[k] = vals[len(vals) // 2]
-        prev_map = {"1": None, "2A": "1", "2B": "2A", "3": "2B", "4": "3", "A": "4", "B": "A"}
-        prev_batch = prev_map.get(stage)
-        baseline_note = "没有基线"
-        baseline_missing = True
-        slowdown = None
-        reason = ""
-        lines_toml = pathlib.Path(root) / "docs" / "perf" / "lines.toml"
-        if prev_batch is not None and lines_toml.is_file():
-            try:
-                tdoc = _toml(lines_toml)
-                def section_for(name):
-                    for key in (name, f"batch_{name}", f"stage_{name}"):
-                        sec = tdoc.get(key)
-                        if isinstance(sec, dict):
-                            return sec
-                    for parent in ("batch", "batches", "stages"):
-                        sub = tdoc.get(parent)
-                        if isinstance(sub, dict) and isinstance(sub.get(name), dict):
-                            return sub[name]
-                    return None
-                prev_sec = section_for(prev_batch)
-                if isinstance(prev_sec, dict):
-                    base = prev_sec.get("metrics") if isinstance(prev_sec.get("metrics"), dict) else prev_sec
-                    pct = []
-                    for k in sorted(base):
-                        if isinstance(base.get(k), (int, float)) and k not in med:
-                            perf_ok = False
-                            perf_msg.append(f"missing metric from baseline: {k}")
-                    for k, v in med.items():
-                        if isinstance(base.get(k), (int, float)) and base.get(k) > 0:
-                            pct.append((v - base.get(k)) / base.get(k) * 100.0)
-                    if pct:
-                        slowdown = max(pct)
-                        baseline_missing = False
-                        baseline_note = f"compared with batch {prev_batch}"
-                cur_sec = section_for(stage)
-                if isinstance(cur_sec, dict) and isinstance(cur_sec.get("reason"), str):
-                    reason = cur_sec["reason"].strip()
-            except Exception as exc:
-                baseline_note = "没有基线"
-                baseline_missing = True
-        elif prev_batch is None:
-            baseline_note = "没有基线"
-            baseline_missing = True
-        ux = {}
-        observations = {}
-        due_ux = UX_BY_STAGE.get(stage, [])
-        for key in due_ux:
-            findings = []
-            for run_no, text in enumerate(perf_logs, 1):
-                matches = [line.strip() for line in text.splitlines() if re.search(r"(?<![A-Za-z0-9_])" + re.escape(key) + r"(?![A-Za-z0-9_])", line)]
-                if not matches:
-                    findings.append(("fail", f"run {run_no}: no {key} line"))
-                    continue
-                for line in matches:
-                    low = line.lower()
-                    if re.search(r"(?<![a-z0-9_])(fail|failed|failure|error)(?![a-z0-9_])", low):
-                        findings.append(("fail", line))
-                    elif re.search(r"(?<![a-z0-9_])(pass|passed|ok|success|green)(?![a-z0-9_])", low):
-                        findings.append(("pass", line))
-                    else:
-                        findings.append(("fail", line))
-            ok = bool(findings) and all(state == "pass" for state, _line in findings)
-            ux[key] = "pass" if ok else "fail"
-            obs = "; ".join(line[:300] for _state, line in findings if line)
-            observations[key] = obs if obs else f"no {key} observation recorded"
-            if not ok:
-                perf_ok = False
+        baseline_note, baseline_missing, slowdown, reason, perf_ok = _step7_baseline(
+            root, stage, med, perf_ok, perf_msg)
+        ux, observations, ux_ok = _step7_ux(stage, perf_logs)
+        if not ux_ok:
+            perf_ok = False
         docs["perf.json"] = ({ "commit": candidate, "run": perf_run_ids[0] if perf_run_ids else "", "result": "pass" if perf_ok else "fail",
             "message": "; ".join(perf_msg)[-2000:],
             "slowdown_percent": slowdown,
