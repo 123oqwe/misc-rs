@@ -259,8 +259,9 @@ class PlanNamesChecks(unittest.TestCase):
         self.assertNotIn(old_words, install)
         self.assertIn("一条命令装好", readme)
         self.assertIn("一条命令装好", install)
-        self.assertNotIn("github.com/123oqwe/openagent", readme)
-        self.assertNotIn("github.com/123oqwe/openagent", install)
+        old_repo = "123oqwe/" + "openagent"
+        self.assertNotIn(old_repo, readme)
+        self.assertNotIn(old_repo, install)
         self.assertIn("github.com/123oqwe/misc-rs", install)
 
     def test_existing_test_file_in_two_cards_is_duplicate(self):
