@@ -5,7 +5,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
-import unittest
+import unittest.mock
 
 TOOLS = pathlib.Path(__file__).resolve().parent.parent
 SHA = "a" * 40
@@ -279,8 +279,8 @@ class GateAuditFixChecks(unittest.TestCase):
             with self.subTest(inject=inject), tempfile.TemporaryDirectory() as tmp:
                 root = pathlib.Path(tmp) / "repo"
                 (root / "tools").mkdir(parents=True)
-                for name in ("gate.py", "gate_audit.py", "gate_nightly.py"):
-                    (root / "tools" / name).write_text((TOOLS / name).read_text(encoding="utf-8"), encoding="utf-8")
+                for _p in TOOLS.glob("gate*.py"):
+                    (root / "tools" / _p.name).write_text(_p.read_text(encoding="utf-8"), encoding="utf-8")
                 stage_dir = root / "target" / "gate" / "1"
                 stage_dir.mkdir(parents=True)
                 audit = audit_doc()
@@ -298,8 +298,10 @@ class GateAuditFixChecks(unittest.TestCase):
                     write_json(stage_dir / "step4-inject.meta.json", {"commit": SHA, "start": "2026-12-28T00:00:00Z",
                         "end": "2026-12-28T00:01:00Z", "exit_code": 1 if inject == "failed" else 0,
                         "raw": "step4-inject.raw.log"})
-                mod = runpy.run_path(str(root / "tools" / "gate.py"))
-                errors = mod["_stage_result_errors"](root, "1")[0]
+                with unittest.mock.patch.dict(sys.modules), unittest.mock.patch.object(sys, "path", list(sys.path)):
+                    [sys.modules.pop(_m, None) for _m in list(sys.modules) if _m.startswith("gate_")]
+                    mod = runpy.run_path(str(root / "tools" / "gate.py"))
+                    errors = mod["_stage_result_errors"](root, "1")[0]
                 step4 = [e for e in errors if e.startswith("step 4:")]
                 if want:
                     self.assertTrue(any(want in e for e in step4), step4)
@@ -375,6 +377,65 @@ class GateAuditFixChecks(unittest.TestCase):
                 mod._gh_json = orig
             self.assertIsNone(got)
             self.assertIn("bad created_at", err or "")
+
+
+
+    def test_validate_jobs_keeps_document_errors_with_rows(self):
+        import runpy
+        g = runpy.run_path(str(TOOLS / "gate.py"))
+        good_row = {"id": "J16", "status": "pass", "authorized": True, "disclosed": False,
+                    "commit": SHA, "package": "pkg", "criteria": "crit", "step": "9"}
+        base = {"commit": SHA, "package": "pkg", "criteria": "crit", "result": "pass",
+                "jobs": [good_row]}
+        cases = (
+            ("result is for another commit", dict(base, commit=OTHER), "result is for another commit"),
+            ("result fail", dict(base, result="fail", message="bad"), "bad"),
+            ("missing package", dict(base, package=""), "missing package"),
+            ("missing criteria", dict(base, criteria=""), "missing criteria"),
+        )
+        for label, doc, needle in cases:
+            with self.subTest(label=label):
+                errors = g["_validate_jobs"](doc, "1", SHA)[0]
+                self.assertTrue(any(needle in e for e in errors), errors)
+
+    def test_old_gate_top_level_names_are_all_visible(self):
+        import runpy
+        g = runpy.run_path(str(TOOLS / "gate.py"))
+        old_names = OLD_TOP_LEVEL_NAMES
+        missing = [name for name in old_names if name not in g]
+        self.assertEqual(missing, [])
+
+
+OLD_TOP_LEVEL_NAMES = ['BIG', 'B_ONLY_SCENES', 'DRILL_FILES', 'EXCLUDED_FILES', 'EXCLUDED_PREFIXES', 'GATE_SELFTEST_CLASSES',
+'GATE_STAGE_BY_VERSION', 'JOBS_PARITY', 'JUDGE_V1_SAMPLE', 'J_DUE_COUNTS', 'PACKAGES', 'PROGRESSIVE_ROWS',
+'REAL_EVIDENCE_FILES', 'RESULT_LABELS', 'SKIP_PARITY', 'SMALL', 'STAGES_ORDER', 'STAGE_FILES', 'STAGE_RANK',
+'UX_BY_STAGE', '_AUDIT_MOD', '_BOOTSTRAP_CACHE', '_REPO_OVERRIDE', '_acceptance_errors', '_accepted_status',
+'_artifact_id', '_audit_mod', '_bootstrap_module', '_branch_contains', '_ca_manifest', '_ca_marker_states',
+'_commit_of', '_disclosed_suites', '_display_name', '_due', '_due_scenes', '_ensure_commit', '_entries_state',
+'_ev_pending_gate', '_ev_step1', '_ev_step2', '_ev_step3', '_ev_step4', '_ev_step5', '_ev_step6', '_ev_step7',
+'_ev_step9', '_eval_runner', '_expand_tokens', '_expected_gate_app', '_field_valid', '_fn_matches',
+'_gate_candidate', '_gh', '_gh_api', '_gh_api_result', '_gh_bytes', '_git', '_git_text',
+'_github_expressions', '_has_commit', '_has_secret_usage', '_if_value', '_is_pass', '_issue_lookup',
+'_items_of', '_job_blocks', '_job_matrix_oses', '_job_parts', '_jobs_due', '_judge_due',
+'_last_nightly_segment', '_live_guard', '_load_artifacts_mapping', '_load_result', '_main_guarded',
+'_meta_common', '_meta_json_text', '_meta_load', '_meta_raw_text', '_model_recorded', '_mutant_critical',
+'_mutant_verdict_errors', '_nightly_jobs', '_no_mutants_messages', '_normalize_model', '_not_run_disclosure',
+'_parity_inspect', '_parse_duration_seconds', '_parse_finish_runs', '_parse_review', '_parse_slowdown',
+'_parse_tag', '_parse_test_log', '_parse_test_log_entries', '_parse_yaml_list', '_print_errors',
+'_prog_matches', '_progressive_due', '_progressive_raw_states', '_raw_row_passed', '_raw_stage_evidence',
+'_raw_text_status', '_read_acceptance', '_real_clock_ok', '_record_note_value', '_repo_name',
+'_review_file_errors', '_run_contains', '_run_recorded', '_scene_due_cases', '_secret_names',
+'_section_value', '_sections_ok', '_session_record_for', '_stage_index', '_stage_result_errors',
+'_stage_review_cards', '_step_for_name', '_steps', '_strip_yaml_comments', '_task_cards', '_toml', '_utc_now',
+'_validate_jobs', '_validate_judge', '_verdicts_doc', '_verdicts_entries', '_verdicts_map', 'argparse',
+'artifact_id_command', 'assign_slots', 'cheap_steps_errors', 'check_jobs_run', 'ci_jobs', 'collections',
+'compare_exports', 'compare_hosted', 'datetime', 'digest_lines', 'due_python_command', 'feature_tree',
+'fin_run_pass', 'gate_passed_errors', 'gate_stage_for_tag', 'importlib', 'io', 'job_manifest', 'json', 'main',
+'main_proof_errors', 'nextest_fail_fast_errors', 'normalize_ci', 'os', 'outer_eval_lines', 'packaged_paths',
+'pathlib', 'progressive_manifest', 'provenance_errors', 're', 'record_command', 'release_errors',
+'report_step_errors', 'requeue_after_removal', 'route_table', 'run_nextest', 'secrets_reachable',
+'selftest_command', 'session_record_command', 'set_repo_override', 'stage_report', 'subprocess', 'sys',
+'testkit_errors', 'threading', 'tree_digest', 'unchanged_errors', 'watch_offline', 'zipfile']
 
 
 if __name__ == "__main__":
