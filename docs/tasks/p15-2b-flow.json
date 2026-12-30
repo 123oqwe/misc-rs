@@ -11,7 +11,7 @@
    "size": "M",
    "what": "F-73 里的 `remove replace rewire`、`switch`，F-83 其余的，F-124 的另外三种操作",
    "owns": [],
-   "edits": ["crates/agent-flow/src/decide/patch.rs", "crates/agent-flow/tests/flow/patch.rs"],
+   "edits": ["crates/agent-flow/src/decide/patch.rs"],
    "tests": ["crates/agent-flow/tests/flow/patch_ops.rs"],
    "after": ["P15-F25"],
    "covers": ["GRA-06", "GRA-08", "GRA-10"],
@@ -52,7 +52,7 @@
    "red_cmd": "cargo nextest run -p agent-flow --test flow patch_ops:: patch::",
    "green_cmd": "cargo nextest run -p agent-flow --test flow patch_ops:: patch::",
    "benign": ["patch_then_two_releases_in_one_tx"],
-   "notes": "不写库。`decide.json` 里 `patch` 标 `2B` 的格子由 `patch_ops.rs` 的 `patch_vectors_batch_two` 跑；图里带 map、loop、flow 的那些要等 P15-F17、F24，归 P15-F20 的 `all_2b_vectors_match`。 `patch_then_two_releases_in_one_tx` 动手前就绿：`set`、`release` 批 1 已经做好，这里钉住“一个事务里先改图再放行”；写完以后把 `release` 改成看改图以前的状态，它要红。",
+   "notes": "不写库。造补丁的小函数在 `patch_ops.rs` 里自己写，不动 P15-F25 的 `patch.rs`。`decide.json` 里 `patch` 标 `2B` 的格子由 `patch_ops.rs` 的 `patch_vectors_batch_two` 跑；图里带 map、loop、flow 的那些要等 P15-F17、F24，归 P15-F20 的 `all_2b_vectors_match`。 `patch_then_two_releases_in_one_tx` 动手前就绿：`set`、`release` 批 1 已经做好，这里钉住“一个事务里先改图再放行”；写完以后把 `release` 改成看改图以前的状态，它要红。",
    "how": {"say": "任务跑到一半，能删步骤、整个换掉一步、改先后；做完又不受影响的都留着，别人刚改过的不会被盖掉。",
     "use": [
      {"card": "P15-F25", "name": "patch", "for": "查版本、在草稿上做、查整张新图、落 `patched` 的架子都在，只往里加三种操作"},
@@ -60,8 +60,7 @@
      {"card": "P15-F06", "name": "check", "for": "改完的整张图照它查，环、少了的步骤都由它报"},
      {"card": "P15-F02", "name": "decide.json", "for": "`patch` 标 `2B` 的样本，期望值是参考模型算的"}],
     "change": [
-     {"file": "crates/agent-flow/src/decide/patch.rs", "at": "patch", "to": "`remove replace rewire` 三支从“还没做”换成真的；`touched` 多认 `remove` 的 `ids`、`replace` 的 `node.id`、`rewire` 的 `id`；`switch` 原样写进 `patched`"},
-     {"file": "crates/agent-flow/tests/flow/patch.rs", "at": "造补丁的小函数", "to": "挪成 `patch_ops.rs` 也用得到的公共件；P15-F25 的断言一行不动"}],
+     {"file": "crates/agent-flow/src/decide/patch.rs", "at": "patch", "to": "`remove replace rewire` 三支从“还没做”换成真的；`touched` 多认 `remove` 的 `ids`、`replace` 的 `node.id`、`rewire` 的 `id`；`switch` 原样写进 `patched`"}],
     "write": [],
     "steps": [
      {"do": "`patch.rs` 加 `remove`：一次把 `ids` 全从草稿里拿掉，再改下游：`needs` 里点到被删步骤的，换成那一步自己的 `needs`（它的上游也在删，就接着往上找），去重、照原来的先后；下游是 any、at_least、还剩别的上游的，只去掉、不接。还有人用到它的输出，由 `check` 报在那一步头上，整份不改", "green": ["remove_keeps_order"]},
@@ -709,7 +708,7 @@
      {"card": "P15-F15", "name": "patch", "for": "五种改图操作，`base` 有新有旧地交"},
      {"crate": "proptest", "for": "出错时把那串数缩到最短；版本和用法照 `seeds`"}],
     "change": [
-     {"file": "crates/agent-flow/tests/common/world.rs", "at": "World", "to": "造图时多三种外层步骤；外面多几件事：改图、换模型、改验收、列表变了、带 `news`；`verify` 加 J16；另记一本“每步依据变没变”的账"}],
+     {"file": "crates/agent-flow/tests/common/world.rs", "at": "make_graph、next_event、verify", "to": "造图时多三种外层步骤；外面多几件事：改图、换模型、改验收、列表变了、带 `news`；`verify` 加 J16；另记一本“每步依据变没变”的账"}],
     "write": [],
     "steps": [
      {"do": "`world.rs`：取到 0 仍是最平常的（不改图、没有 map）。加 map、loop、子流程，加随机改图和 `news`，规划方有时改、有时不改、有时重发。`verify` 加 J16：收下的旧版补丁，和在收它以前照最新版重交的比，图要相同", "green": ["sim_graph_300_seeds_hold", "taken_stale_patch_equals_resubmitted"]},

@@ -1568,7 +1568,7 @@ fn before_read();                                                               
 
 **为什么**：一期一行一条，粘 20 行就变成 20 条消息。没用 `rustyline`：Windows 上要带 `clipboard-win`，许可证 BSL-1.0 不在名单里，也不能从外面叫醒；`reedline` 本来能（T15 后改用 `crossterm` 自己读键，见决定 0032）：“When the `AtomicBool` is set to `true` by an external thread, `Reedline::read_line()` will return `Signal::ExternalBreak` with the current buffer contents.”（https://docs.rs/reedline/0.53.0/reedline/struct.Reedline.html ）
 
-**现有代码**：`crates/agent-cli/src/interactive.rs:49-78` 循环，133-148 逐行读。**套用还是自己写**：试验 T15（`P15-D27`）定用自己写（`crossterm` 自己读键），`reedline` 只保留可选对照；五个平台用同一份，写进决定 0032。`LineInput` 的接口、历史文件的写法、P15-B38 的 16 条用例都不改。两份都不过，停下告诉 owner。理由：粘贴、插话是答应过的，库不行就换写法，不少做一样。
+**现有代码**：`crates/agent-cli/src/interactive.rs:49-78` 循环，133-148 逐行读。**套用还是自己写**：试验 T15（`P15-D27`）定用自己写（`crossterm` 自己读键），`reedline` 只保留可选对照；五个平台用同一份，写进决定 0032。`LineInput` 的接口、历史文件的写法、P15-B38 的 19 条用例都不改。两份都不过，停下告诉 owner。理由：粘贴、插话是答应过的，库不行就换写法，不少做一样。
 
 **怎么测**（`os_input_line.rs`，伪终端）：用例在 P15-B38；断电 `sigterm_restores_terminal`、`killed_with_a_queued_line_keeps_it_in_history`；不许误伤 `half_typed_text_survives_message`、`piped_stdin_unchanged`、`nothing_changes_until_you_type`。
 
@@ -1669,7 +1669,7 @@ pub async fn apply(rt: &Runtime, feed: Feed, now: &SessionPlan, next: SessionPla
 
 **现有代码**：等输入 `crates/agent-cli/src/interactive.rs:133-148`，逐条问 y/n 175-235 行；等停稳 `crates/agent-cli/src/feed.rs:380-445`，消息编号写死成空 176-193 行；那句拒绝 `crates/agent-runtime/src/effects/gate.rs:261-264`；价格 `crates/agent-runtime/src/traits.rs:192-243`。
 
-**套用还是自己写**：`crossterm`（自己的直接依赖；选了 `reedline` 就和它同一版）；自己写约 500 行。
+**套用还是自己写**：`crossterm`（自己的直接依赖）；自己写约 500 行。
 
 **怎么测**（假时钟、假模型、假 Gateway）
 - 用例在 P15-B33、B34、B36。

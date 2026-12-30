@@ -1753,6 +1753,8 @@
       "owns": [],
       "tests": [
         "tools/tests/test_checks.py",
+        "tools/tests/test_selftest_parallel.py",
+        "tools/tests/test_review_bots.py",
         "tools/selftest.sh",
         "tools/rails_selftest.sh",
         "tools/card_id.sh",
@@ -5650,7 +5652,7 @@
         },
         {
           "name": "full_batch_on_this_commit_passes",
-          "given": "`target/gate/1/`：九步都齐，都是这个提交跑的；`judge-all.json` 是 `judge-v1`；每条命令都有 `gate.py record` 留的那份；没授权的真模型题写着 `not run`，`README.md` 里点了名",
+          "given": "`target/gate/1/`：九步都齐，都是这个提交跑的；`judge-all.json` 是 `judge-v1`；每条命令都有 `gate.py record` 留的那份；没授权的真模型题写着 `not run`，`README.md` 里点了名；另有一份 `docs/gates/1-review-1.md`，候选、第几轮、口令都对，写着 `Result: pass`",
           "when": "`tools/gate.py --stage 1`",
           "then": "退出码 0，写出 `docs/gates/1.md`，一条报错都没有"
         }
