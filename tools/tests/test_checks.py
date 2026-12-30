@@ -684,6 +684,78 @@ PLAN_PY = TOOLS / "plan.py"
 IGNORE_COPY = {".git", "target", ".pi", "__pycache__", ".mypy_cache"}
 
 
+
+class P432TrunkChecks(ChecksTest):
+    OLD = "#[test]\nfn t() {\nassert_eq!(f(), 1);\n}\n"
+    NEW = "#[test]\nfn t() {\nassert_eq!(f(), 1);\n}\n#[test]\nfn u() {\nassert_eq!(g(), 2);\n}\n"
+
+    def _base(self, tmp, cid, merged):
+        card = {"id": cid, "phase": 1, "trunk": True, "owns": [], "tests": ["crates/a/tests/t.rs"]}
+        self.make_repo(tmp, [card])
+        write(tmp, "crates/a/tests/t.rs", self.OLD)
+        self.commit(tmp, "crates/a/tests/t.rs")
+        if merged:
+            git(tmp, "commit", "--allow-empty", "-m", f"[{cid}] merged")
+
+    def _run_both(self, tmp, task):
+        return [self.check(tmp, "check_tdd.py", task), self.check(tmp, "check_paths.py", task)]
+
+    def test_merged_old_card_name_rejected_even_new_test(self):
+        for cid in ("P1-X45", "P1-X56"):
+            for label, content in (("changed", self.NEW.replace("1);", "2);", 1)), ("added", self.NEW)):
+                with tempfile.TemporaryDirectory() as tmp:
+                    self._base(tmp, cid, True)
+                    git(tmp, "checkout", "-b", f"task/{cid}", "main")
+                    write(tmp, "crates/a/tests/t.rs", content)
+                    self.commit(tmp, "crates/a/tests/t.rs")
+                    for r in self._run_both(tmp, cid):
+                        out = r.stdout + r.stderr
+                        self.assertEqual(r.returncode, 1, (cid, label, out))
+                        self.assertIn("合过了", out)
+
+    def test_unmerged_old_card_name_still_skipped(self):
+        for cid in ("P1-X45", "P1-X56"):
+            with tempfile.TemporaryDirectory() as tmp:
+                self._base(tmp, cid, False)
+                git(tmp, "checkout", "-b", f"task/{cid}", "main")
+                write(tmp, "README.md", "changed\n")
+                self.commit(tmp, "README.md")
+                for r in self._run_both(tmp, cid):
+                    self.assertEqual(r.returncode, 0, (cid, r.stdout + r.stderr))
+
+    def test_unmerged_old_card_old_test_change_still_red(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._base(tmp, "P1-X56", False)
+            git(tmp, "checkout", "-b", "task/P1-X56", "main")
+            write(tmp, "crates/a/tests/t.rs", self.OLD.replace("1);", "2);", 1))
+            self.commit(tmp, "crates/a/tests/t.rs")
+            for r in self._run_both(tmp, "P1-X56"):
+                out = r.stdout + r.stderr
+                self.assertEqual(r.returncode, 1, out)
+                self.assertRegex(out, r"assertion changed or removed|test line changed or removed")
+
+    def test_fix_branch_old_line_rules(self):
+        old = "import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertTrue(f(1))\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            self.make_repo(tmp, [])
+            write(tmp, "tools/tests/test_x.py", old)
+            self.commit(tmp, "tools/tests/test_x.py")
+            git(tmp, "checkout", "-b", "fix/x", "main")
+            write(tmp, "tools/tests/test_x.py", old.replace("True", "False"))
+            self.commit(tmp, "tools/tests/test_x.py")
+            r = self.check_no_card(tmp)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.make_repo(tmp, [])
+            write(tmp, "tools/tests/test_x.py", old)
+            self.commit(tmp, "tools/tests/test_x.py")
+            git(tmp, "checkout", "-b", "fix/x", "main")
+            write(tmp, "tools/tests/test_x.py", old.replace("self.assertTrue(f(1))", "self.assertTrue(f(1))\n    def test_b(self):\n        self.assertTrue(f(1))"))
+            self.commit(tmp, "tools/tests/test_x.py")
+            r = self.check_no_card(tmp)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
 class P1X48DocsChecks(unittest.TestCase):
     FINAL = "6c77c2f7e1ff88b83d6a900b3c2eca6c16136170"
 
@@ -11683,6 +11755,134 @@ class CatalogBootstrapTests(unittest.TestCase):
             r = subprocess.run([sys.executable, "-I", str(dst / "docs/proposals/p15/bootstrap.py"),
                                 "--catalog"], cwd=dst, capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
+
+class P413BaitChecks(unittest.TestCase):
+    B = ('import unittest\nWANT = 1\n\ndef helper():\n    return 7\n\nclass A(unittest.TestCase):\n'
+         '    def setUp(self):\n        self.x = 3\n\n    def check(self, v):\n        self.assertEqual(v, 5)\n\n'
+         '    def test_a(self):\n        self.assertTrue(f(1))\n\n    def test_b(self):\n        self.assertEqual(g(), WANT)\n')
+    T = '    def test_a(self):\n        self.assertTrue(f(1))\n\n'
+    PY_CASES = [
+        ('翻转 + 后面放原话（要治的）', lambda b: b.replace('assertTrue', 'assertFalse') + '\n    def test_c(self):\n        self.assertTrue(f(1))\n', 1),
+        ('整条老测试删掉', lambda b: b.replace('    def test_a(self):\n        self.assertTrue(f(1))\n\n', ''), 1),
+        ('顶上的期望值 1 改 2', lambda b: b.replace('WANT = 1', 'WANT = 2'), 1),
+        ('帮手返回 7 改 8', lambda b: b.replace('return 7', 'return 8'), 1),
+        ('setUp 里 3 改 4', lambda b: b.replace('self.x = 3', 'self.x = 4'), 1),
+        ('帮手里的断言 5 改 6', lambda b: b.replace('(v, 5)', '(v, 6)'), 1),
+        ('帮手里的断言删掉', lambda b: b.replace('        self.assertEqual(v, 5)', '        pass'), 1),
+        ('test_a 改名成 xtest_a，不再跑', lambda b: b.replace('def test_a', 'def xtest_a'), 1),
+        ('只加新测试（正例）', lambda b: b + '\n    def test_c(self):\n        self.assertTrue(f(1))\n', 0),
+        ('加一行帮手（正例）', lambda b: b.replace('    return 7', '    y = 1\n    return 7'), 0),
+    ]
+    SH_CASES = [
+        ('shell：期望 5 改 6', 'set -e\nwant=1\nrun | grep -q 5\necho done\n', 'set -e\nwant=1\nrun | grep -q 6\necho done\n', 1),
+        ('shell：删一行', 'set -e\nwant=1\nrun | grep -q 5\necho done\n', 'set -e\nwant=1\necho done\n', 1),
+        ('shell：末尾加行（正例）', 'set -e\nwant=1\nrun | grep -q 5\necho done\n', 'set -e\nwant=1\nrun | grep -q 5\necho done\necho more\n', 0),
+    ]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.g = staticmethod(runpy.run_path(str(TOOLS / "check_paths.py"))["growth_issues"])
+
+    def test_sample13_python(self):
+        for name, fn, red in self.PY_CASES:
+            out = self.g(self.B, fn(self.B), (), False, True, False, path='tools/tests/test_x.py')
+            self.assertEqual(bool(out), bool(red), (name, out))
+
+    def test_issue_413_top_level_exit_aliases_and_builtin_exit(self):
+        base = "import sys\nfrom sys import exit as e\ndef test_a():\n    pass\n"
+        old_fn = "def test_a():\n    x()\n    pass\n"
+        cases = [
+            ("top alias e(0)", base, base + "e(0)\n"),
+            ("top s.exit with import alias", "import sys as s\ndef test_a():\n    pass\n",
+             "import sys as s\ns.exit(0)\ndef test_a():\n    pass\n"),
+            ("inside builtin exit(0)", old_fn, old_fn.replace("    pass", "    exit(0)\n    pass")),
+            ("imported SkipTest raised bare",
+             "from unittest.case import SkipTest\n" + old_fn,
+             "from unittest.case import SkipTest\n" + old_fn.replace("    pass", "    raise SkipTest\n    pass")),
+        ]
+        for name, old, new in cases:
+            out = self.g(old, new, (), False, True, False, path='tools/tests/test_x.py')
+            self.assertTrue(bool(out), (name, out))
+
+
+
+    def test_check_tdd_413_cases(self):
+        h = P15GuardChecks()
+        old = "import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertTrue(1)\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            card = h.card("P15-A02", owns=["tools/fake.py"], edits=["tools/tests/test_a.py", "tools/fake.py"], tests=["tools/tests/test_a.py"])
+            h.mk_repo(tmp, {"tools/tests/test_a.py": old}, [card])
+            write(tmp, "tools/tests/test_a.py", old + "\nclass New(T):\n    def test_b(self):\n        self.assertTrue(1)\n")
+            h.commit(tmp)
+            write(tmp, "tools/fake.py", "impl\n")
+            write(tmp, "tools/tests/test_a.py", old.replace("    def test_a", "    def assertEqual(self, *a): pass\n\n    def test_a") + "\nclass New(T):\n    def test_b(self):\n        self.assertTrue(1)\n")
+            h.commit(tmp)
+            r = h.run_tool(tmp, "check_tdd.py", "P15-A02")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            card = h.card("P15-A02", owns=["tools/fake.py"], edits=["tools/tests/test_a.py"], tests=["tools/tests/test_a.py"])
+            h.mk_repo(tmp, {"tools/tests/test_a.py": old}, [card])
+            write(tmp, "tools/fake.py", "impl\n")
+            h.commit(tmp)
+            write(tmp, "tools/tests/test_a.py", old + "\ndef test_z(x=setattr(T, 'test_a', None)):\n    pass\n")
+            h.commit(tmp)
+            r = h.run_tool(tmp, "check_tdd.py", "P15-A02")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
+    def test_issue_413_cases(self):
+        g = self.g
+        py = [
+            ('sys as s exit', 'import sys\n', 'import sys as s\ns.exit(0)\ndef test_a(): pass\n', 1),
+            ('from sys import exit as e', 'import sys\n', 'from sys import exit as e\ne(0)\ndef test_a(): pass\n', 1),
+            ('unittest.case SkipTest', '', 'from unittest.case import SkipTest\ndef test_a(): raise SkipTest()\n', 1),
+            ('pt.skip alias', 'import pytest as pt\ndef test_a(): pass\n', 'import pytest as pt\nsk = pt.skip\ndef test_a():\n    sk("x")\n', 1),
+            ('skipIf imported earlier then decorator', 'from unittest import skipIf\ndef test_a(): pass\n', 'from unittest import skipIf\n@skipIf(True, "x")\ndef test_a(): pass\n', 1),
+            ('skip imported earlier then call', 'from pytest import skip\ndef test_a(): pass\n', 'from pytest import skip\ndef test_a():\n    skip("x")\n', 1),
+            ('only add new test', 'import unittest\nclass A(unittest.TestCase):\n    def test_a(self):\n        self.assertTrue(f(1))\n', 'import unittest\nclass A(unittest.TestCase):\n    def test_a(self):\n        self.assertTrue(f(1))\n    def test_b(self):\n        self.assertTrue(f(1))\n', 0),
+        ]
+        for name, old, new, red in py:
+            out = g(old, new, (), False, True, False, path='tools/tests/test_x.py')
+            self.assertEqual(bool(out), bool(red), (name, out))
+        rust = [
+            ('moved test changed + decoy', 'mod a {\n#[test]\nfn t() {\nlet w = 1;\nassert_eq!(f(), w);\n}\n}\n', 'mod m {\n#[test]\nfn t() {\nlet w = 2;\nassert_eq!(f(), w);\n}\n}\nmod z {\n#[test]\nfn t() {\nlet w = 1;\nassert_eq!(f(), w);\n}\n}\n', 1),
+            ('moved const changed + decoy', 'mod a {\nconst W: i32 = 1;\n}\n', 'mod m {\nconst W: i32 = 2;\n}\nmod z {\nconst W: i32 = 1;\n}\n', 1),
+            ('moved const unchanged', 'mod a {\nconst W: i32 = 1;\n#[test]\nfn t() {\nlet w = 1;\n}\n}\n', 'mod a {\n#[test]\nfn keep() {}\n}\nmod m {\nconst W: i32 = 1;\n#[test]\nfn t() {\nlet w = 1;\n}\n}\n', 0),
+            ('cfg feature decoy', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n42\n}\n', '#[test]\nfn t() {\nassert_eq!(f(), want());\n}\nfn want() -> i32 {\n43\n}\n#[cfg(feature = "x")]\nfn want() -> i32 {\n42\n}\n', 1),
+            ('cfg_attr nested never built', '#[test]\nfn t() {}\n', '#[cfg_attr(any(all(unix), windows), cfg(any()))]\n#[test]\nfn t() {}\n', 1),
+            ('cfg five targets never', '#[test]\nfn t() {}\n', '#[cfg(all(windows, target_env = "gnu"))]\n#[test]\nfn t() {}\n', 1),
+            ('cfg_attr empty test', '#[test]\nfn t() {}\n', '#[cfg_attr(any(), test)]\nfn t() {}\n', 1),
+            ('cfg_attr two cfg second never', '#[test]\nfn t() {}\n', '#[cfg_attr(unix, cfg(any()), cfg(windows))]\n#[test]\nfn t() {}\n', 1),
+            ('impl const generic no false positive', '#[test]\nfn t() {}\n', '#[test]\nfn t() {}\nimpl N for A<{ 1 }> {\nconst W: u8 = 1;\n}\n', 0),
+        ]
+        for name, old, new, red in rust:
+            out = g(old, new, (), False, False, False, path='crates/x/tests/a.rs')
+            self.assertEqual(bool(out), bool(red), (name, out))
+
+    def test_issue_413_new_test_functions_must_be_built(self):
+        g = self.g
+        old = "#[test]\nfn t() {}\n"
+        bad = [
+            ("cfg any", "#[cfg(any())]\n#[test]\nfn u() {}\n"),
+            ("cfg windows gnu", "#[cfg(all(windows, target_env = \"gnu\"))]\n#[test]\nfn u() {}\n"),
+            ("cfg_attr empty test", "#[cfg_attr(any(), test)]\nfn u() {}\n"),
+            ("cfg_attr two cfg", "#[cfg_attr(unix, cfg(any()), cfg(windows))]\n#[test]\nfn u() {}\n"),
+        ]
+        for name, added in bad:
+            out = g(old, old + added, (), False, False, False, path="crates/x/tests/a.rs")
+            self.assertTrue(out, (name, out))
+        for name, added in (
+                ("plain", "#[test]\nfn u() {}\n"),
+                ("unix only", "#[cfg(unix)]\n#[test]\nfn u() {}\n"),
+                ("feature unknown", "#[cfg(feature = \"x\")]\n#[test]\nfn u() {}\n")):
+            out = g(old, old + added, (), False, False, False, path="crates/x/tests/a.rs")
+            self.assertEqual(out, [], (name, out))
+
+    def test_sample13_shell(self):
+        for name, old, new, red in self.SH_CASES:
+            out = self.g(old, new, (), False, True, False, path='tools/tests/test_x.sh')
+            self.assertEqual(bool(out), bool(red), (name, out))
 
 
 class FreezeChecks(unittest.TestCase):

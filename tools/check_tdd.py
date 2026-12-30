@@ -50,6 +50,7 @@ def is_fixture(p, fixtures):
                (any(ch in f for ch in "*?[") and fnmatch.fnmatchcase(p, f)) for f in fixtures)
 def first_ok(p, allowed, fixtures):
     return p in allowed or is_fixture(p, fixtures)
+HOOK = re.compile(r"^(?:setUp|tearDown|setUpClass|tearDownClass|setUpModule|tearDownModule|setUpTestData|setup_module|teardown_module|setup_class|teardown_class|setup_method|teardown_method|setup_function|teardown_function|pytest_(?:configure|sessionstart|sessionfinish|collection_modifyitems|addoption|cmdline_main|runtest_[a-z_]+)|load_tests|run|assert[A-Za-z0-9_]*|fail[A-Za-z0-9_]*|skipTest)$")  # 测试框架自己会去叫的名字
 def single_ok(card, changes):
     kind = card.get("kind")
     gate_only = kind == "gate" and bool(changes) and all(
@@ -69,7 +70,6 @@ def single_ok(card, changes):
 
 
 
-HOOK = re.compile(r"^(?:setUp|tearDown|setUpClass|tearDownClass|setUpModule|tearDownModule|setUpTestData|setup_module|teardown_module|setup_class|teardown_class|setup_method|teardown_method|setup_function|teardown_function|pytest_(?:configure|sessionstart|sessionfinish|collection_modifyitems|addoption|cmdline_main|runtest_[a-z_]+)|load_tests|run)$")  # 测试框架自己会去叫的名字
 def _py_names(src):  # {(哪个类里, 名字): [(哪一类, 内容)…]}，没名字的语句记在 None 下；只看意思，不看空格、注释
     out = {}
     put = lambda scope, name, kind, what: out.setdefault((scope, name), []).append((kind, what))
@@ -106,11 +106,11 @@ def _late_py(before, after, mine, scaffold, add):  # 开始写实现以后，这
         if scope and ("", scope.split(".")[0]) not in old:  # 整个新加的类
             ok = add and name is not None
         elif was or name is None or len(now) != 1:  # 改了、删了、重名了、没名字的语句
-            ok = scaffold and kinds == {"def"} and len(was) == len(now) and key not in mine and not (hook and (home or not scope))
+            ok = scaffold and kinds == {"def"} and len(was) == len(now) and key not in mine and not hook
         elif hook or (not scope and hasattr(builtins, root)):  # 新名字盖住框架的、Python 自带的
             ok = False
         elif kinds == {"class"} or (kinds == {"def"} and name.startswith("test_")):
-            ok = add and (kinds == {"def"} or not scope)
+            ok = add and (kinds == {"def"} or not scope) and "setattr" not in now[0][1]
         elif kinds == {"import"} and add:
             same = [x for (s, n), v in old.items() if not s and n and n.split(".")[0] == root for x in v]
             if same:
@@ -277,6 +277,15 @@ def main() -> int:
         if not p15 and base_card is not None and card == base_card:
             reason = exempt(tid, base_card)
             if reason:
+                if reason == "主干卡":
+                    if CP["card_merged_at_base"](root, mb, tid):
+                        print(f"{tid}: 这张卡合过了，修补请用 fix/ 分支", file=sys.stderr)
+                        return 1
+                    line_errors = CP["old_test_line_errors"](root, mb, head)
+                    if line_errors and "test-change-ok" not in check_labels(root, head)[1]:
+                        for e in line_errors:
+                            print(f"{tid}: {e}")
+                        return 1
                 print(f"{tid}: {reason}，不查两次提交")
                 return 0
         if base_card is None:

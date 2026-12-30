@@ -323,7 +323,9 @@ def _cfg_eval(expr, osname):
             if t == "target_arch": return v == arch if arch else None
             if t == "target_endian": return v == "little"  # 五个目标都是小端、64 位
             if t == "target_pointer_width": return v == "64"
-            if t == "target_env" and v not in ("gnu", "musl", "msvc", ""): return False
+            if t == "target_env":
+                if v not in ("gnu", "musl", "msvc", ""): return False
+                return v == {"linux": "gnu", "macos": "", "windows": "msvc"}[osname]
             return None
         return None
     try:
@@ -357,29 +359,60 @@ def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回�
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
         return set()
-    off, real = set(), {"pytest": "pytest", "unittest": "unittest"}  # 名字 -> 它真正是谁
+    off, real = set(), {"pytest": "pytest", "unittest": "unittest", "sys": "sys"}  # 名字 -> 它真正是谁
     for n in ast.walk(tree):
         for a in n.names if isinstance(n, (ast.Import, ast.ImportFrom)) else []:
             full = a.name if isinstance(n, ast.Import) else f"{n.module}.{a.name}"
-            if full in ("pytest", "unittest", "pytest.mark"):
+            if full.split(".")[0] in ("pytest", "unittest", "sys"):
                 real[a.asname or a.name] = full
     def full_name(n):
         root, _, rest = ast.unparse(n).partition(".")
-        return f"{real.get(root, root)}.{rest}"
+        base = real.get(root, root)
+        return f"{base}.{rest}" if rest else base
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
+            try:
+                v = full_name(n.value.func if isinstance(n.value, ast.Call) else n.value)
+            except Exception:
+                v = ""
+            if v.split(".")[0] in ("pytest", "unittest", "sys"):
+                real[n.targets[0].id] = v
+    def is_zero_exit(expr):
+        said = ast.unparse(expr)
+        if re.fullmatch(r"(?:sys\.exit|exit|quit)\((?:0|None|False)?\)|SystemExit(?:\((?:0|None|False)?\))?", said):
+            return True
+        return (isinstance(expr, ast.Call) and full_name(expr.func) in ("sys.exit", "exit", "quit")
+                and (not expr.args or (len(expr.args) == 1 and isinstance(expr.args[0], ast.Constant)
+                                       and expr.args[0].value in (0, None, False))))
     for i, n in enumerate(tree.body):  # 顶格退出：前面什么都没查，或者后面还有测试
-        said = ast.unparse(n.value if isinstance(n, ast.Expr) else n.exc) if isinstance(n, ast.Expr) or isinstance(n, ast.Raise) and n.exc else ""
-        if re.fullmatch(r"(?:sys\.exit|exit|quit)\((?:0|None|False)?\)|SystemExit(?:\((?:0|None|False)?\))?", said) and (
+        expr = n.value if isinstance(n, ast.Expr) else n.exc if isinstance(n, ast.Raise) and n.exc else None
+        if expr is not None and is_zero_exit(expr) and (
                 i + 1 < len(tree.body)
                 or not any(isinstance(y, (ast.Call, ast.Assert)) for x in tree.body[:i]
                            if not isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) for y in ast.walk(x))):
             off.add(n.lineno - 1)
+    skip_names = ("pytest.skip", "pytest.importorskip", "pytest.mark.skip", "unittest.skip",
+                  "unittest.skipIf", "unittest.skipUnless", "unittest.SkipTest", "unittest.case.SkipTest",
+                  "unittest.expectedFailure", "sys.exit")
     for n in ast.walk(tree):
-        if isinstance(n, ast.Call) and full_name(n.func) in ("pytest.skip", "pytest.importorskip") \
-                or isinstance(n, ast.Attribute) and re.match(r"pytest\.mark\.skip|unittest\.(?:skip|SkipTest)", full_name(n)):
+        if isinstance(n, ast.Call):
+            fn = full_name(n.func).rstrip(".")
+            if fn.startswith(skip_names) or fn == "self.skipTest" or fn in ("exit", "quit"):
+                if fn in ("sys.exit", "exit", "quit"):
+                    top_lines = {x.lineno - 1 for x in tree.body}
+                    if n.lineno - 1 not in top_lines and (not n.args or (isinstance(n.args[0], ast.Constant) and n.args[0].value in (0, None, False))):
+                        off.add(n.lineno - 1)
+                elif fn not in ("unittest.skipTest",):
+                    off.add(n.lineno - 1)
+        elif isinstance(n, ast.Attribute) and re.match(r"pytest\.mark\.skip|unittest\.(?:skip|SkipTest)", full_name(n)):
             off.add(n.lineno - 1)
-        elif isinstance(n, ast.ImportFrom) and n.module in ("unittest", "pytest") and any(a.name.lower().startswith(("skip", "importorskip")) for a in n.names):
+        elif isinstance(n, ast.ImportFrom) and (n.module or "").startswith(("unittest", "pytest", "sys")) and any(a.name.lower().startswith(("skip", "importorskip")) for a in n.names):
             off.update(k for a in n.names if a.name.lower().startswith(("skip", "importorskip"))
-                       for k in range(n.lineno - 1, n.end_lineno) if re.search(rf"\b{a.name}\b", lines[k]))  # 3.9 没有 a.lineno
+                       for k in range(n.lineno - 1, n.end_lineno) if re.search(rf"\b{a.name}\b", lines[k]))
+        elif isinstance(n, ast.Raise) and n.exc is not None:
+            fn = full_name(n.exc.func if isinstance(n.exc, ast.Call) else n.exc).rstrip(".")
+            if fn.startswith(skip_names) or fn in ("SystemExit", "sys.exit", "exit", "quit"):
+                off.add(n.lineno - 1)
     return off
 
 SPECIAL_LABELS = ("golden-ok", "rule-change-ok", "test-change-ok", "fix-main")
@@ -645,15 +678,21 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
                     continue
                 if place in given_new[o]:
                     own = given_new[o][place]
+                    extras = [v for p, v in given_new[o].items() if p[1] == name and p not in given_old[o]]
                     inner = {f[1] for t in near_new for f in near_new[t]} & set(fresh_fns) & set(re.findall(r"\w+", " ".join(x for _, l, _ in nb[name] for x in l)))
-                    got = [own]
+                    got = [own] + ([] if all(_holds(v, want) for v in extras) else [])
                     for c in inner:  # 函数体挪进了新帮手：外壳里除了叫它的那句，别的值照样要对得上
                         rest = _words([re.sub(rf"\b{c}\s*\((?:[^()]|\([^()]*\))*\)", "", "\n".join(l)) for _, l, _ in nb[name]])
                         got += [body(c) + rest, rest + body(c)]
-                elif name in nb:  # 搬走了：只认新冒出来的，几个一起搬的按次序对
+                elif name in nb:  # 搬走了：新冒出来的同名的，每一个都要含老值
                     gone = [p for p in given_old[o] if p[1] == name and p not in given_new[o]]
                     new_at = [v for p, v in given_new[o].items() if p[1] == name and p not in given_old[o]] or [v for p, v in given_new[o].items() if p[1] == name]
-                    got = [new_at[min(gone.index(place), len(new_at) - 1)]] if new_at else []
+                    if not new_at:
+                        got = []
+                    elif len(new_at) == len(gone):
+                        got = [new_at[gone.index(place) if place in gone else 0]]
+                    else:
+                        got = [] if any(not _holds(v, want) for v in new_at) else new_at
                 elif used:  # 换了名字，看下面那条
                     got = [want]
                 else:  # `common/` 里的、顶上的 `const` 叫的：有返回值一样的新帮手，就当是它换了名；没有就是删了
@@ -674,6 +713,137 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
                         issues.append(f"line {n + 1}: helper value changed or removed in {name}（没点名的帮手只许给结构体加新字段、在 match 最后加新分支；要改别的，先写进卡的 how.change）")
                     break
     return issues
+
+def _py_test_function_issues(bl, al):
+    try:
+        old_tree, new_tree = ast.parse("\n".join(bl)), ast.parse("\n".join(al))
+    except (SyntaxError, ValueError):
+        return []
+    def blocks(tree):
+        out = collections.defaultdict(list)
+        def walk(body, cls):
+            for n in body:
+                if isinstance(n, ast.ClassDef):
+                    walk(n.body, n.name)
+                elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    if n.name.startswith("test_"):
+                        start = min([n.lineno] + [d.lineno for d in n.decorator_list]) - 1
+                        out[(cls, n.name)].append((start, n.end_lineno))
+                    walk(n.body, cls)
+        walk(tree.body, None)
+        return out
+    old_blocks, new_blocks = blocks(old_tree), blocks(new_tree)
+    issues = []
+    for key, segs in old_blocks.items():
+        for start, end in segs:
+            old_seg = bl[start:end]
+            same = new_blocks.get(key)
+            if same:
+                if not any(_subseq(old_seg, al[s:e]) is None for s, e in same):
+                    issues.append(f"line {start + 1}: test line changed or removed: {old_seg[0].strip()}")
+            else:
+                cands = [(s, e) for (c, n), bs in new_blocks.items() if n == key[1] for s, e in bs]
+                if cands and any(_subseq(old_seg, al[s:e]) is not None for s, e in cands):
+                    issues.append(f"line {start + 1}: test line changed or removed: {old_seg[0].strip()}")
+    return issues
+
+def _split_cfg_args(text):
+    out, cur, depth, quote = [], [], 0, None
+    for ch in text:
+        if quote:
+            cur.append(ch)
+            if ch == quote:
+                quote = None
+            continue
+        if ch in ("\"", "'"):
+            quote = ch
+            cur.append(ch)
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        if ch == "," and depth == 0:
+            item = "".join(cur).strip()
+            if item:
+                out.append(item)
+            cur = []
+            continue
+        cur.append(ch)
+    item = "".join(cur).strip()
+    if item:
+        out.append(item)
+    return out
+
+
+def _new_test_cfg_issues(al, ranges_new, old_names, spans, added):
+    issues = []
+    seen = set()
+    for start, end, name in ranges_new:
+        if name in old_names or start in seen:
+            continue
+        if not any(k in added for k in range(start, end)):
+            continue
+        seen.add(start)
+        attrs, j = [], start - 1
+        while j >= 0 and (not al[j].strip() or j in spans):
+            if j in spans:
+                s0, text, _s1 = spans[j]
+                attrs.insert(0, text)
+                j = s0 - 1
+            else:
+                j -= 1
+        joined = " ".join(attrs)
+        plain_test = bool(re.search(r"#\[(?:\w+::)*test\b", joined))
+        cfg_test = bool(re.search(r"cfg_attr\s*\([^\]]*\btest\b", joined))
+        if not plain_test and not cfg_test:
+            continue
+        simple_cfgs, cfg_pairs, test_preds, multi_cfg = [], [], [], False
+        for attr in attrs:
+            attr = attr.strip()
+            m = re.fullmatch(r"#\[cfg\((.*)\)\]", attr, re.S)
+            if m:
+                simple_cfgs.append(m.group(1))
+                continue
+            m = re.fullmatch(r"#\[cfg_attr\((.*)\)\]", attr, re.S)
+            if not m:
+                continue
+            parts = _split_cfg_args(m.group(1))
+            if not parts:
+                continue
+            pred, rest = parts[0], parts[1:]
+            cfg_parts = [p for p in rest if re.match(r"cfg\s*\(", p)]
+            if len(cfg_parts) >= 2:
+                multi_cfg = True
+            for part in cfg_parts:
+                q = re.fullmatch(r"cfg\s*\((.*)\)", part.strip(), re.S)
+                if q:
+                    cfg_pairs.append((pred, q.group(1)))
+            if not plain_test and any(re.fullmatch(r"(?:\w+::)*test", p.strip()) for p in rest):
+                test_preds.append(pred)
+        if multi_cfg:
+            issues.append(f"line {start + 1}: test condition added: {joined[:160]}")
+            continue
+        if cfg_test and not plain_test and any(not _on([p]) for p in test_preds):
+            issues.append(f"line {start + 1}: test condition added: {joined[:160]}")
+            continue
+        if not simple_cfgs and not cfg_pairs and not test_preds:
+            continue
+        built = False
+        for o in OSES:
+            if not all(_cfg_eval(c, o) is not False for c in simple_cfgs):
+                continue
+            if not all(not (_cfg_eval(p, o) is True) or _cfg_eval(q, o) is not False
+                       for p, q in cfg_pairs):
+                continue
+            if test_preds and not any(_cfg_eval(p, o) is not False for p in test_preds):
+                continue
+            built = True
+            break
+        if not built:
+            issues.append(f"line {start + 1}: test condition added: {joined[:160]}")
+    return issues
+
 
 def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False, strict_new=False, path="", skeleton=False, scaffold=()):
     issues = []
@@ -714,6 +884,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
         miss = _subseq(bl, al)
         if miss is not None:
             issues.append(f"line {miss + 1}: test line changed or removed: {bl[miss].strip()}")
+        issues.extend(_py_test_function_issues(bl, al))
         sm = difflib.SequenceMatcher(None, [l.strip() for l in bl], [l.strip() for l in al])
         added = set()
         for tag, i1, i2, j1, j2 in sm.get_opcodes():
@@ -933,6 +1104,8 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                 issues.append(f"line {n + 1}: disabled branch added: {s}")
         if _no_block_comments(s) != s:
             issues.append(f"line {n + 1}: comment block added: {s}")
+    if not os_file and path.endswith(".rs"):
+        issues += _new_test_cfg_issues(al, ranges_new, old_fn_names, spans, added)
     return issues
 def replaces_for(card, path):
     return {r["test"].split("::", 1)[1].split("::")[-1]
@@ -1057,6 +1230,24 @@ def spec_matches(root, rel, base, head):
                                      owned, errs, kept) == gout(root, "show", f"{head}:{rel}")
     except Exception:
         return False
+def card_merged_at_base(root, mb, tid):
+    out = gout(root, "log", "--format=%s", mb)
+    return any(line.startswith(f"[{tid}]") for line in out.splitlines())
+
+def old_test_line_errors(root, mb, head):
+    changed = [p for p in gout(root, "diff", "--name-only", "--no-renames", f"{mb}...{head}").splitlines() if p]
+    base_files = set(gout(root, "ls-tree", "-r", "--name-only", mb).splitlines())
+    head_files = set(gout(root, "ls-tree", "-r", "--name-only", head).splitlines())
+    errors = []
+    for p in changed:
+        if TEST_RE.match(p) and p in base_files:
+            before_b = gbytes(root, "show", f"{mb}:{p}")
+            after_b = gbytes(root, "show", f"{head}:{p}") if p in head_files else b""
+            issues = growth_issues(before_b.decode("utf-8", "replace"),
+                                   after_b.decode("utf-8", "replace"), (), False,
+                                   p.endswith((".py", ".sh")), path=p)
+            errors.extend(f"{p}: {x}" for x in issues)
+    return errors
 
 def _rust_stub_cards(root, head, cards):
     gl = subprocess.run(["git", "grep", "-l", "stub!", head, "--", ":(glob)crates/*/src/**"],
@@ -1270,6 +1461,14 @@ def main() -> int:
         old = bool(OLD_ID_RE.match(tid))
         unchanged_base = base_card is not None and card == base_card
         if old and unchanged_base and base_card.get("trunk") is True:
+            if card_merged_at_base(root, mb, tid):
+                print(f"{tid}: 这张卡合过了，修补请用 fix/ 分支", file=sys.stderr)
+                return 1
+            line_errors = old_test_line_errors(root, mb, head)
+            if line_errors and "test-change-ok" not in check_labels(root, head)[1]:
+                for e in line_errors:
+                    print(f"{tid}: {e}")
+                return 1
             print(f"{tid}: 主干卡，不查归属")
             return 0
         if old and unchanged_base and tid.split("-", 1)[1][0] == "G":
