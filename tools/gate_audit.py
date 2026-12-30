@@ -673,14 +673,23 @@ def _picker_skip(root, repo, run_id):
         return False
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            for info in archive.infolist():
-                if info.is_dir():
-                    continue
+            files = [info for info in archive.infolist() if not info.is_dir()]
+            job_logs = [info for info in files if "/" not in info.filename]
+            for info in job_logs or files:
                 try:
                     text = archive.read(info).decode("utf-8", "replace")
                 except (OSError, RuntimeError, zipfile.BadZipFile):
                     continue
-                if any(_log_line(line) == "skip" for line in text.splitlines()):
+                lines = [_log_line(raw) for raw in text.splitlines()]
+                if any(x.startswith("##[error]") for x in lines):
+                    continue
+                start = next((i for i, x in enumerate(lines)
+                              if x.startswith("##[group]Run") and "nightly_pick.py run" in x), None)
+                if start is None:
+                    continue
+                end = next((j for j in range(start + 1, len(lines))
+                            if lines[j].startswith("##[group]Run")), len(lines))
+                if any(x == "skip" for x in lines[start + 1:end]):
                     return True
     except (OSError, RuntimeError, zipfile.BadZipFile):
         return False

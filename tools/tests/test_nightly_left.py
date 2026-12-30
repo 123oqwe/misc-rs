@@ -87,6 +87,10 @@ class NightlyLeftChecks(unittest.TestCase):
             git(root, "checkout", "main")
             git(root, "merge", "--no-ff", "fix", "-m", "merge fix")
             merged_green = git(root, "rev-parse", "HEAD")
+            write(root, "fix.txt", "later change to same file\n")
+            git(root, "add", ".")
+            git(root, "commit", "-m", "later change")
+            later_green = git(root, "rev-parse", "HEAD")
 
             def run_with(verdict, green_commit, fixed_by, green_id=9002):
                 red_run = {"run": 9001, "commit": red, "skip": False, "jobs": red_jobs(), "needs_review": []}
@@ -109,10 +113,16 @@ class NightlyLeftChecks(unittest.TestCase):
             self.assertTrue(run_with(None, squash_green, base), "fixed_by=老提交不应通过")
             # 样本：写一个不相干的提交，后来绿了也不算
             self.assertTrue(run_with(None, squash_green, unrelated), "fixed_by=unrelated 不应通过")
-            # 正常：压成一个提交合进去的修复要认
-            self.assertEqual(run_with(None, squash_green, fix), [])
-            # 正常：短号解析后也要认
-            self.assertEqual(run_with(None, squash_green, fix[:12]), [])
+            # 分支上的原提交（压成 main 的一个提交后就不在绿的那晚里）要报明白话
+            branch_errs = run_with(None, squash_green, fix)
+            self.assertTrue(branch_errs, "分支原提交不应通过")
+            self.assertIn("找不到这个提交，要写合进 `main` 的那个，不是分支上的",
+                          "\n".join(branch_errs))
+            # 正常：写合进 main 的那个提交要认
+            self.assertEqual(run_with(None, squash_green, squash_green), [])
+            self.assertEqual(run_with(None, squash_green, squash_green[:12]), [])
+            # 正常：中间又改过同一个文件照旧过
+            self.assertEqual(run_with(None, later_green, squash_green), [])
             # 正常：修复本身在后来绿的那晚的历史里
             self.assertEqual(run_with(None, merged_green, fix), [])
             # 正常：架子坏了的走 reason，不要求 fixed_by
@@ -282,10 +292,38 @@ class NightlyLeftChecks(unittest.TestCase):
                 doc = {"commit": commit, "from": "b" * 40, "last_green": commit, "runs": [row]}
                 errs, _ = mod.nightly_errors(doc, {}, "1", commit)
                 self.assertTrue(any("9001" in e and "scenarios" in e for e in errs), errs)
-                # 正常：nightly_pick.py run 真输出了 skip（跳过的那晚不要求核账）
+                # 别的步骤印了 skip / 挑选那步失败了，都不算
+                skip_log = ("\ufeff2026-12-30T02:44:06.1154290Z ##[group]Run python3 -I tools/nightly_pick.py run\n"
+                            "2026-12-30T02:44:06.1155000Z ##[endgroup]\n"
+                            "2026-12-30T02:44:07.1154290Z skip\n")
+                empty_pick = ("\ufeff2026-12-30T02:44:06.1154290Z ##[group]Run python3 -I tools/nightly_pick.py run\n"
+                              "2026-12-30T02:44:06.1155000Z ##[endgroup]\n")
+                arts["logs"] = zip_bytes({
+                    "1_pick.txt": empty_pick,
+                    "2_other.txt": "2026-12-30T02:44:08.0000000Z skip\n"})
+                row, err = mod._nightly_run_row(root, "o/r", raw_base)
+                self.assertFalse(row["skip"])
+                fail_log = skip_log + "2026-12-30T02:44:08.1154290Z ##[error]Process completed with exit code 1.\n"
+                arts["logs"] = zip_bytes({"1_pick.txt": fail_log})
+                row, err = mod._nightly_run_row(root, "o/r", raw_base)
+                self.assertFalse(row["skip"])
+                # 整个作业红了：哪怕那一步自己的日志里有 skip 也不算
+                arts["logs"] = zip_bytes({
+                    "1_pick.txt": fail_log,
+                    "pick/3_nightly_pick.py run.txt": skip_log})
+                row, err = mod._nightly_run_row(root, "o/r", raw_base)
+                self.assertFalse(row["skip"])
+                other_log = ("\ufeff2026-12-30T02:44:06.1154290Z ##[group]Run echo other\n"
+                             "2026-12-30T02:44:06.1155000Z ##[endgroup]\n"
+                             "2026-12-30T02:44:07.1154290Z skip\n"
+                             "2026-12-30T02:44:08.0000000Z ##[group]Run python3 -I tools/nightly_pick.py run\n"
+                             "2026-12-30T02:44:08.1000000Z ##[endgroup]\n")
+                arts["logs"] = zip_bytes({"1_job.txt": other_log})
+                row, err = mod._nightly_run_row(root, "o/r", raw_base)
+                self.assertFalse(row["skip"])
+                # 正常：nightly_pick.py run 这步真输出了 skip（跳过的那晚不要求核账）
                 arts["list"] = []
-                arts["logs"] = zip_bytes({"1_job.txt": "\ufeff2026-12-30T02:44:06.1154290Z nightly_pick.py run\n"
-                                                      "2026-12-30T02:44:07.1154290Z skip\n"})
+                arts["logs"] = zip_bytes({"1_job.txt": skip_log})
                 row, err = mod._nightly_run_row(root, "o/r", dict(raw_base, conclusion="success"))
                 self.assertEqual(err, "", err)
                 self.assertTrue(row["skip"])
