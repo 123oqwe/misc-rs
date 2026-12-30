@@ -12,6 +12,7 @@ import sys
 import threading
 import zipfile
 GATE_SELFTEST_CLASSES = ("GateAndBreakChecks", "X45FixForwardChecks", "X45ReviewFixChecks", "X56BatchGateChecks")
+
 def selftest_command(argv):
     selectors = list(argv) or list(GATE_SELFTEST_CLASSES)
     root = pathlib.Path(__file__).resolve().parent.parent
@@ -64,6 +65,7 @@ from gate_cli import (_build_parser, _cheap_steps_report, _dispatch_other, _expa
 )
 GATE_STAGE_BY_VERSION = { (0, 2): "1", (0, 3): "2B", (0, 4): "3", (0, 5): "4", (1, 0): "A", }
 _BOOTSTRAP_CACHE = {}
+
 def _bootstrap_module(root):
     path = pathlib.Path(root) / "docs/proposals/p15/bootstrap.py"
     if not path.is_file():
@@ -79,6 +81,7 @@ def _bootstrap_module(root):
         mod = None
     _BOOTSTRAP_CACHE[key] = mod
     return mod
+
 def progressive_manifest(root):
     mod = _bootstrap_module(root)
     if mod is not None:
@@ -87,6 +90,7 @@ def progressive_manifest(root):
         except Exception:
             return None
     return None
+
 def job_manifest(root):
     mod = _bootstrap_module(root)
     if mod is not None:
@@ -95,6 +99,7 @@ def job_manifest(root):
         except Exception:
             return None
     return None
+
 def gate_stage_for_tag(tag):
     parsed = _parse_tag(tag)
     if parsed is None:
@@ -104,6 +109,7 @@ def gate_stage_for_tag(tag):
     if (major, minor) == (1, 0):
         stage = "A" if "-" in tag else "B"
     return stage
+
 def _acceptance_errors(root, stage, candidate, reviews, batch_mode):
     out = []
     missing = f"no acceptance for batch {stage}" if batch_mode else "no acceptance for this commit"
@@ -169,6 +175,7 @@ def _acceptance_errors(root, stage, candidate, reviews, batch_mode):
         if failed:
             out.append(missing)
     return out + report_errors, []
+
 def release_errors(root, tag, commit, repo=None):
     root = pathlib.Path(root)
     repo = repo or _repo_name(root)
@@ -207,6 +214,7 @@ def release_errors(root, tag, commit, repo=None):
     errors.extend(rel_errors)
     _real_clock_ok(root, commit, cand, version, patch, major, minor, errors)
     return errors
+
 def _real_clock_ok(root, commit, gate_cand, version, patch, major, minor, errors):
     require_clock = False
     if (major, minor) == (0, 4):
@@ -879,28 +887,13 @@ def cheap_steps_errors(root, stage):
     stage_dir = root / "target" / "gate" / stage
     if not stage_dir.is_dir():
         return ["step 1: no result"]
-    candidate = ""
-    for mpath in sorted(stage_dir.glob("step1-*.meta.json")):
-        meta = _meta_load(mpath)
-        if isinstance(meta, dict) and _commit_of(meta):
-            candidate = _commit_of(meta)
-            break
-    if not candidate:
-        for name in ("linux.json", "macos.json", "windows.json"):
-            if (stage_dir / name).is_file():
-                doc, _ = _load_result(stage_dir / name)
-                if isinstance(doc, dict) and _commit_of(doc):
-                    candidate = _commit_of(doc)
-                    break
+    ga = _audit_mod()
+    candidate = ga.cheap_stage_candidate(stage_dir) if ga else ""
     docs, errors, _nd, _ts = _raw_stage_evidence(root, stage_dir, stage, candidate)
     out = _cheap_steps_report(root, stage, stage_dir, candidate, docs, errors)
-    ga = _audit_mod()
-    errs = ga.step4_errors(root, stage_dir, stage, candidate, docs.get("audit.json", (None, ""))[0])[0] if ga else ()
-    for msg in errs:
-        if "needs a verdict" in msg or " has no verdict" in msg:
-            continue
-        text = msg if msg.startswith("step ") else f"step 4: {msg}"
-        if text not in out: out.append(text)
+    extra = ga.cheap_step4_errors(root, stage_dir, stage, candidate,
+                                   docs.get("audit.json", (None, ""))[0]) if ga else []
+    out += [x for x in extra if x not in out]
     return out
 
 if __name__ == "__main__":

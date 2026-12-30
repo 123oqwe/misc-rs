@@ -94,6 +94,7 @@ class PytestOutcomeLeft2Checks(unittest.TestCase):
             ("tests/a.py::test_x XFAIL (known FAILED case)\n", "test_x", "pass"),
             ("tests/a.py::test_x SKIPPED (known ) issue)\n", "test_x", "skipped"),
             ("tests/a.py::test_x XFAIL (known ) issue)\n", "test_x", "pass"),
+            ("tests/a.py::test_x[x) PASSED ([] SKIPPED (no key)\n", "test_x", "skipped"),
         ]
         for text, name, state in cases:
             status, entries = mod._parse_test_log_entries(text)
@@ -125,6 +126,42 @@ class NightlyMissingAuditLeft2Checks(unittest.TestCase):
         joined = "\n".join(errors)
         self.assertIn("audit/linux", joined)
         self.assertIn("missing audit has no verdict", joined)
+
+
+class NightlyMissingAuditVerdictLeft2Checks(unittest.TestCase):
+    def _row(self, mod):
+        oj, ob, og = mod._run_jobs_full, mod._gh_bytes, mod._gh_json
+        mod._run_jobs_full = lambda *a, **k: (
+            {"scenarios": "failure", "crash": "failure", "faults": "failure"},
+            [{"attempt": 1, "jobs": {}}], "")
+        mod._gh_bytes = lambda *a, **k: (b"", "")
+        mod._gh_json = lambda *a, **k: ({"artifacts": []}, "")
+        try:
+            row, err = mod._nightly_run_row("", "o/r", {
+                "id": 9001, "head_sha": SHA, "conclusion": "failure",
+                "created_at": "2026-01-01T00:00:00Z"}, allow_missing_audit=True)
+        finally:
+            mod._run_jobs_full, mod._gh_bytes, mod._gh_json = oj, ob, og
+        self.assertEqual(err, "")
+        return row
+
+    def test_verdict_works_only_when_that_system_job_failed(self):
+        mod = load_tool_module("gate_audit")
+        ng = load_tool_module("gate_nightly")
+        row = self._row(mod)
+        green = {"run": 9002, "commit": "b" * 40, "skip": False, "created_at": "2026-01-02T00:00:00Z",
+                 "jobs": {"scenarios": "success", "crash": "success", "faults": "success"},
+                 "needs_review": []}
+        verdicts = {"commit": SHA, "nightly": {
+            f"9001/{s}/audit": {"commit": SHA, "reason": "red before audit", "green_run": 9002}
+            for s in ("linux", "macos", "windows")}}
+        doc = {"commit": SHA, "from": OTHER, "last_green": "b" * 40, "runs": [row, green]}
+        errors, _ = ng.nightly_errors(doc, verdicts, "3", SHA)
+        self.assertFalse(any("audit/" in e for e in errors), errors)
+        bad = dict(row, jobs={"scenarios": "success", "crash": "success", "faults": "success"})
+        doc2 = dict(doc, runs=[bad, green])
+        errors2, _ = ng.nightly_errors(doc2, verdicts, "3", SHA)
+        self.assertTrue(any("作业成功了却没有核账单" in e for e in errors2), errors2)
 
 
 if __name__ == "__main__":

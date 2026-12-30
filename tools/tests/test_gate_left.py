@@ -192,7 +192,7 @@ class Issue474Checks(unittest.TestCase):
             ("tests/test_x.py::test_x[c] SKIPPED (will be PASSED)\n", "skipped"),
             ("tests/test_x.py::test_x[d] XPASS (flaky PASSED) [100%]\n", "fail"),
             ("tests/test_x.py::test_x[expected PASSED (cached)] SKIPPED (no service) [100%]\n", "skipped"),
-            ("tests/test_x.py::test_x[a FAILED b] PASSED\n", "fail"),
+            ("tests/test_x.py::test_x[a FAILED b] PASSED\n", "pass"),
             ("tests/test_x.py::test_x[was FAILED] PASSED\n", "pass"),
         ):
             with self.subTest(reason_line=line):

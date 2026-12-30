@@ -272,6 +272,31 @@ def load_verdicts(root, stage_dir, stage):
         return doc, ""
     return {}, ""
 
+def cheap_stage_candidate(stage_dir):
+    from gate_plan import _meta_load, _commit_of, _load_result
+    for mpath in sorted(stage_dir.glob("step1-*.meta.json")):
+        meta = _meta_load(mpath)
+        if isinstance(meta, dict) and _commit_of(meta):
+            return _commit_of(meta)
+    for name in ("linux.json", "macos.json", "windows.json"):
+        if (stage_dir / name).is_file():
+            doc, _ = _load_result(stage_dir / name)
+            if isinstance(doc, dict) and _commit_of(doc):
+                return _commit_of(doc)
+    return ""
+
+def cheap_step4_errors(root, stage_dir, stage, candidate, audit_doc):
+    errs = step4_errors(root, stage_dir, stage, candidate, audit_doc)[0]
+    out, skipped = [], 0
+    for msg in errs:
+        if "needs a verdict" in msg or " has no verdict" in msg:
+            skipped += 1
+            continue
+        out.append(msg if msg.startswith("step ") else f"step 4: {msg}")
+    if skipped:
+        print(f"提醒：便宜检查有 {skipped} 条缺结论，不算不过；最终 gate 仍要求写结论")
+    return out
+
 def step4_errors(root, stage_dir, stage, candidate, audit_doc=None):
     if audit_doc is None:
         path = pathlib.Path(stage_dir) / "audit.json"

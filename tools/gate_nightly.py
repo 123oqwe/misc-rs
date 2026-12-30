@@ -341,6 +341,24 @@ def _manifest_jobs_errors(raw_jobs, rid):
             errs.append(f"nightly.json: run {rid} job {name}: bad conclusion")
     return errs
 
+def _system_job_not_success(run, system):
+    marks = {"linux": ("linux", "ubuntu"), "macos": ("macos", "darwin", "osx"),
+             "windows": ("windows",)}[system]
+    raw = _nightly_jobs(run)
+    items = list(raw.items()) if isinstance(raw, dict) else []
+    any_mark = any(any(m in str(k).lower() for m in
+                       ("linux", "ubuntu", "macos", "darwin", "osx", "windows"))
+                   for k, _v in items)
+    if any_mark:
+        sel = [(k, v) for k, v in items if any(m in str(k).lower() for m in marks)]
+        if not sel:
+            return True
+    else:
+        sel = items
+    if not sel:
+        return True
+    return any(not _is_success(_job_conclusion(v)) for _k, v in sel)
+
 def _check_nightly_run(run, idx, verdicts, top_commit, candidate, stage, last_green, errors, lines,
                        later_green=None, root=None, green_commits=None):
     raw_rid = run.get("run") if run.get("run") is not None else run.get("id")
@@ -409,6 +427,9 @@ def _check_nightly_run(run, idx, verdicts, top_commit, candidate, stage, last_gr
         section = _section(verdicts, "nightly")
         entry = _find_entry(section, [key, f"{rid}/audit:{system}",
                                       f"{rid}/audit/{system}", f"{rid}/audit {system}"])
+        if not _system_job_not_success(run, system):
+            errors.append(f"nightly: run {rid} audit/{system}: 作业成功了却没有核账单，写结论也不行")
+            continue
         ok = _nightly_verdict_ok(entry, top_commit, candidate, later_green,
                                  str(run.get("commit") or ""), green_commits, root)
         if ok == FIX_MISSING:
