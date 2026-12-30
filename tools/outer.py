@@ -147,7 +147,7 @@ def judged_on(root, cards, e):
         return []
     if lane != "ci":
         return [lane]
-    py = python_test_for(root, e.get("name"))
+    py = python_test_for(root, e.get("name"), case_files(cards.get(e.get("card")), e.get("name")))
     if py is not None and python_is_browser(py[0]):
         return ["linux"]  # 浏览器那几条只在 Linux 上跑
     return entry_systems(e, cards)
@@ -183,10 +183,11 @@ def stub_says(e, stubs, merged, cards):
         else:
             out.append((True, f'{name} needs {z} too: add it to its "by" in this PR'))
     return out
-def result_now(root, tests, e, system):
+def result_now(root, tests, e, system, cards=None):
     """这条的结果：先看收来的，没有又是 Python 写的就当场跑一遍。"""
     name = e.get("name")
-    py = python_test_for(root, name) if tests.get(name) is None else None
+    paths = case_files((cards or {}).get(e.get("card")), name) if cards else None
+    py = python_test_for(root, name, paths) if tests.get(name) is None else None
     if py is not None:
         tests[name], _ = run_python_test(root, py[0], py[1], py[2], system, name=name)
     return tests.get(name)
@@ -1115,7 +1116,7 @@ def _python_test_index(root):
                         visit(n, n.name)
                     elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
                         nm = n.name[5:] if n.name.startswith("test_") else n.name
-                        idx.setdefault(nm, (p, cls, n.name))
+                        idx.setdefault(nm, []).append((p, cls, n.name))
             visit(tree, None)
     _PY_TEST_CACHE[key] = idx
     return idx
@@ -1125,11 +1126,16 @@ def stub_cards(*texts):
         if t:
             out.update(m.group(1) for m in re.finditer(r"(?:not built yet:\s*|\bstub\s+)(P15-[A-Z]\d\d)", t))
     return out
-def python_test_for(root, name):
+def python_test_for(root, name, paths=None):
     """Find a Python test function in tests/, crates/, tools/tests/ using ast."""
     if not name:
         return None
-    return _python_test_index(root).get(name)
+    cands = _python_test_index(root).get(name) or []
+    if paths:
+        rels = {str(x).replace("\\", "/").lstrip("./") for x in paths}
+        hit = [c for c in cands if pathlib.Path(c[0]).as_posix().lstrip("./") in rels or any(pathlib.Path(c[0]).as_posix().endswith("/" + r) for r in rels)]
+        return hit[0] if hit else None
+    return cands[0] if cands else None
 def python_is_browser(path):
     return "crates/agent-gateway/tests/ui/" in pathlib.Path(path).as_posix()
 def python_cmd(path, cls, func, text):
@@ -1262,7 +1268,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
                 if lane != "ci":
                     errors.append(f'"{name}": change its by in a plan PR')
                 elif judged_here(root, cards, e, system, runner_os):
-                    chk = result_now(root, tests, e, system) or {}
+                    chk = result_now(root, tests, e, system, cards) or {}
                     said = stub_cards(chk.get("output"), _read_seam_log(seam_dir, name))
                     errors.extend(f"no stub {z} in this run" for z in extra if chk.get("status") != "failed" or z not in said)
         pid = piece_id(e)
@@ -1296,7 +1302,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
         if missing:
             waiting_by_piece.setdefault(pid, []).append((name, missing))
             continue
-        res = result_now(root, tests, e, system)
+        res = result_now(root, tests, e, system, cards)
         if res is None:
             errors.append(f'no results yet: "{name}" did not run' if data is None else f'no test named "{name}"')
             continue
@@ -2077,7 +2083,7 @@ def cmd_mine(a, root):
         name, by, own = e.get("name"), e.get("by") or [], e.get("card") == tid
         missing = [x for x in by if x not in merged]
         ran = tests.get(name) is not None
-        res = result_now(root, tests, e, a.on)
+        res = result_now(root, tests, e, a.on, cards)
         if not ran and (res or {}).get("output"):
             sys.stdout.write(res["output"]); sys.stdout.flush()
         if res is None:
