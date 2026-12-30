@@ -238,6 +238,39 @@ async fn cancel_kills() {
 }
 
 #[tokio::test]
+async fn cancel_kills_new() {
+    let layout = Layout::new("cancel-kills");
+    let env = layout.env(1048576, 1048576);
+    let (sink, mut rx) = OutputSink::channel(64);
+    let source = CancelSource::new();
+    let spec = shell_spec("echo start; while [ ${SECONDS:-0} -lt 5 ]; do :; done");
+    let (result, chunks) = tokio::time::timeout(Duration::from_secs(5), async move {
+        let exec = env.exec(spec, sink, source.token());
+        let reader = async {
+            let mut chunks = Vec::new();
+            let mut cancelled = false;
+            while let Some((stream, bytes)) = rx.recv().await {
+                if !cancelled && contains(&no_cr(&bytes), b"start") {
+                    source.cancel();
+                    cancelled = true;
+                }
+                chunks.push((stream, bytes));
+            }
+            chunks
+        };
+        tokio::join!(exec, reader)
+    })
+    .await
+    .expect("exec returns within 5 seconds");
+    let status = result.expect("exec succeeds");
+    assert!(status.cancelled);
+    assert!(!status.timed_out);
+    assert_eq!(status.code, None);
+    assert_eq!(no_cr(&status.output.head), b"start\n");
+    assert_eq!(joined(&chunks), b"start\n");
+}
+
+#[tokio::test]
 async fn background_killed() {
     let layout = Layout::new("background-killed");
     let env = layout.env(1048576, 1048576);

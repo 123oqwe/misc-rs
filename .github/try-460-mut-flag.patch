@@ -1,0 +1,13 @@
+diff --git a/crates/agent-std/src/env/local_exec.rs b/crates/agent-std/src/env/local_exec.rs
+index 3ff9b250..279a9ac3 100644
+--- a/crates/agent-std/src/env/local_exec.rs
++++ b/crates/agent-std/src/env/local_exec.rs
+@@ -192,7 +192,7 @@ pub(crate) async fn exec(
+                 }
+                 break;
+             }
+-            cancelled = cancel_now;
++            cancelled = false;
+             timed_out = timeout_now;
+             tree.kill_tree();
+             break;
