@@ -10,6 +10,7 @@ BENIGN = {"ok", "pass", "passed", "fine", "good", "no problem", "not a violation
 VIOLATION = {"violation", "bad", "fail", "failed", "违规", "不合规", "是违规"}
 FIX_MISSING = "__fix_missing__"
 TRACKED_JOBS = ("scenarios", "crash", "faults", "walk")
+_NO_ENTRY = object()
 
 
 class MissingVerdict(str):
@@ -64,7 +65,7 @@ def _find_entry(section, keys):
         for key in keys:
             if key in section:
                 return section[key]
-        return None
+        return _NO_ENTRY
     if isinstance(section, list):
         for item in section:
             if not isinstance(item, dict):
@@ -73,7 +74,7 @@ def _find_entry(section, keys):
                 value = str(item.get(field) or "")
                 if value and value in keys:
                     return item
-    return None
+    return _NO_ENTRY
 
 def _entry_commit_ok(entry, top_commit, candidate):
     if not isinstance(entry, dict) or not top_commit:
@@ -104,7 +105,7 @@ def _check_review_item(key, item, verdicts, top_commit, candidate):
     section = _section(verdicts, "needs_review")
     entry = _find_entry(section, [key])
     prefix = f"step 4: 1 request needs a verdict: {_request_line(item)}"
-    if entry is None:
+    if entry is _NO_ENTRY:
         return [MissingVerdict(prefix), MissingVerdict(f"step 4: {key}: needs a verdict")], None
     if not isinstance(entry, dict):
         return [prefix, f"step 4: {key}: verdict rejected: entry is not an object"], None
@@ -427,7 +428,7 @@ def _check_nightly_run(run, idx, verdicts, top_commit, candidate, stage, last_gr
                 continue
             section = _section(verdicts, "nightly")
             entry = _find_entry(section, [f"{rid}/{job}", rid])
-            if entry is None:
+            if entry is _NO_ENTRY:
                 errors.append(MissingVerdict(f"nightly: run {rid} {job}: {conclusion} has no verdict"))
                 continue
             ok, why = _nightly_verdict_eval(entry, top_commit, candidate, later_green,
@@ -447,7 +448,7 @@ def _check_nightly_run(run, idx, verdicts, top_commit, candidate, stage, last_gr
         if not _system_job_not_success(run, system):
             errors.append(f"nightly: run {rid} audit/{system}: 作业成功了却没有核账单，写结论也不行")
             continue
-        if entry is None:
+        if entry is _NO_ENTRY:
             errors.append(MissingVerdict(f"nightly: run {rid} audit/{system}: missing audit has no verdict"))
             continue
         ok, why = _nightly_verdict_eval(entry, top_commit, candidate, later_green,

@@ -311,5 +311,45 @@ class LatestAttemptAndMarkerLeft2Checks(unittest.TestCase):
             self.assertTrue(any("system_jobs is bad" in e for e in errs3), (bad, errs3))
 
 
+class FindEntryNullLeft2Checks(unittest.TestCase):
+    def test_explicit_null_is_written_rejected_not_missing(self):
+        ng = load_tool_module("gate_nightly")
+        ga = load_tool_module("gate_audit")
+        item = {"id": "s1", "system": "linux",
+                "request": {"method": "POST", "what": "/orders", "at_ms": 1}}
+        errs, _ = ng._check_review_item(
+            "linux/s1", item,
+            {"commit": SHA, "needs_review": {"linux/s1": None}}, SHA, SHA)
+        self.assertTrue(any("verdict rejected" in e and not isinstance(e, ng.MissingVerdict)
+                            for e in errs), errs)
+        errs2, _ = ng._check_review_item("linux/s1", item, {"commit": SHA}, SHA, SHA)
+        self.assertTrue(all(isinstance(e, ng.MissingVerdict) for e in errs2), errs2)
+        row = {"run": 9001, "commit": SHA, "skip": False, "created_at": "2026-01-01T00:00:00Z",
+               "jobs": {"scenarios": "failure", "crash": "failure", "faults": "failure"},
+               "system_jobs": {"linux": "failure", "macos": "failure", "windows": "failure"},
+               "needs_review": [], "missing_audits": ["linux"]}
+        v = {"commit": SHA, "nightly": {"9001/linux/audit": None}}
+        errors, _ = ng.nightly_errors({"commit": SHA, "from": OTHER, "last_green": "",
+                                       "runs": [row]}, v, "3", SHA)
+        self.assertTrue(any("audit/linux" in e and "verdict rejected" in e and
+                            not isinstance(e, ng.MissingVerdict) for e in errors), errors)
+        v2 = {"commit": SHA, "nightly": {"9001/scenarios": None}}
+        row2 = dict(row, missing_audits=[])
+        errors2, _ = ng.nightly_errors({"commit": SHA, "from": OTHER, "last_green": "",
+                                        "runs": [row2]}, v2, "3", SHA)
+        self.assertTrue(any("scenarios" in e and "verdict rejected" in e and
+                            not isinstance(e, ng.MissingVerdict) for e in errors2), errors2)
+        orig = ga.step4_errors
+        ga.step4_errors = lambda *a, **k: ([
+            ga.MissingVerdict("nightly: missing"),
+            "nightly: run 9001 scenarios: verdict rejected: entry is not an object"], [])
+        try:
+            out = ga.cheap_step4_errors("", pathlib.Path("."), "1", SHA, {})
+        finally:
+            ga.step4_errors = orig
+        self.assertEqual(len(out), 1, out)
+        self.assertIn("verdict rejected", out[0])
+
+
 if __name__ == "__main__":
     unittest.main()
