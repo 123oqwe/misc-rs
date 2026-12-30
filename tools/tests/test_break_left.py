@@ -123,19 +123,20 @@ class BreakLeftChecks(unittest.TestCase):
         blank = break_module()["_blank_test"]
         samples = {
             "deco": ("def test_deco():\n    @staticmethod\n    def helper():\n"
-                     "        return 1\n    assert helper() == 1\n"),
-            "backslash": "def test_bs(): \\\n    assert True\n",
-            "normal": "def test_ok():\n    assert 1 == 1\n",
+                     "        return 1\n    assert helper() == 1\n", "test_deco"),
+            "backslash": ("def test_bs(): \\\n    assert True\n", "test_bs"),
+            "comment_bs": ("def test_comment():\n    # note \\" + "\n"
+                           + "    assert True\n", "test_comment"),
+            "normal": ("def test_ok():\n    assert 1 == 1\n", "test_ok"),
         }
-        for name, src in samples.items():
+        for name, (src, fn_name) in samples.items():
             with self.subTest(name=name):
                 out = blank("test_x.py", src.encode("utf-8"))
                 ast.parse(out.decode("utf-8"))
                 ns = {}
                 exec(compile(out, "<blank>", "exec"), ns)
-                fn = next(iter(ns.values()))
-                with self.assertRaises(BaseException):
-                    fn()
+                with self.assertRaises(SystemExit):
+                    ns[fn_name]()
 
     def test_blank_rust_avoids_unreachable_and_rejects_compile_error(self):
         b = break_module()

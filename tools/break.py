@@ -997,11 +997,10 @@ def _blank_py(text):
         start = min([first.lineno] + [d.lineno for d in getattr(first, "decorator_list", [])])
         idx = start - 1
         if not 0 <= idx < len(lines): continue
-        if idx and first.lineno - 1 == idx and lines[idx - 1].rstrip(b"\r\n").endswith(b"\\"):
-            old = lines[idx - 1]
-            base = old.rstrip(b"\r\n")[:-1].rstrip(b" \t")
-            ending = old[len(old.rstrip(b"\r\n")):]
-            lines[idx - 1] = base + b" " + _BLANK_RAISE.strip() + b"; \\" + ending
+        prev = lines[idx - 1].rstrip(b"\r\n") if idx else b""
+        if idx and first.lineno - 1 == idx and prev.endswith(b"\\") and not prev.lstrip().startswith(b"#"):
+            base = prev[:-1].rstrip(b" \t")
+            lines[idx - 1] = base + b" " + _BLANK_RAISE.strip() + b"; \\" + lines[idx - 1][len(prev):]
             continue
         edits.setdefault(idx, set()).add(
             first.col_offset if start == first.lineno else len(lines[idx]) - len(lines[idx].lstrip(b" \t")))
