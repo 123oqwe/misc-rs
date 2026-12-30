@@ -663,7 +663,10 @@ def _validate_judge(doc, stage, candidate, label, root=None):
     if doc.get("result") is not None and not _is_pass(doc.get("result")):
         errors.append(f"{label}: {doc.get('message') or doc.get('result')}")
     allowed_stage = {str(stage)} | ({"5"} if stage in ("A", "B") else set())
-    if doc.get("stage") and str(doc.get("stage")) not in allowed_stage:
+    raw_stage = doc.get("stage")
+    if raw_stage is None or (isinstance(raw_stage, str) and not raw_stage.strip()):
+        errors.append(f"{label}: missing stage")
+    elif str(raw_stage).strip() not in allowed_stage:
         errors.append(f"{label}: result is for another batch")
     if not str(doc.get("package") or "").strip():
         errors.append(f"{label}: missing package")
