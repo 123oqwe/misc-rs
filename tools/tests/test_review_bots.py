@@ -771,6 +771,8 @@ class ReviewDocsChecks(unittest.TestCase):
         text = (ROOT / "docs/05-runbook.md").read_text(encoding="utf-8")
         self.assertIn("等 12 项非 review checks 全绿、CodeRabbit 审完这一版且它的意见都处理完", text)
         self.assertIn("重跑 `bot-review` 作业", text)
+        self.assertLess(text.index("都不是真的就逐条回清楚"), text.index("重跑 `bot-review` 作业"))
+        self.assertNotIn("Codex 审完后重跑 `bot-review` 作业", text)
         self.assertNotIn("检查全绿、CodeRabbit 审完这一版、它的意见都处理完，才跑", text)
 
     def test_authoritative_workflow_uses_coderabbit_then_codex(self):

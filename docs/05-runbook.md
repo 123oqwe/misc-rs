@@ -63,7 +63,7 @@ Cubic 不用了。**两家按顺序审：CodeRabbit 先，Codex 做最后一审�
 1. 推上去：检查和 CodeRabbit 同时开始。CodeRabbit 一两分钟还没开始（`paused`、`skipped`、`rate limited`），就留言 `@coderabbitai review`；`@coderabbitai ignore` 作废，PR 正文里有就删掉。
 2. 等检查和 CodeRabbit 都出来，每条意见真跑一遍判真假，真的一起改完，只推一次；推了就回到第 1 步。
 3. 等 12 项非 review checks 全绿、CodeRabbit 审完这一版且它的意见都处理完，才跑 `oa.py ask <PR 号>` 叫 Codex 做最后一审（`bot-review` 这时还红是等 Codex；`oa.py ask` 不会因为 `bot-review` 红就拒绝）。顺序不到命令不会叫它；别自己手动留言 `@codex review`。
-4. Codex 审完后重跑 `bot-review` 作业（它只在 PR push 时跑，不随评论重跑）。Codex 提的照样逐条真跑判真假：有真的就改、推、回到第 1 步两家按顺序重审；都不是真的就逐条回清楚，进第 5 步。
+4. Codex 审完后照样逐条真跑判真假：有真的就改、推、回到第 1 步两家按顺序重审；都不是真的就逐条回清楚。Codex 这一版的意见都处理完后，重跑 `bot-review` 作业（它只在 PR push 时跑，不随评论重跑）；绿了进第 5 步。
 5. 一条真的都没有了，再决定这个 PR 怎么办：合（`oa.py merge`）；不该要了就关掉并写清为什么；走不下去就另开分支，在老 PR 里写上新的在哪。
 6. 意见在两个地方都要看：代码旁边的行内评论；只写在审查正文里的（“Outside diff”，带 `cr-comment:v1:<24 位编号>`）。真的不分大小都改，每条配一个“没改时红、改完绿”的用例，在那条下面回提交号；假的回 `不改：不是问题，<跑了什么、看到什么>`。只在正文里的在 PR 里留言回，整个标记都要写，后面跟处理结果。不许只读代码就判；两家提同一件事两条都要回。
 7. 合的时候命令会查：检查全绿；最后那一版 CodeRabbit 和 Codex 都审完；每条都回了。老的 PR 没用上新检查的，关掉再打开一次（只做一次，别人做过的别再做）。
