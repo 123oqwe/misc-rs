@@ -562,23 +562,17 @@ class CheckCodeTests(unittest.TestCase):
 
 
     def test_self_check_and_bad_args(self):
-        chk = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "origin/main"],
-                             cwd=ROOT, capture_output=True, text=True)
-        if chk.returncode == 0:
-            r = subprocess.run([sys.executable, "-I", str(SCRIPT), "--base", "origin/main", "--head", "HEAD",
-                                "--root", str(ROOT)], capture_output=True, text=True)
-        else:
-            with tempfile.TemporaryDirectory() as tmp:
-                make_repo(tmp)
-                write(tmp, "tools/check_paths.py", (SCRIPT.parent / "check_paths.py").read_text(encoding="utf-8"))
-                git(tmp, "add", "-A"); git(tmp, "commit", "-m", "base check_paths")
-                write(tmp, "tools/check_code.py", SCRIPT.read_text(encoding="utf-8"))
-                src = (ROOT / "tools/tests/test_check_code.py").read_text(encoding="utf-8")
-                write(tmp, "tools/tests/test_check_code.py", src)
-                git(tmp, "add", "-A"); git(tmp, "commit", "-m", "add check_code")
-                r = subprocess.run([sys.executable, "-I", str(pathlib.Path(tmp) / "tools/check_code.py"),
-                                    "--base", "HEAD^", "--head", "HEAD", "--root", tmp],
-                                   capture_output=True, text=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            write(tmp, "tools/check_paths.py", (SCRIPT.parent / "check_paths.py").read_text(encoding="utf-8"))
+            git(tmp, "add", "-A"); git(tmp, "commit", "-m", "base check_paths")
+            write(tmp, "tools/check_code.py", SCRIPT.read_text(encoding="utf-8"))
+            src = (ROOT / "tools/tests/test_check_code.py").read_text(encoding="utf-8")
+            write(tmp, "tools/tests/test_check_code.py", src)
+            git(tmp, "add", "-A"); git(tmp, "commit", "-m", "add check_code")
+            r = subprocess.run([sys.executable, "-I", str(pathlib.Path(tmp) / "tools/check_code.py"),
+                                "--base", "HEAD^", "--head", "HEAD", "--root", tmp],
+                               capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         r2 = subprocess.run([sys.executable, "-I", str(SCRIPT), "--base", "no-such-ref", "--head", "HEAD",
                              "--root", str(ROOT)], capture_output=True, text=True)

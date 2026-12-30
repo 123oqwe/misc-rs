@@ -1,7 +1,7 @@
 {
   "card": "P1-X49",
-  "base": "07deb2bc68e20a1acb0f1e008971ee78c66665d6",
-  "head": "a66aeb9eade938a0f3665bc05c8e9ca61cf73eb8",
+  "base": "d657b4ae2d9d5e5f1644682a221095c256fe4df3",
+  "head": "1c24e3a7436699ff72cbd93472b2fb9bef170ccc",
   "patches": [
     {
       "id": "break1_fake_crossing",
