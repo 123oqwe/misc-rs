@@ -3130,6 +3130,7 @@ class X49Round3Checks(unittest.TestCase):
                 self.assertEqual(r.returncode == 0, want, r.stdout + r.stderr)
         go([{"name": "a", "status": "failed", "output": "panicked at crates/x.rs: not yet: P15-L03"}], True)
         go([{"name": "a", "status": "failed", "output": "assertion `left == right` failed", "assertion": True}], True)
+        go([{"name": "a", "status": "failed", "output": 'assertion failed: left: "skipped"'}], True)
         go([], False)
         go([{"name": "a", "status": "timeout", "output": ""}], False)
         go([{"name": "a", "status": "passed", "output": "skipped: no docker"}], False)
