@@ -354,7 +354,6 @@ def _never_built(lines):  # os_*.rs：哪个系统都不编的测试；一个测
                  l for l, w in zip(lines, where) if not w[0]), re.S)))
 
 SKIPS = r"(?:unittest\.skip|unittest\.SkipTest|pytest\.mark\.skip|self\.skipTest\b|expectedFailure)"
-# 长：主干原样搬回，判法一个字不改
 def _switched_off_base(path, text):  # 一上来就把测试关掉的写法，交回行号（从 0 数）
     lines = text.splitlines()
     if path.endswith(".sh"):  # 头一句真的命令就是 exit 0
@@ -1353,7 +1352,6 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
                     break
     return issues
 
-# 长：主干 growth_issues 原样搬回
 def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pythonish=False, strict_new=False, path="", skeleton=False, scaffold=()):
     issues = []
     os_file = path.rsplit("/", 1)[-1] == "os.rs" or path.rsplit("/", 1)[-1].startswith("os_")

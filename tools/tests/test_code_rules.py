@@ -110,6 +110,15 @@ class CodeRulesChecks(unittest.TestCase):
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn("名单上限 102", r.stdout)
 
+    def test_long_function_comment_reason_is_printed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": {}})
+            body = "// 长：每种情况一条的 match\nfn big() {\n" + "    let x = 1;\n" * 99 + "}\n"
+            commit(tmp, "crates/a/src/a.rs", body)
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("每种情况一条的 match", r.stdout)
+
     def test_baseline_still_applies_growth_rules_under_limit(self):
         with tempfile.TemporaryDirectory() as tmp:
             key = "crates/a/src/a.rs::run"

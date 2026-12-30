@@ -146,138 +146,172 @@ def _cmd_is_sleep(word):
 
 # 只管照平常写法写的 sleep：引号外的 sleep <时长>，带常见前缀、重定向、
 # 命令替换的也算。故意拐弯的写法（把名字拆开、用变量拼、eval）不管，靠看代码的人。
-# 长：shell 词法扫描器，处理引号、命令替换与前缀包装
-def _shell_has_sleep(line):
-    exempt = ("echo", "printf", "grep", "sed", "awk", "cat")
+def _scan_region(line, start, stop):
+    return _ShellScan(line).scan(start, stop)
 
-    # 长：shell 扫描主循环
-    def scan(start, stop):
-        i = start
-        cmd = wrapper = None
-        skip_next = timeout_dur = False
 
-        def accept(word, pos):
-            nonlocal cmd, wrapper, skip_next, timeout_dur
-            if cmd is None:
-                if wrapper == "timeout":
-                    if word.startswith("-"):
-                        if word in ("-s", "-k", "--signal", "--kill-after"):
-                            skip_next = True
-                        return False
-                    if skip_next:
-                        skip_next = False
-                        return False
-                    if timeout_dur:
-                        timeout_dur = False
-                        wrapper = None
-                        return False
-                if wrapper == "env" and (word.startswith("-") or re.match(r"^[A-Za-z_]\w*=", word)):
-                    return False
-                if word in ("env", "time", "nohup", "timeout"):
-                    wrapper = word
-                    if word == "timeout":
-                        timeout_dur = True
-                    return False
-                if word in ("do", "then", "else", "if", "elif", "while", "until", "case", "esac", "in"):
-                    return False
-                if wrapper:
-                    wrapper = None
-                if re.match(r"^[A-Za-z_]\w*=", word) or word.startswith("-"):
-                    return False
-                cmd = word
-            if _cmd_is_sleep(word) and cmd not in exempt and _shell_sleep_arg(line, pos, stop):
-                return True
-            return False
+class _ShellScan:
+    EXEMPT = ("echo", "printf", "grep", "sed", "awk", "cat")
 
+    def __init__(self, line):
+        self.line = line
+        self.stop = len(line)
+        self.cmd = None
+        self.wrapper = None
+        self.skip_next = False
+        self.timeout_dur = False
+
+    def accept(self, word, pos):
+        if self.cmd is None:
+            if self.wrapper == "timeout":
+                if word.startswith("-"):
+                    if word in ("-s", "-k", "--signal", "--kill-after"):
+                        self.skip_next = True
+                    return False
+                if self.skip_next:
+                    self.skip_next = False
+                    return False
+                if self.timeout_dur:
+                    self.timeout_dur = False
+                    self.wrapper = None
+                    return False
+            if self.wrapper == "env" and (word.startswith("-") or re.match(r"^[A-Za-z_]\w*=", word)):
+                return False
+            if word in ("env", "time", "nohup", "timeout"):
+                self.wrapper = word
+                if word == "timeout":
+                    self.timeout_dur = True
+                return False
+            if word in ("do", "then", "else", "if", "elif", "while", "until", "case", "esac", "in"):
+                return False
+            if self.wrapper:
+                self.wrapper = None
+            if re.match(r"^[A-Za-z_]\w*=", word) or word.startswith("-"):
+                return False
+            self.cmd = word
+        if _cmd_is_sleep(word) and self.cmd not in self.EXEMPT and _shell_sleep_arg(self.line, pos, self.stop):
+            return True
+        return False
+
+    def _single(self, i, stop):
+        j = self.line.find("'", i + 1, stop)
+        if j < 0:
+            j = stop
+        elif self.cmd is None and self.accept(self.line[i + 1:j], j + 1):
+            return j + 1, True
+        return j + 1, False
+
+    def _backtick(self, i, stop):
+        j = self.line.find("`", i + 1, stop)
+        if j < 0:
+            return i + 1, False
+        if _scan_region(self.line, i + 1, j):
+            return j + 1, True
+        return j + 1, False
+
+    def _subst(self, i, stop):
+        line = self.line
+        j = min(_shell_sub_end(line, i + 2), stop)
+        inner_end = j - 1 if line[j - 1:j] == ")" else j
+        if _scan_region(line, i + 2, inner_end):
+            return j, True
+        return j, False
+
+    def _double(self, i, stop):
+        line = self.line
+        i += 1
+        content = []
         while i < stop:
-            c = line[i]
-            if c == "#":
-                break
-            if c == "\\":
+            d = line[i]
+            if d == "\\":
+                if i + 1 < stop:
+                    content.append(line[i + 1])
                 i += 2
                 continue
-            if c == "'":
-                j = line.find("'", i + 1, stop)
-                if j < 0:
-                    j = stop
-                elif cmd is None and accept(line[i + 1:j], j + 1):
-                    return True
-                i = j + 1
-                continue
-            if c == '"':
+            if d == '"':
                 i += 1
-                content = []
-                while i < stop:
-                    d = line[i]
-                    if d == "\\":
-                        if i + 1 < stop:
-                            content.append(line[i + 1])
-                        i += 2
-                        continue
-                    if d == '"':
-                        i += 1
-                        break
-                    if d == "`":
-                        j = line.find("`", i + 1, stop)
-                        if j < 0:
-                            i = stop
-                        else:
-                            if scan(i + 1, j):
-                                return True
-                            i = j + 1
-                        continue
-                    if line.startswith("$(", i):
-                        j = min(_shell_sub_end(line, i + 2), stop)
-                        inner_end = j - 1 if line[j - 1:j] == ")" else j
-                        if scan(i + 2, inner_end):
-                            return True
-                        i = j
-                        continue
-                    content.append(d)
-                    i += 1
-                if cmd is None and content and accept("".join(content).strip(), i):
-                    return True
-                continue
-            if c == "`":
+                break
+            if d == "`":
                 j = line.find("`", i + 1, stop)
                 if j < 0:
-                    i += 1
-                    continue
-                if scan(i + 1, j):
-                    return True
-                i = j + 1
+                    i = stop
+                else:
+                    if _scan_region(line, i + 1, j):
+                        return i, True
+                    i = j + 1
                 continue
             if line.startswith("$(", i):
                 j = min(_shell_sub_end(line, i + 2), stop)
                 inner_end = j - 1 if line[j - 1:j] == ")" else j
-                if scan(i + 2, inner_end):
-                    return True
+                if _scan_region(line, i + 2, inner_end):
+                    return i, True
                 i = j
                 continue
+            content.append(d)
+            i += 1
+        if self.cmd is None and content and self.accept("".join(content).strip(), i):
+            return i, True
+        return i, False
+
+    def _word(self, i, stop):
+        line = self.line
+        start = i
+        while i < stop and line[i] not in " \t\r\n;&|(){}<!\"'`":
+            if line[i] == "\\":
+                i += 2
+                continue
+            i += 1
+        word = line[start:i]
+        if not word:
+            return i + 1, False
+        return i, self.accept(word, i)
+
+    def scan(self, start, stop):
+        self.stop = stop
+        i = start
+        while i < stop:
+            c = self.line[i]
+            if c == "#":
+                return False
+            if c == "\\":
+                i += 2
+                continue
+            if c == "'":
+                i, hit = self._single(i, stop)
+                if hit:
+                    return True
+                continue
+            if c == '"':
+                i, hit = self._double(i, stop)
+                if hit:
+                    return True
+                continue
+            if c == "`":
+                i, hit = self._backtick(i, stop)
+                if hit:
+                    return True
+                continue
+            if self.line.startswith("$(", i):
+                i, hit = self._subst(i, stop)
+                if hit:
+                    return True
+                continue
             if c in ";&|(){}":
-                cmd = wrapper = None
-                skip_next = timeout_dur = False
+                self.cmd = self.wrapper = None
+                self.skip_next = self.timeout_dur = False
                 i += 1
                 continue
             if c in " \t\r\n<>":
                 i += 1
                 continue
-            start_word = i
-            while i < stop and line[i] not in " \t\r\n;&|(){}<!\"'`":
-                if line[i] == "\\":
-                    i += 2
-                    continue
-                i += 1
-            word = line[start_word:i]
-            if not word:
-                i += 1
-                continue
-            if accept(word, i):
+            i, hit = self._word(i, stop)
+            if hit:
                 return True
         return False
 
-    return scan(0, len(line))
 
+def _shell_has_sleep(line):
+    return _ShellScan(line).scan(0, len(line))
 
 def _strip_code(line, lang):
     out = []
@@ -559,7 +593,11 @@ def _rule_function_len(root, mb, head, files, baseline=None):
                     else:
                         old_len = olds[idx][1] if idx < len(olds) else 0
                 prev = new_lines[start - 1] if start > 0 else ""
-                if "长：" in _comment_text(prev, "rs" if path.endswith(".rs") else "py"):
+                comment = _comment_text(prev, "rs" if path.endswith(".rs") else "py")
+                if "长：" in comment:
+                    reason = comment.split("长：", 1)[1].strip()
+                    print(f"跳过：{path}:{start + 1}: function too long（{length} 行，"
+                          f"{mark}{reason}）")
                     continue
                 limit = None if is_extra else allowed.get(f"{path}::{name}")
                 if limit is None and "." in name and not is_extra:
