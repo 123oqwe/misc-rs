@@ -16,8 +16,8 @@ import tomllib
 import zipfile
 pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-import gate_ci, gate_plan, gate_steps1, gate_steps2, gate_result, gate_cli
-for _m in (gate_ci, gate_plan, gate_steps1, gate_steps2, gate_result, gate_cli):
+import gate_release, gate_ci, gate_plan, gate_steps1, gate_steps2, gate_result, gate_cli
+for _m in (gate_release, gate_ci, gate_plan, gate_steps1, gate_steps2, gate_result, gate_cli):
     globals().update({k: v for k, v in vars(_m).items() if not k.startswith("__")})
 if __name__ == "__main__":
     sys.exit(main())

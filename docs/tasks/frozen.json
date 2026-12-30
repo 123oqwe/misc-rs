@@ -851,6 +851,10 @@
   {
    "glob": "tools/gate_cli.py",
    "by": "P0-G05"
+  },
+  {
+   "glob": "tools/gate_release.py",
+   "by": "P0-G05"
   }
  ]
 }
