@@ -260,7 +260,7 @@
 | 4 | P1-S60 | Windows 上的 2 个问题（只读位连带硬链接、长路径的 skill 被跳过） | strong | S | — | P1-S06, P1-S45 | — |
 | 4 | P1-S67 | Windows 长路径在根目录判断和权限规则里一致 | strong | S | — | P1-S07, P1-S44 | — |
 | 4 | P1-X49 | 外环：job 级检查先登记、先红；该绿的不绿就挡；两块接没接上看记录 | strong | L | — | P1-X45, P1-X55 | — |
-| 4 | P1-X56 | 批门复用 manual 的 batch 和 gate.py，发版再核两条 | strong | L | `tools/gate_audit.py` | P1-X45 | — |
+| 4 | P1-X56 | 批门复用 manual 的 batch 和 gate.py，发版再核两条 | strong | L | — | P1-X45 | — |
 | 5 | P1-R10 | 运行时：Runtime::new、start、open、list，会话表，RuntimeHandle 背后的 LiveRuntimeLink | cheap | L | `crates/agent-runtime/src/runtime.rs` | P1-K01, P1-K02, P1-K03, P1-K04, P1-K05, P1-K06, P1-K07, P1-K08, P1-K09, P1-K10, P1-K11, P1-K12, P1-R01, P1-R03, P1-R04, P1-R05, P1-R06, P1-R07, P1-R08, P1-R09 | P1-C06, P1-C07, P1-C09, P1-C10, P1-C11, P1-R11, P1-R16, P1-R19, P1-X02, P1-X03, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 5 | P1-S12 | register()：把 agent-std 的默认实现登记进名字表 | cheap | S | `crates/agent-std/src/registration.rs` | P1-R01, P1-S07, P1-S08, P1-S09, P1-S11, P1-S25, P1-S27, P1-S47, P1-S48, P1-S49, P1-S50 | P1-C06, P1-C07, P1-C09, P1-S69, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 5 | P1-S29 | 真机对照：两家真实接口各跑几次，确认样板流和未核实的几件事，录下真机的流 | strong | M | — | P1-S25, P1-S27 | P1-X13 |
