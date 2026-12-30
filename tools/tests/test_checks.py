@@ -12791,6 +12791,73 @@ class Fix426Checks(unittest.TestCase):
                 self.assertTrue(any("id" in e and "字符串" in e for e in errors), errors)
 
 
+    def test_script_absolute_wrappers_conditions_and_functions(self):
+        b = break_module()
+        fn = b["_script_new_tests_ok"]
+        globs = fn.__globals__
+        orig_show, orig_mode = globs["_show_bytes"], globs["_git_file_mode"]
+
+        def fake_show(repo, sha, rel):
+            return b"test" if sha == "c" and rel == "crates/x/tests/new_chal.rs" else None
+
+        def fake_mode(repo, sha, rel):
+            return 0o100644 if sha == "c" and rel == "crates/x/tests/new_chal.rs" else None
+
+        globs["_show_bytes"], globs["_git_file_mode"] = fake_show, fake_mode
+        try:
+            ch = {"new_tests": ["crates/x/tests/new_chal.rs"]}
+            bad = [
+                "/bin/echo new_chal.rs\ncargo test --test old\n",
+                "/usr/bin/printf '%s' new_chal.rs\ncargo test --test old\n",
+                "bash -euo pipefail -c 'echo new_chal.rs'\ncargo test --test old\n",
+                "bash -o pipefail -c 'echo new_chal.rs'\ncargo test --test old\n",
+                "env -S 'echo new_chal.rs'\ncargo test --test old\n",
+                "env --split-string 'echo new_chal.rs'\ncargo test --test old\n",
+                "exec -a fake echo new_chal.rs\ncargo test --test old\n",
+                "if [ -f new_chal.rs ]; then :; fi\ncargo test --test old\n",
+                "while test -e new_chal.rs; do :; done\ncargo test --test old\n",
+                "bash -c 'if [ -f new_chal.rs ]; then :; fi'\ncargo test --test old\n",
+                "f() { echo new_chal.rs; }\nf\ncargo test --test old\n",
+                "echo $(echo new_chal.rs)\ncargo test --test old\n",
+            ]
+            for script in bad:
+                self.assertFalse(fn(script, [], ch, ".", "c", "h"), script)
+            good = [
+                "printf 'x' > crates/x/tests/new_chal.rs\ncargo test --test old\n",
+                "bash -euo pipefail -c 'cargo test new_chal'\n",
+                "env -S 'cargo test new_chal'\n",
+                "if [ -f new_chal.rs ]; then cargo test new_chal; fi\n",
+                "f() { cargo test new_chal; }\nf\n",
+                "/usr/bin/cargo test new_chal\n",
+            ]
+            for script in good:
+                self.assertTrue(fn(script, [], ch, ".", "c", "h"), script)
+        finally:
+            globs["_show_bytes"], globs["_git_file_mode"] = orig_show, orig_mode
+        for label, script in (
+                ("abs echo", "/bin/echo new_chal.rs\ncargo test --test old\necho 'did 20 rows'\n"),
+                ("bash options", "bash -euo pipefail -c 'echo new_chal.rs'\n"
+                                 "cargo test --test old\necho 'did 20 rows'\n")):
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                challenge = {"id": "ch_wrap", "when": "pr", "catches": "x", "cases": ["x"],
+                             "script": "chk/ch.sh", "bad": "chk/bad.patch",
+                             "red_says": "challenge went red",
+                             "new_tests": ["crates/x/tests/new_chal.rs"]}
+                root, base, head, check = BreakScriptChallengeChecks._script_repo(
+                    None, tmp,
+                    [{"kind": "reference", "when": "pr", "catches": "x",
+                      "how": "另造 20 行", "red": "不对"}],
+                    [challenge],
+                    check_extra={"chk/ch.sh": script,
+                                 "crates/x/tests/new_chal.rs": "# new\n"})
+                errors = BreakScriptChallengeChecks._run_script_round(
+                    None, b, tmp, root, base, head, check)
+                self.assertTrue(any("ch_wrap" in e for e in errors), (label, errors))
+                data = json.loads((pathlib.Path(tmp) / "o.json").read_text(encoding="utf-8"))
+                rec = next(r for r in data["results"] if r["id"] == "ch_wrap")
+                self.assertNotEqual(rec["status"], "ok", (label, rec))
+
+
 class AuditTailChecks(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

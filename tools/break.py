@@ -951,13 +951,108 @@ def _is_new_test_path(rel):
     return base.startswith("test_") and base.endswith(".py") or base.endswith("_test.py")
 
 
+def _script_cmd_name(tok):
+    return tok.rsplit("/", 1)[-1] if "/" in tok else tok
+
+
+def _shell_script_arg(rest):
+    i = 0
+    while i < len(rest):
+        tok = rest[i]
+        if tok == "--":
+            i += 1
+            break
+        if tok.startswith("--"):
+            if tok in ("--rcfile", "--init-file") and i + 1 < len(rest):
+                i += 2
+            else:
+                i += 1
+            continue
+        if tok.startswith(("-", "+")) and tok not in ("-", "+"):
+            opt = tok[1:]
+            consumes = opt.endswith(("o", "O"))
+            if "c" in opt:
+                i += 2 if consumes else 1
+                return (rest[i], True) if i < len(rest) else (None, True)
+            i += 2 if consumes else 1
+            continue
+        break
+    return None, False
+
+
+def _env_command_rest(rest, out, depth):
+    i, split_parts = 0, []
+    while i < len(rest):
+        tok = rest[i]
+        if tok == "--":
+            i += 1
+            break
+        if tok.startswith("--split-string="):
+            split_parts.append(tok.split("=", 1)[1])
+            i += 1
+            continue
+        if tok == "--split-string" and i + 1 < len(rest):
+            split_parts.append(rest[i + 1])
+            i += 2
+            continue
+        if tok.startswith("--"):
+            if tok in ("--unset", "--chdir", "--argv0", "--block-signal",
+                       "--default-signal", "--ignore-signal") and i + 1 < len(rest):
+                i += 2
+            else:
+                i += 1
+            continue
+        if tok.startswith("-") and tok != "-":
+            if tok == "-S" and i + 1 < len(rest):
+                split_parts.append(rest[i + 1])
+                i += 2
+                continue
+            if tok.startswith("-S") and len(tok) > 2:
+                split_parts.append(tok[2:])
+                i += 1
+                continue
+            if tok in ("-u", "-C") and i + 1 < len(rest):
+                i += 2
+            else:
+                i += 1
+            continue
+        if re.match(r"^[A-Za-z_]\w*=", tok):
+            i += 1
+            continue
+        break
+    if split_parts and depth < 4:
+        _script_parse_text(" ".join(split_parts), out, depth + 1)
+    _script_segment_bytes(rest[i:], out, depth)
+
+
+def _exec_rest(rest):
+    i = 0
+    while i < len(rest):
+        tok = rest[i]
+        if tok == "--":
+            return rest[i + 1:]
+        if tok.startswith("-") and tok != "-":
+            if (tok == "-a" or tok.startswith("--argv0")) and i + 1 < len(rest):
+                i += 2
+            elif not tok.startswith("--") and tok.endswith("a") and len(tok) > 2 and i + 1 < len(rest):
+                i += 2
+            else:
+                i += 1
+            continue
+        if tok.startswith("+"):
+            i += 1
+            continue
+        break
+    return rest[i:]
+
+
 def _script_segment_bytes(seg, out, depth):
     while seg:
         first = seg[0]
         if first in ("if", "elif", "while", "until"):
             seg = seg[1:]
             continue
-        if first in ("then", "do", "else", "fi", "done", "esac", "{", "}", "!"):
+        if first in ("then", "do", "else", "fi", "done", "esac", "{", "}", "!", "()"):
             seg = seg[1:]
             continue
         if first in ("for", "select", "case"):
@@ -969,71 +1064,94 @@ def _script_segment_bytes(seg, out, depth):
     if not seg:
         return
     while seg:
-        first = seg[0]
-        if first == "env":
-            rest = seg[1:]
-            while rest and (rest[0].startswith("-") or re.match(r"^[A-Za-z_]\w*=", rest[0])):
-                if rest[0] in ("-u", "--unset", "-C", "--chdir") and len(rest) > 1:
-                    rest = rest[2:]
-                else:
-                    rest = rest[1:]
-            _script_segment_bytes(rest, out, depth)
+        name = _script_cmd_name(seg[0])
+        if name == "env":
+            _env_command_rest(seg[1:], out, depth)
             return
-        if first == "command":
+        if name == "command":
             rest = seg[1:]
-            if any(x in ("-v", "-V") for x in rest[:3]):
+            if any("v" in x or "V" in x for x in rest[:3] if x.startswith("-") and not x.startswith("--")):
                 return
-            while rest and rest[0].startswith("-"):
-                rest = rest[1:]
-            _script_segment_bytes(rest, out, depth)
+            i = 0
+            while i < len(rest) and rest[i] != "--" and rest[i].startswith("-"):
+                i += 1
+            if i < len(rest) and rest[i] == "--":
+                i += 1
+            _script_segment_bytes(rest[i:], out, depth)
             return
-        if first in ("nohup", "exec", "builtin", "time"):
-            rest = seg[1:]
-            while rest and rest[0].startswith("-"):
-                rest = rest[1:]
-            _script_segment_bytes(rest, out, depth)
+        if name == "exec":
+            _script_segment_bytes(_exec_rest(seg[1:]), out, depth)
             return
-        if first == "nice":
-            rest = seg[1:]
-            if len(rest) >= 2 and rest[0] == "-n":
-                rest = rest[2:]
-            while rest and rest[0].startswith("-"):
-                rest = rest[1:]
-            _script_segment_bytes(rest, out, depth)
+        if name == "eval":
+            if depth < 4 and len(seg) > 1:
+                _script_parse_text(" ".join(seg[1:]), out, depth + 1)
             return
-        if first == "timeout":
+        if name == "time":
             rest = seg[1:]
-            while rest and rest[0].startswith("-"):
-                opt = rest[0]
-                rest = rest[1:]
-                if opt in ("-s", "--signal", "-k", "--kill-after") and rest:
-                    rest = rest[1:]
-            if rest:
-                rest = rest[1:]
-            _script_segment_bytes(rest, out, depth)
-            return
-        if first in ("bash", "sh", "zsh", "dash", "ksh"):
-            rest = seg[1:]
-            j = 0
-            while j < len(rest) and rest[j].startswith("-"):
-                opt = rest[j]
-                if opt == "--":
+            i = 0
+            while i < len(rest):
+                tok = rest[i]
+                if tok in ("-f", "--format", "-o", "--output") and i + 1 < len(rest):
+                    i += 2
+                elif tok.startswith("-"):
+                    i += 1
+                else:
                     break
-                if "c" in opt[1:]:
-                    if j + 1 < len(rest) and depth < 4:
-                        _script_parse_text(rest[j + 1], out, depth + 1)
-                    return
-                j += 1
+            _script_segment_bytes(rest[i:], out, depth)
+            return
+        if name in ("nohup", "builtin"):
+            rest = seg[1:]
+            i = 0
+            while i < len(rest) and rest[i].startswith("-"):
+                i += 1
+            _script_segment_bytes(rest[i:], out, depth)
+            return
+        if name == "nice":
+            rest = seg[1:]
+            i = 0
+            while i < len(rest):
+                tok = rest[i]
+                if tok == "-n" and i + 1 < len(rest):
+                    i += 2
+                elif tok.startswith("--adjustment="):
+                    i += 1
+                elif tok.startswith("-"):
+                    i += 1
+                else:
+                    break
+            _script_segment_bytes(rest[i:], out, depth)
+            return
+        if name == "timeout":
+            rest = seg[1:]
+            i = 0
+            while i < len(rest) and rest[i].startswith("-"):
+                opt = rest[i]
+                i += 1
+                if opt in ("-s", "--signal", "-k", "--kill-after") and i < len(rest):
+                    i += 1
+            if i < len(rest):
+                i += 1
+            _script_segment_bytes(rest[i:], out, depth)
+            return
+        if name in ("bash", "sh", "zsh", "dash", "ksh"):
+            arg, has_c = _shell_script_arg(seg[1:])
+            if has_c:
+                if arg is not None and depth < 4:
+                    _script_parse_text(arg, out, depth + 1)
+                return
             break
         break
     if not seg:
         return
-    if seg[0] in ("echo", "printf", ":", "true"):
+    name = _script_cmd_name(seg[0])
+    if name in ("echo", "printf", ":", "true"):
         for i, tok in enumerate(seg):
             if tok in (">", ">>", ">|", "&>", "&>>", "<>") and i + 1 < len(seg):
                 out.append(seg[i + 1])
             elif tok.startswith(">") and len(tok) > 1:
                 out.append(tok.lstrip(">"))
+        return
+    if name in ("[", "[[", "test"):
         return
     out.extend(seg)
 
@@ -1081,7 +1199,7 @@ def _script_parse_text(text, out, depth=0):
             j += 1
         segs, cur = [], []
         for tok in cleaned:
-            if tok in (";", "&&", "||", "|", "(", ")", "&"):
+            if tok in (";", "&&", "||", "|", "(", ")", "()", "&", "{", "}"):
                 if cur:
                     segs.append(cur)
                     cur = []
