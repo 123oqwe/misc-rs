@@ -162,36 +162,40 @@ def _last_nightly_segment(root, target):
             if (isinstance(item, dict) and item.get("context") == "mutants/rolled" and str(item.get("state") or "").strip().lower() == "success"):
                 return sha, ""
     return None, "no earlier segment"
-def _record_not_run(stage_dir, args, commit, run_id):
-    name = args.name or f"step{args.step}"
+def _record_notes(args):
     notes = []
     for item in args.note or []:
         key, sep, value = str(item).partition("=")
         if not sep:
             continue
         notes.append((key, value))
-        stage_dir.mkdir(parents=True, exist_ok=True)
-        meta_hint = {}
-        names = [name, name.replace("step9-", "")]
-        for key, value in notes:
-            meta_hint[key] = _record_note_value(value)
-            if key in ("suite", "suite_name"):
-                names.append(str(value))
-        if "j16" in name.lower():
-            names.extend(["J16", "one_agent_or_a_team_on_the_same_money"])
-        if args.disclosed is not None:
-            disclosed_flag = args.disclosed == "true"
-        else:
-            disclosed_flag = _not_run_disclosure(".", meta_hint, names)
-        doc = { "commit": commit, "run": run_id, "step": args.step, "start": _utc_now(), "end": _utc_now(), "status": "not_run",
-            "authorized": (args.authorized == "true") if args.authorized is not None else False,
-            "disclosed": disclosed_flag,
-            "command": "not run",
-        }
-        for key, value in notes:
-            doc[key] = _record_note_value(value)
-        (stage_dir / f"{name}.meta.json").write_text( json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        return 0
+    return notes
+
+def _record_not_run(stage_dir, args, commit, run_id):
+    name = args.name or f"step{args.step}"
+    notes = _record_notes(args)
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    meta_hint = {}
+    names = [name, name.replace("step9-", "")]
+    for key, value in notes:
+        meta_hint[key] = _record_note_value(value)
+        if key in ("suite", "suite_name"):
+            names.append(str(value))
+    if "j16" in name.lower():
+        names.extend(["J16", "one_agent_or_a_team_on_the_same_money"])
+    if args.disclosed is not None:
+        disclosed_flag = args.disclosed == "true"
+    else:
+        disclosed_flag = _not_run_disclosure(".", meta_hint, names)
+    doc = { "commit": commit, "run": run_id, "step": args.step, "start": _utc_now(), "end": _utc_now(), "status": "not_run",
+        "authorized": (args.authorized == "true") if args.authorized is not None else False,
+        "disclosed": disclosed_flag,
+        "command": "not run",
+    }
+    for key, value in notes:
+        doc[key] = _record_note_value(value)
+    (stage_dir / f"{name}.meta.json").write_text( json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return 0
 
 
 def record_command(args):
@@ -272,12 +276,7 @@ def record_command(args):
         _record_not_run(stage_dir, args, commit, run_id)
         return 0
     name = args.name or f"step{args.step}"
-    notes = []
-    for item in args.note or []:
-        key, sep, value = str(item).partition("=")
-        if not sep:
-            continue
-        notes.append((key, value))
+    notes = _record_notes(args)
     if not command:
         print("record needs a command", file=sys.stderr)
         return 2
