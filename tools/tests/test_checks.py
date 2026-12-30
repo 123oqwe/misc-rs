@@ -3425,7 +3425,7 @@ class X56BatchGateChecks(unittest.TestCase):
         root = pathlib.Path(tmp) / "repo"
         fake = pathlib.Path(tmp) / "fake"
         root.mkdir(parents=True, exist_ok=True)
-        [self._write(root, "tools/" + _p.name, _p.read_text(encoding="utf-8")) for _p in sorted(TOOLS.glob("gate*.py"))]
+        [self._write(root, "tools/" + _p.name, _p.read_text(encoding="utf-8")) for _p in sorted(TOOLS.glob("gate*.py")) if _p.name != "gate_audit.py"]
         self._write_repo_cards(root)
         self._write(root, "Cargo.toml", '[workspace.package]\nversion = "0.2.0"\n')
         d = root / "target" / "gate" / stage
@@ -3651,7 +3651,7 @@ class X56BatchGateChecks(unittest.TestCase):
         root = pathlib.Path(tmp) / "repo"
         fake = pathlib.Path(tmp) / "fake"
         root.mkdir(parents=True, exist_ok=True)
-        [self._write(root, "tools/" + _p.name, _p.read_text(encoding="utf-8")) for _p in sorted(TOOLS.glob("gate*.py"))]
+        [self._write(root, "tools/" + _p.name, _p.read_text(encoding="utf-8")) for _p in sorted(TOOLS.glob("gate*.py")) if _p.name != "gate_audit.py"]
         self._write_repo_cards(root)
         self._write(root, "Cargo.toml", f'[workspace.package]\nversion = "{version}"\n')
         self._write(root, "crates/agent-runner/src/run.rs", "fn run() {}\n")
@@ -4507,7 +4507,7 @@ class X56BatchGateChecks(unittest.TestCase):
         root = pathlib.Path(tmp) / "repo"
         fake = pathlib.Path(tmp) / "fake"
         root.mkdir(parents=True, exist_ok=True)
-        [self._write(root, "tools/" + _p.name, _p.read_text(encoding="utf-8")) for _p in sorted(TOOLS.glob("gate*.py"))]
+        [self._write(root, "tools/" + _p.name, _p.read_text(encoding="utf-8")) for _p in sorted(TOOLS.glob("gate*.py")) if _p.name != "gate_audit.py"]
         self._write_repo_cards(root)
         src_bootstrap = TOOLS.parent / "docs" / "proposals" / "p15" / "bootstrap.py"
         self._write(root, "docs/proposals/p15/bootstrap.py", src_bootstrap.read_text(encoding="utf-8"))
