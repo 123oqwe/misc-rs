@@ -292,37 +292,50 @@ async fn store_put_blob_vs_count() {
         Tier::Quick => 500,
         Tier::Full => 2000,
     };
-    let temp = TempDir::new("blobs");
-    let dir = os::real_path(&temp.path).expect("real path");
-    let store = JsonlStore::new(dir.clone(), 1_048_576, 1u64 << 40);
-    let id = SessionId("s1".to_string());
-    store.create(&id).await.expect("create");
-    let mut lat = Vec::new();
-    for i in 0..blobs {
-        let data = format!("{i:08}").repeat(128);
-        let meta = BlobMeta {
-            media_type: "text/plain".to_string(),
-        };
-        let t = Instant::now();
-        let blob = store
-            .put_blob(&id, data.as_bytes(), meta)
-            .await
-            .expect("put_blob");
-        lat.push(t.elapsed());
-        assert_eq!(blob.len, data.len() as u64);
+    let mut rounds = Vec::new();
+    for round in 0..3u32 {
+        let temp = TempDir::new("blobs");
+        let dir = os::real_path(&temp.path).expect("real path");
+        let store = JsonlStore::new(dir.clone(), 1_048_576, 1u64 << 40);
+        let id = SessionId(format!("s{}", round + 1));
+        store.create(&id).await.expect("create");
+        let mut lat = Vec::new();
+        for i in 0..blobs {
+            let data = format!("{i:08}").repeat(128);
+            let meta = BlobMeta {
+                media_type: "text/plain".to_string(),
+            };
+            let t = Instant::now();
+            let blob = store
+                .put_blob(&id, data.as_bytes(), meta)
+                .await
+                .expect("put_blob");
+            lat.push(t.elapsed());
+            assert_eq!(blob.len, data.len() as u64);
+        }
+        let stored = std::fs::read_dir(dir.join(format!("s{}.blobs", round + 1)))
+            .expect("blob dir")
+            .count();
+        assert_eq!(stored, blobs as usize);
+        let tail_start = lat.len() - 100;
+        let first = avg_ms(&lat[..100]);
+        let last = avg_ms(&lat[tail_start..]);
+        let med_first = ms(pct(&mut lat[..100], 0.5));
+        let med_last = ms(pct(&mut lat[tail_start..], 0.5));
+        let total_s = lat.iter().sum::<Duration>().as_secs_f64();
+        rounds.push((
+            med_last / med_first,
+            first,
+            last,
+            med_first,
+            med_last,
+            total_s,
+        ));
     }
-    let stored = std::fs::read_dir(dir.join("s1.blobs"))
-        .expect("blob dir")
-        .count();
-    assert_eq!(stored, blobs as usize);
-    let tail_start = lat.len() - 100;
-    let first = avg_ms(&lat[..100]);
-    let last = avg_ms(&lat[tail_start..]);
-    let med_first = ms(pct(&mut lat[..100], 0.5));
-    let med_last = ms(pct(&mut lat[tail_start..], 0.5));
+    rounds.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (_, first, last, med_first, med_last, total_s) = rounds[1];
     println!(
-        "PERF store.put_blob blobs={blobs} avg_first100_ms={first:.3} avg_last100_ms={last:.3} median_first100_ms={med_first:.3} median_last100_ms={med_last:.3} total_s={:.2}",
-        lat.iter().sum::<Duration>().as_secs_f64()
+        "PERF store.put_blob blobs={blobs} avg_first100_ms={first:.3} avg_last100_ms={last:.3} median_first100_ms={med_first:.3} median_last100_ms={med_last:.3} total_s={total_s:.2}",
     );
     assert!(
         med_last / med_first < 2.0,

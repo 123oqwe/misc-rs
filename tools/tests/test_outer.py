@@ -2701,6 +2701,7 @@ class X49Round3Checks(unittest.TestCase):
             _write(root, "b.txt", "b\n"); _git(root, "add", ".")
             _git(root, "commit", "-m", "[P15-A01] other", "-m", "body line\n[P15-X06] not a subject")
             _git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+            _MODULES.pop(str(PLAN), None)
             mod = _load(PLAN)
             seen = []
             orig = mod["subprocess"]
