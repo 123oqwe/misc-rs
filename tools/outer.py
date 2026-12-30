@@ -116,7 +116,7 @@ def history_state(root, main_only=False):
     if err:
         return set(), err
     bc = branch_card(root)
-    if bc:
+    if bc and not main_only:
         merged.add(bc)
     return merged, None
 def history_at(root, sha):
@@ -308,7 +308,10 @@ def load_results(path, root):
         p = root / p
     if p.is_dir():
         merged = []
+        meta = {}
+        systems = set()
         for cp in sorted(list(p.rglob("*.xml")) + list(p.rglob("*.json"))):
+            rawd = None
             if cp.suffix == ".json":
                 try:
                     rawd = json.loads(cp.read_text(encoding="utf-8"))
@@ -318,12 +321,27 @@ def load_results(path, root):
                     miss = next((k for k in ("commit", "tree", "system") if not rawd.get(k)), None)
                     if miss:
                         return None, f"results file {cp.name} has no {miss}"
+                    h, t = git_head(root), git_tree(root)
+                    if h and rawd.get("commit") != h:
+                        return None, f"results file {cp.name} is for another commit"
+                    if t and rawd.get("tree") != t:
+                        return None, f"results file {cp.name} is from a different tree"
+                    systems.add(str(rawd.get("system")))
             d, err = load_results(cp, root)
             if err:
                 return None, err
             if d:
                 merged.extend(d.get("tests") or [])
-        return ({"tests": merged}, None) if merged else (None, None)
+            if isinstance(rawd, dict):
+                meta.setdefault("commit", rawd.get("commit"))
+                meta.setdefault("tree", rawd.get("tree"))
+        if not merged:
+            return None, None
+        out = {"tests": merged}
+        if meta:
+            out.update(meta)
+            out["system"] = next(iter(systems)) if len(systems) == 1 else "mixed"
+        return out, None
     if not p.is_file():
         return None, None
     if p.suffix == ".xml":
