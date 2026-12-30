@@ -15,6 +15,7 @@ import sys
 
 
 BASELINE = "docs/proposals/p15/12-coding-baseline.json"
+CP = runpy.run_path(str(pathlib.Path(__file__).resolve().with_name("check_paths.py")))
 
 
 def _git(root, *args):
@@ -310,58 +311,7 @@ def _strip_code(line, lang):
 
 def _strip_lines(lines, lang):
     if lang == "rs":
-        out, block, raw_end = [], 0, None
-        for line in lines:
-            res, quote, i = [], None, 0
-            while i < len(line):
-                if raw_end:
-                    pos = line.find(raw_end, i)
-                    if pos < 0:
-                        i = len(line)
-                    else:
-                        i = pos + len(raw_end)
-                        raw_end = None
-                    continue
-                if block:
-                    if line.startswith("/*", i):
-                        block += 1; i += 2
-                    elif line.startswith("*/", i):
-                        block -= 1; i += 2
-                    else:
-                        i += 1
-                    continue
-                c = line[i]
-                if quote:
-                    if c == "\\" and i + 1 < len(line):
-                        i += 2
-                    else:
-                        if c == quote:
-                            quote = None
-                        i += 1
-                    continue
-                if line.startswith("//", i):
-                    break
-                rm = re.match(r'(?:b)?r(#*)"', line[i:])
-                if rm:
-                    raw_end = '"' + rm.group(1)
-                    i += rm.end()
-                    continue
-                if line.startswith("/*", i):
-                    block += 1; i += 2
-                    continue
-                if c == "'":
-                    m = re.match(r"'(?:\\.|[^'\\])'", line[i:])
-                    if m:
-                        i += m.end()
-                        continue
-                    res.append(c); i += 1
-                    continue
-                if c == '"':
-                    quote = c; i += 1
-                    continue
-                res.append(c); i += 1
-            out.append("".join(res))
-        return out
+        return CP["_rust_strip_lines"](lines)
     if lang != "py":
         return [_strip_code(line, lang) for line in lines]
     out, triple = [], None
@@ -418,8 +368,6 @@ def _comment_text(line, lang):
         i += 1
     return ""
 
-
-CP = runpy.run_path(str(pathlib.Path(__file__).resolve().with_name("check_paths.py")))
 
 def _py_functions(src):
     try:
