@@ -247,6 +247,82 @@
         "把 `list` 弄成读完整份日志以后变红的运行链接"
       ],
       "notes": "owner 12-29 23:30 点头：只准改 `store_list_vs_log_size` 这一条老测试的量法，断言和 3.0 一个字不动。没有产品代码要改。没设 `OA_PERF` 时它马上通过，所以红绿命令都带着。"
+    },
+    {
+      "id": "P15-L95",
+      "title": "修 #460：cancel_kills 命令不另起程序",
+      "stage": "0",
+      "kind": "fix",
+      "tier": "light",
+      "size": "S",
+      "what": "修 #460：`cancel_kills` 的命令改成 `echo start; while [ ${SECONDS:-0} -lt 5 ]; do :; done`，只改这一句命令，断言一个字不动。",
+      "owns": [],
+      "edits": [
+        "crates/agent-std/tests/env_local.rs"
+      ],
+      "tests": [],
+      "os": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "read": [
+        "06-5"
+      ],
+      "after": [],
+      "covers": [],
+      "contract": {
+        "accept": "好产品 Windows 3 台各 100 遍、Linux 与 macOS 各 20 遍全绿；`cancelled` 不置真、取消了不杀两处弄坏都红在原断言上",
+        "reject": "滤掉错误输出再比、放宽断言、改期望值、靠反复重跑遮住偶发红",
+        "groups": [
+          [
+            1
+          ]
+        ],
+        "bad_samples": []
+      },
+      "cases": [
+        {
+          "name": "cancel_kills",
+          "kind": "ok",
+          "expect": "pass",
+          "rule": [
+            "06-5"
+          ],
+          "where": "test:crates/agent-std/tests/env_local.rs",
+          "given": "命令 `echo start; while [ ${SECONDS:-0} -lt 5 ]; do :; done`；另弄坏两处：`local_exec.rs` 里 `cancelled = cancel_now;` 改成不置真、取消了不杀",
+          "when": "好产品 Windows 3 台各 100 遍、Linux 与 macOS 各 20 遍；两处弄坏的各跑一遍",
+          "then": "好产品全绿；`cancelled` 不置真红在 `assert!(status.cancelled)`，取消了不杀红在 5 秒那句；断言一个字没动"
+        }
+      ],
+      "red_cmd": "cargo nextest run --locked -p agent-std --features testkit --test env_local -E 'test(=cancel_kills)'",
+      "green_cmd": "cargo nextest run --locked -p agent-std --features testkit --test env_local -E 'test(=cancel_kills)'",
+      "how": {
+        "say": "把 `cancel_kills` 的命令换成在 bash 自己里面等 5 秒的循环，不再另起 `sleep`，断言不动。",
+        "use": [],
+        "change": [
+          {
+            "file": "crates/agent-std/tests/env_local.rs",
+            "at": "cancel_kills",
+            "to": "只把命令改为 echo start; while [ ${SECONDS:-0} -lt 5 ]; do :; done，不再另起程序；断言一个字不动（owner 已点头）"
+          }
+        ],
+        "write": [],
+        "steps": [
+          {
+            "do": "改 `crates/agent-std/tests/env_local.rs` 的 `cancel_kills` 命令，别的测试不动。",
+            "green": [
+              "cancel_kills"
+            ]
+          }
+        ],
+        "red": "先看它红的是 `cancel_kills`：把 `local_exec.rs` 里 `cancelled = cancel_now;` 改成不置真，它要红在原来的 `assert!(status.cancelled)` 上。"
+      },
+      "evidence": [
+        "Windows 3 台各 100 遍、Linux 与 macOS 各 20 遍全绿的运行链接",
+        "两处弄坏（cancelled 不置真、取消了不杀）各红在原断言上的运行链接"
+      ],
+      "notes": "owner 12-30 01:28 交给 Claude 定、12-31 09:20 定稿：只准改 `cancel_kills` 这一句命令，断言一个字不动；命令是 echo start; while [ ${SECONDS:-0} -lt 5 ]; do :; done。没有产品代码要改。"
     }
   ]
 }
