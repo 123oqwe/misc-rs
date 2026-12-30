@@ -34,9 +34,6 @@ def _pytest_top_words(rest):
             m = re.match(r"(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)(?=\s|$)", rest[i:])
             if m and (i == 0 or rest[i - 1].isspace()):
                 top.append((m.group(1), i, i + m.end())); i += m.end()
-                if len(top) == 1 and m.group(1) in ("SKIPPED", "XFAIL") and \
-                        rest[i:].lstrip().startswith("("):
-                    return top, False
                 continue
         i += 1
     if stack:
@@ -52,8 +49,6 @@ def pytest_outcome_state(rest):
         return _PYTEST_WORDS[max(words, key=lambda w: _PYTEST_RANK[w])]
     word, start, end = top[0]
     tail = rest[end:]
-    if word in ("SKIPPED", "XFAIL") and tail.lstrip().startswith("("):
-        return _PYTEST_WORDS[word]
     rem = re.sub(r"(?<=\s)(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)(?=\s|$)", " ", rest)
     prev = None
     while rem != prev:

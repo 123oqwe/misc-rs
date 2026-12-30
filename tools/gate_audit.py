@@ -585,7 +585,18 @@ def _fetch_runs(root, repo, allowed=None):
     runs.sort(key=lambda r: str(r.get("created_at") or r.get("updated_at") or ""))
     return runs, ""
 
-def _run_jobs_full(root, repo, run_id):
+def _system_from_job_name(name):
+    low = str(name or "").lower()
+    if "linux" in low or "ubuntu" in low:
+        return "linux"
+    if "macos" in low or "darwin" in low or "osx" in low:
+        return "macos"
+    if "windows" in low:
+        return "windows"
+    return ""
+
+
+def _run_jobs_full(root, repo, run_id, system_jobs_out=None):
     rows = []
     total = None
     page = 1
@@ -635,6 +646,10 @@ def _run_jobs_full(root, repo, run_id):
         value = _job_conclusion(status if conclusion is None else conclusion)
         key = _job_key(name)
         jobs[key] = value if key not in jobs else _merge_job_value(jobs[key], value)
+        sysname = _system_from_job_name(name)
+        if sysname and system_jobs_out is not None:
+            system_jobs_out[sysname] = (value if sysname not in system_jobs_out
+                                        else _merge_job_value(system_jobs_out[sysname], value))
         per = attempts.setdefault(attempt, {})
         per[key] = value if key not in per else _merge_job_value(per[key], value)
     return jobs, [{"attempt": n, "jobs": attempts[n]} for n in sorted(attempts)], ""
@@ -767,7 +782,8 @@ def _nightly_run_row(root, repo, raw, allow_missing_audit=False):
     if not isinstance(sha, str) or not _commit_id(sha.strip()):
         return None, f"nightly: run {rid} has no head_sha or bad head_sha"
     sha = sha.strip()
-    jobs, attempts, jerr = _run_jobs_full(root, repo, rid)
+    system_jobs = {}
+    jobs, attempts, jerr = _run_jobs_full(root, repo, rid, system_jobs_out=system_jobs)
     if jerr:
         return None, jerr
     conclusions = [jobs[key] for key in TRACKED_JOBS if key in jobs]
@@ -789,6 +805,8 @@ def _nightly_run_row(root, repo, raw, allow_missing_audit=False):
            "jobs": jobs, "attempts": attempts, "needs_review": reviews}
     if missing_audits:
         row["missing_audits"] = missing_audits
+    if system_jobs:
+        row["system_jobs"] = system_jobs
     return row, ""
 
 def build_nightly(root, stage, commit, base, repo):
