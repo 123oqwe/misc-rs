@@ -113,7 +113,7 @@
 | 2 | P0-G02 | Phase 0 第 2 个 PR：内核的全部类型和函数签名、手写的序列化和它的测试、内核的 AGENTS.md、include 内核源码的 spec | strong | L | `crates/agent-kernel/AGENTS.md`、`crates/agent-kernel/src/*.rs`、`crates/agent-kernel/src/decide/*.rs` 等 5 个 | P0-G01 | P0-G03 |
 | 3 | P0-G03 | Phase 0 第 3 个 PR：运行时的六个接口、上下文类型、Send 断言、真实现的 handles、guard、os 和 testkit、两个自测、include 运行时源码的 spec | strong | L | `crates/agent-runtime/src/*.rs`、`crates/agent-runtime/src/effects/*.rs`、`crates/agent-runtime/src/testkit/*.rs` 等 7 个 | P0-G02 | P0-G04 |
 | 4 | P0-G04 | Phase 0 第 4 个 PR：agent-std 和 agent-cli 的全部源码（桩和真实现）、资产文件、假模型服务器和它的自测、部署冒烟测试、include 这两个包的 spec | strong | L | `crates/agent-std/models.toml`、`crates/agent-std/profiles/default.toml`、`crates/agent-std/profiles/readonly.toml` 等 53 个 | P0-G03 | P0-G05 |
-| 5 | P0-G05 | Phase 0 第 5 个 PR：参考模型、向量和 golden、SSE 样板、向量运行器、任务卡和冻结清单、读任务卡的脚本、生成的拓扑文件、CODEOWNERS、include 它们的 spec | strong | L | `model/*`、`crates/agent-kernel/tests/common/mod.rs`、`crates/agent-kernel/tests/vectors_parse.rs` 等 121 个 | P0-G04 | P0-G06 |
+| 5 | P0-G05 | Phase 0 第 5 个 PR：参考模型、向量和 golden、SSE 样板、向量运行器、任务卡和冻结清单、读任务卡的脚本、生成的拓扑文件、CODEOWNERS、include 它们的 spec | strong | L | `model/*`、`crates/agent-kernel/tests/common/mod.rs`、`crates/agent-kernel/tests/vectors_parse.rs` 等 128 个 | P0-G04 | P0-G06 |
 | 6 | P0-G06 | Phase 0 第 6 个 PR：发布和安装（release.yml、两个安装脚本和说明、打包脚本），CI 的部署冒烟从这个 PR 起跑 | strong | L | `.github/workflows/release.yml`、`install/install.sh`、`install/install.ps1` 等 5 个 | P0-G05 | — |
 <!-- generated:end phase0 -->
 
@@ -260,7 +260,7 @@
 | 4 | P1-S60 | Windows 上的 2 个问题（只读位连带硬链接、长路径的 skill 被跳过） | strong | S | — | P1-S06, P1-S45 | — |
 | 4 | P1-S67 | Windows 长路径在根目录判断和权限规则里一致 | strong | S | — | P1-S07, P1-S44 | — |
 | 4 | P1-X49 | 外环：job 级检查先登记、先红；该绿的不绿就挡；两块接没接上看记录 | strong | L | — | P1-X45, P1-X55 | — |
-| 4 | P1-X56 | 批门复用 manual 的 batch 和 gate.py，发版再核两条 | strong | L | — | P1-X45 | — |
+| 4 | P1-X56 | 批门复用 manual 的 batch 和 gate.py，发版再核两条 | strong | L | `tools/gate_audit.py` | P1-X45 | — |
 | 5 | P1-R10 | 运行时：Runtime::new、start、open、list，会话表，RuntimeHandle 背后的 LiveRuntimeLink | cheap | L | `crates/agent-runtime/src/runtime.rs` | P1-K01, P1-K02, P1-K03, P1-K04, P1-K05, P1-K06, P1-K07, P1-K08, P1-K09, P1-K10, P1-K11, P1-K12, P1-R01, P1-R03, P1-R04, P1-R05, P1-R06, P1-R07, P1-R08, P1-R09 | P1-C06, P1-C07, P1-C09, P1-C10, P1-C11, P1-R11, P1-R16, P1-R19, P1-X02, P1-X03, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 5 | P1-S12 | register()：把 agent-std 的默认实现登记进名字表 | cheap | S | `crates/agent-std/src/registration.rs` | P1-R01, P1-S07, P1-S08, P1-S09, P1-S11, P1-S25, P1-S27, P1-S47, P1-S48, P1-S49, P1-S50 | P1-C06, P1-C07, P1-C09, P1-S69, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 5 | P1-S29 | 真机对照：两家真实接口各跑几次，确认样板流和未核实的几件事，录下真机的流 | strong | M | — | P1-S25, P1-S27 | P1-X13 |
