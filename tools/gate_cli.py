@@ -8,7 +8,7 @@ import re
 import runpy
 import subprocess
 import sys
-from gate_ci import (GATE_SELFTEST_CLASSES, STAGES_ORDER, check_jobs_run, compare_hosted, main_proof_errors,
+from gate_ci import (STAGES_ORDER, check_jobs_run, compare_hosted, main_proof_errors,
     provenance_errors, route_table, unchanged_errors
 )
 from gate_plan import (_commit_of, _due, _is_pass, _load_result, _not_run_disclosure, _scene_due_cases
@@ -155,14 +155,6 @@ def session_record_command(source, out):
 def _print_errors(errors):
     for e in errors:
         print(e)
-def selftest_command(argv):
-    selectors = list(argv) or list(GATE_SELFTEST_CLASSES)
-    root = pathlib.Path(__file__).resolve().parent.parent
-    tests = root / "tools" / "tests" / "test_checks.py"
-    if not tests.is_file():
-        print(f"selftest: no {tests}", file=sys.stderr)
-        return 1
-    return subprocess.run([sys.executable, "-I", str(tests), *selectors], cwd=root).returncode
 
 def outer_eval_lines(root, merged=None):
     return runpy.run_path(str(pathlib.Path(__file__).with_name("outer.py")))["eval_lines"](root, merged)

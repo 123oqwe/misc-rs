@@ -11,8 +11,21 @@ import subprocess
 import sys
 import threading
 import zipfile
+GATE_SELFTEST_CLASSES = ("GateAndBreakChecks", "X45FixForwardChecks", "X45ReviewFixChecks", "X56BatchGateChecks")
+
+def selftest_command(argv):
+    selectors = list(argv) or list(GATE_SELFTEST_CLASSES)
+    root = pathlib.Path(__file__).resolve().parent.parent
+    tests = root / "tools" / "tests" / "test_checks.py"
+    if not tests.is_file():
+        print(f"selftest: no {tests}", file=sys.stderr)
+        return 1
+    return subprocess.run([sys.executable, "-I", str(tests), *selectors], cwd=root).returncode
+# 自测只用标准库，不加载 gate_*；只拷 gate.py 的旧测试也要能跑。
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "--selftest":
+    sys.exit(selftest_command(sys.argv[2:]))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from gate_ci import (GATE_SELFTEST_CLASSES, J_DUE_COUNTS, PROGRESSIVE_ROWS, STAGES_ORDER, STAGE_FILES, STAGE_RANK,
+from gate_ci import (J_DUE_COUNTS, PROGRESSIVE_ROWS, STAGES_ORDER, STAGE_FILES, STAGE_RANK,
     _audit_mod, _parse_tag, _run_contains, _strip_yaml_comments, assign_slots, check_jobs_run, ci_jobs,
     compare_exports, compare_hosted, feature_tree, main_proof_errors, nextest_fail_fast_errors, provenance_errors,
     requeue_after_removal, route_table, run_nextest, secrets_reachable, testkit_errors, unchanged_errors,
@@ -39,7 +52,7 @@ from gate_result import (_stage_artifacts_map, _stage_evidence_verify, _stage_fi
 )
 from gate_cli import (_build_parser, _cheap_steps_report, _dispatch_other, _expand_tokens, _last_nightly_file,
     _parse_duration_seconds, _print_errors, _record_last_segment, _record_not_run, _record_note_value,
-    _record_notes, _utc_now, selftest_command
+    _record_notes, _utc_now
 )
 
 GATE_STAGE_BY_VERSION = { (0, 2): "1", (0, 3): "2B", (0, 4): "3", (0, 5): "4", (1, 0): "A", }
@@ -942,8 +955,6 @@ def main(argv=None):
     if raw and raw[0] in ("nightly", "audit-merge"):
         ga = _audit_mod()
         return ga.cli_command(raw[0], raw[1:]) if ga else 2
-    if raw and raw[0] == "--selftest":
-        return selftest_command(raw[1:])
     if raw and (raw[0] == "--stage" or raw[0] == "stage"):
         return _stage_command(raw)
     a = _build_parser().parse_args(argv)

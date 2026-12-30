@@ -958,7 +958,6 @@ EXCLUDED_FILES = ("README.md", "README.txt", "README.rst")
 STAGE_RANK = {"0": 0, "1": 1, "2A": 2, "2B": 3, "3": 4, "4": 5, "A": 6, "5": 7, "B": 8}
 B_ONLY_SCENES = frozenset({"PT21", "PT22", "PT23", "PT24"})
 REAL_EVIDENCE_FILES = frozenset({"real.json", "real.jsonl", "real.txt"})
-GATE_SELFTEST_CLASSES = ("GateAndBreakChecks", "X45FixForwardChecks", "X45ReviewFixChecks", "X56BatchGateChecks")
 def _parse_tag(tag):
     m = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)(?:-.*)?", tag or "")
     return tuple(int(x) for x in m.groups()) if m else None
