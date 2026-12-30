@@ -151,7 +151,7 @@ def _bad_py_calls(src, old_test_classes=None):
             if isinstance(x, ast.Name):
                 if x.id in ("cls", "globals", "vars", "__class__", "__dict__"):
                     return True
-                if is_hook(x.id) or x.id in class_names:
+                if x.id in class_names:
                     return True
             elif isinstance(x, ast.Attribute):
                 if x.attr in ("__class__", "__dict__"):

@@ -6,6 +6,7 @@ import runpy
 import subprocess
 import sys
 import tempfile
+import time
 import types
 import unittest
 
@@ -177,11 +178,16 @@ class GuardsLeftChecks(unittest.TestCase):
             ("default setattr", "\ndef test_z(x=setattr(T, 'test_a', None)):\n    pass\n", 1),
             ("decorator patch", "\n@mock.patch.object(T, 'test_a')\ndef test_z():\n    pass\n", 1),
             ("body setattr old class", "\ndef test_z():\n    setattr(T, 'test_a', None)\n", 1),
-            ("client.patch allowed", "\ndef test_z(self, client):\n    client.patch('/x')\n", 0),
+            ("client.patch allowed",
+             "\ndef test_z(self, client):\n    client.patch('/x')\n    self.assertEqual(1, 1)\n", 0),
             ("patch product fn allowed",
-             "\nimport unittest.mock as mock\ndef test_z():\n    mock.patch('product.fn')\n", 0),
-            ("own object setattr allowed", "\ndef test_z():\n    obj = object()\n    setattr(obj, 'x', 1)\n", 0),
-            ("own object patch allowed", "\ndef test_z():\n    obj.patch('x')\n", 0),
+             "\nimport unittest.mock as mock\ndef test_z(self):\n    mock.patch('product.fn')\n"
+             "    self.assertEqual(1, 1)\n", 0),
+            ("own object setattr allowed",
+             "\ndef test_z(self):\n    obj = object()\n    setattr(obj, 'x', 1)\n"
+             "    self.assertEqual(1, 1)\n", 0),
+            ("own object patch allowed",
+             "\ndef test_z(self):\n    obj.patch('x')\n    self.assertEqual(1, 1)\n", 0),
             ("type(self) test_a", "\ndef test_z(self):\n    setattr(type(self), 'test_a', None)\n", 1),
             ("self class test_a", "\ndef test_z(self):\n    setattr(self.__class__, 'test_a', None)\n", 1),
             ("cls any attr", "\ndef test_z(cls):\n    setattr(cls, 'x', 1)\n", 1),
@@ -190,18 +196,21 @@ class GuardsLeftChecks(unittest.TestCase):
             ("own object hook attr", "\ndef test_z():\n    setattr(obj, 'setUp', None)\n", 1),
             ("patch string test attr", "\ndef test_z():\n    mock.patch('test_x.T.test_a').start()\n", 1),
             ("patch string hook", "\ndef test_z():\n    mock.patch('test_x.T.setUp').start()\n", 1),
-            ("patch string product", "\ndef test_z():\n    mock.patch('os.getcwd')\n", 0),
+            ("patch string product",
+             "\ndef test_z(self):\n    mock.patch('os.getcwd')\n    self.assertEqual(1, 1)\n", 0),
             ("patch.object class", "\ndef test_z():\n    mock.patch.object(T, 'x')\n", 1),
             ("patch.object object test attr",
              "\ndef test_z():\n    mock.patch.object(o, 'test_a')\n", 1),
             ("patch.object object normal attr",
-             "\ndef test_z():\n    mock.patch.object(o, 'v')\n", 0),
+             "\ndef test_z(self):\n    mock.patch.object(o, 'v')\n    self.assertEqual(1, 1)\n", 0),
             ("patch.multiple class", "\ndef test_z():\n    mock.patch.multiple(T, v=1)\n", 1),
             ("patch.multiple test kw", "\ndef test_z():\n    mock.patch.multiple(o, test_a=1)\n", 1),
-            ("patch.multiple normal", "\ndef test_z():\n    mock.patch.multiple(o, v=1)\n", 0),
+            ("patch.multiple normal",
+             "\ndef test_z(self):\n    mock.patch.multiple(o, v=1)\n    self.assertEqual(1, 1)\n", 0),
             ("delattr class", "\ndef test_z():\n    delattr(T, 'x')\n", 1),
             ("delattr test attr", "\ndef test_z():\n    delattr(o, 'test_a')\n", 1),
-            ("delattr normal", "\ndef test_z():\n    delattr(o, 'v')\n", 0),
+            ("delattr normal",
+             "\ndef test_z(self):\n    delattr(o, 'v')\n    self.assertEqual(1, 1)\n", 0),
         ]
         for label, addition, want in cases:
             bad = M["_late_py"](old, old + addition, set(), False, True)
@@ -342,7 +351,9 @@ class GuardsLeftChecks(unittest.TestCase):
         self.assertTrue(sw("tools/tests/x.py", alias))
         cyclic = ("import unittest.mock as mock\nmock = mock.Mock()\n"
                   "def test_a():\n    assert True\n")
+        t0 = time.monotonic()
         self.assertFalse(sw("tools/tests/x.py", cyclic))
+        self.assertLess(time.monotonic() - t0, 2.0)
         nested_skip = ("def test_a():\n    import pytest as pt\n"
                        "    def helper():\n        pt.skip('x')\n    helper()\n")
         self.assertTrue(sw("tools/tests/x.py", nested_skip))
@@ -360,6 +371,8 @@ class GuardsLeftChecks(unittest.TestCase):
             ("if true; then false || exit 0; fi\n", False),
             ("if true; then exit 0 && true; fi\n", True),
             ("if true; then exit 0; fi\n", True),
+            ("if true; then exit 0 # note\nfi\n", True),
+            ("if true; then exit 0 >/dev/null; fi\n", True),
             ("if true; then\n  exit 0\nfi\n", True),
         ):
             self.assertEqual(bool(sw("tools/x.sh", src)), want, src)

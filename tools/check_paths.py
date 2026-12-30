@@ -391,10 +391,16 @@ def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回�
             return parts[0][1] if parts else ""
         def exit_stmt(cmd):
             try:
-                t = shlex.split(cmd, posix=True)
+                t = shlex.split(cmd, posix=True, comments=True)
             except ValueError:
                 return False
-            return bool(t) and t[0] == "exit" and (len(t) == 1 or (len(t) == 2 and t[1] == "0"))
+            if not t or t[0] != "exit":
+                return False
+            if len(t) == 1:
+                return True
+            if t[1] != "0":
+                return False
+            return all(re.match(r"^\d*[<>]", x) for x in t[2:])
         i = 0
         while i < len(lines):
             s = lines[i].strip()
@@ -468,18 +474,15 @@ def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回�
         root, _, rest = text_n.partition(".")
         bases = alias.get(root, {root})
         return {b + "." + rest if rest else b for b in bases}
-    changed, rounds = True, 0
-    while changed and rounds < 20:
-        changed = False
-        rounds += 1
-        for n in ast.walk(tree):
-            if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
-                rhs = ast.unparse(n.value)
-                if rhs.partition(".")[0] == n.targets[0].id:
-                    continue
-                vals = {v for v in resolve(n.value) if v.split(".")[0] in roots}
-                if vals and add_alias(n.targets[0].id, vals):
-                    changed = True
+    assigns = [n for n in ast.walk(tree)
+               if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)]
+    for n in sorted(assigns, key=lambda x: getattr(x, "lineno", 0)):
+        rhs = ast.unparse(n.value)
+        if rhs.partition(".")[0] == n.targets[0].id:
+            continue
+        vals = {v for v in resolve(n.value) if v.split(".")[0] in roots}
+        if vals:
+            add_alias(n.targets[0].id, vals)
     EXIT_CALLS = ("sys.exit", "os._exit", "exit", "quit", "builtins.exit", "builtins.quit")
     def zero_args(expr):
         if not isinstance(expr, ast.Call):
