@@ -515,6 +515,10 @@ def _switched_off_more(path, text):  # 只多抓主干基线漏的写法；对�
                     quote = c; buf.append(c); i += 1; continue
                 if c == "\\" and i + 1 < len(t):
                     buf += [c, t[i + 1]]; i += 2; continue
+                if c == "#" and (i == 0 or t[i - 1].isspace() or t[i - 1] in ";|&()<>{}"):
+                    j = t.find("\n", i)
+                    i = len(t) if j < 0 else j
+                    continue
                 if t.startswith(("&&", "||"), i):
                     flush(t[i:i + 2]); i += 2; continue
                 if c in ";\n":
@@ -1037,7 +1041,7 @@ def _helper_issues_more(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs,
     noise = re.compile(r"""/\*.*?\*/|//[^\n]*|b?"(?:\\.|[^"\\])*"|b?'(?:\\[^']{1,8}|[^'\\])'""", re.S)
     def uses(text):  # 点到的函数和类型，还有 `.x`、`::x` 点到的方法；和帮手同名的局部变量、字段名不算
         owpat = (r"\blet\s+(?:mut\s+)?(\w+)|\blet\s*\(([^)]*)\)|"
-                 r"\|([^|\n]*)\|\|\bfor\s+(\w+)\s+in\b")
+                 r"\|([^|\n]*)\|" "|" r"\bfor\s+(\w+)\s+in\b")
         own = " ".join(a or b or c or d for a, b, c, d in re.findall(owpat, text))
         own = set(re.findall(r"\w+", own)) | set(re.findall(r"(\w+)\s*:(?!:)", text.partition("{")[0]))
         free = {w for w, end in re.findall(
@@ -1735,177 +1739,6 @@ def _rust_strip_comments(text):
         out.append(c); i += 1
     return "".join(out)
 
-def _rust_norm_ws(text):
-    out, i, n = [], 0, len(text)
-    while i < n:
-        c = text[i]
-        if c.isspace():
-            if (i and text[i - 1] == "'") or (i + 1 < n and text[i + 1] == "'"):
-                out.append(c); i += 1; continue
-            i += 1; continue
-        if c in "\"'" or (c == "r" and i + 1 < n and text[i + 1] in "\"#") or (
-                c == "b" and i + 1 < n and (text[i + 1] in "\"'" or
-                (text[i + 1] == "r" and i + 2 < n and text[i + 2] in "\"#"))):
-            j = _skip_lit(text, i)
-            if j <= i:
-                j = i + 1
-            out.append(text[i:j]); i = j; continue
-        out.append(c); i += 1
-    return "".join(out)
-
-def _rust_module_tree(text):
-    code = _rust_strip_comments(text)
-    n = len(code)
-    def is_lit(j):
-        c = code[j]
-        return c in "\"'" or (c == "r" and j + 1 < n and code[j + 1] in "\"#") or (
-            c == "b" and j + 1 < n and (code[j + 1] in "\"'" or
-            (code[j + 1] == "r" and j + 2 < n and code[j + 2] in "\"#")))
-    def skip_str(j):
-        k = _skip_lit(code, j)
-        return k if k > j else j + 1
-    def ws(i, end):
-        while i < end and code[i].isspace():
-            i += 1
-        return i
-    def read_attr(i, end):
-        start = i
-        i = ws(i + (3 if code.startswith("#![", i) else 2), end)
-        depth = 1
-        while i < end and depth:
-            if is_lit(i):
-                i = skip_str(i); continue
-            if code[i] == "[":
-                depth += 1
-            elif code[i] == "]":
-                depth -= 1
-            i += 1
-        return i, _rust_norm_ws(code[start:i])
-    def match_brace(pos, end):
-        depth, i = 0, pos
-        while i < end:
-            if is_lit(i):
-                i = skip_str(i); continue
-            if code[i] == "{":
-                depth += 1
-            elif code[i] == "}":
-                depth -= 1
-                if depth == 0:
-                    return i
-            i += 1
-        return None
-    root = {"children": [], "region_start": 0, "region_end": n}
-    def parse_region(start, end, parent):
-        i, attrs, item_start = start, [], None
-        while i < end:
-            i = ws(i, end)
-            if i >= end:
-                break
-            if code.startswith(("#[", "#!["), i):
-                if item_start is None:
-                    item_start = i
-                j, attr = read_attr(i, end)
-                attrs.append(attr); i = j if j > i else i + 1; continue
-            if item_start is None:
-                item_start = i
-            m = re.match(r"((?:pub(?:\s*\([^)]*\))?\s+)?)mod\s+([A-Za-z_]\w*)\s*\{", code[i:end])
-            if m:
-                name_start = i + m.start(2)
-                name_end = i + m.end(2)
-                brace = i + m.end() - 1
-                close = match_brace(brace, end)
-                if close is None:
-                    break
-                node = {"name": m.group(2), "attrs": tuple(attrs), "vis": _rust_norm_ws(m.group(1)),
-                        "body": _rust_norm_ws(code[brace + 1:close]),
-                        "name_start": name_start, "name_end": name_end, "pos": item_start,
-                        "start": item_start, "end": close + 1,
-                        "region_start": brace + 1, "region_end": close, "children": []}
-                parent["children"].append(node)
-                parse_region(brace + 1, close, node)
-                attrs = []; item_start = None; i = close + 1; continue
-            j = i
-            while j < end:
-                if is_lit(j):
-                    j = skip_str(j); continue
-                c = code[j]
-                if c == "{":
-                    close = match_brace(j, end)
-                    j = end if close is None else close + 1
-                    k = ws(j, end)
-                    if k < end and code[k] == ";":
-                        j = k + 1
-                    break
-                if c == ";":
-                    j += 1; break
-                j += 1
-            if j <= i:
-                j = i + 1
-            attrs = []; item_start = None; i = j
-    parse_region(0, n, root)
-    return root, code
-
-def _undo_renames(before, after):
-    old_root, _old_code = _rust_module_tree(before)
-    new_root, new_code = _rust_module_tree(after)
-    edits = []
-    def sig(m):
-        return m["attrs"], m["vis"], m["body"]
-    def nonmod_norm(container, code):
-        text, pos = [], container["region_start"]
-        for ch in sorted(container["children"], key=lambda m: m["start"]):
-            if ch["start"] < pos:
-                continue
-            text.append(code[pos:ch["start"]])
-            pos = ch["end"]
-        text.append(code[pos:container["region_end"]])
-        return _rust_norm_ws("".join(text))
-    def walk(oc, nc):
-        olds, news = oc["children"], nc["children"]
-        old_by = {m["name"]: m for m in olds}
-        new_by = {m["name"]: m for m in news}
-        for name in old_by.keys() & new_by.keys():
-            walk(old_by[name], new_by[name])
-        missing = [m for m in olds if m["name"] not in new_by]
-        extra = [m for m in news if m["name"] not in old_by]
-        if not missing or len(missing) != len(extra):
-            return
-        nn = nonmod_norm(nc, new_code)
-        def defs(norm):
-            out = set(re.findall(r"(?:fn|const|static|struct|enum|trait|type|mod|union)([A-Za-z_]\w*)", norm))
-            out |= set(re.findall(r"([A-Za-z_]\w*)!", norm))
-            return out
-        nn_defs = defs(nn)
-        def touches(body):
-            if not body:
-                return False
-            if body in nn:
-                return True
-            old_defs = defs(body)
-            return any(a.startswith(b) or b.startswith(a) for a in old_defs for b in nn_defs)
-        missing_ok = [m for m in missing if not touches(m["body"])]
-        if len(missing_ok) != len(missing):
-            return
-        og, ng = collections.defaultdict(list), collections.defaultdict(list)
-        for m in missing_ok:
-            og[sig(m)].append(m)
-        for m in extra:
-            ng[sig(m)].append(m)
-        if collections.Counter(sig(m) for m in missing_ok) != collections.Counter(sig(m) for m in extra):
-            return
-        for sg, ol in og.items():
-            nl = ng.get(sg, [])
-            if len(ol) == len(nl) and ol:
-                for om, nm in zip(sorted(ol, key=lambda x: x["pos"]), sorted(nl, key=lambda x: x["pos"])):
-                    edits.append((nm["name_start"], nm["name_end"], om["name"]))
-    walk(old_root, new_root)
-    if not edits:
-        return after
-    out = after
-    for a, b, rep in sorted(edits, key=lambda x: x[0], reverse=True):
-        out = out[:a] + rep + out[b:]
-    return out
-
 # 长：顶层/模块里宏调用少一句或换参数
 def _macro_call_issues(before, after):
     def norm_macro(t):
@@ -2189,10 +2022,9 @@ def _growth_issues_more(before, after, allow_funcs=(), allow_ignore=False, pytho
 
 def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False,
                   strict_new=False, path="", skeleton=False, scaffold=()):
-    after2 = _undo_renames(before, after)
-    base = _growth_issues_base(before, after2, allow_funcs, allow_ignore, pythonish,
+    base = _growth_issues_base(before, after, allow_funcs, allow_ignore, pythonish,
                                strict_new, path, skeleton, scaffold)
-    more = _growth_issues_more(before, after2, allow_funcs, allow_ignore, pythonish,
+    more = _growth_issues_more(before, after, allow_funcs, allow_ignore, pythonish,
                                strict_new, path, skeleton, scaffold)
     seen = set(base)
     return base + [x for x in more if x not in seen]
