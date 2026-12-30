@@ -1186,10 +1186,10 @@ jobs:
 
           try:
               if additions_only():
-                  print("全部差异正好是规划第 3 份登记的 97 个新文件，免 Cubic。")
+                  print("全部差异正好是规划第 3 份登记的 97 个新文件，免审。")
                   sys.exit(0)
           except (KeyError, ValueError, OSError, subprocess.SubprocessError):
-              print("无法完整验证新增文件，继续要求真实 Cubic 审查。")
+              print("无法完整验证新增文件，继续要求审查。")
 
           def api(path):
               r = subprocess.run(["gh", "api", "--paginate", "--slurp", f"repos/{repo}/{path}"], capture_output=True, text=True)
@@ -1501,10 +1501,10 @@ jobs:
 
           try:
               if additions_only():
-                  print("全部差异正好是规划第 3 份登记的 97 个新文件，免 Cubic。")
+                  print("全部差异正好是规划第 3 份登记的 97 个新文件，免审。")
                   sys.exit(0)
           except (KeyError, ValueError, OSError, subprocess.SubprocessError):
-              print("无法完整验证新增文件，继续要求真实 Cubic 审查。")
+              print("无法完整验证新增文件，继续要求审查。")
 
           def api(path):
               r = subprocess.run(["gh", "api", "--paginate", "--slurp", f"repos/{repo}/{path}"], capture_output=True, text=True)
@@ -1528,13 +1528,13 @@ jobs:
               return u.get("type") != "Bot" and u.get("login") not in (CODEX, "chatgpt-codex-connector")
 
           def codex_state(comments):
-              state, quota, old = None, False, False
+              state, old, last_quota = None, False, False
               for c in comments:
                   if not is_codex(c.get("user")):
                       continue
                   body = c.get("body") or ""
-                  if "codex usage limit" in body.lower():
-                      quota = True
+                  last_quota = "codex usage limit" in body.lower()
+                  if last_quota:
                       continue
                   for m in re.finditer(r"<!--\s*codex-review-state:v1\s+(\{.*?\})\s*-->", body, re.S):
                       try:
@@ -1547,18 +1547,18 @@ jobs:
                           state = review
                       elif sha:
                           old = True
-              return state, quota, old
+              return state, last_quota, old
 
           def evaluate():
               comments = api(f"issues/{pr}/comments?per_page=100")
               inline = api(f"pulls/{pr}/comments?per_page=100")
-              state, quota, old = codex_state(comments)
-              if quota:
-                  return False, ["Codex 额度用完了，要 owner 定"]
+              state, last_quota, old = codex_state(comments)
               status = (state or {}).get("status")
               if state is not None and status == "completed":
                   first = "Codex 审过"
                   reviewed = True
+              elif last_quota:
+                  return False, ["Codex 额度用完了，要 owner 定"]
               elif state is not None and status in ("running", "in_progress"):
                   first = "Codex 还在跑"
                   reviewed = False

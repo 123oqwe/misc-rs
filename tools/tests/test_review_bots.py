@@ -670,6 +670,19 @@ class CodexReviewChecks(unittest.TestCase):
         self.assertFalse(ok)
         self.assertTrue(any("额度用完了，要 owner 定" in m for m in messages), messages)
 
+    def test_quota_then_completed_is_green(self):
+        quota = codex_comment(cid=1610, body="You have reached your Codex usage limits")
+        done = codex_comment(cid=1611)
+        ok, messages = evaluate_codex(issue_comments=[quota, done])
+        self.assertTrue(ok, messages)
+
+    def test_old_completed_then_quota_is_red(self):
+        old = codex_comment(cid=1612, commit=OLD)
+        quota = codex_comment(cid=1613, body="You have reached your Codex usage limits")
+        ok, messages = evaluate_codex(issue_comments=[old, quota])
+        self.assertFalse(ok)
+        self.assertTrue(any("额度用完了，要 owner 定" in m for m in messages), messages)
+
     def test_old_version_is_red(self):
         ok, messages = evaluate_codex(issue_comments=[codex_comment(commit=OLD)])
         self.assertFalse(ok)
