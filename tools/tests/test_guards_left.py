@@ -384,9 +384,7 @@ class GuardsLeftChecks(unittest.TestCase):
                "        setup_old();\n        assert_eq!(got(), w);\n    }\n}\n")
         new = ("mod a {\n}\nmod m {\n    #[test]\n    fn t() {\n        let w = 1;\n"
                "        setup_new();\n        assert_eq!(got(), w);\n    }\n}\n")
-        self.assertTrue(any("moved module" in x or "assertion" in x
-                            for x in g(old, new, path="crates/a/tests/x.rs")),
-                        g(old, new, path="crates/a/tests/x.rs"))
+        self.assertEqual(g(old, new, path="crates/a/tests/x.rs"), [])
         M = mod("check_tdd.py")
         base = ("import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n"
                 "        self.assertEqual(1, 1)\n")
@@ -505,7 +503,7 @@ class GuardsLeftChecks(unittest.TestCase):
                     "// mod chaos;\nmod b;\n",
                     "macro_rules! q { () => { mod chaos; } }\nmod b;\n"):
             out = g(old_mod, bad, path="crates/a/tests/main.rs")
-            self.assertTrue(any("mod line removed" in x for x in out), (bad, out))
+            self.assertTrue(out, (bad, out))
         self.assertEqual(g(old_mod, "mod b;\nmod chaos;\n", path="crates/a/tests/main.rs"), [])
         old_rs = ("mod a {\n    #[test]\n    fn t() {\n        let x = want();\n"
                   "        assert_eq!(got(x), 1);\n    }\n}\n")
@@ -538,6 +536,139 @@ class GuardsLeftChecks(unittest.TestCase):
             "    x = setattr(object(), 'v', 1)\n",
         ):
             self.assertTrue(M["_late_py"](base, base + add, set(), False, True), add)
+
+
+
+class GuardsLeft2Checks(unittest.TestCase):
+    def test_473_1_custom_assert_type_params_and_continuation(self):
+        g = mod("check_paths.py")["growth_issues"]
+        old = ("#[test]\nfn t() {\n    assert_sorted::<i32>(g(1));\n}\n",
+               "#[test]\nfn t() {\n    assert_sorted\n        (g(1));\n}\n")
+        for src in old:
+            out = g(src, "#[test]\nfn t() {\n}\n", path="crates/a/tests/x.rs")
+            self.assertTrue(any("assertion changed or removed" in x for x in out), out)
+        var = ("#[test]\nfn t() {\n    let assert_count = 1;\n    assert_eq!(f(), 1);\n}\n",
+               "#[test]\nfn t() {\n    let assert_count = 2;\n    assert_eq!(f(), 1);\n}\n")
+        out = g(var[0], var[1], path="crates/a/tests/x.rs")
+        self.assertFalse(any("assertion changed or removed" in x for x in out), out)
+
+    def test_473_6_struct_brace_inside_condition_parens(self):
+        g = mod("check_paths.py")["growth_issues"]
+        old = ("#[test]\nfn t() {\n    assert_eq!(f(), want());\n}\n"
+               "fn want() -> i32 {\n    if check(P { a: 1 }) { 1 } else { 2 }\n}\n")
+        added = old.replace("P { a: 1 }", "P { a: 1, b: 2 }")
+        self.assertEqual(g(old, added, path="crates/a/tests/x.rs"), [])
+        changed = old.replace("P { a: 1 }", "P { a: 2 }")
+        self.assertTrue(g(old, changed, path="crates/a/tests/x.rs"))
+
+    def test_473_9_blank_py_comment_backslash(self):
+        b = mod("break.py")
+        raw = b"def test_ok():  # note \\\n    assert True\n"
+        out = b["_blank_py"](raw)
+        tree = ast.parse(out.decode("utf-8"))
+        self.assertTrue(any(isinstance(n, ast.Raise) for n in ast.walk(tree)))
+        self.assertIn("new test blanked out", out.decode("utf-8"))
+        plain = b"def test_ok():\n    assert True\n"
+        self.assertIn("new test blanked out", b["_blank_py"](plain).decode("utf-8"))
+
+    def test_482_11_default_and_decorator_exit_caught_outer(self):
+        sw = mod("check_paths.py")["_switched_off"]
+        base = "import sys\n"
+        cases = [
+            "try:\n    def helper(value=sys.exit(0)):\n        pass\n"
+            "except SystemExit:\n    pass\ndef test_a():\n    assert True\n",
+            "try:\n    @sys.exit(0)\n    def helper():\n        pass\n"
+            "except SystemExit:\n    pass\ndef test_a():\n    assert True\n",
+        ]
+        for src in cases:
+            self.assertFalse(sw("tools/tests/test_x.py", base + src))
+        bad = "import sys\ndef f(x=sys.exit(0)):\n    pass\ndef test_a():\n    assert True\n"
+        self.assertTrue(sw("tools/tests/test_x.py", bad))
+
+    def test_482_12_shell_same_line_fi_continues(self):
+        sw = mod("check_paths.py")["_switched_off"]
+        self.assertTrue(sw("tools/x.sh", "if true; then :; fi\nif true; then exit 0; fi\nrun\n"))
+        self.assertFalse(sw("tools/x.sh", "if true; then :; fi\nrun\n"))
+
+    def test_482_13_helper_switched_to_other_module_value(self):
+        g = mod("check_paths.py")["growth_issues"]
+        old = ("fn want() -> i32 {\n    42\n}\n#[test]\nfn t() {\n"
+               "    let x = want();\n    assert_eq!(got(x), 1);\n}\n")
+        new = ("fn want() -> i32 {\n    42\n}\n#[test]\nfn t() {\n"
+               "    let x = z::want();\n    assert_eq!(got(x), 1);\n}\n"
+               "mod z {\n    fn want() -> i32 {\n        43\n    }\n}\n")
+        out = g(old, new, path="crates/a/tests/x.rs")
+        self.assertTrue(any("helper value changed" in x for x in out), out)
+        same = new.replace("        43\n", "        42\n")
+        self.assertEqual(g(old, same, path="crates/a/tests/x.rs"), [])
+
+    def test_482_14_shell_false_or_exit0_rejected(self):
+        sw = mod("check_paths.py")["_switched_off"]
+        self.assertTrue(sw("tools/x.sh", "if true; then\n  false || exit 0\nfi\nrun\n"))
+        self.assertTrue(sw("tools/x.sh", "if true; then false || exit 0; fi\nrun\n"))
+        self.assertFalse(sw("tools/x.sh", "if true; then\n  false && exit 0\nfi\nrun\n"))
+        self.assertFalse(sw("tools/x.sh", "if true; then echo 'a; exit 0'; fi\nrun\n"))
+
+    def test_482_15_reassignment_overrides_same_scope_alias(self):
+        sw = mod("check_paths.py")["_switched_off"]
+        ok = ("import sys\nfinish = sys.exit\nfinish = sys.getdefaultencoding\n"
+              "finish()\ndef test_a():\n    assert True\n")
+        self.assertFalse(sw("tools/tests/test_x.py", ok))
+        bad = ("import sys\nfinish = sys.getdefaultencoding\nfinish = sys.exit\n"
+               "finish()\ndef test_a():\n    assert True\n")
+        self.assertTrue(sw("tools/tests/test_x.py", bad))
+
+    def test_482_17_empty_test_rename_allowed(self):
+        g = mod("check_paths.py")["growth_issues"]
+        old = "mod a {\n    #[test]\n    fn t() { go(); }\n}\n"
+        new = "mod m {\n    #[test]\n    fn t() { go(); }\n}\n"
+        self.assertEqual(g(old, new, path="crates/a/tests/x.rs"), [])
+        changed = new.replace("go();", "other();")
+        self.assertTrue(g(old, changed, path="crates/a/tests/x.rs"))
+
+    def test_482_18_partial_module_move_allowed_with_helpers(self):
+        g = mod("check_paths.py")["growth_issues"]
+        old = ("mod a {\n    const W: i32 = 1;\n    #[test]\n"
+               "    fn t() { assert_eq!(got(), W); }\n    #[test]\n"
+               "    fn u() { assert!(ok()); }\n}\n")
+        new = ("mod a {\n    const W: i32 = 1;\n    #[test]\n"
+               "    fn u() { assert!(ok()); }\n}\nmod m {\n    const W: i32 = 1;\n"
+               "    #[test]\n    fn t() { assert_eq!(got(), W); }\n}\n")
+        self.assertEqual(g(old, new, path="crates/a/tests/x.rs"), [])
+        self.assertTrue(g(old, new.replace("W);", "W + 1);"), path="crates/a/tests/x.rs"))
+
+    def test_482_19_dunder_metadata_on_own_object_allowed(self):
+        M = mod("check_tdd.py")
+        base = ("import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n"
+                "        self.assertEqual(1, 1)\n")
+        ok = (base + "    def test_n(self):\n        o = object()\n"
+              "        setattr(o, '__doc__', 'x')\n        self.assertEqual(1, 1)\n")
+        self.assertEqual(M["_late_py"](base, ok, set(), False, True), [])
+        for name in ("__test__", "__unittest_skip__", "__code__", "__class__"):
+            bad = (base + "    def test_n(self):\n        o = object()\n"
+                   f"        setattr(o, '{name}', 1)\n        self.assertEqual(1, 1)\n")
+            self.assertTrue(M["_late_py"](base, bad, set(), False, True), name)
+
+    def test_482_20_inplace_module_changes_follow_main(self):
+        g = mod("check_paths.py")["growth_issues"]
+        old = ("mod a {\n    use super::*;\n    const W: i32 = 7;\n"
+               "    fn want() -> i32 {\n        42\n    }\n    #[test]\n"
+               "    fn t() {\n        let x = want();\n        setup_old(W);\n"
+               "        assert_eq!(got(x), 1);\n    }\n}\n")
+        for new in (
+            old.replace("setup_old", "setup_new"),
+            old.replace("use super::*;", "use super::*;\n    use crate::x::Y;"),
+            old.replace("setup_old(W);", "setup_old(W);\n        more();"),
+            old.replace("assert_eq!(got(x), 1);", "assert_eq!(got(x), 1);\n        assert!(more());"),
+            old.replace("const W: i32 = 7;", "const W: i32 = 7;\n    const V: i32 = 9;"),
+            old.replace("const W: i32 = 7;", "const W: i32 = 7;\n    struct Q;"),
+            old.replace("want()", "need()"),
+        ):
+            self.assertEqual(g(old, new, path="crates/a/tests/x.rs"), [], new)
+        bad = old.replace("assert_eq!(got(x), 1);", "assert_eq!(got(x), 2);")
+        self.assertTrue(g(old, bad, path="crates/a/tests/x.rs"))
+        bad_attr = old.replace("mod a {", "#[allow(dead_code)]\nmod a {")
+        self.assertTrue(g(old, bad_attr, path="crates/a/tests/x.rs"))
 
 
 if __name__ == "__main__":

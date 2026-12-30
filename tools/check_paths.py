@@ -760,18 +760,38 @@ def _switched_off_more(path, text):  # 只多抓主干基线漏的写法；对�
         if isinstance(node, (ast.Name, ast.Attribute)) and any(matches_skip(fn) for fn in resolve(node, env)):
             return True
         return any(marker_in(c, env) for c in ast.iter_child_nodes(node))
+    def effective_name(node, name):
+        cur, fn = parents.get(node), None
+        while cur is not None:
+            if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                fn = cur; break
+            if isinstance(cur, ast.ClassDef):
+                return True
+            cur = parents.get(cur)
+        if fn is None:
+            return True
+        stack = list(fn.body)
+        while stack:
+            x = stack.pop()
+            if isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            if isinstance(x, ast.Global) and name in x.names:
+                return True
+            stack.extend(ast.iter_child_nodes(x))
+        return False
     def analyze(n, env):
         if isinstance(n, ast.If):
             if owner_fn(n) is None and const_bool(n.test) is False and disables(n.body):
                 off.add(n.lineno - 1)
         elif isinstance(n, ast.Assign):
             names = [t.id for t in n.targets if isinstance(t, ast.Name)]
-            if "__test__" in names and const_bool(n.value) is False:
+            if "__test__" in names and const_bool(n.value) is False and effective_name(n, "__test__"):
                 off.add(n.lineno - 1)
             if path.endswith("conftest.py") and any(x in names for x in ("collect_ignore", "collect_ignore_glob")):
                 v = n.value
-                if not ((isinstance(v, (ast.List, ast.Tuple, ast.Set)) and not v.elts)
-                        or (isinstance(v, ast.Constant) and not v.value)):
+                if (any(effective_name(n, x) for x in names if x in ("collect_ignore", "collect_ignore_glob"))
+                        and not ((isinstance(v, (ast.List, ast.Tuple, ast.Set)) and not v.elts)
+                                 or (isinstance(v, ast.Constant) and not v.value))):
                     off.add(n.lineno - 1)
             if "pytestmark" in names and marker_in(n.value, env):
                 off.add(n.lineno - 1)
@@ -1009,6 +1029,162 @@ def scaffold_for(card, path):  # 卡的 `how.change` 在这个文件里点了名
                     out.add(m[1])
     return out
 
+# 长：#413/#482 帮手值只多抓的检查
+def _helper_issues_more(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaffold):
+    issues = []
+    # 帮手函数直接返回的值（#389）：谁在叫它，按名字往上找到测试。一个函数记成 (站在哪几层, 名字)
+    kind = lambda scope: (re.findall(r"\bimpl\b(?:<[^{}]*?>)?\s+(?:[^{}]*?\bfor\s+)?&?(\w+)", scope) or [None])[-1]
+    noise = re.compile(r"""/\*.*?\*/|//[^\n]*|b?"(?:\\.|[^"\\])*"|b?'(?:\\[^']{1,8}|[^'\\])'""", re.S)
+    def uses(text):  # 点到的函数和类型，还有 `.x`、`::x` 点到的方法；和帮手同名的局部变量、字段名不算
+        owpat = (r"\blet\s+(?:mut\s+)?(\w+)|\blet\s*\(([^)]*)\)|"
+                 r"\|([^|\n]*)\|\|\bfor\s+(\w+)\s+in\b")
+        own = " ".join(a or b or c or d for a, b, c, d in re.findall(owpat, text))
+        own = set(re.findall(r"\w+", own)) | set(re.findall(r"(\w+)\s*:(?!:)", text.partition("{")[0]))
+        free = {w for w, end in re.findall(
+            r"(?:(?<![\w.:])|(?<=\.\.))([A-Za-z_]\w*)\b(?!\s*:(?!:))\s*(\(|::)?", text)
+            if end or w not in own}
+        free |= set(re.findall(r"(?<![\w:])((?:[A-Za-z_]\w*::)+[A-Za-z_]\w*)", text))
+        return free, set(re.findall(r"(?:\.|::)\s*(\w+)", text))
+    def near(blocks, where, stop=()):  # 每条测试 -> 它一路叫到的函数；`stop` 里的不往下找
+        words, tests, named = collections.defaultdict(lambda: (set(), set())), set(), collections.defaultdict(set)
+        for name, segs in blocks.items():
+            for n, ls, tested in segs:
+                f = (where[n][0], name)
+                for have, new in zip(words[f], uses(noise.sub(" ", "\n".join(ls)).partition("fn " + name)[2])):
+                    have |= new
+                named[kind(f[0]) or name].add(f)
+                if f[0]:
+                    short = re.sub(r"(^|::)mod ", r"\1", f[0])
+                    named[f"{short}::{name}"].add(f)
+                if tested:
+                    tests.add(f)
+        def reach(t):  # 用了一个假东西，就算叫了它照接口写的方法；它自己的方法要点到名字
+            seen, free, dot, more = {t}, set(), set(), [t]
+            while more:
+                for f in more:
+                    if f[1] not in stop:
+                        free |= words[f][0]; dot |= words[f][1]
+                more = [f for f in {f for w in free & named.keys() for f in named[w]} - seen
+                        if not kind(f[0]) or " for " in f[0] or f[1] in dot]
+                seen |= set(more)
+            return seen - {t}
+        return {t: reach(t) for t in tests}
+    near_old, near_new, direct = near(ob, mods_old), near(nb, mods_new), near(ob, mods_old, scaffold)
+    tests = {t: t if t in near_new else next((x for x in near_new if x[1] == t[1]), None)
+             for t in near_old}  # 搬了家的测试按名字认
+    users = {(mods_old[n][0], name): set() for name, segs in ob.items() for n, _, _ in segs}
+    for t, seen in near_old.items():
+        for f in seen if t[1] not in allow_funcs else ():
+            users[f].add(t)
+    def helpers(blocks, where):  # 每个系统编出来的帮手：(哪几层, 名字) -> 写死的值
+        out = {o: collections.defaultdict(list) for o in (*OSES, "")}
+        for name, segs in blocks.items():
+            for n, ls, tested in segs:
+                vals = _words(ls)
+                for o in () if tested else (*_on(where[n][1]), ""):
+                    out[o][(where[n][0], name)] += vals
+        return out
+    given_old, given_new = helpers(ob, mods_old), helpers(nb, mods_new)
+    inside = {n for a, z, _ in ranges_old for n in range(a, z)}
+    top = noise.sub(" ", "\n".join(l for n, l in enumerate(bl) if n not in inside))
+    outer = set()  # 顶上的 `const`、宏里叫的，连同它们叫的；注释、字段名不算
+    for m in re.finditer(r"\b\w+!\s*\w*\s*[({\[]|\b(?:const|static)\s+(?:mut\s+)?\w+\s*:[^=]*=", top):
+        deep, k, ends = int(m[0][-1] != "="), m.end(), ")}]" if m[0][-1] != "=" else ""
+        while k < len(top) and (deep if ends else deep or top[k] != ";"):
+            deep += (top[k] in "({[") - (top[k] in ")}]"); k += 1
+        outer |= set(re.findall(r"\w+", top[m.end():k]))
+    more = set(outer)
+    while more:
+        more = {w for n in more & ob.keys() for _, ls, _ in ob[n]
+                for w in re.findall(r"\w+", noise.sub(" ", "\n".join(ls)))} - outer
+        outer |= more
+    fresh_fns = [n for n, segs in nb.items() if n not in ob and not any(t for _, _, t in segs)]
+    said_new = given_new[""]
+    for name, segs in ob.items():
+        if name in allow_funcs:
+            continue
+        for n, ls, tested in segs:
+            place = (mods_old[n][0], name); used = users[place]
+            if near_old and not (name in outer and (kind(place[0]) or name) in outer) \
+                    and not used and not re.match(r"\s*pub\b", ls[0]):  # `pub` 的，别的文件会叫
+                continue
+            clean = lambda lines: noise.sub(" ", "\n".join(lines))
+            has_assert = lambda text: bool(re.search(r"\b(?:debug_|prop_)?assert(?:_eq|_ne|_matches)?!|\bpanic!", text))
+            blocked_named = name in scaffold and (has_assert(clean(ls))
+                                                 or any(has_assert(clean(nl)) for _, nl, _ in nb.get(name, [])))
+            if tested or not _gives_value(ls):
+                continue
+            if name in scaffold and not blocked_named:  # 点了名的能改，`let` 里写死的数字和文字照旧不许动
+                old_lets = [l for l in ls if re.match(r"\s*let\b", l)]
+                new_lets = [l for _, nl, _ in nb.get(name, []) for l in nl if re.match(r"\s*let\b", l)]
+                kept = collections.Counter(_values(_words(["fn x() {"] + new_lets + ["}"])))
+                gone = collections.Counter(_values(_words(["fn x() {"] + old_lets + ["}"]))) - kept
+                issues += [f"line {n + 1}: let literal changed or removed: {k}" for k in gone]
+                continue
+            for o in _on(mods_old[n][1]) or [""]:
+                want, body = given_old[o][place], lambda c: [x for _, l, t in nb[c] if not t for x in _words(l)]
+                if not _values(want) and not _values(given_new[o].get(place, [])):  # 本来就没有写死的值，搬走、改名都不管；还在原处的，不许变出值来
+                    continue
+                if place in given_new[o]:
+                    own = given_new[o][place]
+                    old_same = [v for p, v in given_old[o].items() if p[1] == name]
+                    extras = [(p, v) for p, v in given_new[o].items() if p[1] == name and p not in given_old[o]]
+                    def extra_bad(p_extra, v_extra):
+                        if p_extra[0].strip().startswith("impl "):
+                            return False
+                        for t, nt in tests.items():
+                            if nt is None or nt[0] == t[0] or t not in used:
+                                continue
+                            if p_extra in near_new.get(nt, set()):
+                                return not any(_holds(v_extra, w) for w in old_same)
+                        return False
+                    inner = ({f[1] for t in near_new for f in near_new[t]} & set(fresh_fns)
+                             & set(re.findall(r"\w+", " ".join(x for _, l, _ in nb[name] for x in l))))
+                    got = [] if any(extra_bad(p, v) for p, v in extras) else [own]
+                    if got:
+                        for c in inner:  # 函数体挪进了新帮手：外壳里除了叫它的那句，别的值照样要对得上
+                            pat = rf"\b{c}\s*\((?:[^()]|\([^()]*\))*\)"
+                            rest = _words([re.sub(pat, "", "\n".join(l)) for _, l, _ in nb[name]])
+                            got += [body(c) + rest, rest + body(c)]
+                elif name in nb:  # 搬走了：新冒出来的同名的，每一份都要含老值，有一份不含就报
+                    gone = [p for p in given_old[o] if p[1] == name and p not in given_new[o]]
+                    gone_wants = [given_old[o][p] for p in gone]
+                    fresh = [v for p, v in given_new[o].items() if p[1] == name and p not in given_old[o]] \
+                        or [v for p, v in given_new[o].items() if p[1] == name]
+                    ok_fresh = (bool(fresh)
+                                and all(any(_holds(v, w) for w in gone_wants) for v in fresh)
+                                and all(any(_holds(v, w) for v in fresh) for w in gone_wants))
+                    got = [want] if ok_fresh else []
+                elif used:  # 换了名字，看下面那条
+                    got = [want]
+                else:  # `common/` 里的、顶上的 `const` 叫的：有返回值一样的新帮手，就当是它换了名；没有就是删了
+                    tail = lambda l: re.sub(r"\s+", "", " ".join(l).partition("{")[0].rpartition("->")[2])
+                    got = [body(c) for c in fresh_fns if any(tail(l) == tail(ls) for _, l, _ in nb[c])] or [want]
+                for t in used if got and set(_values(want)) - {"None", "Some", "Ok", "Err"} else ():
+                    # 每条不再叫它的测试，新叫的帮手里、或者自己新写的值里，要有原来的
+                    now = tests[t] and near_new[tests[t]]
+                    if (now is None or place in now or place not in direct[t]
+                            or " for " in place[0] and not any(f[1] == name for f in now)):
+                        # 整个假东西都不用了，不算
+                        continue
+                    mine = lambda blocks, where, at: [
+                        x for m, l, _ in blocks[at[1]] if where[m][0] == at[0]
+                        for x in _values(_words(l))]
+                    was = collections.Counter(mine(ob, mods_old, t))
+                    now_own = collections.Counter(mine(nb, mods_new, tests[t]))
+                    if (not any(_holds(said_new[f], want) for f in now)
+                            and collections.Counter(_values(want)) - (now_own - was)):
+                        got = []
+                if not any(_holds(v, want) for v in got):
+                    if blocked_named:
+                        issues.append(f"line {n + 1}: 点了名也不行：这个帮手里有断言或 `panic!`，改它走 owner 准许")
+                    else:
+                        issues.append(
+                            f"line {n + 1}: helper value changed or removed in {name}"
+                            "（没点名的帮手只许给结构体加新字段、在 match 最后加新分支；要改别的，先写进卡的 how.change）")
+                    break
+    return issues
+
 def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaffold):
     issues = []
     # 帮手函数直接返回的值（#389）：谁在叫它，按名字往上找到测试。一个函数记成 (站在哪几层, 名字)
@@ -1095,34 +1271,21 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
                     continue
                 if place in given_new[o]:
                     own = given_new[o][place]
-                    old_same = [v for p, v in given_old[o].items() if p[1] == name]
-                    extras = [(p, v) for p, v in given_new[o].items() if p[1] == name and p not in given_old[o]]
-                    def extra_bad(p_extra, v_extra):
-                        if p_extra[0].strip().startswith("impl "):
-                            return False
-                        for t, nt in tests.items():
-                            if nt is None or nt[0] == t[0] or t not in used:
-                                continue
-                            if p_extra in near_new.get(nt, set()):
-                                return not any(_holds(v_extra, w) for w in old_same)
-                        return False
-                    inner = ({f[1] for t in near_new for f in near_new[t]} & set(fresh_fns)
-                             & set(re.findall(r"\w+", " ".join(x for _, l, _ in nb[name] for x in l))))
-                    got = [] if any(extra_bad(p, v) for p, v in extras) else [own]
-                    if got:
-                        for c in inner:  # 函数体挪进了新帮手：外壳里除了叫它的那句，别的值照样要对得上
-                            pat = rf"\b{c}\s*\((?:[^()]|\([^()]*\))*\)"
-                            rest = _words([re.sub(pat, "", "\n".join(l)) for _, l, _ in nb[name]])
-                            got += [body(c) + rest, rest + body(c)]
-                elif name in nb:  # 搬走了：新冒出来的同名的，每一份都要含老值，有一份不含就报
+                    extras = [v for p, v in given_new[o].items() if p[1] == name and p not in given_old[o]]
+                    inner = {f[1] for t in near_new for f in near_new[t]} & set(fresh_fns) & set(re.findall(r"\w+", " ".join(x for _, l, _ in nb[name] for x in l)))
+                    got = [own] + ([] if all(_holds(v, want) for v in extras) else [])
+                    for c in inner:  # 函数体挪进了新帮手：外壳里除了叫它的那句，别的值照样要对得上
+                        rest = _words([re.sub(rf"\b{c}\s*\((?:[^()]|\([^()]*\))*\)", "", "\n".join(l)) for _, l, _ in nb[name]])
+                        got += [body(c) + rest, rest + body(c)]
+                elif name in nb:  # 搬走了：新冒出来的同名的，每一个都要含老值
                     gone = [p for p in given_old[o] if p[1] == name and p not in given_new[o]]
-                    gone_wants = [given_old[o][p] for p in gone]
-                    fresh = [v for p, v in given_new[o].items() if p[1] == name and p not in given_old[o]] \
-                        or [v for p, v in given_new[o].items() if p[1] == name]
-                    ok_fresh = (bool(fresh)
-                                and all(any(_holds(v, w) for w in gone_wants) for v in fresh)
-                                and all(any(_holds(v, w) for v in fresh) for w in gone_wants))
-                    got = [want] if ok_fresh else []
+                    new_at = [v for p, v in given_new[o].items() if p[1] == name and p not in given_old[o]] or [v for p, v in given_new[o].items() if p[1] == name]
+                    if not new_at:
+                        got = []
+                    elif len(new_at) == len(gone):
+                        got = [new_at[gone.index(place) if place in gone else 0]]
+                    else:
+                        got = [] if any(not _holds(v, want) for v in new_at) else new_at
                 elif used:  # 换了名字，看下面那条
                     got = [want]
                 else:  # `common/` 里的、顶上的 `const` 叫的：有返回值一样的新帮手，就当是它换了名；没有就是删了
@@ -1142,6 +1305,270 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
                     else:
                         issues.append(f"line {n + 1}: helper value changed or removed in {name}（没点名的帮手只许给结构体加新字段、在 match 最后加新分支；要改别的，先写进卡的 how.change）")
                     break
+    return issues
+
+# 长：主干 growth_issues 原样搬回
+def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pythonish=False, strict_new=False, path="", skeleton=False, scaffold=()):
+    issues = []
+    os_file = path.rsplit("/", 1)[-1] == "os.rs" or path.rsplit("/", 1)[-1].startswith("os_")
+    bl, al = before.splitlines(), after.splitlines()
+    if before and not after:
+        names = {FN_RE.match(l).group(1) for l in bl if FN_RE.match(l)}
+        return issues if names and names <= set(allow_funcs) else ["old test file removed"]
+    if not before:
+        if pythonish:
+            old_set = set()
+        spans = _attr_spans(al)
+        if not allow_ignore and any(("ignore" in t and ("cfg_attr" in t or t.startswith(("#[ignore", "#![ignore"))))
+                                    for _, t, _ in spans.values()):
+            return ["added #[ignore]"]
+        if os_file:
+            bad = _never_built(al)
+            if bad:
+                return ["test condition added: #![cfg: " + "; ".join(x[1] for x in bad)]
+        if not os_file and (any(t.startswith(("#![cfg(", "#![cfg_attr(")) or t.startswith("#[cfg(")
+                            for _, t, _ in spans.values()) or
+                         any(t.startswith(("#![cfg(", "#![cfg_attr(", "#[cfg_attr(")) for _, t, _ in spans.values())):
+            return ["test condition added: #![cfg"]
+        if pythonish:
+            off = _switched_off(path, after)
+            for n, l in enumerate(al):
+                s = l.strip()
+                if re.search(SKIPS, s):
+                    issues.append(f"line {n + 1}: disabled line added: {s}")
+                elif n in off or re.match(r"^exit\s+0\b", s) and any(x.strip() for x in al[n + 1:]):
+                    issues.append(f"line {n + 1}: disabled line added: {s}")
+        return issues
+    if pythonish:
+        old_defs = {re.match(r"^\s*def (test_\w+)", l).group(1) for l in bl if re.match(r"^\s*def test_\w+", l)}
+        new_defs = {re.match(r"^\s*def (test_\w+)", l).group(1) for l in al if re.match(r"^\s*def test_\w+", l)}
+        for name in old_defs - new_defs:
+            issues.append(f"test function {name} removed")
+        miss = _subseq(bl, al)
+        if miss is not None:
+            issues.append(f"line {miss + 1}: test line changed or removed: {bl[miss].strip()}")
+        issues.extend(_py_test_function_issues(bl, al))
+        sm = difflib.SequenceMatcher(None, [l.strip() for l in bl], [l.strip() for l in al])
+        added = set()
+        for tag, i1, i2, j1, j2 in sm.get_opcodes():
+            if tag in ("insert", "replace"):
+                added.update(range(j1, j2))
+        cur_def, off = None, _switched_off(path, after)
+        for n, l in enumerate(al):
+            m = re.match(r"^\s*def (\w+)", l)
+            if m:
+                cur_def = m.group(1)
+            s = l.strip()
+            if n not in added:
+                continue
+            if re.search(SKIPS, s):
+                issues.append(f"line {n + 1}: skip added: {s}")
+            elif cur_def in old_defs and (re.match(r"^return\b", s) or re.match(r"^if\b", s) or
+                                          s in ('"""', "'''")):
+                issues.append(f"line {n + 1}: disabled line added: {s}")
+            elif n in off or re.match(r"^exit\s+0\b", s) and any(x.strip() for x in al[n + 1:]):
+                issues.append(f"line {n + 1}: disabled line added: {s}")
+        return issues
+    before, after = _plain(before), _plain(after)
+    bclean, aclean = _no_block_comments(before).splitlines(), _no_block_comments(after).splitlines()
+    bl, al = bclean, aclean
+    ob, nb = _fn_blocks(bl), _fn_blocks(al)
+    ranges_old, ranges_new, strict_blocks = [], [], []
+    tested_names = {name for name, segs in ob.items() for _, _, tested in segs if tested}
+    for name, segs in nb.items():
+        for start, lines, tested in segs:
+            ranges_new.append((start, start + len(lines), name))
+    for name, segs in ob.items():
+        for start, lines, tested in segs:
+            ranges_old.append((start, start + len(lines), name))
+        if name in allow_funcs:
+            continue
+        if name not in nb:
+            if name in tested_names:
+                issues.append(f"line {segs[0][0] + 1}: test function {name} removed")
+            continue
+        for i, (start, lines, tested) in enumerate(segs):
+            if i >= len(nb[name]):
+                if tested:
+                    issues.append(f"line {start + 1}: test function {name} removed")
+                break
+            nstart, nlines, ntested = nb[name][i]
+            if tested and not ntested:
+                issues.append(f"line {start + 1}: test attribute removed from {name}")
+            if strict_new:
+                strict_blocks.append((start, lines, name))
+    if os_file:
+        new_bad = [x for x in _never_built(al) if x not in set(_never_built(bl))]
+        if new_bad:
+            issues.append("test condition added: #[cfg: " + "; ".join(x[1] for x in new_bad))
+    if strict_new:
+        miss = _subseq(bl, al)
+        if miss is not None:
+            issues.append(f"line {miss + 1}: submitted test line changed or removed: {bl[miss].strip()}")
+    for start, lines, name in strict_blocks:
+        if not any([l.strip() for l in al[k:k + len(lines)]] == [l.strip() for l in lines]
+                   for k in range(len(al) - len(lines) + 1)):
+            issues.append(f"line {start + 1}: submitted test changed after the first commit: {name}")
+    if not skeleton:
+        mods_old, mods_new = _module_paths(bl), _module_paths(al)
+        alive = lambda lines, where: collections.Counter(  # 哪个系统都不编的不算数
+            _lit_key(l) for l, w in zip(lines, where) if LET_LIT_RE.match(l) and _on(w[1]))
+        base_all, new_all = alive(bl, mods_old), alive(al, mods_new)
+        def at(lines, where, blocks, ranges):  # 每个系统编出来的样子：(哪几层, 名字) -> 那里的值；`""` 是不管 cfg 全算
+            out = {o: collections.defaultdict(collections.Counter) for o in (*OSES, "")}
+            tests = {o: set() for o in (*OSES, "")}
+            cert = {o: collections.defaultdict(collections.Counter) for o in (*OSES, "")}
+            here = [(n, "=" + m.group(1), [l], False) for n, l in enumerate(lines)
+                    if (m := DECL_RE.match(l)) and not any(a <= n < b for a, b, _ in ranges)]
+            here += [(n, name, ls, tested) for name, segs in blocks.items() for n, ls, tested in segs]
+            for n, name, ls, tested in sorted(here, key=lambda x: x[0]):
+                for o in (*_on(where[n][1]), ""):
+                    there = out[o][(where[n][0], name)]
+                    there.update(_lit_key(l) for l in ls)
+                    there[None] += bool(o) and all(_cfg_eval(c, o) for c in where[n][1])  # 一定会编的有几份
+                    if tested:
+                        tests[o].add((where[n][0], name))
+                    if o and all(_cfg_eval(c, o) is True for c in where[n][1]):
+                        cert[o][(where[n][0], name)].update(_lit_key(l) for l in ls)
+            return out, tests, cert
+        was, tests_old, cert_old = at(bl, mods_old, ob, ranges_old)
+        now, tests_new, cert_new = at(al, mods_new, nb, ranges_new)
+        def lost(n, name, k, is_test=False):  # 老地方的值，在每个编它的系统上都要还在
+            place = (mods_old[n][0], name)
+            for o in _on(mods_old[n][1]) or [""]:
+                if place in now[o] and (not is_test or place in tests_new[o]):
+                    scope_name = place[0]
+                    twice = (name[0] != "=" and "const _:" not in scope_name and "!" not in scope_name
+                             and now[o][place][None] > max(1, was[o][place][None]))  # 同名函数两份都编，编译不过
+                    oc = cert_old[o][place][k]; nc = cert_new[o][place][k]
+                    if oc > nc and now[o][place][None] > 0:
+                        return True
+                    if twice or now[o][place][k] < was[o][place][k]:
+                        return True
+                else:  # 搬走了：只认同名的新块；测试只认带测试属性的
+                    def ok(p):
+                        return (p in tests_new[o]) == is_test
+                    fresh = [v for p, v in now[o].items() if p[1] == name and p not in was[o] and ok(p)]
+                    if fresh:
+                        if name.startswith("="):
+                            if not any(v[k] >= was[o][place][k] for v in fresh):
+                                return True
+                        else:  # 几个同名的一起搬走，按次序一个对一个
+                            gone = [p for p in was[o] if p[1] == name and p not in now[o] and (p in tests_old[o]) == is_test]
+                            if fresh[min(gone.index(place) if place in gone else 0, len(fresh) - 1)][k] < was[o][place][k]:
+                                return True
+                    elif name[0] != "=" and not any(place in now[x] for x in OSES):  # 在别的目标上还编的，是收窄了 cfg，不是换掉；常量看总数
+                        fresh = [v for p, v in now[o].items() if p[1] == name and ok(p)]
+                        if fresh and fresh[0][k] < was[o][place][k]:
+                            return True
+            return False
+        for start, line in enumerate(bl):
+            if not LET_LIT_RE.match(line):
+                continue
+            fn = next((name for a, b, name in ranges_old if a <= start < b), None)
+            if fn in allow_funcs:
+                continue
+            if fn is None:
+                k, m = _lit_key(line), DECL_RE.match(line)
+                if new_all[k] < base_all[k] or m and lost(start, "=" + m.group(1), k):
+                    issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
+                continue
+            old_segs = ob.get(fn, [])
+            old_lines = [l for _, lines, _ in old_segs for l in lines]
+            is_test = any(tested for _, _, tested in old_segs)
+            if (not is_test and not any(_value_return_type(lines) for _, lines, _ in old_segs)
+                    and not any("assert" in l for l in old_lines)):
+                continue
+            top, mine = next((a, t) for a, ls, t in old_segs if a <= start < a + len(ls))
+            if lost(top, fn, _lit_key(line), mine):
+                issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
+        issues += _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaffold)
+    old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs
+                    for _, _, tested in segs if tested)
+    new_attrs = sum(bool(re.match(r"\s*#\[(?:tokio::)?test\b", l)) for l in al)
+    if new_attrs < old_attrs:
+        issues.append("test attribute removed")
+    new_stmts = collections.Counter((next((name for a, b, name in ranges_new if a <= st < b), None), s)
+                                    for st, s in _assert_stmts(_no_block_comments(after).splitlines()))
+    need = collections.Counter()
+    for start, s in _assert_stmts(_no_block_comments(before).splitlines()):
+        fn = next((name for a, b, name in ranges_old if a <= start < b), None)
+        if fn in allow_funcs:
+            continue
+        need[(fn, s)] += 1
+        if new_stmts[(fn, s)] < need[(fn, s)]:
+            issues.append(f"line {start + 1}: assertion changed or removed: {s}")
+    bm = collections.Counter(l.strip() for l in bl if re.match(r"^(?:pub\s+)?mod\s+", l.strip()))
+    am = collections.Counter(l.strip() for l in al if re.match(r"^(?:pub\s+)?mod\s+", l.strip()))
+    for s, cnt in bm.items():
+        if am[s] < cnt:
+            issues.append(f"mod line removed: {s}")
+    sm = difflib.SequenceMatcher(None, [l.strip() for l in bl], [l.strip() for l in al])
+    added = set()
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag in ("insert", "replace"):
+            added.update(range(j1, j2))
+    old_fn_names = set(ob)
+    spans = _attr_spans(al)
+    seen_attr = set()
+    for n in sorted(added):
+        s = al[n].strip()
+        if not s:
+            continue
+        fn_here = next((nm for a, b, nm in ranges_new if a <= n < b), None)
+        if fn_here in allow_funcs:
+            continue
+        if n in spans:
+            start, text, end = spans[n]
+            if start in seen_attr:
+                continue
+            seen_attr.add(start)
+            k = end + 1
+            while k < len(al) and (not al[k].strip() or k in spans):
+                k = spans[k][2] + 1 if k in spans else k + 1
+            item = al[k].strip() if k < len(al) else ""
+            fm = FN_RE.match(al[k]) if k < len(al) else None
+            nxt = fm.group(1) if fm else None
+            if nxt in allow_funcs:
+                continue
+            is_mod = bool(re.match(r"(?:pub\s+)?mod\s+", item))
+            wraps_old = is_mod and any(FN_RE.match(l) and FN_RE.match(l).group(1) in tested_names
+                                       for l in al[k + 1:k + 300])
+            already = False
+            if nxt in old_fn_names:
+                for ln in range(len(bl)):
+                    mm = FN_RE.match(bl[ln])
+                    if mm and mm.group(1) == nxt:
+                        pre = _attr_spans(bl)
+                        q = ln - 1
+                        olds = []
+                        while q >= 0 and (not bl[q].strip() or q in pre):
+                            if q in pre:
+                                olds.append(pre[q][1])
+                                q = pre[q][0] - 1
+                            else:
+                                q -= 1
+                        already = text in olds
+                        break
+            if "ignore" in text and ("cfg_attr" in text or text.startswith(("#[ignore", "#![ignore"))) and not allow_ignore:
+                issues.append(f"line {start + 1}: added #[ignore]")
+            elif not already and (s.startswith("#![") or nxt in old_fn_names or
+                                  (is_mod and (item in {l.strip() for l in bl} or wraps_old)) or
+                                  ("ignore" in text and "cfg_attr" in text)):
+                issues.append(f"line {start + 1}: test condition added: {text}")
+            continue
+        if re.search(r"\bif\s+false\b", s) or re.match(r"^if\b", s):
+            fn = next((nm for a, b, nm in ranges_new if a <= n < b), None)
+            if fn in tested_names or not re.match(r"^if\b", s):
+                issues.append(f"line {n + 1}: disabled branch added: {s}")
+        if re.match(r"^return\b", s):
+            fn = next((nm for a, b, nm in ranges_new if a <= n < b), None)
+            if fn in tested_names:
+                issues.append(f"line {n + 1}: disabled branch added: {s}")
+        if _no_block_comments(s) != s:
+            issues.append(f"line {n + 1}: comment block added: {s}")
+    if not os_file and path.endswith(".rs"):
+        issues += _new_test_cfg_issues(al, ranges_new, old_fn_names, spans, added)
     return issues
 
 def _py_test_function_issues(bl, al):
@@ -1275,7 +1702,300 @@ def _new_test_cfg_issues(al, ranges_new, old_names, spans, added):
     return issues
 
 
-def _moved_test_assertion_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs=()):
+
+
+def _rust_strip_comments(text):
+    out, i, n = [], 0, len(text)
+    while i < n:
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            out.append(" " * (j - i)); i = j; continue
+        if text.startswith("/*", i):
+            start, depth, j = i, 0, i
+            while j < n:
+                if text.startswith("/*", j):
+                    depth += 1; j += 2
+                elif text.startswith("*/", j):
+                    depth -= 1; j += 2
+                    if depth == 0:
+                        break
+                else:
+                    j += 1
+            out.append("".join("\n" if c == "\n" else " " for c in text[start:j]))
+            i = j; continue
+        c = text[i]
+        if c in "\"'" or (c == "r" and i + 1 < n and text[i + 1] in "\"#") or (
+                c == "b" and i + 1 < n and (text[i + 1] in "\"'" or
+                (text[i + 1] == "r" and i + 2 < n and text[i + 2] in "\"#"))):
+            j = _skip_lit(text, i)
+            if j <= i:
+                j = i + 1
+            out.append(text[i:j]); i = j; continue
+        out.append(c); i += 1
+    return "".join(out)
+
+def _rust_module_tree(text):
+    code = _rust_strip_comments(text)
+    n = len(code)
+    def is_lit(j):
+        c = code[j]
+        return c in "\"'" or (c == "r" and j + 1 < n and code[j + 1] in "\"#") or (
+            c == "b" and j + 1 < n and (code[j + 1] in "\"'" or
+            (code[j + 1] == "r" and j + 2 < n and code[j + 2] in "\"#")))
+    def skip_str(j):
+        k = _skip_lit(code, j)
+        return k if k > j else j + 1
+    def ws(i, end):
+        while i < end and code[i].isspace():
+            i += 1
+        return i
+    def read_attr(i, end):
+        start = i
+        i = ws(i + (3 if code.startswith("#![", i) else 2), end)
+        depth = 1
+        while i < end and depth:
+            if is_lit(i):
+                i = skip_str(i); continue
+            if code[i] == "[":
+                depth += 1
+            elif code[i] == "]":
+                depth -= 1
+            i += 1
+        return i, re.sub(r"\s+", "", code[start:i])
+    def match_brace(pos, end):
+        depth, i = 0, pos
+        while i < end:
+            if is_lit(i):
+                i = skip_str(i); continue
+            if code[i] == "{":
+                depth += 1
+            elif code[i] == "}":
+                depth -= 1
+                if depth == 0:
+                    return i
+            i += 1
+        return end - 1
+    root = {"children": [], "region_start": 0, "region_end": n}
+    def parse_region(start, end, parent):
+        i, attrs, item_start = start, [], None
+        while i < end:
+            i = ws(i, end)
+            if i >= end:
+                break
+            if code.startswith(("#[", "#!["), i):
+                if item_start is None:
+                    item_start = i
+                j, attr = read_attr(i, end)
+                attrs.append(attr); i = j if j > i else i + 1; continue
+            if item_start is None:
+                item_start = i
+            m = re.match(r"((?:pub(?:\s*\([^)]*\))?\s+)?)mod\s+([A-Za-z_]\w*)\s*\{", code[i:end])
+            if m:
+                name_start = i + m.start(2)
+                name_end = i + m.end(2)
+                brace = i + m.end() - 1
+                close = match_brace(brace, end)
+                node = {"name": m.group(2), "attrs": tuple(attrs), "vis": re.sub(r"\s+", "", m.group(1)),
+                        "body": re.sub(r"\s+", "", code[brace + 1:close]),
+                        "name_start": name_start, "name_end": name_end, "pos": item_start,
+                        "start": item_start, "end": close + 1,
+                        "region_start": brace + 1, "region_end": close, "children": []}
+                parent["children"].append(node)
+                parse_region(brace + 1, close, node)
+                attrs = []; item_start = None; i = close + 1; continue
+            j = i
+            while j < end:
+                if is_lit(j):
+                    j = skip_str(j); continue
+                c = code[j]
+                if c == "{":
+                    close = match_brace(j, end)
+                    j = close + 1
+                    k = ws(j, end)
+                    if k < end and code[k] == ";":
+                        j = k + 1
+                    break
+                if c == ";":
+                    j += 1; break
+                j += 1
+            if j <= i:
+                j = i + 1
+            attrs = []; item_start = None; i = j
+    parse_region(0, n, root)
+    return root, code
+
+def _undo_renames(before, after):
+    old_root, _old_code = _rust_module_tree(before)
+    new_root, new_code = _rust_module_tree(after)
+    edits = []
+    def sig(m):
+        return m["attrs"], m["vis"], m["body"]
+    def nonmod_norm(container, code):
+        text, pos = [], container["region_start"]
+        for ch in sorted(container["children"], key=lambda m: m["start"]):
+            if ch["start"] < pos:
+                continue
+            text.append(code[pos:ch["start"]])
+            pos = ch["end"]
+        text.append(code[pos:container["region_end"]])
+        return re.sub(r"\s+", "", "".join(text))
+    def walk(oc, nc):
+        olds, news = oc["children"], nc["children"]
+        old_by = {m["name"]: m for m in olds}
+        new_by = {m["name"]: m for m in news}
+        for name in old_by.keys() & new_by.keys():
+            walk(old_by[name], new_by[name])
+        missing = [m for m in olds if m["name"] not in new_by]
+        extra = [m for m in news if m["name"] not in old_by]
+        if not missing or len(missing) != len(extra):
+            return
+        nn = nonmod_norm(nc, new_code)
+        def defs(norm):
+            out = set(re.findall(r"(?:fn|const|static|struct|enum|trait|type|mod|union)([A-Za-z_]\w*)", norm))
+            out |= set(re.findall(r"([A-Za-z_]\w*)!", norm))
+            return out
+        nn_defs = defs(nn)
+        def touches(body):
+            if not body:
+                return False
+            if body in nn:
+                return True
+            old_defs = defs(body)
+            return any(a.startswith(b) or b.startswith(a) for a in old_defs for b in nn_defs)
+        missing_ok = [m for m in missing if not touches(m["body"])]
+        if len(missing_ok) != len(missing):
+            return
+        og, ng = collections.defaultdict(list), collections.defaultdict(list)
+        for m in missing_ok:
+            og[sig(m)].append(m)
+        for m in extra:
+            ng[sig(m)].append(m)
+        if collections.Counter(sig(m) for m in missing_ok) != collections.Counter(sig(m) for m in extra):
+            return
+        for sg, ol in og.items():
+            nl = ng.get(sg, [])
+            if len(ol) == len(nl) and ol:
+                for om, nm in zip(sorted(ol, key=lambda x: x["pos"]), sorted(nl, key=lambda x: x["pos"])):
+                    edits.append((nm["name_start"], nm["name_end"], om["name"]))
+    walk(old_root, new_root)
+    if not edits:
+        return after
+    out = after
+    for a, b, rep in sorted(edits, key=lambda x: x[0], reverse=True):
+        out = out[:a] + rep + out[b:]
+    return out
+
+# 长：顶层/模块里宏调用少一句或换参数
+def _macro_call_issues(before, after):
+    def norm_macro(t):
+        out, i, n = [], 0, len(t)
+        while i < n:
+            c = t[i]
+            if c.isspace():
+                i += 1; continue
+            if c in "\"'" or (c == "r" and i + 1 < n and t[i + 1] in "\"#") or (
+                    c == "b" and i + 1 < n and (t[i + 1] in "\"'" or
+                    (t[i + 1] == "r" and i + 2 < n and t[i + 2] in "\"#"))):
+                j = _skip_lit(t, i)
+                if j <= i:
+                    j = i + 1
+                out.append(t[i:j]); i = j; continue
+            out.append(c); i += 1
+        return "".join(out)
+    def calls(text):
+        code = _rust_strip_comments(text)
+        n = len(code)
+        def is_lit(j):
+            c = code[j]
+            return c in "\"'" or (c == "r" and j + 1 < n and code[j + 1] in "\"#") or (
+                c == "b" and j + 1 < n and (code[j + 1] in "\"'" or
+                (code[j + 1] == "r" and j + 2 < n and code[j + 2] in "\"#")))
+        def skip_str(j):
+            k = _skip_lit(code, j)
+            return k if k > j else j + 1
+        def ws(i, end):
+            while i < end and code[i].isspace():
+                i += 1
+            return i
+        def match_pair(pos, end):
+            opener = code[pos]
+            closer = {"(": ")", "[": "]", "{": "}"}[opener]
+            depth, i = 0, pos
+            while i < end:
+                if is_lit(i):
+                    i = skip_str(i); continue
+                if code[i] == opener:
+                    depth += 1
+                elif code[i] == closer:
+                    depth -= 1
+                    if depth == 0:
+                        return i
+                i += 1
+            return end - 1
+        out = []
+        def scan(start, end):
+            i = start
+            while i < end:
+                i = ws(i, end)
+                if i >= end:
+                    break
+                if code.startswith(("#[", "#!["), i):
+                    j = i + (3 if code.startswith("#![", i) else 2)
+                    depth = 1
+                    while j < end and depth:
+                        if is_lit(j):
+                            j = skip_str(j); continue
+                        if code[j] == "[":
+                            depth += 1
+                        elif code[j] == "]":
+                            depth -= 1
+                        j += 1
+                    i = j if j > i else i + 1; continue
+                m = re.match(r"mod\s+([A-Za-z_]\w*)\s*\{", code[i:end])
+                if m:
+                    brace = i + m.end() - 1
+                    close = match_pair(brace, end)
+                    scan(brace + 1, close)
+                    i = close + 1; continue
+                m = re.match(r"([A-Za-z_]\w*)\s*!", code[i:end])
+                if m and m.group(1) != "macro_rules":
+                    pos = ws(i + m.end(), end)
+                    if pos < end and code[pos] in "([{":
+                        close = match_pair(pos, end)
+                        call = norm_macro(code[i:close + 1])
+                        nxt = ws(close + 1, end)
+                        if nxt < end and code[nxt] == ";":
+                            call += ";"; close = nxt
+                        out.append(call); i = close + 1; continue
+                j = i
+                while j < end:
+                    if is_lit(j):
+                        j = skip_str(j); continue
+                    c = code[j]
+                    if c == "{":
+                        close = match_pair(j, end)
+                        j = close + 1
+                        k = ws(j, end)
+                        if k < end and code[k] == ";":
+                            j = k + 1
+                        break
+                    if c == ";":
+                        j += 1; break
+                    j += 1
+                if j <= i:
+                    j = i + 1
+                i = j
+        scan(0, n)
+        return collections.Counter(out)
+    oldc, newc = calls(before), calls(after)
+    issues = []
+    for call, cnt in oldc.items():
+        if newc[call] < cnt:
+            issues.append(f"macro call changed or removed: {call}")
+    return issues
+
+def _moved_assertion_extra(bl, al, ob, nb, mods_old, mods_new, allow_funcs=()):
     issues = []
     def norm_stmt(stmt):
         t = stmt.strip()
@@ -1345,340 +2065,29 @@ def _moved_test_assertion_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs
                     issues.append(f"line {s + 1}: assertion changed or removed")
     return issues
 
-
-def _rust_strip_comments(text):
-    out, i, n = [], 0, len(text)
-    while i < n:
-        if text.startswith("//", i):
-            j = text.find("\n", i)
-            j = n if j < 0 else j
-            out.append(" " * (j - i)); i = j; continue
-        if text.startswith("/*", i):
-            depth, j = 0, i
-            while j < n:
-                if text.startswith("/*", j):
-                    depth += 1; j += 2
-                elif text.startswith("*/", j):
-                    depth -= 1; j += 2
-                    if depth == 0:
-                        break
-                else:
-                    out.append("\n" if text[j] == "\n" else " "); j += 1
-            i = j; continue
-        c = text[i]
-        if c in "\"'" or (c == "r" and i + 1 < n and text[i + 1] in "\"#") or (
-                c == "b" and i + 1 < n and (text[i + 1] in "\"'" or
-                (text[i + 1] == "r" and i + 2 < n and text[i + 2] in "\"#"))):
-            j = _skip_lit(text, i)
-            if j <= i:
-                j = i + 1
-            out.append(text[i:j]); i = j; continue
-        out.append(c); i += 1
-    return "".join(out)
-
-# 长：Rust 模块/条目切分，供搬家精确比对
-def _rust_modules(text):
-    code = _rust_strip_comments(text)
-    n = len(code)
-    def ws(i, end):
-        while i < end and code[i].isspace():
-            i += 1
-        return i
-    def read_attr(i, end):
-        start = i
-        i = ws(i + (3 if code.startswith("#![", i) else 2), end)
-        depth = 1
-        while i < end and depth:
-            c = code[i]
-            if c in "\"'" or (c == "r" and i + 1 < end and code[i + 1] in "\"#") or (
-                    c == "b" and i + 1 < end and (code[i + 1] in "\"'" or
-                    (code[i + 1] == "r" and i + 2 < end and code[i + 2] in "\"#"))):
-                j = _skip_lit(code, i)
-                i = j if j > i else i + 1
-                continue
-            if c == "[":
-                depth += 1
-            elif c == "]":
-                depth -= 1
-            i += 1
-        return i, re.sub(r"\s+", "", code[start:i])
-    def match_brace(pos, end):
-        depth, i = 0, pos
-        while i < end:
-            c = code[i]
-            if c in "\"'" or (c == "r" and i + 1 < end and code[i + 1] in "\"#") or (
-                    c == "b" and i + 1 < end and (c == "b" and (code[i + 1] in "\"'" or
-                    (code[i + 1] == "r" and i + 2 < end and code[i + 2] in "\"#")))):
-                j = _skip_lit(code, i)
-                i = j if j > i else i + 1
-                continue
-            if c == "{":
-                depth += 1
-            elif c == "}":
-                depth -= 1
-                if depth == 0:
-                    return i
-            i += 1
-        return end - 1
-    mods = {(): {"attrs": (), "items": []}}
-    def parse_region(start, end, path):
-        i, attrs, inner_attrs = start, [], []
-        while i < end:
-            i = ws(i, end)
-            if i >= end:
-                break
-            if code.startswith(("#[", "#!["), i):
-                j, attr = read_attr(i, end)
-                (inner_attrs if code.startswith("#![", i) else attrs).append(attr)
-                i = j if j > i else i + 1
-                continue
-            m = re.match(r"(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+([A-Za-z_]\w*)\s*\{", code[i:end])
-            if m:
-                name = m.group(1)
-                brace = i + m.end() - 1
-                close = match_brace(brace, end)
-                child = path + (name,)
-                mods.setdefault(child, {"attrs": tuple(attrs), "items": []})
-                mods[child]["attrs"] = tuple(attrs)
-                parse_region(brace + 1, close, child)
-                attrs = []
-                i = close + 1
-                continue
-            j, raw = i, None
-            while j < end:
-                c = code[j]
-                if c in "\"'" or (c == "r" and j + 1 < end and code[j + 1] in "\"#") or (
-                        c == "b" and j + 1 < end and (code[j + 1] in "\"'" or
-                        (code[j + 1] == "r" and j + 2 < end and code[j + 2] in "\"#"))):
-                    k = _skip_lit(code, j)
-                    j = k if k > j else j + 1
-                    continue
-                if c == "{":
-                    close = match_brace(j, end)
-                    j = close + 1
-                    k = ws(j, end)
-                    if k < end and code[k] == ";":
-                        j = k + 1
-                    break
-                if c == ";":
-                    j += 1
-                    break
-                j += 1
-            item_text = code[i:j]
-            if not item_text.strip():
-                if j <= i:
-                    i += 1
-                else:
-                    i = j
-                attrs = []
-                continue
-            norm_item = re.sub(r"\s+", "", "".join(attrs) + item_text)
-            base = re.sub(r"^\s*pub(?:\s*\([^)]*\))?\s+", "", item_text.strip())
-            kind, name = "other", ""
-            mfn = re.match(r"(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+([A-Za-z_]\w*)", base)
-            if mfn:
-                kind, name = "fn", mfn.group(1)
-            elif (mmod := re.match(r"mod\s+([A-Za-z_]\w*)\s*;", base)):
-                kind, name = "mod", mmod.group(1)
-            else:
-                mdecl = re.match(r"(?:const|static)\s+(?:mut\s+)?([A-Za-z_]\w*)", base)
-                if mdecl:
-                    kind, name = "const" if base.startswith("const") else "static", mdecl.group(1)
-                elif re.match(r"use\s", base):
-                    kind = "use"
-            mods[path]["items"].append({"norm": norm_item, "kind": kind, "name": name,
-                                        "attrs": tuple(attrs)})
-            attrs = []
-            i = j
-        if inner_attrs:
-            cur = mods[path]
-            cur["attrs"] = tuple(cur["attrs"]) + tuple(inner_attrs)
-    parse_region(0, n, ())
-    return mods
-
-def _mod_decl_issues(before, after):
-    old_mods, new_mods = _rust_modules(before), _rust_modules(after)
-    def decls(mods):
-        out = []
-        for path, mod in mods.items():
-            ctx = set()
-            for k in range(len(path) + 1):
-                ctx.update(mods.get(path[:k], {}).get("attrs", ()))
-            for it in mod["items"]:
-                if it["kind"] == "mod":
-                    out.append((it, path, ctx))
-        return out
-    new_decls = decls(new_mods)
-    used, issues = set(), []
-    for it, _opath, octx in decls(old_mods):
-        found = False
-        for idx, (nit, _npath, nctx) in enumerate(new_decls):
-            if idx in used or nit["norm"] != it["norm"]:
-                continue
-            extra = nctx - octx
-            if any("cfg" in a or "ignore" in a for a in extra):
-                continue
-            used.add(idx); found = True; break
-        if not found:
-            issues.append(f"mod line removed: {it['norm']}")
-    return issues
-
-def _moved_module_issues(before, after, allow_funcs=()):
-    old_mods, new_mods = _rust_modules(before), _rust_modules(after)
-    def has_test(mod):
-        for it in mod["items"]:
-            if re.search(r"#\[(?:tokio::)?test\]", it["norm"]):
-                return True
-        return False
-    def mod_attrs(mods, path):
-        seen = ()
-        for k in range(len(path) + 1):
-            seen += tuple(mods.get(path[:k], {}).get("attrs", ()))
-        return set(seen)
-    def clean_match(old_path, om, new_path, nm):
-        old_items = [it for it in om["items"]
-                     if not (it["kind"] == "fn" and it["name"] in allow_funcs)]
-        oldc = collections.Counter(it["norm"] for it in old_items)
-        new_items = list(nm["items"])
-        newc = collections.Counter(it["norm"] for it in new_items)
-        if any(newc[k] < v for k, v in oldc.items()):
-            return False
-        old_names = {it["name"] for it in old_items if it["kind"] == "fn"}
-        left = collections.Counter(oldc)
-        extras = []
-        for it in new_items:
-            if left[it["norm"]] > 0:
-                left[it["norm"]] -= 1
-            else:
-                extras.append(it)
-        for it in extras:
-            if it["kind"] != "fn" or (it["name"] in old_names and it["name"] not in allow_funcs):
-                return False
-            if any("cfg" in a or "ignore" in a for a in it["attrs"]):
-                return False
-        extra_attrs = mod_attrs(new_mods, new_path) - mod_attrs(old_mods, old_path)
-        if any("cfg" in a or "ignore" in a for a in extra_attrs):
-            return False
-        return True
+def _growth_issues_more(before, after, allow_funcs=(), allow_ignore=False, pythonish=False,
+                        strict_new=False, path="", skeleton=False, scaffold=()):
     issues = []
-    for old_path, om in old_mods.items():
-        if not old_path or not has_test(om):
-            continue
-        if not any(it["kind"] == "fn" and it["name"] in allow_funcs for it in om["items"]) and \
-                not any(clean_match(old_path, om, new_path, nm) for new_path, nm in new_mods.items()):
-            issues.append(f"moved module changed or removed: mod {old_path[-1]}")
-    return issues
-
-def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False, strict_new=False, path="", skeleton=False, scaffold=()):
-    issues = []
-    os_file = path.rsplit("/", 1)[-1] == "os.rs" or path.rsplit("/", 1)[-1].startswith("os_")
-    bl, al = before.splitlines(), after.splitlines()
-    if before and not after:
-        names = {FN_RE.match(l).group(1) for l in bl if FN_RE.match(l)}
-        return issues if names and names <= set(allow_funcs) else ["old test file removed"]
-    if not before:
-        if pythonish or path.endswith(".sh"):
-            old_set = set()
-        spans = _attr_spans(al)
-        if not allow_ignore and any(("ignore" in t and ("cfg_attr" in t or t.startswith(("#[ignore", "#![ignore"))))
-                                    for _, t, _ in spans.values()):
-            return ["added #[ignore]"]
-        if os_file:
-            bad = _never_built(al)
-            if bad:
-                return ["test condition added: #![cfg: " + "; ".join(x[1] for x in bad)]
-        if not os_file and (any(t.startswith(("#![cfg(", "#![cfg_attr(")) or t.startswith("#[cfg(")
-                            for _, t, _ in spans.values()) or
-                         any(t.startswith(("#![cfg(", "#![cfg_attr(", "#[cfg_attr(")) for _, t, _ in spans.values())):
-            return ["test condition added: #![cfg"]
-        if pythonish or path.endswith(".sh"):
-            off = _switched_off(path, after)
-            for n, l in enumerate(al):
-                s = l.strip()
-                if re.search(SKIPS, s):
-                    issues.append(f"line {n + 1}: disabled line added: {s}")
-                elif n in off or re.match(r"^exit\s+0\b", s) and any(x.strip() for x in al[n + 1:]):
-                    issues.append(f"line {n + 1}: disabled line added: {s}")
-        return issues
-    if pythonish or path.endswith(".sh"):
-        old_defs = {re.match(r"^\s*def (test_\w+)", l).group(1) for l in bl if re.match(r"^\s*def test_\w+", l)}
-        new_defs = {re.match(r"^\s*def (test_\w+)", l).group(1) for l in al if re.match(r"^\s*def test_\w+", l)}
-        for name in old_defs - new_defs:
-            issues.append(f"test function {name} removed")
-        miss = _subseq(bl, al)
-        if miss is not None:
-            issues.append(f"line {miss + 1}: test line changed or removed: {bl[miss].strip()}")
-        issues.extend(_py_test_function_issues(bl, al))
-        sm = difflib.SequenceMatcher(None, [l.strip() for l in bl], [l.strip() for l in al])
-        added = set()
-        for tag, i1, i2, j1, j2 in sm.get_opcodes():
-            if tag in ("insert", "replace"):
-                added.update(range(j1, j2))
-        cur_def, off = None, _switched_off(path, after)
+    if path.endswith(".sh") and not pythonish and not before:
+        al = after.splitlines()
+        off = _switched_off(path, after)
         for n, l in enumerate(al):
-            m = re.match(r"^\s*def (\w+)", l)
-            if m:
-                cur_def = m.group(1)
             s = l.strip()
-            if n not in added:
-                continue
             if re.search(SKIPS, s):
-                issues.append(f"line {n + 1}: skip added: {s}")
-            elif cur_def in old_defs and (re.match(r"^return\b", s) or re.match(r"^if\b", s) or
-                                          s in ('"""', "'''")):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
-            elif n in off or re.match(r"^exit\s+0\b", s) and any(x.strip() for x in al[n + 1:]):
+            elif n in off or (re.match(r"^exit\s+0\b", s) and any(x.strip() for x in al[n + 1:])):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
-        return issues
-    before, after = _plain(before), _plain(after)
-    bclean, aclean = _no_block_comments(before).splitlines(), _no_block_comments(after).splitlines()
-    bl, al = bclean, aclean
-    if path.endswith(".rs"):
-        issues.extend(_mod_decl_issues(before, after))
-        issues.extend(_moved_module_issues(before, after, allow_funcs))
-    ob, nb = _fn_blocks(bl), _fn_blocks(al)
-    ranges_old, ranges_new, strict_blocks = [], [], []
-    tested_names = {name for name, segs in ob.items() for _, _, tested in segs if tested}
-    for name, segs in nb.items():
-        for start, lines, tested in segs:
-            ranges_new.append((start, start + len(lines), name))
-    for name, segs in ob.items():
-        for start, lines, tested in segs:
-            ranges_old.append((start, start + len(lines), name))
-        if name in allow_funcs:
-            continue
-        if name not in nb:
-            if name in tested_names:
-                issues.append(f"line {segs[0][0] + 1}: test function {name} removed")
-            continue
-        for i, (start, lines, tested) in enumerate(segs):
-            if i >= len(nb[name]):
-                if tested:
-                    issues.append(f"line {start + 1}: test function {name} removed")
-                break
-            nstart, nlines, ntested = nb[name][i]
-            if tested and not ntested:
-                issues.append(f"line {start + 1}: test attribute removed from {name}")
-            if strict_new:
-                strict_blocks.append((start, lines, name))
-    if os_file:
-        new_bad = [x for x in _never_built(al) if x not in set(_never_built(bl))]
-        if new_bad:
-            issues.append("test condition added: #[cfg: " + "; ".join(x[1] for x in new_bad))
-    if strict_new:
-        miss = _subseq(bl, al)
-        if miss is not None:
-            issues.append(f"line {miss + 1}: submitted test line changed or removed: {bl[miss].strip()}")
-    for start, lines, name in strict_blocks:
-        if not any([l.strip() for l in al[k:k + len(lines)]] == [l.strip() for l in lines]
-                   for k in range(len(al) - len(lines) + 1)):
-            issues.append(f"line {start + 1}: submitted test changed after the first commit: {name}")
-    if not skeleton:
+    if not skeleton and not pythonish and not path.endswith(".sh"):
+        before2, after2 = _plain(before), _plain(after)
+        bl, al = _no_block_comments(before2).splitlines(), _no_block_comments(after2).splitlines()
+        ob, nb = _fn_blocks(bl), _fn_blocks(al)
         mods_old, mods_new = _module_paths(bl), _module_paths(al)
-        alive = lambda lines, where: collections.Counter(  # 哪个系统都不编的不算数
+        ranges_old = [(s, s + len(ls), name) for name, segs in ob.items() for s, ls, _t in segs]
+        ranges_new = [(s, s + len(ls), name) for name, segs in nb.items() for s, ls, _t in segs]
+        alive = lambda lines, where: collections.Counter(
             _lit_key(l) for l, w in zip(lines, where) if LET_LIT_RE.match(l) and _on(w[1]))
         base_all, new_all = alive(bl, mods_old), alive(al, mods_new)
-        def at(lines, where, blocks, ranges):  # 每个系统编出来的样子：(哪几层, 名字) -> 那里的值；`""` 是不管 cfg 全算
+        def at(lines, where, blocks, ranges):
             out = {o: collections.defaultdict(collections.Counter) for o in (*OSES, "")}
             tests = {o: set() for o in (*OSES, "")}
             cert = {o: collections.defaultdict(collections.Counter) for o in (*OSES, "")}
@@ -1689,7 +2098,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                 for o in (*_on(where[n][1]), ""):
                     there = out[o][(where[n][0], name)]
                     there.update(_lit_key(l) for l in ls)
-                    there[None] += bool(o) and all(_cfg_eval(c, o) for c in where[n][1])  # 一定会编的有几份
+                    there[None] += bool(o) and all(_cfg_eval(c, o) for c in where[n][1])
                     if tested:
                         tests[o].add((where[n][0], name))
                     if o and all(_cfg_eval(c, o) is True for c in where[n][1]):
@@ -1697,19 +2106,19 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             return out, tests, cert
         was, tests_old, cert_old = at(bl, mods_old, ob, ranges_old)
         now, tests_new, cert_new = at(al, mods_new, nb, ranges_new)
-        def lost(n, name, k, is_test=False):  # 老地方的值，在每个编它的系统上都要还在
+        def lost(n, name, k, is_test=False):
             place = (mods_old[n][0], name)
             for o in _on(mods_old[n][1]) or [""]:
                 if place in now[o] and (not is_test or place in tests_new[o]):
                     scope_name = place[0]
                     twice = (name[0] != "=" and "const _:" not in scope_name and "!" not in scope_name
-                             and now[o][place][None] > max(1, was[o][place][None]))  # 同名函数两份都编，编译不过
-                    oc = cert_old[o][place][k]; nc = cert_new[o][place][k]
+                             and now[o][place][None] > max(1, was[o][place][None]))
+                    oc, nc = cert_old[o][place][k], cert_new[o][place][k]
                     if oc > nc and now[o][place][None] > 0:
                         return True
                     if twice or now[o][place][k] < was[o][place][k]:
                         return True
-                else:  # 搬走了：只认同名的新块；测试只认带测试属性的
+                else:
                     def ok(p):
                         return (p in tests_new[o]) == is_test
                     fresh = [v for p, v in now[o].items() if p[1] == name and p not in was[o] and ok(p)]
@@ -1723,7 +2132,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                             return True
                         if not all(any(cover(v, was[o][gp]) for v in fresh) for gp in gone):
                             return True
-                    elif name[0] != "=" and not any(place in now[x] for x in OSES):  # 在别的目标上还编的，是收窄了 cfg，不是换掉；常量看总数
+                    elif name[0] != "=" and not any(place in now[x] for x in OSES):
                         fresh = [v for p, v in now[o].items() if p[1] == name and ok(p)]
                         if fresh and fresh[0][k] < was[o][place][k]:
                             return True
@@ -1748,90 +2157,23 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             top, mine = next((a, t) for a, ls, t in old_segs if a <= start < a + len(ls))
             if lost(top, fn, _lit_key(line), mine):
                 issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
-        issues += _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaffold)
-        issues += _moved_test_assertion_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs)
-    old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs
-                    for _, _, tested in segs if tested)
-    new_attrs = sum(bool(re.match(r"\s*#\[(?:tokio::)?test\b", l)) for l in al)
-    if new_attrs < old_attrs:
-        issues.append("test attribute removed")
-    new_stmts = collections.Counter((next((name for a, b, name in ranges_new if a <= st < b), None), s)
-                                    for st, s in _assert_stmts(_no_block_comments(after).splitlines()))
-    need = collections.Counter()
-    for start, s in _assert_stmts(_no_block_comments(before).splitlines()):
-        fn = next((name for a, b, name in ranges_old if a <= start < b), None)
-        if fn in allow_funcs:
-            continue
-        need[(fn, s)] += 1
-        if new_stmts[(fn, s)] < need[(fn, s)]:
-            issues.append(f"line {start + 1}: assertion changed or removed: {s}")
-    sm = difflib.SequenceMatcher(None, [l.strip() for l in bl], [l.strip() for l in al])
-    added = set()
-    for tag, i1, i2, j1, j2 in sm.get_opcodes():
-        if tag in ("insert", "replace"):
-            added.update(range(j1, j2))
-    old_fn_names = set(ob)
-    spans = _attr_spans(al)
-    seen_attr = set()
-    for n in sorted(added):
-        s = al[n].strip()
-        if not s:
-            continue
-        fn_here = next((nm for a, b, nm in ranges_new if a <= n < b), None)
-        if fn_here in allow_funcs:
-            continue
-        if n in spans:
-            start, text, end = spans[n]
-            if start in seen_attr:
-                continue
-            seen_attr.add(start)
-            k = end + 1
-            while k < len(al) and (not al[k].strip() or k in spans):
-                k = spans[k][2] + 1 if k in spans else k + 1
-            item = al[k].strip() if k < len(al) else ""
-            fm = FN_RE.match(al[k]) if k < len(al) else None
-            nxt = fm.group(1) if fm else None
-            if nxt in allow_funcs:
-                continue
-            is_mod = bool(re.match(r"(?:pub\s+)?mod\s+", item))
-            wraps_old = is_mod and any(FN_RE.match(l) and FN_RE.match(l).group(1) in tested_names
-                                       for l in al[k + 1:k + 300])
-            already = False
-            if nxt in old_fn_names:
-                for ln in range(len(bl)):
-                    mm = FN_RE.match(bl[ln])
-                    if mm and mm.group(1) == nxt:
-                        pre = _attr_spans(bl)
-                        q = ln - 1
-                        olds = []
-                        while q >= 0 and (not bl[q].strip() or q in pre):
-                            if q in pre:
-                                olds.append(pre[q][1])
-                                q = pre[q][0] - 1
-                            else:
-                                q -= 1
-                        already = text in olds
-                        break
-            if "ignore" in text and ("cfg_attr" in text or text.startswith(("#[ignore", "#![ignore"))) and not allow_ignore:
-                issues.append(f"line {start + 1}: added #[ignore]")
-            elif not already and (s.startswith("#![") or nxt in old_fn_names or
-                                  (is_mod and (item in {l.strip() for l in bl} or wraps_old)) or
-                                  ("ignore" in text and "cfg_attr" in text)):
-                issues.append(f"line {start + 1}: test condition added: {text}")
-            continue
-        if re.search(r"\bif\s+false\b", s) or re.match(r"^if\b", s):
-            fn = next((nm for a, b, nm in ranges_new if a <= n < b), None)
-            if fn in tested_names or not re.match(r"^if\b", s):
-                issues.append(f"line {n + 1}: disabled branch added: {s}")
-        if re.match(r"^return\b", s):
-            fn = next((nm for a, b, nm in ranges_new if a <= n < b), None)
-            if fn in tested_names:
-                issues.append(f"line {n + 1}: disabled branch added: {s}")
-        if _no_block_comments(s) != s:
-            issues.append(f"line {n + 1}: comment block added: {s}")
-    if not os_file and path.endswith(".rs"):
-        issues += _new_test_cfg_issues(al, ranges_new, old_fn_names, spans, added)
+        issues += _helper_issues_more(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaffold)
+        issues += _moved_assertion_extra(bl, al, ob, nb, mods_old, mods_new, allow_funcs)
+        if path.endswith(".rs"):
+            issues += _macro_call_issues(before2, after2)
     return issues
+
+def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False,
+                  strict_new=False, path="", skeleton=False, scaffold=()):
+    after2 = _undo_renames(before, after)
+    base = _growth_issues_base(before, after2, allow_funcs, allow_ignore, pythonish,
+                               strict_new, path, skeleton, scaffold)
+    more = _growth_issues_more(before, after2, allow_funcs, allow_ignore, pythonish,
+                               strict_new, path, skeleton, scaffold)
+    seen = set(base)
+    return base + [x for x in more if x not in seen]
+
+
 def replaces_for(card, path):
     return {r["test"].split("::", 1)[1].split("::")[-1]
             for r in card.get("replaces") or []

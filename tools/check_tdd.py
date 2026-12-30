@@ -168,14 +168,18 @@ def _bad_py_calls(src, old_test_classes=None):
         for c in ast.iter_child_nodes(p):
             parents[c] = p
     imports, assigned = set(), set()
+    imported_modules, imported_from = set(), {}
     for n in ast.walk(tree):
         if isinstance(n, ast.Import):
             for a in n.names:
-                imports.add(a.asname or a.name.split(".")[0])
+                key = a.asname or a.name.split(".")[0]
+                imports.add(key)
+                imported_modules.add(key)
         elif isinstance(n, ast.ImportFrom):
             for a in n.names:
                 if a.name != "*":
                     imports.add(a.asname or a.name)
+                    imported_from[a.asname or a.name] = n.module or ""
         elif isinstance(n, ast.Assign):
             for t in n.targets:
                 assigned.update(x.id for x in ast.walk(t) if isinstance(x, ast.Name))
@@ -210,12 +214,20 @@ def _bad_py_calls(src, old_test_classes=None):
     def chained_start(call):
         p = parents.get(call)
         return isinstance(p, ast.Attribute) and p.attr == "start"
+    test_dunders = {"__test__", "__unittest_skip__", "__unittest_skip_why__",
+                    "__unittest_expecting_failure__", "__code__", "__defaults__",
+                    "__kwdefaults__", "__class__", "__bases__", "__base__", "__mro__",
+                    "__subclasses__", "__dict__", "__slots__", "__call__", "__new__",
+                    "__init__", "__init_subclass__", "__getattr__", "__getattribute__",
+                    "__setattr__", "__delattr__"}
     def attr_ok(name):
         if not isinstance(name, str) or not name:
             return False
         if name.startswith("test_") or name.startswith("assert") or HOOK.match(name):
             return False
-        if re.fullmatch(r"__[A-Za-z0-9_]+__", name) or name in unittest_attrs or name == "main":
+        if re.fullmatch(r"__[A-Za-z0-9_]+__", name):
+            return name not in test_dunders
+        if name in unittest_attrs or name == "main":
             return False
         return True
     def arg_attr(call, index):
@@ -268,6 +280,17 @@ def _bad_py_calls(src, old_test_classes=None):
             out.append(st)
             rec(st)
         return out
+    def own_rhs_ok(expr):
+        fn = _py_call_name(expr.func)
+        if fn in ("object", "SimpleNamespace", "types.SimpleNamespace",
+                  "mock.Mock", "mock.MagicMock", "unittest.mock.Mock", "unittest.mock.MagicMock"):
+            return True
+        parts = fn.split(".")
+        if len(parts) == 1 and fn in imported_from and fn[:1].isupper():
+            return imported_from[fn] not in ("unittest", "pytest", "_pytest", "__main__", "mock", "types")
+        if len(parts) == 2 and parts[0] in imported_modules and parts[1][:1].isupper():
+            return parts[0] not in ("unittest", "pytest", "_pytest", "__main__", "mock", "os", "sys", "types")
+        return False
     def own_var_ok(fn, call, var):
         if any(a.arg == var for a in list(fn.args.args) + list(fn.args.kwonlyargs) +
                [fn.args.vararg, fn.args.kwarg] if a is not None):
@@ -282,7 +305,7 @@ def _bad_py_calls(src, old_test_classes=None):
             return False
         if p.lineno > call.lineno:
             return False
-        if rhs_bad(p.value):
+        if rhs_bad(p.value) or not own_rhs_ok(p.value):
             return False
         return True
     def patch_object_ok(call):
