@@ -975,8 +975,9 @@ def scan_errors(root, reg, cards, merged):
         text = p.read_text(encoding="utf-8", errors="replace")
         code_all = _strip_code(text, keep_strings=True)
         code_expr = _strip_code(text, keep_strings=False)
-        for lineno, line in enumerate(code_all.splitlines(), 1):
-            for m in re.finditer(r'stub!\s*\(\s*"([^"]+)"', line):
+        for m in re.finditer(r'stub!\s*\(\s*"([^"]+)"', code_all):
+            lineno = code_all.count("\n", 0, m.start()) + 1
+            if True:
                 cid = m.group(1)
                 if not ID_RE.fullmatch(cid) or cid not in cards:
                     errors.append(f"{rel}:{lineno}: no such card {cid}")
