@@ -12,6 +12,7 @@ import os
 import pathlib
 import itertools
 import re
+import runpy
 import subprocess
 import sys
 DEFAULT_ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -1056,6 +1057,133 @@ def spec_matches(root, rel, base, head):
                                      owned, errs, kept) == gout(root, "show", f"{head}:{rel}")
     except Exception:
         return False
+
+def _rust_stub_cards(root, head, cards):
+    gl = subprocess.run(["git", "grep", "-l", "stub!", head, "--", ":(glob)crates/*/src/**"],
+                        cwd=root, capture_output=True, text=True)
+    blobs = []
+    for ln in gl.stdout.splitlines():
+        f = ln.split(":", 1)[1] if ":" in ln else ln
+        sh = subprocess.run(["git", "show", f"{head}:{f}"], cwd=root,
+                            capture_output=True, text=True, errors="replace")
+        if sh.returncode == 0:
+            blobs.append(sh.stdout)
+    found = set()
+    outer_mod = runpy.run_path(str(pathlib.Path(__file__).with_name("outer.py")))
+    for txt in blobs:
+        code = outer_mod["_strip_code"](txt, keep_strings=True)
+        def mask(m):
+            pre = code[max(0, m.start() - 80):m.start()]
+            return m.group(0) if re.search(r"stub!\s*\(\s*$", pre) else " " * len(m.group(0))
+        code = re.sub(r'r#*".*?"#*|"(?:\\.|[^"\\])*"', mask, code, flags=re.S)
+        for z in cards:
+            if re.search(r'stub!\s*\(\s*r?#*"\s*' + re.escape(z) + r'\s*"#*\s*(?:\)|,)', code):
+                found.add(z)
+    return found
+
+def _outer_registry_errors(root, mb, head, tid, card):
+    """blocks.json 只许外环作者补 by，而且记录里真有新卡的空函数。返回 (errors, allowed)。"""
+    errors = []
+    p = "docs/tasks/blocks.json"
+    try:
+        old = json.loads(gout(root, "show", f"{mb}:{p}"))
+    except (RuntimeError, ValueError):
+        return ["blocks.json: 基线上没有登记"], False
+    try:
+        new = json.loads(gout(root, "show", f"{head}:{p}"))
+    except (RuntimeError, ValueError):
+        return ["blocks.json: 本分支删掉或改坏了登记"], False
+    if not isinstance(old, dict) or not isinstance(new, dict):
+        return ["blocks.json: 顶层不是对象"], False
+    touched_outer = False
+    added = []
+    added_cards = set()
+    for c in gout(root, "rev-list", "--reverse", f"{mb}..{head}").splitlines():
+        ps = gout(root, "rev-list", "--parents", "-n1", c).split()
+        files = gout(root, "diff-tree", "--no-commit-id", "--name-only", "-r", f"{c}^", c).splitlines()
+        if p not in files:
+            continue
+        if len(ps) > 2:
+            mr = subprocess.run(["git", "merge-tree", "--write-tree", "--name-only", ps[1], ps[2]],
+                                cwd=root, capture_output=True, text=True)
+            if mr.returncode == 0:
+                tree = mr.stdout.splitlines()[0].strip() if mr.stdout.strip() else ""
+                same = False
+                if tree:
+                    try:
+                        same = subprocess.run(["git", "show", f"{tree}:{p}"], cwd=root,
+                                              capture_output=True).stdout == subprocess.run(
+                            ["git", "show", f"{c}:{p}"], cwd=root, capture_output=True).stdout
+                    except OSError:
+                        pass
+                if same:
+                    continue
+
+        body = gout(root, "log", "-1", "--format=%b", c).splitlines()
+        first = next((l.strip() for l in body if l.strip()), "")
+        if first != "Role: outer" or (len(ps) <= 2 and set(files) != {p}):
+            errors.append("the registry is changed by the outer author, not the writer")
+        else:
+            touched_outer = True
+    old_entries = old.get("outer") or []
+    new_entries = new.get("outer") or []
+    if len(old_entries) != len(new_entries):
+        errors.append('the registry change may only add a card to "by"')
+        return errors, False
+    for oe, ne in zip(old_entries, new_entries):
+        if not isinstance(oe, dict) or not isinstance(ne, dict):
+            errors.append('the registry change may only add a card to "by"')
+            return errors, False
+        if {k: v for k, v in oe.items() if k != "by"} != {k: v for k, v in ne.items() if k != "by"}:
+            errors.append('the registry change may only add a card to "by"')
+            return errors, False
+        ob, nb = list(oe.get("by") or []), list(ne.get("by") or [])
+        if any(x not in nb for x in ob) or len(nb) < len(ob):
+            errors.append('the registry change may only add a card to "by"')
+        for x in nb:
+            if x not in ob:
+                added.append(x)
+                added_cards.add(x)
+    if not touched_outer and added:
+        errors.append("the registry is changed by the outer author, not the writer")
+    if added_cards:
+        found = _rust_stub_cards(root, head, added_cards)
+        for z in sorted(added_cards):
+            if z not in found:
+                errors.append(f"no stub {z} in this run")
+    for k in set(old) | set(new):
+        if k == "outer":
+            continue
+        if old.get(k) != new.get(k):
+            errors.append('the registry change may only add a card to "by"')
+    if not added and not errors:
+        errors.append('the registry change may only add a card to "by"')
+    try:
+        head_cards = cards_at(root, head)
+    except Exception:
+        head_cards = {}
+    for f in [root / "docs/proposals/p15/batch0-cards.json"]:
+        if f.is_file():
+            try:
+                for t in json.loads(f.read_text(encoding="utf-8")).get("tasks") or []:
+                    if isinstance(t, dict) and isinstance(t.get("id"), str):
+                        head_cards.setdefault(t["id"], t)
+            except (OSError, ValueError):
+                pass
+    base_log = gout(root, "log", "--first-parent", "--format=%s", mb)
+    merged_on_main = set()
+    for line in base_log.splitlines():
+        mm = re.match(r"^\[([^\]]+)\]", line)
+        if mm:
+            merged_on_main.add(mm.group(1))
+    for cid in sorted(set(added)):
+        if cid not in head_cards:
+            errors.append(f"unknown card added to by: {cid}")
+        elif cid in merged_on_main:
+            errors.append(f"card added to by is already merged: {cid}")
+    return errors, not errors
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="检查分支只改了本卡的文件")
     group = ap.add_mutually_exclusive_group()
@@ -1162,7 +1290,12 @@ def main() -> int:
                 valid.update(v)
                 seen.update(s)
                 label_done[0] = True
-        card_files = [p for p in changed if p.startswith("docs/tasks/") and p.endswith(".json")]
+        outer_registry_ok = False
+        if "docs/tasks/blocks.json" in changed:
+            reg_errors, outer_registry_ok = _outer_registry_errors(root, mb, head, tid, card)
+            errors.extend(reg_errors)
+        card_files = [p for p in changed if p.startswith("docs/tasks/")
+                      and p.endswith(".json") and not p.endswith("/blocks.json")]
         bad, fix_paths = [], None
         if card_files:
             ensure_labels()
@@ -1170,7 +1303,7 @@ def main() -> int:
                 base_cards, head_cards = cards_at(root, mb), cards_at(root, head)
                 new_ids = sorted(set(head_cards) - set(base_cards))
                 modified = [i for i in head_cards if i in base_cards and head_cards[i] != base_cards[i]]
-                registry_bad, registry_ok = [], set()
+                registry_bad, fix_registry_ok = [], set()
                 for p in card_files:
                     fn = p.rsplit("/", 1)[-1]
                     if fn == "frozen.json":
@@ -1192,7 +1325,7 @@ def main() -> int:
                             except (RuntimeError, ValueError):
                                 ok = False
                         if ok:
-                            registry_ok.add(p)
+                            fix_registry_ok.add(p)
                         else:
                             registry_bad.append(p)
                 if len(new_ids) != 1:
@@ -1203,9 +1336,9 @@ def main() -> int:
                     errors.append("a fix may only add its own card")
                 else:
                     nc = head_cards[new_ids[0]]
-                    ok_cards = set(registry_ok)
+                    ok_cards = set(fix_registry_ok)
                     for p in card_files:
-                        if p in registry_ok:
+                        if p in fix_registry_ok:
                             continue
                         try:
                             hj = json.loads(gout(root, "show", f"{head}:{p}"))
@@ -1239,7 +1372,8 @@ def main() -> int:
             before_b = gbytes(root, "show", f"{mb}:{p}") if in_base else None
             after_b = gbytes(root, "show", f"{head}:{p}") if p in head_files else b""
             card_ok = (fix_paths is not None and p in fix_paths) or card_allows(tid, card, p, base_files) or \
-                (p.startswith("docs/04-spec/") and p.endswith(".md") and spec_matches(root, p, mb, head))
+                (p.startswith("docs/04-spec/") and p.endswith(".md") and spec_matches(root, p, mb, head)) or \
+                (p == "docs/tasks/blocks.json" and outer_registry_ok)
             changed_now = before_b != after_b
             placeholder = in_base and (before_b or b"").strip() == b"" and card_ok
             data_path = bool(DATA_RE.match(p) or ROOT_DATA_RE.match(p))

@@ -1,7 +1,7 @@
 # 16 CI 和门槛
 
 结论：
-- CI 只有一个工作流 `.github/workflows/ci.yml`，在 `pull_request` 和 `push` 到 `main` 时跑 15 个作业，其中 13 个是原有必过检查的名字（{#ci}）。另一个 `changes` 作业不是必过检查，它判断这个 PR 要不要跑 macOS、Windows；新增的 `mutants` 作业只在 PR 上跑，核独立复核材料与改动行变异。
+- CI 只有一个工作流 `.github/workflows/ci.yml`，在 `pull_request` 和 `push` 到 `main`（含 `release/**` 分支）时跑 16 个作业（含只在 push main 跑的 `block-status`），其中 13 个是原有必过检查的名字（{#ci}）。另一个 `changes` 作业不是必过检查，它判断这个 PR 要不要跑 macOS、Windows；新增的 `mutants` 作业只在 PR 上跑，核独立复核材料与改动行变异。
 - 另有只手动手触发的工作流 `.github/workflows/manual.yml`（`workflow_dispatch`，不是必过检查）：`provider-live` 跑门槛 G1 的真机对照（用运行者自己的 `ANTHROPIC_API_KEY`、`DEEPSEEK_API_KEY`），`rails-g1` 跑 `sh tools/check_rails.sh --gate g1`，`compat-gen` 用 v0.1.0 发布包里的程序生成五个兼容样本（artifact `compat-v0.1.0`），`perf-full` 跑 full 档性能报告（{#perf}），`evals-scenarios` 用真模型跑一遍 12 道 `scenarios` 题，成绩表写进该次运行的 Summary，结果 JSONL 和失败时留下的 openagent 目录作为 artifact 上传；见 {#ci-nightly} 后的手动工作流说明。
 - 只要跑一次的检查（格式、clippy、cargo-deny、栏杆、文档、任务卡、参考模型、断网）只在 Linux 上跑；全套测试在 `push` 到 `main` 时 Linux、macOS、Windows 三个系统都跑，PR 上默认只跑 Linux，`changes` 作业说 `os=true`（改到它列出的跨平台路径，或者 PR 带 `os-matrix` 标签）时才跑 macOS、Windows。
 - `ci.yml` 在 P0-G01 定下原有 13 项与 `changes`，P1-X45 只换执行机的 `runs-on` 并新增 `mutants`。要用到后面的骨架 PR 才有的文件的步骤，用“那个文件存在才跑”挡住（{#ci-start}）。
@@ -10,7 +10,7 @@
 
 ## 1 CI 的作业 {#ci}
 
-- 触发：`pull_request`（每个 PR 每次推送）和 `push` 到 `main`（每次合并之后）。没有定时，不用 merge queue。跑道乐观合并（`docs/05-runbook.md` 第 5 节）：PR 的 CI 全绿就合，不在最新的 main 上再跑一遍；`push` 到 `main` 的那遍是兜底，红了跑道停下等它修好（第 1 步不开工，第 7、9 步等）。`push` 的那遍三个系统照样全跑（只指 `push` 到 `main`；PR 上默认只跑 Linux，见下表 `changes` 一行）；`concurrency` 让 main 上同一时刻最多一遍在跑、一遍在等，连着合几个只测最新的那个。
+- 触发：`pull_request`（每个 PR 每次推送）和 `push` 到 `main` 或 `release/**`（每次合并之后/发版分支）。没有定时，不用 merge queue。跑道乐观合并（`docs/05-runbook.md` 第 5 节）：PR 的 CI 全绿就合，不在最新的 main 上再跑一遍；`push` 到 `main` 的那遍是兜底，红了跑道停下等它修好（第 1 步不开工，第 7、9 步等）。`push` 的那遍三个系统照样全跑（只指 `push` 到 `main`；PR 上默认只跑 Linux，见下表 `changes` 一行）；`concurrency` 让 main 上同一时刻最多一遍在跑、一遍在等，连着合几个只测最新的那个。
 - 必过检查：下表“什么时候跑”一栏写“每个 PR 都跑”的全部作业名，逐字抄进仓库设置（`docs/05-runbook.md` 1.1 第 4 项）。一共 13 个：`fmt`、`clippy`、`deny`、`rails`、`docs`、`plan`、`task-branch`、`model`、`offline`、`test ubuntu-24.04`、`test macos-15`、`test windows-2025`、`bot-review`。每晚和定时跑的（{#ci-nightly}）不算。`changes` 不是必过检查（下表的“什么时候跑”不写“每个 PR 都跑”），必过检查仍是 13 项。Cubic 自己的检查项 `cubic · AI code reviewer` 不设必过；必过的是 `bot-review`（作业键仍是 `cubic-review` 不改，避免分支保护、gate.py 和老测试按旧键认）。`bot-review` 的审查机器人放一张表，一家一行：显示名、登录名、应用名、怎么算审过这一版；CodeRabbit 判法：`commits/<head>/check-runs` 里 `app.slug == "coderabbitai"` 最大编号的 `completed`/`success`/`output.title == "Finished"`，且 `issues/<PR>/comments` 里 `coderabbitai[bot]` 总结的 `final_review_risk_coverage` 里 `coveredCommitId == head`、`kind == "reviewed"`，review 正文 `cr-comment:v1:<24 位>` 只要不在行内评论里就要有非机器人 PR 留言写着编号和结果。表里登记三家：CodeRabbit、Codex 都必须审过这一版，Cursor Bugbot 可有可无（应用 `cursor`、名字正好 `Cursor Bugbot` 的检查 `completed`、结论 `success` 或 `neutral`、标题正好 `Bugbot Review`；`Error` 或别的名字不算；审了不算数、没审不拦）。Cubic 已关掉，不再算审过；它以前提的行内意见仍按“所有机器人行内意见都要回”处理。Codex 判法：`issues/<PR>/comments` 里 `chatgpt-codex-connector[bot]` 且 `type == "Bot"` 留言里的 `codex-review-state:v1` 标记，`code_review.commit_sha == head` 且 `status == completed`；先看这一版状态，`completed` 就不管以前的额度留言；没审完这一版且 Codex 最新留言是额度用完才报“Codex 额度用完了，要 owner 定”；审的是旧版、在跑、没跑成都算没审。Codex 说 `has_any_findings=true` 或 Cursor Bugbot 检查结论 `neutral` 时，整个 PR 上至少要有它一条写在代码旁边的根评论，否则红（话里写“它说有意见，还没看到”；只看有没有，不数条数）。表外机器人不算审过；它写审查正文或 PR 留言时打印“某某还没登记，它写在总评里的意见要人看”，不拦。CodeRabbit 和 Codex 都审过这一版，且这个 PR 上所有机器人（`user.type == "Bot"`，不管在不在表里）写在代码旁边的根评论都要有非机器人线内回复，才过；失败话第一行按实际写 `CodeRabbit 审过；Codex 没请`（或 Codex 审过、在跑、没跑成、没审等），再写哪几条没处理；哪家说额度用完了单独写“某某额度用完了，要 owner 定”。CodeRabbit 自己的检查标题不是 Finished 时它那条路不算过，但同一版上已经提出、还没回复的意见仍算该版未处理意见。触发：Cubic 关掉；CodeRabbit 推上去自动审，Codex 等 12 项非 review checks 全绿、CodeRabbit 审完且意见处理完由 `oa.py ask` 叫（见 runbook 1.1.2），完成后只重跑本 job。分支保护不勾“合并前分支必须是最新的”，不开 merge queue（乐观合并，`docs/05-runbook.md` 1.1 第 5、7、9 项）。私有的 Free 套餐没有分支保护，必过检查拦不住合并，不支持。
 - 跳过的作业、跳过的步骤，GitHub 都算通过：作业整个跳过时状态记成 Success，不挡合并（GitHub 文档 “Using conditions to control job execution”，2026-12-10 查的）。
 - 每个作业的步骤都用 bash（Windows 上是 Git Bash），部署冒烟里 Windows 专用的步骤用 `pwsh`。
@@ -28,13 +28,14 @@
 | `plan` | 每个 PR 都跑 | `ubuntu-24.04` | `python3 -I tools/plan.py check`；`python3 -I tools/plan.py write --check`；`sh tools/selftest.sh` | 任务卡、冻结清单、文件归属对不上（X18：每个文件有且只有一张卡管，plan.py check 查（没人管 0 个））。`docs/06-topology.md` 里的生成块过期：跑 `python3 -I tools/plan.py write` 重新生成，它只生成这一个文件里的生成块。生成块只由任务卡和冻结清单算出，不看工作树里有哪些文件，所以只有改了卡或冻结清单的 PR 会让它过期，加测试文件的任务 PR 不会；“文件归属：共 <n> 个文件，冻结 <n> 个，归卡 <n> 个，没人管 <n> 个”那行只在 `plan.py check` 的输出里 |
 | `task-branch` | 每个 PR 都跑（`push` 到 `main` 时整个作业跳过，算通过） | `ubuntu-24.04` | `python3 -I tools/check_paths.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD`；`python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD`。`TASK` 由 `sh tools/card_id.sh "$HEAD_REF" "$PR_TITLE"` 算出：分支名是 `task/<id>` 就取 `<id>`；PR 标题（`github.event.pull_request.title`）以 `[P<n>-<X><nn>]`（卡号末尾可带一个小写后缀，`[a-z]?`，如 `[P1-S29a]`）开头而分支不是 `task/<该卡号>` 时这一步失败；两边都没有卡号的 PR 只跑 `python3 -I tools/check_paths.py --no-card --base "origin/$BASE_REF" --head HEAD`（改动里任何一个文件在 `crates/` 下就逐个打印并以 1 退出：没有卡号的 PR 不许改 `crates/`，发版改版本号也要有卡；不按分支名前缀做白名单）。`BASE_REF` 是 PR 的目标分支 | 改了这张卡管不到的文件；不是“第一个提交只改测试、之后不改测试”的两次提交（骨架卡、集成卡、主干卡的规矩见 `docs/tasks/SCHEMA.md` 第 4 节）；没有卡号的 PR 改了 `crates/` |
 | `model` | 每个 PR 都跑 | `ubuntu-24.04` | 在 `model/` 里：`python3 -I -B explore.py --quick --json "$RUNNER_TEMP/explore_quick.json"`；`python3 -I -B gen_vectors.py`；`python3 -I -B gen_tables.py`；`python3 -I -B gen_golden.py`。回到仓库根：`git status --porcelain -- crates/agent-kernel/tests/data docs/04-spec/_generated` 必须没有输出 | 参考模型穷举出违规或卡死（`explore.py` 退出码 1）；向量覆盖不全（`gen_vectors.py` 退出码 1）；向量、golden 日志、两张表和仓库里的不一样，或者多出了没提交的文件 |
-| `offline` | 每个 PR 都跑 | `ubuntu-24.04` | 先清理 runner 上不用的预装目录（`free disk space` 一步：`/usr/local/lib/android`、`/usr/share/dotnet`，实测清理后剩 29G 到 33G，要求至少 20G；跑完测试后剩 26G）；`cargo fetch --locked`；然后 `sudo unshare -n -- sh -c 'ip link set lo up && exec runuser -u "$1" -- env PATH="$2" HOME="$3" CARGO_HOME="$4" RUSTUP_HOME="$5" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo test --workspace --locked --offline' sh "$(id -un)" "$PATH" "$HOME" "${CARGO_HOME:-$HOME/.cargo}" "${RUSTUP_HOME:-$HOME/.rustup}"`（`CARGO_PROFILE_DEV_DEBUG=0`、`CARGO_PROFILE_TEST_DEBUG=0` 不生成调试信息，test 档也关，target 小得多）；最后一步 `disk after tests` 打印 `df -h /`（`if: always()`） | 没有网时测试失败：测试或代码偷偷联网（假模型服务器之外），或者有依赖不在锁文件里；链接器 bus error 或 `No space left on device` 是 runner 盘满 |
-| `changes` | PR 上每次都跑（`push` 到 `main` 时也跑）；不是必过检查 | `ubuntu-24.04` | 内联脚本：`push` 到 `main` 时输出 `os=true`；PR 上用 `gh pr view` 读标签，有 `os-matrix` 就输出 `os=true`，否则 `git diff --name-only HEAD^1 HEAD --` 对 13 条 glob 路径（`crates/*/src/**/os.rs`、`crates/*/src/**/os_*.rs`、`crates/*/tests/os_*.rs`、`crates/agent-std/src/env/**`、`crates/agent-std/src/store/**`、`crates/agent-std/src/ext/mcp/**`、`crates/agent-cli/src/os_signals.rs`、`install/**`、`tools/package.sh`、`.github/workflows/**`、`.cargo/config.toml`、`rust-toolchain.toml`、`Cargo.lock`），命中就输出 `os=true` 并把命中的文件打印到日志，否则 `os=false` | 这一步失败不算红（不是必过检查）；`test-macos`、`test-windows` 的条件里有 `needs.changes.result != 'success'`，所以它失败时两个系统照样跑 |
+| `offline` | 每个 PR 都跑 | `ubuntu-24.04` | 先清理 runner 上不用的预装目录（`free disk space` 一步：`/usr/local/lib/android`、`/usr/share/dotnet`，实测清理后剩 29G 到 33G，要求至少 20G；跑完测试后剩 26G）；`cargo fetch --locked` 后 `python3 -I tools/outer.py filter --on linux --not-due --config-blocking-out "$RUNNER_TEMP/nextest-offline.toml" > /dev/null` 生成配置；然后 `sudo unshare -n -- sh -c 'ip link set lo up && runuser -u "$1" -- env PATH="$2" HOME="$3" CARGO_HOME="$4" RUSTUP_HOME="$5" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo nextest run --workspace --all-targets --locked --offline --no-tests=fail --profile ci --config-file "$6" && runuser -u "$1" -- env PATH="$2" HOME="$3" CARGO_HOME="$4" RUSTUP_HOME="$5" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo test --workspace --doc --locked --offline' sh "$(id -un)" "$PATH" "$HOME" "${CARGO_HOME:-$HOME/.cargo}" "${RUSTUP_HOME:-$HOME/.rustup}" "$RUNNER_TEMP/nextest-offline.toml"`（`CARGO_PROFILE_DEV_DEBUG=0`、`CARGO_PROFILE_TEST_DEBUG=0` 不生成调试信息，test 档也关，target 小得多）；最后一步 `disk after tests` 打印 `df -h /`（`if: always()`）；换带过滤 nextest 是因《06》第 66 行要求未到期预期红单列，过滤只去掉未到期检查，其余测试一条不少，文档测试另行跑 | 没有网时测试失败：测试或代码偷偷联网（假模型服务器之外），或者有依赖不在锁文件里；链接器 bus error 或 `No space left on device` 是 runner 盘满 |
+| `changes` | PR 上每次都跑（`push` 到 `main` 时也跑）；不是必过检查 | `ubuntu-24.04` | 内联脚本：`push` 到 `main` 时输出 `os=true`；PR 上用 `gh pr view` 读标签，有 `os-matrix` 就输出 `os=true`，否则 `git diff --name-only HEAD^1 HEAD --` 对 15 条 glob 路径（`crates/*/src/**/os.rs`、`crates/*/src/**/os_*.rs`、`crates/*/tests/os_*.rs`、`crates/*/tests/*/os_*.rs`、`tests/*/tests/os_*.rs`、`crates/agent-std/src/env/**`、`crates/agent-std/src/store/**`、`crates/agent-std/src/ext/mcp/**`、`crates/agent-cli/src/os_signals.rs`、`install/**`、`tools/package.sh`、`.github/workflows/**`、`.cargo/config.toml`、`rust-toolchain.toml`、`Cargo.lock`），命中就输出 `os=true` 并把命中的文件打印到日志，否则 `os=false` | 这一步失败不算红（不是必过检查）；`test-macos`、`test-windows` 的条件里有 `needs.changes.result != 'success'`，所以它失败时两个系统照样跑 |
 | `test ubuntu-24.04` | 每个 PR 都跑 | `ubuntu-24.04` | 见下面“`test` 作业的步骤” | 见下面 |
-| `test macos-15` | `push` 到 `main` 时跑；PR 上改到 `changes` 列出的路径、或者带 `os-matrix` 标签时跑，否则跳过（跳过算通过）。花费见 {#ci-cost} | `macos-15` | 见下面“`test` 作业的步骤” | 见下面 |
-| `test windows-2025` | `push` 到 `main` 时跑；PR 上改到 `changes` 列出的路径、或者带 `os-matrix` 标签时跑，否则跳过（跳过算通过） | `windows-2025` | 见下面“`test` 作业的步骤” | 见下面 |
+| `test macos-15` | `push` 到 `main`/`release/**` 时跑；PR 上改到 `changes` 列出的路径、或者带 `os-matrix` 标签时跑，否则跳过（跳过算通过）。花费见 {#ci-cost} | `macos-15` | 见下面“`test` 作业的步骤” | 见下面 |
+| `test windows-2025` | `push` 到 `main`/`release/**` 时跑；PR 上改到 `changes` 列出的路径、或者带 `os-matrix` 标签时跑，否则跳过（跳过算通过） | `windows-2025` | 见下面“`test` 作业的步骤” | 见下面 |
 | `bot-review`（键 `cubic-review`） | 每个 PR 都跑（`push` 到 `main` 时整个作业跳过，算通过）；PR push 后短暂等待，CodeRabbit 自动审（runbook 1.1.2），完成后只重跑本作业 | `ubuntu-24.04` | 内联脚本：BOTS 表三行（CodeRabbit、Codex 必须、Cursor Bugbot 可有可无）：CodeRabbit 路找 `commits/<head>/check-runs` 里 `app.slug == "coderabbitai"` 最大编号的 `completed`/`success`/`output.title == "Finished"`，以及 `issues/<PR>/comments` 里 `coderabbitai[bot]` 总结的 `final_review_risk_coverage`（`coveredCommitId == head`、`kind == "reviewed"`），这个 PR 每条 CodeRabbit 行内根评论要有非机器人线内回复，review 正文 `cr-comment:v1:<24 位>` 中不在行内评论里的每条要有非机器人 PR 留言写着编号和结果；Codex 路查 `issues/<PR>/comments` 里 `chatgpt-codex-connector[bot]` 且 `type == "Bot"` 的 `codex-review-state:v1` 标记（`code_review.commit_sha == head` 且 `status == completed`；这一版 completed 就不管旧额度留言，没审完且最新留言是额度用完才报；旧版/在跑/没跑成算没审）；Cursor Bugbot 认应用 `cursor`、名字正好 `Cursor Bugbot` 的检查 `completed`、结论 `success`/`neutral`、标题正好 `Bugbot Review`；Codex 说 `has_any_findings=true` 或 Cursor Bugbot 结论 `neutral` 时整个 PR 上一条它的行内根评论都没有也要红（只看有没有，不数条数）；Cubic 已关掉、不算审过，它以前的根评论仍要非机器人回复；表外机器人不算审过，它写审查正文/PR 留言只打印“还没登记”不拦；CodeRabbit 和 Codex 都审过这一版，这个 PR 上所有机器人（`user.type == "Bot"`，不管在不在表里）的行内根评论都要有非机器人线内回复；无审查最多等 45 秒；失败时头一行写 `CodeRabbit 审过；Codex 没请`（或实际状态）再写没处理和原因，哪家额度用完写“某某额度用完了，要 owner 定” | CodeRabbit 或 Codex 没审这一版、或任一家还有未处理的行内/正文意见；CodeRabbit 没审、头不对、kind 不是 reviewed、检查标题不是 Finished、正文外意见没留言、表外机器人行内意见没人回也要红。合并被这一项拦住；12 项非 review checks 全绿、CodeRabbit 意见处理完后叫 Codex（`oa.py ask`），对最后 head 重跑本作业 |
 | `mutants` | 每个带卡的 PR 都跑（`push` 到 `main` 时跳过）；纯测试首轮跳过，纯补测卡照跑，换头重跑 | `mutants` 执行机，未设变量用 `ubuntu-24.04`；自建只接 `oa-linux-mutants` 的 big3、big4 | 跑 `python3 -I tools/break.py run`：从固定 `check/<卡号>` 读 `check.json`，核两处以上不同产品补丁、单独 reject、首绿保护用例、PR 挑战与关键卡全量差异变异，隔离回放并核原始断言与退出码；关键卡的 `unviable` 名单与编译错误原因、`zero_enumeration` 记录都按包分开写全 | 复核材料缺项、旧头、补丁打不上、点名断言没红、还原不绿、存活变异或管道掩盖退出码 |
+| `outer`（原 test 与每晚里的外环步骤，不是独立作业） | 三个系统 test 作业各有 `python3 -I tools/outer.py gate --on <linux/macos/windows>`；每晚多 `--on nightly`；`changes` 额外匹配 `crates/*/tests/*/os_*.rs`；`push` 也跑 `release/**` | 各系统自己的运行机 | 读 `docs/tasks/blocks.json` 的 706 条登记，按已合卡计算到期，比结果里的测试名、提交、树、跳过行；核 `OA_SEAM_LOG` 的跨块真调用（异步调用的调与被调两头都要有 `mark!` 记号才认）、`cut`、`stub` 与源码里的表写；`filter --on` 给未到期检查单独一遍，红了不挡 | 到期检查缺跑、跳过或失败；已绿回退；到期骨架还剩空函数；别家写了别人的表；跨块调用拿同包或假的充数 |
 
 执行机：`fmt`、`deny`、`rails`、`docs`、`plan`、`task-branch`、`model`、`changes`、`bot-review`（键 `cubic-review`）用 `LINUX_SMALL_RUNNER`；`test ubuntu-24.04`、`offline`、`clippy` 用 `LINUX_RUNNER`；`mutants` 用 `MUTANTS_RUNNER`；`test macos-15` 用 `MAC_RUNNER`；`test windows-2025` 固定 `windows-2025`。变量为空时回退到原来的托管标签，自建忙时不切托管。自建位每 120 秒查在线标签，连续 600 秒无在线才删对应变量；查询失败不推断掉线。变量被删后，旧标签上还在排队的运行取消一次并在同头用回退标签重跑一次，核新运行归属。
 
@@ -43,8 +44,8 @@
 | 步骤名 | 命令原文 | 红了说明什么 |
 |---|---|---|
 | `free disk space` | Linux 上先删掉镜像里用不到的两个预装目录（`/usr/local/lib/android`、`/usr/share/dotnet`，实测清理后剩 29G 到 33G，跑完测试后剩 26G 到 27G），前后打印 `df -h /`。只看这两个，因为实测 `/opt/ghc`、`/usr/local/share/boost` 是空的（不到 0.01 秒、一个字节都没删），`/usr/local/.ghcup` 和 `/opt/hostedtoolcache/CodeQL` 只腾 4G 和 1G | 盘被预装工具占满时编 debug 和 perf 的 release 报 `No space left on device` |
-| `cargo nextest (linux)` | `cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci` | 有测试失败，或者一个测试都没有（`--no-tests=fail`）。`--profile ci` 把 JUnit 写到 `target/nextest/ci/junit.xml`（`.config/nextest.toml`） |
-| `cargo nextest (macos, windows)` | `cargo nextest run --workspace --all-targets --locked --no-tests=fail` | 有测试失败，或者一个测试都没有（`--no-tests=fail`） |
+| `cargo nextest (linux)` | `cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci --config-file "$RUNNER_TEMP/nextest-ci.toml"` | 有测试失败，或者一个测试都没有（`--no-tests=fail`）。`--profile ci` 把 JUnit 写到 `target/nextest/ci/junit.xml`（`.config/nextest.toml`） |
+| `cargo nextest (macos, windows)` | `cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci --config-file "$RUNNER_TEMP/nextest-ci.toml"` | 有测试失败，或者一个测试都没有（`--no-tests=fail`） |
 | `check_required_tests.py` | `python3 -I tools/check_required_tests.py target/nextest/ci/junit.xml` | 关键测试的名单（`docs/04-spec/13-invariants.md` 总表的 I 行与 J 行第 3 列 + `tools/required_tests.txt`）里有项没在 JUnit 里出现或者不是通过：被改名、删掉、`#[cfg]` 挡掉、特性没合上没编进去，或者被跳过；同一条有多次结果时按最坏的算 |
 | `cargo test --doc` | `cargo test --workspace --doc --locked` | 文档注释里的代码例子编不过或跑不过（nextest 不跑这些） |
 | `testkit_selfcheck` | `cargo test -p agent-runtime --features testkit --test testkit_selfcheck --locked`（只在 macOS、Windows 上跑：Linux 上全量 nextest 已经跑过它，`tools/required_tests.txt` 的三行 `*` 保证它真的跑了） | 运行时的测试件（假件、内存 Store、Store 套件）坏了 |
@@ -315,7 +316,7 @@ name: ci
 on:
   pull_request: {}
   push:
-    branches: [main]
+    branches: [main, 'release/**']
 
 permissions:
   contents: read
@@ -507,6 +508,7 @@ jobs:
         env:
           TASK: ${{ steps.card.outputs.id }}
           BASE_REF: ${{ github.base_ref }}
+          GH_TOKEN: ${{ github.token }}
         run: python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD
 
   model:
@@ -542,6 +544,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: toolchain
         run: |
@@ -560,18 +563,46 @@ jobs:
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet
           df -h /
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # 先在有网的时候把全部依赖的源码拿下来。
+      # 先在有网的时候把全部依赖的源码拿下来，并装好 nextest（整名过滤只它支持）。
       - name: cargo fetch
         run: cargo fetch --locked
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: filter without network expression
+        run: python3 -I tools/outer.py filter --on linux --not-due --config-blocking-out "$RUNNER_TEMP/nextest-offline.toml" > /dev/null
       # 再在没有网的网络命名空间里跑全部测试：里面先把回环网卡打开（测试要监听 127.0.0.1:0），
       # 再换回 runner 用户跑 cargo（工具链和依赖缓存都在这个用户的目录里）。
       - name: cargo test without network
         run: |
-          sudo unshare -n -- sh -c 'ip link set lo up && exec runuser -u "$1" -- env PATH="$2" HOME="$3" CARGO_HOME="$4" RUSTUP_HOME="$5" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo test --workspace --locked --offline' \
-            sh "$(id -un)" "$PATH" "$HOME" "${CARGO_HOME:-$HOME/.cargo}" "${RUSTUP_HOME:-$HOME/.rustup}"
+          sudo unshare -n -- sh -c 'ip link set lo up && runuser -u "$1" -- env PATH="$2" HOME="$3" CARGO_HOME="$4" RUSTUP_HOME="$5" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo nextest run --workspace --all-targets --locked --offline --no-tests=fail --profile ci --config-file "$6" && runuser -u "$1" -- env PATH="$2" HOME="$3" CARGO_HOME="$4" RUSTUP_HOME="$5" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo test --workspace --doc --locked --offline' \
+            sh "$(id -un)" "$PATH" "$HOME" "${CARGO_HOME:-$HOME/.cargo}" "${RUSTUP_HOME:-$HOME/.rustup}" "$RUNNER_TEMP/nextest-offline.toml"
       - name: disk after tests
         if: always()
         run: df -h /
+
+  block-status:
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, test-macos, test-windows]
+    runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: outer-results-*
+          path: target/outer/results
+      - name: outer.py report
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I tools/outer.py report --on linux --results target/outer/results
 
   changes:
     # 判断这个 PR 要不要跑 macOS、Windows（16-ci-and-gates.md#ci）。不是必过检查。
@@ -609,10 +640,46 @@ jobs:
             echo "os=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          case "${GITHUB_HEAD_REF:-}" in
+            task/*)
+              card="${GITHUB_HEAD_REF#task/}"
+              if python3 -I - "$card" <<'INLINE'
+          import glob, json, sys
+          card = sys.argv[1]
+          want = False
+          for f in glob.glob("docs/tasks/*.json") + ["docs/proposals/p15/batch0-cards.json"]:
+              try:
+                  data = json.load(open(f, encoding="utf-8"))
+              except (OSError, ValueError):
+                  continue
+              for t in data.get("tasks") or []:
+                  if isinstance(t, dict) and t.get("id") == card:
+                      systems = list(t.get("os") or []) + [x for c in t.get("cases") or [] if isinstance(c, dict) for x in c.get("os") or []]
+                      if "macos" in systems or "windows" in systems:
+                          want = True
+          try:
+              blocks = json.load(open("docs/tasks/blocks.json", encoding="utf-8"))
+          except (OSError, ValueError):
+              blocks = {}
+          for o in blocks.get("outer") or []:
+              if not isinstance(o, dict) or card not in (o.get("by") or []):
+                  continue
+              on = o.get("on") or []
+              if "macos" in on or "windows" in on or (not on and o.get("level") != "eval"):
+                  want = True
+          sys.exit(0 if want else 1)
+          INLINE
+              then
+                echo "::notice::this card needs macos, windows: add os-matrix when opening the PR and confirm both jobs start; merging needs both"
+              fi
+              ;;
+          esac
           hit=$(git diff --name-only HEAD^1 HEAD -- \
             ':(glob)crates/*/src/**/os.rs' \
             ':(glob)crates/*/src/**/os_*.rs' \
             ':(glob)crates/*/tests/os_*.rs' \
+            ':(glob)crates/*/tests/*/os_*.rs' \
+            ':(glob)tests/*/tests/os_*.rs' \
             ':(glob)crates/agent-std/src/env/**' \
             ':(glob)crates/agent-std/src/store/**' \
             ':(glob)crates/agent-std/src/ext/mcp/**' \
@@ -632,6 +699,8 @@ jobs:
 
   test:
     name: test ${{ matrix.os }}
+    permissions:
+      contents: read
     runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 90
     env:
@@ -644,6 +713,7 @@ jobs:
     steps: &test_steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: toolchain
         run: |
@@ -668,17 +738,66 @@ jobs:
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-nextest@0.9.152
+      - name: seam log directory
+        run: |
+          echo "OA_SEAM_LOG=$RUNNER_TEMP/seam-log" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/seam-log"
       # 全部包、全部目标的测试。一个测试都没有算失败（--no-tests=fail）。
       # Linux 上用 ci 档把 JUnit 写到 target/nextest/ci/junit.xml，下一步查关键测试在不在里面。
       - name: cargo nextest (linux)
         if: runner.os == 'Linux'
-        run: cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci
+        run: |
+          python3 -I tools/outer.py filter --on linux --not-due --config-blocking-out "$RUNNER_TEMP/nextest-ci.toml" > /dev/null
+          cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci --config-file "$RUNNER_TEMP/nextest-ci.toml"
       - name: cargo nextest (macos, windows)
         if: runner.os != 'Linux'
-        run: cargo nextest run --workspace --all-targets --locked --no-tests=fail
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then sys=macos; else sys=windows; fi
+          python3 -I tools/outer.py filter --on "$sys" --not-due --config-blocking-out "$RUNNER_TEMP/nextest-ci.toml" > /dev/null
+          cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci --config-file "$RUNNER_TEMP/nextest-ci.toml"
       - name: check_required_tests.py
         if: runner.os == 'Linux'
         run: python3 -I tools/check_required_tests.py target/nextest/ci/junit.xml
+      - name: keep first-round junit
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/junit-first"
+          cp target/nextest/ci/junit.xml "$RUNNER_TEMP/junit-first/junit.xml" || true
+      - name: outer.py non-due checks
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then sys=linux; elif [ "$RUNNER_OS" = "macOS" ]; then sys=macos; else sys=windows; fi
+          expr=$(python3 -I tools/outer.py filter --on "$sys" --not-due --config-out "$RUNNER_TEMP/nextest-outer.toml")
+          if [ "$expr" != "none()" ]; then
+            cargo nextest run --workspace --all-targets --locked --no-tests=pass --profile ci --config-file "$RUNNER_TEMP/nextest-outer.toml"
+          fi
+      - name: keep non-due junit
+        if: always()
+        run: cp target/nextest/ci/junit.xml "$RUNNER_TEMP/junit-first/junit-non-due.xml" || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: junit-${{ runner.os == 'Linux' && 'linux' || runner.os == 'macOS' && 'macos' || 'windows' }}
+          path: ${{ runner.temp }}/junit-first/
+          if-no-files-found: ignore
+      # 外环：已到期的检查按系统核；还没轮到的在单独一遍里跑，红着不挡。
+      - name: outer.py gate (linux)
+        if: runner.os == 'Linux' && !cancelled()
+        run: python3 -I tools/outer.py gate --on linux --results "$RUNNER_TEMP/junit-first" --seam-log "$OA_SEAM_LOG"
+      - name: outer.py gate (macos)
+        if: runner.os == 'macOS' && !cancelled()
+        run: python3 -I tools/outer.py gate --on macos --results "$RUNNER_TEMP/junit-first" --seam-log "$OA_SEAM_LOG"
+      - name: outer.py gate (windows)
+        if: runner.os == 'Windows' && !cancelled()
+        run: python3 -I tools/outer.py gate --on windows --results "$RUNNER_TEMP/junit-first" --seam-log "$OA_SEAM_LOG"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: outer-results-${{ runner.os == 'Linux' && 'linux' || runner.os == 'macOS' && 'macos' || 'windows' }}
+          path: target/outer/outer-results-*.json
+          if-no-files-found: ignore
       # nextest 不跑文档里的测试，单独跑。
       - name: cargo test --doc
         run: cargo test --workspace --doc --locked
@@ -1095,6 +1214,8 @@ jobs:
     needs: changes
     name: test macos-15
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.os == 'true') }}
+    permissions:
+      contents: read
     runs-on: ${{ vars.MAC_RUNNER || 'macos-15' }}
     timeout-minutes: 90
     env:
@@ -1106,6 +1227,8 @@ jobs:
     needs: changes
     name: test windows-2025
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.os == 'true') }}
+    permissions:
+      contents: read
     runs-on: windows-2025
     timeout-minutes: 90
     env:
@@ -1489,11 +1612,13 @@ jobs:
 
   mutants:
     if: github.event_name == 'pull_request'
-    runs-on: ${{ vars.MUTANTS_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 120
     permissions:
       contents: read
+      actions: read
+      issues: read
       pull-requests: read
+    runs-on: ${{ vars.MUTANTS_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 120
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
@@ -1531,6 +1656,35 @@ jobs:
           HEAD_REF: ${{ github.head_ref }}
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: sh tools/card_id.sh "$HEAD_REF" "$PR_TITLE" >> "$GITHUB_OUTPUT"
+      - name: download first-round junit
+        if: steps.card.outputs.id != '' && startsWith(steps.card.outputs.id, 'P15-')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+          TASK: ${{ steps.card.outputs.id }}
+        run: |
+          base=$(git merge-base "origin/$BASE_REF" HEAD)
+          revs=$(git rev-list --reverse "$base..HEAD")
+          first=${revs%%$'\n'*}
+          if [ -z "$first" ]; then echo "no first-round run for -------"; exit 1; fi
+          echo "first=${first:0:7}" >> "$GITHUB_ENV"
+          echo "first_sha=$first" >> "$GITHUB_ENV"
+          if [ "$first" = "$(git rev-parse HEAD)" ]; then
+            if python3 -I tools/outer.py single "$TASK" --base "origin/$BASE_REF"; then
+              echo "SINGLE_FIRST=1" >> "$GITHUB_ENV"
+              echo "single-commit card: proving from break results"
+              exit 0
+            else
+              echo "SKIP_PROOF=1" >> "$GITHUB_ENV"
+              echo "first round, nothing to prove yet"
+              exit 0
+            fi
+          fi
+          run_id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --event pull_request --commit "$first" --json databaseId,createdAt --jq 'sort_by(.createdAt) | last | .databaseId')
+          if [ -z "$run_id" ] || [ "$run_id" = "null" ]; then echo "no first-round run for ${first:0:7}"; exit 1; fi
+          mkdir -p target/tdd/first
+          gh run download "$run_id" --repo "$GITHUB_REPOSITORY" -D target/tdd/first -p 'junit-*' || true
+          if [ -z "$(find target/tdd/first -name '*.xml' -print -quit)" ]; then echo "no first-round run for ${first:0:7}"; exit 1; fi
       - name: pr body
         if: steps.card.outputs.id != ''
         env:
@@ -1546,6 +1700,48 @@ jobs:
         run: |
           if [ -z "$TASK" ]; then echo "no card id: skip"; exit 0; fi
           python3 -I tools/break.py run --repo . --card "$TASK" --base "origin/$BASE_REF" --head HEAD --check "origin/check/$TASK" --outcomes "$RUNNER_TEMP/break-outcomes.json" --pr-body "$RUNNER_TEMP/pr-body.txt"
+      - name: proof and check_tdd
+        if: steps.card.outputs.id != '' && startsWith(steps.card.outputs.id, 'P15-')
+        env:
+          TASK: ${{ steps.card.outputs.id }}
+          BASE_REF: ${{ github.base_ref }}
+          GH_TOKEN: ${{ github.token }}
+          PR_BODY_FILE: ${{ runner.temp }}/pr-body.txt
+        run: |
+          if [ "${SKIP_PROOF:-}" = "1" ]; then echo "first round, nothing to prove yet"; exit 0; fi
+          gh pr view "${{ github.event.pull_request.number }}" --repo "$GITHUB_REPOSITORY" --json body -q .body > "$PR_BODY_FILE"
+          redcmd=$(python3 -I tools/outer.py red-cmd --card "$TASK")
+          case "$redcmd" in
+            *python3*)
+              git worktree add --detach "$RUNNER_TEMP/first-tree" "$first_sha"
+              rest="$redcmd"
+              while [ -n "$rest" ]; do
+                part=${rest%%&&*}
+                case "$rest" in
+                  *"&&"*) rest=${rest#*&&} ;;
+                  *) rest="" ;;
+                esac
+                case "$part" in
+                  *python3*)
+                    case "$part" in
+                      *"outer.py mine"*) extra=" --python-only" ;;
+                      *pytest*) extra=" -rA" ;;
+                      *unittest*|*test_*.py*) extra=" -v" ;;
+                      *) extra="" ;;
+                    esac
+                    (cd "$RUNNER_TEMP/first-tree" && bash -c "$part$extra") >> "$GITHUB_WORKSPACE/target/tdd/first/python.log" 2>&1 || true
+                    ;;
+                esac
+              done
+              git worktree remove --force "$RUNNER_TEMP/first-tree"
+              ;;
+          esac
+          if [ "${SINGLE_FIRST:-}" = "1" ]; then
+            python3 -I tools/outer.py proof --card "$TASK" --breaks "$RUNNER_TEMP/break-outcomes.json"
+          else
+            python3 -I tools/outer.py proof --card "$TASK" --first target/tdd/first --breaks "$RUNNER_TEMP/break-outcomes.json"
+          fi
+          python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD --proof target/tdd/proof.json
 ````
 
 `deny.toml`：
@@ -1884,7 +2080,7 @@ fi
 # 保留旧目录的裸号门。仅隔离 1.5 的规则语料与 X42 唯一的规则示例。
 scan_ruling_refs -rnIE --exclude-dir=.git --exclude-dir=target --exclude-dir=__pycache__ \
   '(^|[^A-Za-z0-9_])N-[0-9][0-9]' . >"$tmp/bare" || exit 2
-scan_ruling_refs -Ev '^\./docs/(proposals/p15/|tasks/_?p15-((0|1|2a|2b|3|4|5)-[a-z0-9-]+|challenges)\.json:[0-9]+:)' "$tmp/bare" >>"$tmp/hits" || exit 2
+scan_ruling_refs -Ev '^\./docs/(proposals/p15/|tasks/(blocks|_?p15-((0|1|2a|2b|3|4|5)-[a-z0-9-]+|challenges))\.json:[0-9]+:)' "$tmp/bare" >>"$tmp/hits" || exit 2
 report no-ruling-refs "repository files cite labels from docs/02-architecture.md, not ruling numbers" "$tmp/hits"
 scan_ruling_refs -rnIE --exclude-dir=.git --exclude-dir=target --exclude-dir=__pycache__ \
   '(^|[^A-Za-z0-9])[_]work([^A-Za-z0-9_]|$)' . >"$tmp/hits" || exit 2

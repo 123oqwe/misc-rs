@@ -9030,7 +9030,15 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         self.assertNotIn("GH_TOKEN", run_step)
         self.assertNotIn("github.token", run_step)
         self.assertNotIn("GH_TOKEN", mutants.split("steps:", 1)[0])
-        self.assertEqual(mutants.count("github.token"), 1)
+        self.assertNotIn("github.token", mutants.split("steps:", 1)[0])
+        allowed = {"pr body", "download first-round junit", "proof and check_tdd"}
+        marked = []
+        for step in steps[1:]:
+            name = step.split("\n", 1)[0].strip()
+            if "github.token" in step:
+                marked.append(name)
+        self.assertEqual(sorted(marked), sorted(allowed))
+        self.assertNotIn("github.token", steps[0])
 
     def test_pr_body_file_option_used_by_run_even_with_env(self):
         b = break_module()
@@ -10664,10 +10672,18 @@ def break_module():
     return runpy.run_path(str(TOOLS / "break.py"))
 
 
-ORIGINAL_CI_NORMALIZED_SHA = "907dbc11f6c6fd89d2f8a3813dc41ef4e98c04c7158f673b3c72f404fd149bc2"
+ORIGINAL_CI_NORMALIZED_SHA = "3f8c357aec41f008de7f065f532b0cf1cca4f3f5f1da3c5d4fc573ef345eb6e8"
 
 
 class GateAndBreakChecks(unittest.TestCase):
+
+    def test_task_branch_tool_steps_all_have_gh_token(self):
+        ci = (TOOLS.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        tb = ci.split("  task-branch:", 1)[1].split("\n  model:", 1)[0]
+        for step in tb.split("\n      - "):
+            if "check_paths.py" in step or "check_tdd.py" in step:
+                self.assertIn("GH_TOKEN: ${{ github.token }}", step)
+
     def run_required(self, tmp, invariants, junit_xml):
         return ChecksTest.run_required(self, tmp, invariants, junit_xml)
 
