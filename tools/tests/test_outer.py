@@ -2396,7 +2396,8 @@ class X49Round3Checks(unittest.TestCase):
         text = NIGHTLY.read_text(encoding="utf-8")
         self.assertLess(text.index("outer.py not-due checks"), text.index("outer.py gate (nightly)"))
         self.assertLess(text.index("keep full-suite junit"), text.index("outer.py not-due checks"))
-        self.assertIn('--results "$RUNNER_TEMP/junit-nightly.xml"', text)
+        self.assertIn('--results "$RUNNER_TEMP/junit-nightly"', text)
+        self.assertIn('junit-non-due.xml', text)
 
 
     def test_stale_results_are_not_written_under_this_commit(self):
@@ -2833,6 +2834,18 @@ class X49Round3Checks(unittest.TestCase):
         doc = (REPO / "docs/04-spec/16-ci-and-gates.md").read_text(encoding="utf-8")
         sec = doc.split("## 1 CI", 1)[1].split("\n## ", 1)[0]
         self.assertIn("release/**", sec)
+
+
+    def test_nightly_echo_guard_is_not_a_run(self):
+        mod = _load(GATE)
+        nightly = NIGHTLY.read_text(encoding="utf-8")
+        release = (REPO / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        real = '          [ "${OA_SUITE_RED:-no}" = no ]'
+        fake = '          echo \'[ "${OA_SUITE_RED:-no}" = no ]\''
+        self.assertIn(real, nightly)
+        orig = mod["provenance_errors"](nightly, release)
+        bad = mod["provenance_errors"](nightly.replace(real, fake, 1), release)
+        self.assertGreater(len(bad), len(orig))
 
 if __name__ == "__main__":
     unittest.main()
