@@ -312,7 +312,7 @@ def batch_real_state(root, stage, candidate, case_name):
             elif t in ("not run", "not_run", "missing", "notrun") or "not run" in t: norm.append("not_run")
             elif t: norm.append("fail")
         if not norm: continue
-        states.append("fail" if "fail" in norm else "pass" if "pass" in norm else "not_run")
+        states.append("fail" if "fail" in norm else "pass" if norm and all(x == "pass" for x in norm) else "not_run")
     return "fail" if "fail" in states else "pass" if "pass" in states else "not_run" if "not_run" in states else None
 def add_due_eval(root, stage, result, ids, real_model, cases_meta):
     for sid, fn, cid, tests, where in due_eval_entries(root, stage):
