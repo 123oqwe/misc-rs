@@ -173,6 +173,80 @@
       },
       "evidence": ["三条用例的红绿结果；真拨钟测试件的运行链接"],
       "notes": "改 crates/agent-runtime/src/seam.rs 的 wait_until_impl；测试写在现有 seam 测试旁。别把集合改回只存有没有；先写用例看它红。"
+    },
+    {
+      "id": "P15-L94",
+      "title": "修 #451：store_list_vs_log_size 量三轮取中间",
+      "stage": "0",
+      "kind": "fix",
+      "tier": "light",
+      "size": "S",
+      "what": "修 #451：`store_list_vs_log_size` 改成整段量三轮，每轮大小两组日志都量，取三个比值的中间那轮；断言、报错的话和 3.0 一个字不动。",
+      "owns": [],
+      "edits": [
+        "crates/agent-std/tests/perf.rs"
+      ],
+      "tests": [],
+      "os": [
+        "linux"
+      ],
+      "read": [
+        "06-5"
+      ],
+      "after": [],
+      "covers": [],
+      "contract": {
+        "accept": "好产品设 `OA_PERF` 连跑 20 遍全绿；`list` 弄成读完整份日志就红在原来那条断言上",
+        "reject": "放宽 3.0、改断言或报错的话、去掉一组日志、靠反复重跑遮住偶发红",
+        "groups": [
+          [
+            1
+          ]
+        ],
+        "bad_samples": []
+      },
+      "cases": [
+        {
+          "name": "store_list_vs_log_size",
+          "kind": "ok",
+          "expect": "pass",
+          "rule": [
+            "06-5"
+          ],
+          "where": "test:crates/agent-std/tests/perf.rs",
+          "given": "100 个会话，一组每个 10 条事件，一组每个 2000 条；另弄坏产品处：`read_first_line` 找到第一行以后接着把整份文件读完",
+          "when": "设 `OA_PERF=quick`，量三轮，每轮两组都量；好产品连跑 20 遍，弄坏的跑一遍",
+          "then": "好产品 20 遍全绿，中间那轮的比值小于 3.0；弄坏的红在原来那条比值断言上，断言和 3.0 一个字没动"
+        }
+      ],
+      "red_cmd": "OA_PERF=quick cargo nextest run --release --locked -p agent-std --features testkit --test perf -E 'test(=store_list_vs_log_size)'",
+      "green_cmd": "OA_PERF=quick cargo nextest run --release --locked -p agent-std --features testkit --test perf -E 'test(=store_list_vs_log_size)'",
+      "how": {
+        "say": "照 `store_put_blob_vs_count` 现在的写法，外面套三轮，按比值排序取中间那轮，再断言。",
+        "use": [],
+        "change": [
+          {
+            "file": "crates/agent-std/tests/perf.rs",
+            "at": "store_list_vs_log_size",
+            "to": "整段套进三轮，每轮大小两组都量；按比值排序取中间那轮，`PERF` 两行只印中间那轮；断言和 3.0 不动"
+          }
+        ],
+        "write": [],
+        "steps": [
+          {
+            "do": "改 `crates/agent-std/tests/perf.rs` 里 `store_list_vs_log_size` 这一条的量法，别的测试不动。",
+            "green": [
+              "store_list_vs_log_size"
+            ]
+          }
+        ],
+        "red": "先看它红的是 `store_list_vs_log_size`：让 `read_first_line` 读完整份日志，它要红在原来的断言上。"
+      },
+      "evidence": [
+        "Linux 上设 `OA_PERF` 连跑 20 遍全绿的运行链接",
+        "把 `list` 弄成读完整份日志以后变红的运行链接"
+      ],
+      "notes": "owner 12-29 23:30 点头：只准改 `store_list_vs_log_size` 这一条老测试的量法，断言和 3.0 一个字不动。没有产品代码要改。没设 `OA_PERF` 时它马上通过，所以红绿命令都带着。"
     }
   ]
 }
