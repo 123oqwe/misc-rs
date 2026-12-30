@@ -2924,5 +2924,27 @@ class X49Round3Checks(unittest.TestCase):
         self.assertNotEqual(shell, nightly)
         self.assertGreater(len(mod["provenance_errors"](shell, release)), len(orig))
 
+
+    def test_batch_real_state_reads_batch_evidence(self):
+        mod = _load(OUTER)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp); d = root / "target/gate/2A"; d.mkdir(parents=True)
+            c, o = "a" * 40, "b" * 40
+            def rows(name, items):
+                (d / name).write_text("\n".join(json.dumps(x) for x in items) + "\n", encoding="utf-8")
+            rows("real.jsonl", [{"commit": c, "case": "x", "result": "pass"}])
+            self.assertEqual(mod["batch_real_state"](root, "2A", c, "x"), "pass")
+            rows("real.json", [{"commit": c, "name": "x", "result": "fail"}])
+            self.assertEqual(mod["batch_real_state"](root, "2A", c, "x"), "fail")
+            (d / "real.json").unlink()
+            rows("real.jsonl", [{"commit": c, "case": "x", "result": "not run"}])
+            self.assertEqual(mod["batch_real_state"](root, "2A", c, "x"), "not_run")
+            rows("real.jsonl", [{"commit": o, "case": "x", "result": "pass"}])
+            self.assertIsNone(mod["batch_real_state"](root, "2A", c, "x"))
+            rows("real.jsonl", [{"commit": c, "case": "x", "result": "pass"}, {"commit": c, "case": "x", "result": "fail"}])
+            self.assertEqual(mod["batch_real_state"](root, "2A", c, "x"), "fail")
+            rows("real.jsonl", [{"commit": c, "result": "pass"}])
+            self.assertIsNone(mod["batch_real_state"](root, "2A", c, "x"))
+
 if __name__ == "__main__":
     unittest.main()
