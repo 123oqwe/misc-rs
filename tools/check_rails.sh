@@ -251,8 +251,8 @@ with open(os_out, "w", encoding="utf-8") as fo, open(test_out, "w", encoding="ut
 PY
 then
   cat "$tmp/py.err" >&2
-  broken os-only "python3 could not scan multiline cfg(...) under crates"
-  broken no-cfg-test "python3 could not scan multiline cfg(...) under crates"
+  broken os-only "python3 could not scan multiline cfg under crates"
+  broken no-cfg-test "python3 could not scan multiline cfg under crates"
 fi
 cat "$tmp/cfg_os" >>"$tmp/hits"
 report os-only "platform-specific code (cfg(windows), cfg(unix), cfg(target_os, cfg(target_family, std::os::) only in files named os.rs or os_*.rs" "$tmp/hits"
