@@ -572,7 +572,7 @@ def p15_basic_errors(p15_cards, old_phase, errors, infos=None):
     all_cards = {}
     for c in p15_cards:
         i = c.get("id")
-        name = i if isinstance(i, str) else c.get("_where", "?")
+        name = i if isinstance(i, str) and i.strip() else c.get("_where", "?")
         for k, ty in P15_MUST.items():
             if k not in c:
                 errors.append(f"{name}: missing field {k}")
@@ -1930,7 +1930,11 @@ class Plan:
         p15_tests = set(p15_testers)
         for p, ids in sorted(p15_testers.items()):
             if len(ids) > 1 and not p.endswith("/main.rs") and "/common/" not in p:
-                err(f"tests 重名：{p} 出现在 {', '.join(sorted(ids))}")
+                uniq = sorted(set(ids))
+                if len(uniq) == 1:
+                    err(f"tests 重名：{p} 在 {uniq[0]} 这张卡里写了两遍")
+                else:
+                    err(f"tests 重名：{p} 出现在 {', '.join(uniq)}")
         p15_skeleton_files = [rx for rx, i in self.creates if i.startswith("P15-G")]
         for p in sorted(self.files | self.owners.keys() | self.testers.keys() | p15_owners.keys() | p15_tests):
             own_set = set(self.owners.get(p, [])) | set(p15_owners.get(p, []))
