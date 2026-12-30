@@ -1791,8 +1791,9 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
     if _is_trial_card(card):
         trial_errors = _trial_challenge_errors(manifest, challenges, pr_body,
                                                card_id=card_id)
-        has_replay = any(not _is_result_only_challenge(mc)
-                         for mc in (manifest.get("challenges") or []))
+        raw_manifest_chs = manifest.get("challenges")
+        has_replay = (any(not _is_result_only_challenge(mc) for mc in raw_manifest_chs)
+                      if isinstance(raw_manifest_chs, list) else False)
         if run_only and not has_replay:
             all_errors = errors + trial_errors
             if all_errors:
@@ -1810,7 +1811,9 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
     contents = {}
     kind_by_catches = {c.get("catches"): c.get("kind") for c in challenges
                        if isinstance(c, dict) and isinstance(c.get("catches"), str)}
-    for p in list([] if run_only else manifest.get("patches", [])) + list(manifest.get("challenges", [])):
+    safe_patches = manifest.get("patches") if isinstance(manifest.get("patches"), list) else []
+    safe_challenges = manifest.get("challenges") if isinstance(manifest.get("challenges"), list) else []
+    for p in list([] if run_only else safe_patches) + list(safe_challenges):
         if isinstance(p, dict):
             rels = []
             for attr in ("patch", "script"):
@@ -2095,7 +2098,15 @@ def main(argv=None):
                 continue
             selected.append(p["id"])
             expected[p["id"]] = {"cases": p.get("cases") or [], "assertion": p.get("assertion") or ""}
-        for ch in manifest.get("challenges", []):
+        manifest_challenges = manifest.get("challenges")
+        if isinstance(manifest_challenges, list):
+            pass
+        elif manifest_challenges is not None:
+            errors.append("check.json: challenges 必须是列表")
+            manifest_challenges = []
+        else:
+            manifest_challenges = []
+        for ch in manifest_challenges:
             cid = ch.get("id") if isinstance(ch, dict) else None
             if _is_result_only_challenge(ch):
                 if trial:
