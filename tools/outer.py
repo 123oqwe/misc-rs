@@ -1025,18 +1025,18 @@ def scan_errors(root, reg, cards, merged):
         for m in re.finditer(r'stub!\s*\(\s*"([^"]+)"', code_all):
             lineno = code_all.count("\n", 0, m.start()) + 1
             cid = m.group(1)
-                if not ID_RE.fullmatch(cid) or cid not in cards:
-                    errors.append(f"{rel}:{lineno}: no such card {cid}")
-                    stub_errors += 1
-                    continue
-                c = cards[cid]
-                allowed = set(c.get("owns") or []) | set(c.get("edits") or [])
-                if rel not in allowed:
-                    errors.append(f"{rel}:{lineno}: {cid} does not own {rel}")
-                    stub_errors += 1
-                if cid in merged:
-                    errors.append(f"{rel}:{lineno}: {cid} is merged but its stub is still there")
-                    stub_errors += 1
+            if not ID_RE.fullmatch(cid) or cid not in cards:
+                errors.append(f"{rel}:{lineno}: no such card {cid}")
+                stub_errors += 1
+                continue
+            c = cards[cid]
+            allowed = set(c.get("owns") or []) | set(c.get("edits") or [])
+            if rel not in allowed:
+                errors.append(f"{rel}:{lineno}: {cid} does not own {rel}")
+                stub_errors += 1
+            if cid in merged:
+                errors.append(f"{rel}:{lineno}: {cid} is merged but its stub is still there")
+                stub_errors += 1
         for m in re.finditer(r"\bfn\s+[A-Za-z_][A-Za-z0-9_]*\s*(?:<[^{}]*?>)?\s*\([^)]*\)[^{]*\{([^{}]*)\}", code_expr, re.S):
             body = m.group(1).strip()
             if re.fullmatch(r"todo!\s*\([^)]*\)\s*;?", body):
