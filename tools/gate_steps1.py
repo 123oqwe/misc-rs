@@ -274,6 +274,79 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
     _ev_step9(root, stage, stage_dir, candidate, ctx)
     _ev_pending_gate(stage, ctx)
     return docs, errors, not_due, test_status
+def _step1_scene_states(root, scene_info, sysname, statuses, entries, python_entries, python_status, errors, not_due, pending_gate):
+    scenes = {}
+    not_run_entries = []
+    scene_pass = True
+    if scene_info is not None:
+        real_set = scene_info.get("real_model", {}).get(sysname, set())
+        for sid in sorted({sid for sid, _fn in scene_info["due"].get(sysname, [])}):
+            fns = sorted({fn for s, fn in scene_info["due"].get(sysname, []) if s == sid})
+            states = []
+            real_states = []
+            for fn in fns:
+                cm = (scene_info.get("cases") or {}).get((sid, fn), {})
+                where = str(cm.get("where") or "")
+                if where.startswith("gate:"):
+                    pending_gate.append((sid, fn, where))
+                    continue
+                state = None
+                if not where.startswith("batch:"):
+                    paths = cm.get("tests") or []
+                    py_paths = [p for p in paths if p.endswith(".py")] or None
+                    if cm.get("python"):
+                        state = _entries_state(python_entries, fn, py_paths)
+                        if state is None and not paths:
+                            state = python_status.get(fn) or python_status.get("test_" + fn)
+                        if state is None and python_status.get("__error__"):
+                            state = "fail"
+                    else:
+                        rs_paths = [p for p in paths if p.endswith(".rs")] or None
+                        state = _entries_state(entries, fn, rs_paths)
+                        if state is None and not paths:
+                            state = statuses.get(fn) or statuses.get("test_" + fn)
+                if (sid, fn) in real_set and (state is None or state == "skipped"):
+                    disclosed = _not_run_disclosure(root, {}, (sid, fn, f"{sid}/{fn}"))
+                    if disclosed:
+                        state = "not_run"
+                        not_run_entries.append({"scene": sid, "case": fn, "status": "not_run", "authorized": False, "disclosed": True})
+                    else:
+                        state = "missing"
+                        errors.append((1, f"{sid}: not disclosed in README (Not checked with real models)"))
+                if state is None:
+                    state = "missing"
+                states.append(state)
+                if (sid, fn) in real_set:
+                    real_states.append(state)
+            if any(s == "fail" for s in states):
+                scenes[sid] = "fail"
+                scene_pass = False
+            elif any(s == "skipped" for s in states):
+                scenes[sid] = "skipped"
+                scene_pass = False
+            elif all(s == "pass" for s in states):
+                scenes[sid] = "pass"
+            elif real_states and all(s in ("pass", "not_run") for s in states):
+                if all(s == "not_run" for s in states):
+                    scenes[sid] = {"status": "not run", "authorized": False, "disclosed": True}
+                else:
+                    scenes[sid] = "pass"
+            elif fns and any(where_gate := (scene_info.get("cases") or {}).get((sid, f), {}).get("where", "").startswith("gate:") for f in fns):
+                continue
+            else:
+                scenes[sid] = "missing"
+                scene_pass = False
+        for sid in scene_info.get("not_due", []):
+            if f"{sid}: not_due" not in " ".join(not_due):
+                not_due.append(f"{sid}: not_due before its batch")
+        for sid in scene_info.get("not_applicable", {}).get(sysname, []):
+            not_due.append(f"{sid}: not_applicable on {sysname}")
+    else:
+        scenes = {str(k): str(v) for k, v in statuses.items() if "::" not in str(k)}
+        scene_pass = all(str(v) == "pass" for v in scenes.values()) if scenes else False
+        return scenes, not_run_entries, scene_pass
+
+
 def _ev_step1(root, stage_dir, stage, candidate, ctx):
     docs, errors = ctx["docs"], ctx["errors"]
     not_due, test_status = ctx["not_due"], ctx["test_status"]
@@ -330,75 +403,7 @@ def _ev_step1(root, stage_dir, stage, candidate, ctx):
             docs[f"{sysname}.json"] = ({"commit": candidate, "run": meta.get("run"), "result": "fail", "message": f"{sysname}: cannot read raw test output",
                                        "scenes": {}}, "")
             continue
-        scenes = {}
-        not_run_entries = []
-        scene_pass = True
-        if scene_info is not None:
-            real_set = scene_info.get("real_model", {}).get(sysname, set())
-            for sid in sorted({sid for sid, _fn in scene_info["due"].get(sysname, [])}):
-                fns = sorted({fn for s, fn in scene_info["due"].get(sysname, []) if s == sid})
-                states = []
-                real_states = []
-                for fn in fns:
-                    cm = (scene_info.get("cases") or {}).get((sid, fn), {})
-                    where = str(cm.get("where") or "")
-                    if where.startswith("gate:"):
-                        pending_gate.append((sid, fn, where))
-                        continue
-                    state = None
-                    if not where.startswith("batch:"):
-                        paths = cm.get("tests") or []
-                        py_paths = [p for p in paths if p.endswith(".py")] or None
-                        if cm.get("python"):
-                            state = _entries_state(python_entries, fn, py_paths)
-                            if state is None and not paths:
-                                state = python_status.get(fn) or python_status.get("test_" + fn)
-                            if state is None and python_status.get("__error__"):
-                                state = "fail"
-                        else:
-                            rs_paths = [p for p in paths if p.endswith(".rs")] or None
-                            state = _entries_state(entries, fn, rs_paths)
-                            if state is None and not paths:
-                                state = statuses.get(fn) or statuses.get("test_" + fn)
-                    if (sid, fn) in real_set and (state is None or state == "skipped"):
-                        disclosed = _not_run_disclosure(root, {}, (sid, fn, f"{sid}/{fn}"))
-                        if disclosed:
-                            state = "not_run"
-                            not_run_entries.append({"scene": sid, "case": fn, "status": "not_run", "authorized": False, "disclosed": True})
-                        else:
-                            state = "missing"
-                            errors.append((1, f"{sid}: not disclosed in README (Not checked with real models)"))
-                    if state is None:
-                        state = "missing"
-                    states.append(state)
-                    if (sid, fn) in real_set:
-                        real_states.append(state)
-                if any(s == "fail" for s in states):
-                    scenes[sid] = "fail"
-                    scene_pass = False
-                elif any(s == "skipped" for s in states):
-                    scenes[sid] = "skipped"
-                    scene_pass = False
-                elif all(s == "pass" for s in states):
-                    scenes[sid] = "pass"
-                elif real_states and all(s in ("pass", "not_run") for s in states):
-                    if all(s == "not_run" for s in states):
-                        scenes[sid] = {"status": "not run", "authorized": False, "disclosed": True}
-                    else:
-                        scenes[sid] = "pass"
-                elif fns and any(where_gate := (scene_info.get("cases") or {}).get((sid, f), {}).get("where", "").startswith("gate:") for f in fns):
-                    continue
-                else:
-                    scenes[sid] = "missing"
-                    scene_pass = False
-            for sid in scene_info.get("not_due", []):
-                if f"{sid}: not_due" not in " ".join(not_due):
-                    not_due.append(f"{sid}: not_due before its batch")
-            for sid in scene_info.get("not_applicable", {}).get(sysname, []):
-                not_due.append(f"{sid}: not_applicable on {sysname}")
-        else:
-            scenes = {str(k): str(v) for k, v in statuses.items() if "::" not in str(k)}
-            scene_pass = all(str(v) == "pass" for v in scenes.values()) if scenes else False
+        scenes, not_run_entries, scene_pass = _step1_scene_states(root, scene_info, sysname, statuses, entries, python_entries, python_status, errors, not_due, pending_gate)
         exit_ok = meta.get("exit_code") == 0
         result = "pass" if exit_ok and scene_pass and scenes else "fail"
         msg = ""
