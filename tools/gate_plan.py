@@ -8,7 +8,6 @@ import runpy
 import subprocess
 from gate_ci import (B_ONLY_SCENES, J_DUE_COUNTS, PROGRESSIVE_ROWS, STAGES_ORDER, STAGE_RANK, _toml
 )
-
 def report_step_errors(text, label):
     errors = []
     found = []
@@ -501,8 +500,6 @@ def _validate_jobs_rows(raw_jobs, candidate, expected_pkg, expected_crit, stage,
         if row.get("criteria"):
             criteria.add(str(row.get("criteria")))
     return errors, due_lines, pending_lines, expected_pkg, expected_crit, jobs, packages, criteria, seen
-
-
 def _judge_due(root, stage):
     if root is None:
         return {"regression": 32}, []
@@ -645,10 +642,9 @@ def _prog_matches(prog, path):
     if "::" in pr:
         pkg_part, target = pr.split("::", 1)
         pkgs = set()
-        if p.startswith("crates/"):
-            pkgs.add(p.split("/", 1)[1].split("/", 1)[0])
-        elif p.startswith("tests/"):
-            pkgs.add(p.split("/", 1)[1].split("/", 1)[0])
+        for pref in ("crates/", "tests/"):
+            if p.startswith(pref):
+                pkgs.add(p.split("/", 1)[1].split("/", 1)[0])
         cur = pathlib.Path(path).resolve()
         for parent in [cur.parent, *cur.parents]:
             cf = parent / "Cargo.toml"
@@ -676,12 +672,9 @@ def _prog_matches(prog, path):
             cands.add(tail.rsplit(".", 1)[0])
     cands.discard("")
     for c in cands:
-        if pr == c:
-            return True
-        if "." in pr and (pr.startswith(c + ".") or ("." + c + ".") in pr or pr.endswith("." + c)):
+        if pr == c or ("." in pr and (pr.startswith(c + ".") or ("." + c + ".") in pr or pr.endswith("." + c))):
             return True
     return False
-
 def _fn_matches(name, fn):
     names = {str(name), str(name).rsplit("::", 1)[-1]}
     wanted = {str(fn), "test_" + str(fn)}
@@ -783,7 +776,6 @@ def _scene_due_cases(root, stage):
     if (pathlib.Path(root) / "docs/tasks/blocks.json").is_file():
         runpy.run_path(str(pathlib.Path(__file__).resolve().with_name("outer.py")))["add_due_eval"](root, stage, result, ids, real_model, cases_meta)
     return {"due": result, "scene_ids": ids, "not_due": not_due, "not_applicable": excluded, "real_model": real_model, "cases": cases_meta}
-
 def _raw_text_status(text, exit_code, label, errors, step):
     if exit_code != 0:
         return "fail", f"{label}: exited {exit_code}"
@@ -801,7 +793,6 @@ def _raw_text_status(text, exit_code, label, errors, step):
         return "pass", ""
     errors.extend([(step, f"{label}: cannot read raw output")])
     return "fail", f"{label}: cannot read raw output"
-
 def _disclosed_suites(root):
     out = set()
     readme = pathlib.Path(root) / "README.md"
@@ -817,7 +808,6 @@ def _disclosed_suites(root):
                 if item.strip():
                     out.add(item.strip())
     return out
-
 def _not_run_disclosure(root, meta, names=()):
     """README `Not checked with real models:` must name the suite; a record flag alone is not disclosure."""
     if isinstance(meta, dict) and meta.get("disclosed") is False:
@@ -830,9 +820,7 @@ def _not_run_disclosure(root, meta, names=()):
             if isinstance(value, str) and value.strip():
                 candidates.add(value.strip().lower())
     return bool(candidates & readme_names)
-
 _BOOTSTRAP_CACHE = {}
-
 def _bootstrap_module(root):
     path = pathlib.Path(root) / "docs/proposals/p15/bootstrap.py"
     if not path.is_file():
@@ -848,7 +836,6 @@ def _bootstrap_module(root):
         mod = None
     _BOOTSTRAP_CACHE[key] = mod
     return mod
-
 def progressive_manifest(root):
     mod = _bootstrap_module(root)
     if mod is not None:
@@ -857,7 +844,6 @@ def progressive_manifest(root):
         except Exception:
             return None
     return None
-
 def job_manifest(root):
     mod = _bootstrap_module(root)
     if mod is not None:
@@ -866,7 +852,6 @@ def job_manifest(root):
         except Exception:
             return None
     return None
-
 def _ca_manifest(root=None):
     mod = _bootstrap_module(root) if root is not None else None
     jobs = getattr(mod, "JOBS", None) if mod is not None else None

@@ -12,7 +12,6 @@ import sys
 import threading
 import zipfile
 GATE_SELFTEST_CLASSES = ("GateAndBreakChecks", "X45FixForwardChecks", "X45ReviewFixChecks", "X56BatchGateChecks")
-
 def selftest_command(argv):
     selectors = list(argv) or list(GATE_SELFTEST_CLASSES)
     root = pathlib.Path(__file__).resolve().parent.parent
@@ -63,10 +62,7 @@ from gate_cli import (_build_parser, _cheap_steps_report, _dispatch_other, _expa
     _parse_duration_seconds, _print_errors, _record_last_segment, _record_not_run, _record_note_value,
     _record_notes, _utc_now, outer_eval_lines, due_python_command, session_record_command
 )
-
 GATE_STAGE_BY_VERSION = { (0, 2): "1", (0, 3): "2B", (0, 4): "3", (0, 5): "4", (1, 0): "A", }
-
-
 _BOOTSTRAP_CACHE = {}
 def _bootstrap_module(root):
     path = pathlib.Path(root) / "docs/proposals/p15/bootstrap.py"
@@ -99,7 +95,6 @@ def job_manifest(root):
         except Exception:
             return None
     return None
-
 def gate_stage_for_tag(tag):
     parsed = _parse_tag(tag)
     if parsed is None:
@@ -109,7 +104,6 @@ def gate_stage_for_tag(tag):
     if (major, minor) == (1, 0):
         stage = "A" if "-" in tag else "B"
     return stage
-
 def _acceptance_errors(root, stage, candidate, reviews, batch_mode):
     out = []
     missing = f"no acceptance for batch {stage}" if batch_mode else "no acceptance for this commit"
@@ -175,7 +169,6 @@ def _acceptance_errors(root, stage, candidate, reviews, batch_mode):
         if failed:
             out.append(missing)
     return out + report_errors, []
-
 def release_errors(root, tag, commit, repo=None):
     root = pathlib.Path(root)
     repo = repo or _repo_name(root)
@@ -214,7 +207,6 @@ def release_errors(root, tag, commit, repo=None):
     errors.extend(rel_errors)
     _real_clock_ok(root, commit, cand, version, patch, major, minor, errors)
     return errors
-
 def _real_clock_ok(root, commit, gate_cand, version, patch, major, minor, errors):
     require_clock = False
     if (major, minor) == (0, 4):

@@ -22,7 +22,7 @@ def pytest_outcome_state(rest):
     words = re.findall(r"(?<=\s)(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)(?=\s|$)", rest)
     if not words:
         return None
-    top, depth, i = [], 0, 0
+    top, depth, i, last_end, last_word = [], 0, 0, 0, ""
     while i < len(rest):
         c = rest[i]
         if c in "([{":
@@ -30,13 +30,24 @@ def pytest_outcome_state(rest):
         if c in ")]}":
             depth = max(0, depth - 1); i += 1; continue
         if depth == 0:
-            m = re.match(r"(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)(?=\s|$|[^A-Za-z0-9_])", rest[i:])
-            if m:
-                top.append(m.group(1)); i += m.end(); continue
+            m = re.match(r"(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)(?=\s|$)", rest[i:])
+            if m and (i == 0 or rest[i-1].isspace()):
+                top.append(m.group(1)); last_word = m.group(1); last_end = i + m.end(); i += m.end(); continue
         i += 1
-    chosen = top if len(top) == 1 else words
-    worst = max(chosen, key=lambda w: _PYTEST_RANK[w])
-    return _PYTEST_WORDS[worst]
+    chosen = top[0] if len(top) == 1 else max(words, key=lambda w: _PYTEST_RANK[w])
+    if chosen in ("SKIPPED", "XFAIL") and rest[last_end:].lstrip().startswith("("):
+        return _PYTEST_WORDS[chosen]
+    rem = re.sub(r"(?<=\s)(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)(?=\s|$)", " ", rest)
+    prev = None
+    while rem != prev:
+        prev = rem
+        rem = re.sub(r"\([^()]*\)", " ", rem)
+        rem = re.sub(r"\[[^\[\]]*\]", " ", rem)
+        rem = re.sub(r"\bin\s+\d+(?:\.\d+)?s\b", " ", rem)
+        rem = re.sub(r"\b\d+(?:\.\d+)?s\b", " ", rem)
+    if rem.strip() and not rest.lstrip().startswith(("[" , "FAILED")):
+        return None
+    return _PYTEST_WORDS[chosen]
 
 def _parse_test_log_entries(text):
     entries = []

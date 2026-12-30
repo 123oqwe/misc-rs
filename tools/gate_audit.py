@@ -733,7 +733,7 @@ def _run_reviews(root, repo, run_id, require_systems=True, missing_out=None):
                 return None, f"nightly: run {run_id}: missing audit for {', '.join(missing)}"
     return reviews, ""
 
-def _nightly_run_row(root, repo, raw):
+def _nightly_run_row(root, repo, raw, allow_missing_audit=False):
     raw_id = raw.get("id") if raw.get("id") is not None else raw.get("run_number")
     if not _pos_int(raw_id):
         return None, f"nightly: run {raw_id} has no id or bad id"
@@ -754,7 +754,7 @@ def _nightly_run_row(root, repo, raw):
             return None, perr
         picker = "skip" if is_skip else "run"
     skipped = picker == "skip"
-    missing_audits = []
+    missing_audits = [] if allow_missing_audit else None
     reviews, rerr = _run_reviews(root, repo, rid, require_systems=not skipped,
                                  missing_out=missing_audits)
     if rerr:
@@ -797,7 +797,7 @@ def build_nightly(root, stage, commit, base, repo):
     rows = []
     s20 = _card_commit(root, "P15-S20")
     for raw in selected:
-        row, rerr = _nightly_run_row(root, repo, raw)
+        row, rerr = _nightly_run_row(root, repo, raw, allow_missing_audit=True)
         if rerr:
             return None, rerr
         row["walk_due"] = bool(s20 and _is_ancestor(root, s20, row.get("commit") or ""))

@@ -115,7 +115,7 @@ class NightlyMissingAuditLeft2Checks(unittest.TestCase):
         try:
             row, err = mod._nightly_run_row("", "o/r", {
                 "id": 9001, "head_sha": SHA, "conclusion": "failure",
-                "created_at": "2026-01-01T00:00:00Z"})
+                "created_at": "2026-01-01T00:00:00Z"}, allow_missing_audit=True)
         finally:
             mod._run_jobs_full, mod._gh_bytes, mod._gh_json = oj, ob, orig_json
         self.assertEqual(err, "")
