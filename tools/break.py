@@ -149,11 +149,14 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
     seen_ids = set()
     break_locs = set()
     all_locs = []
-    for p in patches:
+    for i, p in enumerate(patches):
         if not isinstance(p, dict):
             errors.append("补丁不是对象")
             continue
         pid = p.get("id")
+        if not isinstance(pid, str) or not pid.strip():
+            errors.append(f"补丁 {i}: id 必须是非空字符串")
+            continue
         if pid in seen_ids:
             errors.append(f"补丁 id 重复: {pid}")
         seen_ids.add(pid)
@@ -218,6 +221,9 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
             cid = ch.get("id")
             if not cid:
                 errors.append(f"挑战 {i}: 没有 id")
+                continue
+            if not isinstance(cid, str) or not cid.strip():
+                errors.append(f"挑战 {i}: id 必须是非空字符串")
                 continue
             if cid in seen_ch:
                 errors.append(f"挑战 {cid}: 重复")
@@ -930,19 +936,121 @@ def _script_text_bytes(value):
 
 
 def _is_new_test_path(rel):
-    if _is_test_file(rel, None):
-        return True
+    if not isinstance(rel, str) or not rel or rel.endswith("/") or not _safe_rel(rel):
+        return False
+    if re.match(r"^crates/[^/]+/tests/", rel):
+        return rel.endswith(".rs")
+    if re.match(r"^tests/[^/]+/tests/", rel):
+        return rel.endswith(".rs")
+    if rel.startswith("tools/tests/"):
+        return _is_test_file(rel, None)
     if rel.startswith("check/"):
         base = rel.rsplit("/", 1)[-1]
         return base.endswith(".rs") or _is_test_file(base, None)
-    return False
+    base = rel.rsplit("/", 1)[-1]
+    return base.startswith("test_") and base.endswith(".py") or base.endswith("_test.py")
 
 
-def _script_code_bytes(script_text):
-    text = (script_text.decode("utf-8", "replace") if isinstance(script_text, bytes)
-            else str(script_text or ""))
-    out = []
-    for line in text.splitlines():
+def _script_segment_bytes(seg, out, depth):
+    while seg:
+        first = seg[0]
+        if first in ("if", "elif", "while", "until"):
+            seg = seg[1:]
+            continue
+        if first in ("then", "do", "else", "fi", "done", "esac", "{", "}", "!"):
+            seg = seg[1:]
+            continue
+        if first in ("for", "select", "case"):
+            return
+        if re.match(r"^[A-Za-z_]\w*=", first):
+            seg = seg[1:]
+            continue
+        break
+    if not seg:
+        return
+    while seg:
+        first = seg[0]
+        if first == "env":
+            rest = seg[1:]
+            while rest and (rest[0].startswith("-") or re.match(r"^[A-Za-z_]\w*=", rest[0])):
+                if rest[0] in ("-u", "--unset", "-C", "--chdir") and len(rest) > 1:
+                    rest = rest[2:]
+                else:
+                    rest = rest[1:]
+            _script_segment_bytes(rest, out, depth)
+            return
+        if first == "command":
+            rest = seg[1:]
+            if any(x in ("-v", "-V") for x in rest[:3]):
+                return
+            while rest and rest[0].startswith("-"):
+                rest = rest[1:]
+            _script_segment_bytes(rest, out, depth)
+            return
+        if first in ("nohup", "exec", "builtin", "time"):
+            rest = seg[1:]
+            while rest and rest[0].startswith("-"):
+                rest = rest[1:]
+            _script_segment_bytes(rest, out, depth)
+            return
+        if first == "nice":
+            rest = seg[1:]
+            if len(rest) >= 2 and rest[0] == "-n":
+                rest = rest[2:]
+            while rest and rest[0].startswith("-"):
+                rest = rest[1:]
+            _script_segment_bytes(rest, out, depth)
+            return
+        if first == "timeout":
+            rest = seg[1:]
+            while rest and rest[0].startswith("-"):
+                opt = rest[0]
+                rest = rest[1:]
+                if opt in ("-s", "--signal", "-k", "--kill-after") and rest:
+                    rest = rest[1:]
+            if rest:
+                rest = rest[1:]
+            _script_segment_bytes(rest, out, depth)
+            return
+        if first in ("bash", "sh", "zsh", "dash", "ksh"):
+            rest = seg[1:]
+            j = 0
+            while j < len(rest) and rest[j].startswith("-"):
+                opt = rest[j]
+                if opt == "--":
+                    break
+                if "c" in opt[1:]:
+                    if j + 1 < len(rest) and depth < 4:
+                        _script_parse_text(rest[j + 1], out, depth + 1)
+                    return
+                j += 1
+            break
+        break
+    if not seg:
+        return
+    if seg[0] in ("echo", "printf", ":", "true"):
+        for i, tok in enumerate(seg):
+            if tok in (">", ">>", ">|", "&>", "&>>", "<>") and i + 1 < len(seg):
+                out.append(seg[i + 1])
+            elif tok.startswith(">") and len(tok) > 1:
+                out.append(tok.lstrip(">"))
+        return
+    out.extend(seg)
+
+
+def _script_parse_text(text, out, depth=0):
+    lines = text.splitlines()
+    pending = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        i += 1
+        if pending:
+            delim, strip_tabs = pending[0]
+            candidate = line.lstrip("\t") if strip_tabs else line
+            if candidate == delim:
+                pending.pop(0)
+            continue
         if line.strip().startswith("#"):
             continue
         try:
@@ -953,29 +1061,44 @@ def _script_code_bytes(script_text):
         except ValueError:
             out.append(line)
             continue
+        cleaned = []
+        j = 0
+        while j < len(toks):
+            tok = toks[j]
+            if tok in ("<<", "<<-"):
+                if j + 1 < len(toks):
+                    delim = toks[j + 1]
+                    strip_tabs = tok == "<<-"
+                    if tok == "<<" and delim.startswith("-") and "<<-" in line:
+                        strip_tabs = True
+                        delim = delim[1:]
+                    pending.append((delim, strip_tabs))
+                    j += 2
+                    continue
+                j += 1
+                continue
+            cleaned.append(tok)
+            j += 1
         segs, cur = [], []
-        for tok in toks:
-            if tok in (";", "&&", "||", "|", "(", ")"):
+        for tok in cleaned:
+            if tok in (";", "&&", "||", "|", "(", ")", "&"):
                 if cur:
-                    segs.append(cur); cur = []
+                    segs.append(cur)
+                    cur = []
             else:
                 cur.append(tok)
         if cur:
             segs.append(cur)
         for seg in segs:
-            while seg and (seg[0] in ("then", "do", "else", "{", "!", "fi", "done")
-                           or re.match(r"^[A-Za-z_]\w*=", seg[0])):
-                seg = seg[1:]
-            if not seg:
-                continue
-            if seg[0] in ("echo", "printf", ":", "true"):
-                for i, tok in enumerate(seg):
-                    if tok in (">", ">>", ">|", "&>", "&>>", "<>") and i + 1 < len(seg):
-                        out.append(seg[i + 1])
-                    elif tok.startswith(">") and len(tok) > 1:
-                        out.append(tok.lstrip(">"))
-            else:
-                out.extend(seg)
+            _script_segment_bytes(seg, out, depth)
+
+
+def _script_code_bytes(script_text):
+    text = (script_text.decode("utf-8", "replace") if isinstance(script_text, bytes)
+            else str(script_text or ""))
+    text = re.sub(r"\\\r?\n", " ", text)
+    out = []
+    _script_parse_text(text, out)
     return "\n".join(out).encode("utf-8")
 
 
@@ -986,7 +1109,7 @@ def _script_uses_file(code_bytes, rel):
                  + rb"(?![A-Za-z0-9_.-])", code_bytes):
         return True
     return bool(re.search(rb"(?<![A-Za-z0-9_])" + re.escape(stem.encode())
-                          + rb"(?![A-Za-z0-9_])", code_bytes))
+                          + rb"(?![A-Za-z0-9_.-])", code_bytes))
 
 
 def _script_unused_new_tests(script_text, ch, attached=()):
@@ -1020,9 +1143,9 @@ def _script_new_tests_ok(script_text, attached_texts, ch, repo, check_sha, head_
             return False
         if not _script_uses_file(script_bytes, rel):
             return False
-        if _show_bytes(repo, check_sha, rel) is None:
+        if _git_file_mode(repo, check_sha, rel) not in (0o100644, 0o100755):
             return False
-        if _show_bytes(repo, head_sha, rel) is not None:
+        if _git_file_mode(repo, head_sha, rel) is not None:
             return False
     return True
 
@@ -1085,8 +1208,9 @@ def _trial_challenge_names(challenges, manifest_chs):
                     break
         if bound is not None:
             used.add(bound)
-            if not case_entry and manifest_chs[bound].get("id"):
-                name = manifest_chs[bound]["id"]
+            mid = manifest_chs[bound].get("id")
+            if not case_entry and isinstance(mid, str) and mid.strip():
+                name = mid
         if bound is not None and not _is_result_only_challenge(manifest_chs[bound]):
             continue
         name = str(name)
@@ -1098,8 +1222,8 @@ def _trial_challenge_names(challenges, manifest_chs):
         if not _is_result_only_challenge(mc):
             continue
         mid = mc.get("id")
-        if mid:
-            expected.append((str(mid), "challenge_" + str(mid)))
+        if isinstance(mid, str) and mid.strip():
+            expected.append((mid, "challenge_" + mid))
     return expected
 
 
@@ -1168,12 +1292,16 @@ def _trial_challenge_errors(manifest, challenges, pr_body=None, card_id=None):
     if card_id is not None and (not isinstance(manifest, dict) or manifest.get("card") != card_id):
         errors.append("check.json: 卡号不对")
     seen_ids = set()
-    for mc in manifest_chs:
+    for i, mc in enumerate(manifest_chs):
         mid = mc.get("id")
-        if mid:
-            if mid in seen_ids:
-                errors.append(f"挑战 {mid}: 重复")
-            seen_ids.add(mid)
+        if not mid:
+            continue
+        if not isinstance(mid, str) or not mid.strip():
+            errors.append(f"挑战 {i}: id 必须是非空字符串")
+            continue
+        if mid in seen_ids:
+            errors.append(f"挑战 {mid}: 重复")
+        seen_ids.add(mid)
     for i, mc in enumerate(manifest_chs):
         if not mc.get("id"):
             label = mc.get("catches") or mc.get("script") or i
@@ -1630,8 +1758,8 @@ def _script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
                 rec["challenge_error"] = "never went red: red_says is already printed on the good tree"
             elif rc1 != 0 and not timed1 and red_says in out1:
                 rec["status"] = "before_failed"
-                rec["message"] = out1[-1800:]
-                rec["challenge_error"] = "failed on the good tree: " + " ".join(out1.splitlines()[-1:])[:300]
+                rec["message"] = "red_says is already printed on the good tree\n" + out1[-1500:]
+                rec["challenge_error"] = "never went red: red_says is already printed on the good tree"
             else:
                 rec["status"] = "timeout" if timed1 else "before_failed"
                 rec["message"] = out1[-1800:] or "good tree script failed"
@@ -1693,6 +1821,8 @@ def _script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
         if timed2 or timed3:
             rec["status"] = "timeout"
             rec["message"] = (out2 if timed2 else out3)[-2000:] or "运行超时"
+            rec["challenge_error"] = ("never went red: timed out after the bad patch" if timed2
+                                      else "never went red: timed out while restoring")
         elif compile_error:
             rec["status"] = "compile_error"
             rec["message"] = rec["patched_output"]
@@ -1708,6 +1838,7 @@ def _script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
         elif not restored_ok:
             rec["status"] = "restore_failed"
             rec["message"] = out3[-2000:] or "还原后运行失败"
+            rec["challenge_error"] = "never went red: restored tree did not go green"
         else:
             rec["status"] = "caught" if mutation else "ok"
             if mutation:
@@ -1810,6 +1941,8 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
     binding = verify_checkout(manifest, merge_base, head_sha, check_sha)
     if binding:
         return binding
+    if "patches" in manifest and not isinstance(manifest.get("patches"), list):
+        errors.append("check.json: patches 必须是列表")
     challenges_text = _trusted(repo, merge_base, "docs/tasks/_p15-challenges.json", required=True)
     if challenges_text is None:
         errors.append("可信历史里没有挑战清单")
@@ -1865,8 +1998,10 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
                         contents[digest] = p.get("id")
     if errors:
         return errors
+    safe_patches = manifest.get("patches") if isinstance(manifest.get("patches"), list) else []
+    safe_challenges = manifest.get("challenges") if isinstance(manifest.get("challenges"), list) else []
     reserved = set()
-    for item in list(manifest.get("patches", [])) + list(manifest.get("challenges", [])):
+    for item in list(safe_patches) + list(safe_challenges):
         if not isinstance(item, dict):
             continue
         for key in ("patch", "bad", "script"):
@@ -1878,10 +2013,10 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
         errors.append("green_cmd 经过管道，退出码不可信")
     selected = []
     expected = {}
-    for p in ([] if run_only else manifest.get("patches", [])):
+    for p in ([] if run_only else safe_patches):
         selected.append(p["id"])
         expected[p["id"]] = {"cases": p.get("cases") or [], "assertion": p.get("assertion") or ""}
-    for ch in manifest.get("challenges", []):
+    for ch in safe_challenges:
         if _trial_result_entry(card, ch):
             continue
         cid = ch.get("id")
@@ -1922,7 +2057,7 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
                     rec["message"] = "补丁改了测试、夹具或不是产品的文件"
                     outcomes["results"].append(rec)
                     return
-                declared = next((p for p in manifest.get("patches", []) if p["id"] == pid), {})
+                declared = next((p for p in safe_patches if p["id"] == pid), {})
                 if declared.get("file") and declared["file"] not in files:
                     rec["message"] = "补丁没改清单里写的文件"
                     outcomes["results"].append(rec)
@@ -1968,7 +2103,7 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
                     rec["restored_green"] = rc2 == 0 and not timed2
                 else:
                     rec["restored_green"] = False
-            for p in ([] if run_only else manifest.get("patches", [])):
+            for p in ([] if run_only else safe_patches):
                 replay(p["id"], p.get("patch"), p.get("cases") or [], p.get("assertion") or "")
             pr_wants = [c for c in challenges if isinstance(c, dict) and c.get("when") == "pr"]
             want_by_catches = {}
@@ -1976,7 +2111,7 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
                 if isinstance(w, dict) and isinstance(w.get("catches"), str):
                     want_by_catches.setdefault(w.get("catches"), []).append(w)
             seen_want = collections.Counter()
-            for ch in manifest.get("challenges", []):
+            for ch in safe_challenges:
                 if _trial_result_entry(card, ch):
                     continue
                 cid = ch.get("id") if isinstance(ch, dict) else None
@@ -2125,7 +2260,10 @@ def main(argv=None):
         trial_card = _verify_trial_card(a.manifest, manifest, a.head)
         trial = _is_trial_card(trial_card)
         run_only = _is_run_only_trial(trial_card)
-        for p in ([] if run_only else manifest.get("patches", [])):
+        manifest_patches = manifest.get("patches") if isinstance(manifest.get("patches"), list) else []
+        if "patches" in manifest and not isinstance(manifest.get("patches"), list):
+            errors.append("check.json: patches 必须是列表")
+        for p in ([] if run_only else manifest_patches):
             if not isinstance(p, dict) or not p.get("id") or not p.get("cases") or not p.get("assertion"):
                 errors.append("manifest: 补丁缺 id、用例或断言原文")
                 continue
