@@ -159,7 +159,7 @@ def _bad_py_calls(src, old_test_classes=None):
                 full = _py_call_name(x)
                 if full == "sys.modules":
                     return True
-                if is_hook(x.attr) or x.attr in class_names:
+                if x.attr in class_names:
                     return True
             elif isinstance(x, ast.Constant) and isinstance(x.value, str):
                 val = x.value

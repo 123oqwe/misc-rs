@@ -325,6 +325,10 @@ class GuardsLeftChecks(unittest.TestCase):
         changed = both.replace("assert_eq!(got(), 5);", "assert_eq!(got(), 6);")
         out = g(two, changed, (), False, False, False, path="crates/a/tests/x.rs")
         self.assertTrue(any("assertion changed or removed" in x for x in out), out)
+        replaced_old = "mod a {\n    #[test]\n    fn t() { assert_eq!(got(), 1); }\n}\n"
+        replaced_new = "mod a {\n}\nmod m {\n    #[test]\n    fn t() { assert_eq!(got(), 2); }\n}\n"
+        self.assertEqual(g(replaced_old, replaced_new, ("t",), False, False, False,
+                           path="crates/a/tests/x.rs"), [])
         old2 = ("mod a {\n    const N: u32 = 1;\n    #[test]\n    fn t() { assert_eq!(got(), N); }\n}\n")
         new2 = ("mod a {\n    use super::m::N;\n    #[test]\n    fn t() { assert_eq!(got(), N); }\n}\n"
                 "mod m {\n    pub const N: u32 = 2;\n}\nmod z {\n    const N: u32 = 1;\n}\n")
@@ -336,6 +340,9 @@ class GuardsLeftChecks(unittest.TestCase):
         alias = ("def main():\n    import sys as s\n    def stop():\n"
                  "        s.exit(0)\n    stop()\nmain()\ndef test_a():\n    assert True\n")
         self.assertTrue(sw("tools/tests/x.py", alias))
+        cyclic = ("import unittest.mock as mock\nmock = mock.Mock()\n"
+                  "def test_a():\n    assert True\n")
+        self.assertFalse(sw("tools/tests/x.py", cyclic))
         nested_skip = ("def test_a():\n    import pytest as pt\n"
                        "    def helper():\n        pt.skip('x')\n    helper()\n")
         self.assertTrue(sw("tools/tests/x.py", nested_skip))
@@ -379,7 +386,7 @@ class GuardsLeftChecks(unittest.TestCase):
         self.assertTrue(M["_late_py"](inherited, inherited + inh_add, set(), False, True))
         normal = base + ("\nclass New(unittest.TestCase):\n    def test_z(self):\n"
                          "        setattr(o, 'v', 1)\n        mock.patch('os.getcwd')\n"
-                         "        client.patch('/x')\n")
+                         "        client.patch('/x')\n        self.assertEqual(1, 1)\n")
         self.assertEqual(M["_late_py"](base, normal, set(), False, True), [])
         for body in ("mock.patch('fixture.T.test_a', replacement).start()",
                      "mock.patch.multiple(T, test_a=replacement).start()",

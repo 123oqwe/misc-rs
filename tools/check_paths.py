@@ -468,11 +468,15 @@ def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回�
         root, _, rest = text_n.partition(".")
         bases = alias.get(root, {root})
         return {b + "." + rest if rest else b for b in bases}
-    changed = True
-    while changed:
+    changed, rounds = True, 0
+    while changed and rounds < 20:
         changed = False
+        rounds += 1
         for n in ast.walk(tree):
             if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
+                rhs = ast.unparse(n.value)
+                if rhs.partition(".")[0] == n.targets[0].id:
+                    continue
                 vals = {v for v in resolve(n.value) if v.split(".")[0] in roots}
                 if vals and add_alias(n.targets[0].id, vals):
                     changed = True
@@ -1058,7 +1062,7 @@ def _new_test_cfg_issues(al, ranges_new, old_names, spans, added):
     return issues
 
 
-def _moved_test_assertion_issues(bl, al, ob, nb, mods_old, mods_new):
+def _moved_test_assertion_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs=()):
     issues = []
     def seg_stmts(seg_lines):
         prepared = []
@@ -1077,6 +1081,8 @@ def _moved_test_assertion_issues(bl, al, ob, nb, mods_old, mods_new):
         return out
     oldb, newb = blocks(ob, bl, mods_old), blocks(nb, al, mods_new)
     for name, old_segs in oldb.items():
+        if name in allow_funcs:
+            continue
         new_segs = newb.get(name, [])
         old_places = {p for p, _, _ in old_segs}
         new_places = {p for p, _, _ in new_segs}
@@ -1275,7 +1281,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             if lost(top, fn, _lit_key(line), mine):
                 issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
         issues += _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaffold)
-        issues += _moved_test_assertion_issues(bl, al, ob, nb, mods_old, mods_new)
+        issues += _moved_test_assertion_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs)
     old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs
                     for _, _, tested in segs if tested)
     new_attrs = sum(bool(re.match(r"\s*#\[(?:tokio::)?test\b", l)) for l in al)
