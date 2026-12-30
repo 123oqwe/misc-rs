@@ -1888,7 +1888,7 @@ def _moved_assertion_extra(bl, al, ob, nb, mods_old, mods_new, allow_funcs=()):
             m = re.match(r"^\s*(?:pub\s+)?(?:async\s+)?fn\s+\w+[^{]*(\{.*)$", line)
             prepared.append(" " * line.find("{") + m.group(1) if m and "{" in line else line)
         return collections.Counter(norm_stmt(s) for _, s in _assert_stmts(prepared))
-    def blocks(blocks_map, lines, mods):
+    def blocks(blocks_map, mods):
         out = collections.defaultdict(list)
         for name, segs in blocks_map.items():
             for start, seg_lines, tested in segs:
@@ -1897,7 +1897,7 @@ def _moved_assertion_extra(bl, al, ob, nb, mods_old, mods_new, allow_funcs=()):
                 stmts = seg_stmts(seg_lines)
                 out[name].append((mods[start][0], start, stmts))
         return out
-    oldb, newb = blocks(ob, bl, mods_old), blocks(nb, al, mods_new)
+    oldb, newb = blocks(ob, mods_old), blocks(nb, mods_new)
     for name, old_segs in oldb.items():
         if name in allow_funcs:
             continue
@@ -1922,8 +1922,8 @@ def _moved_assertion_extra(bl, al, ob, nb, mods_old, mods_new, allow_funcs=()):
                     issues.append(f"line {s + 1}: assertion changed or removed")
     return issues
 
-def _growth_issues_more(before, after, allow_funcs=(), allow_ignore=False, pythonish=False,
-                        strict_new=False, path="", skeleton=False, scaffold=()):
+def _growth_issues_more(before, after, allow_funcs=(), pythonish=False,
+                        path="", skeleton=False, scaffold=()):
     issues = []
     if path.endswith(".sh") and not pythonish and not before:
         al = after.splitlines()
@@ -2024,8 +2024,8 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                   strict_new=False, path="", skeleton=False, scaffold=()):
     base = _growth_issues_base(before, after, allow_funcs, allow_ignore, pythonish,
                                strict_new, path, skeleton, scaffold)
-    more = _growth_issues_more(before, after, allow_funcs, allow_ignore, pythonish,
-                               strict_new, path, skeleton, scaffold)
+    more = _growth_issues_more(before, after, allow_funcs, pythonish,
+                               path, skeleton, scaffold)
     seen = set(base)
     return base + [x for x in more if x not in seen]
 

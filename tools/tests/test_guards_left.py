@@ -7,7 +7,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import types
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -222,9 +221,9 @@ class GuardsLeftChecks(unittest.TestCase):
         nested = ("\nclass B(unittest.TestCase):\n    def test_new(self):\n"
                   "        def test_a():\n            setattr(T, 'test_a', None)\n"
                   "        test_a()\n")
-        M["_bad_py_calls"](old + nested, {"T"})
-        self.assertIn(("B.", "test_new"), M["_bad_py_calls"](old + nested, {"T"}))
-        self.assertNotIn(("B.", "test_a"), M["_bad_py_calls"](old + nested, {"T"}))
+        M["_bad_py_calls"](old + nested)
+        self.assertIn(("B.", "test_new"), M["_bad_py_calls"](old + nested))
+        self.assertNotIn(("B.", "test_a"), M["_bad_py_calls"](old + nested))
         safe = old + ("\nclass B(unittest.TestCase):\n    def test_new(self):\n"
                       "        def test_a():\n            return 1\n"
                       "        self.assertEqual(test_a(), 1)\n")
@@ -396,10 +395,9 @@ class GuardsLeftChecks(unittest.TestCase):
             "\nclass B(unittest.TestCase):\n    x = setattr(T, 'test_a', lambda self: None)\n"
             "    def test_z(self):\n        pass\n",
         ):
-            self.assertTrue(M["_bad_py_calls"](base + addition, {"T"}))
+            self.assertTrue(M["_bad_py_calls"](base + addition))
         inherited = ("import unittest\nclass Base(unittest.TestCase):\n    def test_a(self):\n"
                      "        self.assertEqual(1, 1)\nclass T(Base, unittest.TestCase):\n    pass\n")
-        self.assertIn("T", M["_old_test_classes"](inherited))
         inh_add = ("\nclass T(Base, unittest.TestCase):\n    def test_0(self):\n"
                    "        setattr(T, 'test_a', lambda self: None)\n")
         self.assertTrue(M["_late_py"](inherited, inherited + inh_add, set(), False, True))

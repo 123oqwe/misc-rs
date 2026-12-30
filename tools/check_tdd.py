@@ -3,7 +3,6 @@
 import argparse
 import ast
 import builtins
-import collections
 import difflib
 import fnmatch
 import json
@@ -100,35 +99,8 @@ def _py_call_name(n):
         return f"{base}.{n.attr}" if base else n.attr
     return ""
 
-def _old_test_classes(src):
-    try:
-        tree = ast.parse(src)
-    except (SyntaxError, ValueError):
-        return set()
-    classes = [n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)]
-    by_name = collections.defaultdict(list)
-    for n in classes:
-        by_name[n.name].append(n)
-    memo = {}
-    def has_tests(cls, seen):
-        if id(cls) in memo:
-            return memo[id(cls)]
-        if any(isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)) and m.name.startswith("test_")
-               for m in cls.body):
-            memo[id(cls)] = True
-            return True
-        for base in cls.bases:
-            bn = _py_call_name(base).split(".")[-1]
-            if bn in by_name and bn not in seen:
-                if any(has_tests(x, seen | {cls.name}) for x in by_name[bn]):
-                    memo[id(cls)] = True
-                    return True
-        memo[id(cls)] = False
-        return False
-    return {n.name for n in classes if has_tests(n, set())}
-
-# 长：#485 回到主干严格程度；只留 #482 第 9 条：只记顶层/类里的方法，里层函数不记到方法头上
-def _bad_py_calls(src, old_test_classes=None):
+# 只记顶层/类里的方法，里层函数不记到方法头上
+def _bad_py_calls(src):
     try:
         tree = ast.parse(src)
     except (SyntaxError, ValueError):
@@ -158,7 +130,7 @@ def _late_py(before, after, mine, scaffold, add):  # 开始写实现以后，这
         old, new = _py_names(before), _py_names(after)
     except (SyntaxError, ValueError):
         return ["解析不了"]
-    bad_calls = _bad_py_calls(after, _old_test_classes(before))
+    bad_calls = _bad_py_calls(after)
     bad = []
     for key in sorted(set(old) | set(new), key=str):
         (scope, name), was, now = key, old.get(key, []), new.get(key, [])
