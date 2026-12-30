@@ -5,7 +5,7 @@
 
 #[cfg(feature = "testkit")]
 mod testkit_impl {
-    use std::collections::{BTreeSet, HashMap, HashSet};
+    use std::collections::{BTreeMap, HashMap, HashSet};
     use std::io::Write;
     use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe, Location};
     use std::path::PathBuf;
@@ -397,9 +397,9 @@ mod testkit_impl {
             .and_then(|text| text.trim().parse::<u64>().ok())
     }
 
-    fn deadlines() -> &'static Mutex<BTreeSet<u64>> {
-        static SET: OnceLock<Mutex<BTreeSet<u64>>> = OnceLock::new();
-        SET.get_or_init(|| Mutex::new(BTreeSet::new()))
+    fn deadlines() -> &'static Mutex<BTreeMap<u64, usize>> {
+        static SET: OnceLock<Mutex<BTreeMap<u64, usize>>> = OnceLock::new();
+        SET.get_or_init(|| Mutex::new(BTreeMap::new()))
     }
 
     struct DeadlineGuard {
@@ -410,8 +410,13 @@ mod testkit_impl {
     impl Drop for DeadlineGuard {
         fn drop(&mut self) {
             {
-                let mut set = deadlines().lock().unwrap_or_else(|e| e.into_inner());
-                set.remove(&self.deadline);
+                let mut map = deadlines().lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(count) = map.get_mut(&self.deadline) {
+                    *count -= 1;
+                    if *count == 0 {
+                        map.remove(&self.deadline);
+                    }
+                }
             }
             write_next(&self.clock_file);
         }
@@ -419,8 +424,8 @@ mod testkit_impl {
 
     fn write_next(clock_file: &std::path::Path) {
         let next = PathBuf::from(format!("{}.next", clock_file.display()));
-        let set = deadlines().lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(first) = set.iter().next() {
+        let map = deadlines().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(first) = map.keys().next() {
             let _ = std::fs::write(next, first.to_string());
         } else {
             let _ = std::fs::remove_file(next);
@@ -429,10 +434,11 @@ mod testkit_impl {
 
     pub async fn wait_until_impl(clock: &dyn Clock, until_ms: u64) {
         if let Some(path) = clock_path() {
-            deadlines()
+            *deadlines()
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .insert(until_ms);
+                .entry(until_ms)
+                .or_insert(0) += 1;
             let _guard = DeadlineGuard {
                 deadline: until_ms,
                 clock_file: path.clone(),

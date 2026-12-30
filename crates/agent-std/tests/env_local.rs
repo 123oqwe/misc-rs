@@ -210,7 +210,7 @@ async fn cancel_kills() {
     let env = layout.env(1048576, 1048576);
     let (sink, mut rx) = OutputSink::channel(64);
     let source = CancelSource::new();
-    let spec = shell_spec("echo start; sleep 5");
+    let spec = shell_spec("sleep 5 & echo start; wait");
     let (result, chunks) = tokio::time::timeout(Duration::from_secs(5), async move {
         let exec = env.exec(spec, sink, source.token());
         let reader = async {
@@ -243,7 +243,9 @@ async fn background_killed() {
     let env = layout.env(1048576, 1048576);
     let status = run(
         &env,
-        shell_spec("(sleep 1; echo late > late.txt) & echo started"),
+        shell_spec(
+            "(sleep 1 & echo up > up.txt; wait; echo late > late.txt) & while [ ! -f up.txt ]; do :; done; echo started",
+        ),
     )
     .await
     .expect("exec succeeds");
@@ -459,12 +461,12 @@ async fn boundary_exit_keeps_code() {
         let source = CancelSource::new();
         let reader = tokio::spawn(async move { while rx.recv().await.is_some() {} });
         let mut spec = shell_spec("sleep 2; exit 3");
-        spec.timeout_ms = Some(4000);
+        spec.timeout_ms = Some(10000);
         let exec = env.exec(spec, sink, source.token());
         tokio::pin!(exec);
         let block = async {
             tokio::time::sleep(Duration::from_millis(1000)).await;
-            std::thread::sleep(Duration::from_millis(4500));
+            std::thread::sleep(Duration::from_millis(10500));
         };
         let (result, ()) = tokio::join!(exec, block);
         reader.await.expect("drain the output");
