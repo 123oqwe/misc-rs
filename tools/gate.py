@@ -2210,7 +2210,7 @@ def _ev_step1(root, stage_dir, stage, candidate, ctx):
         not_run_entries = []
         scene_pass = True
         if scene_info is not None:
-            real_set = scene_info.get("real_model", {}).get(sysname, set())
+            real_set = scene_info.get("real_model", {}).get(sysname, set()); outer_mod = runpy.run_path(str(pathlib.Path(__file__).resolve().with_name("outer.py")))
             for sid in sorted({sid for sid, _fn in scene_info["due"].get(sysname, [])}):
                 fns = sorted({fn for s, fn in scene_info["due"].get(sysname, []) if s == sid})
                 states = []
@@ -2222,7 +2222,7 @@ def _ev_step1(root, stage_dir, stage, candidate, ctx):
                         pending_gate.append((sid, fn, where))
                         continue
                     state = None
-                    if (sid, fn) in real_set and (bs := runpy.run_path(str(pathlib.Path(__file__).resolve().with_name("outer.py")))["batch_real_state"](root, stage, candidate, fn)) in ("pass", "fail"): state = bs
+                    if (sid, fn) in real_set and (bs := outer_mod["batch_real_state"](root, stage, candidate, fn)) in ("pass", "fail"): state = bs
                     if state is None and not where.startswith("batch:"):
                         paths = cm.get("tests") or []
                         py_paths = [p for p in paths if p.endswith(".py")] or None

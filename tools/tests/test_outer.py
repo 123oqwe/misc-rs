@@ -2923,6 +2923,9 @@ class X49Round3Checks(unittest.TestCase):
         shell = nightly.replace('defaults:\n  run:\n    shell: bash', 'defaults:\n  run:\n    shell: bash {0}', 1)
         self.assertNotEqual(shell, nightly)
         self.assertGreater(len(mod["provenance_errors"](shell, release)), len(orig))
+        job_coe = nightly.replace('  explore:\n', '  explore:\n    continue-on-error: true\n', 1)
+        self.assertNotEqual(job_coe, nightly)
+        self.assertGreater(len(mod["provenance_errors"](job_coe, release)), len(orig))
 
 
     def test_batch_real_state_reads_batch_evidence(self):
@@ -2945,6 +2948,67 @@ class X49Round3Checks(unittest.TestCase):
             self.assertEqual(mod["batch_real_state"](root, "2A", c, "x"), "fail")
             rows("real.jsonl", [{"commit": c, "result": "pass"}])
             self.assertIsNone(mod["batch_real_state"](root, "2A", c, "x"))
+
+
+    def test_jobs_push_requires_ref_and_release_ref_skips_block_status(self):
+        mod = _load(GATE)
+        ci = (REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        table = mod["route_table"](ci, "push", False, {}, ref="refs/heads/release/1.0")
+        self.assertFalse(table["block-status"]["runs"])
+        self.assertTrue(mod["route_table"](ci, "push", False, {}, ref="refs/heads/main")["block-status"]["runs"])
+        with tempfile.TemporaryDirectory() as tmp:
+            d = pathlib.Path(tmp)
+            (d / "results.json").write_text(json.dumps({"sha": "a" * 40, "jobs": {}}), encoding="utf-8")
+            env = dict(os.environ); env.pop("GITHUB_REF", None)
+            r = subprocess.run([sys.executable, "-I", str(GATE), "jobs", "--ci", str(REPO / ".github/workflows/ci.yml"),
+                                "--event", "push", "--os", "false", "--sha", "a" * 40, "--results", str(d / "results.json")],
+                               capture_output=True, text=True, env=env)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("推送要写 --ref", r.stdout + r.stderr)
+            r2 = subprocess.run([sys.executable, "-I", str(GATE), "jobs", "--ci", str(REPO / ".github/workflows/ci.yml"),
+                                 "--event", "push", "--os", "false", "--sha", "a" * 40, "--results", str(d / "results.json"),
+                                 "--ref", "refs/heads/release/1.0"], capture_output=True, text=True, env=env)
+            self.assertNotIn("block-status: 条件误跳", r2.stdout + r2.stderr)
+
+    def test_batch_real_evidence_drives_gate_stage(self):
+        tc = _load(TOOLS / "tests" / "test_checks.py")
+        h = object.__new__(tc["X56BatchGateChecks"])
+        def run2(rows, readme=None):
+            with tempfile.TemporaryDirectory() as tmp:
+                info = h._build_raw_stage(tmp, "1")
+                root, sd, sha = info["root"], info["stage_dir"], info["sha"]
+                (root / "tools").mkdir(parents=True, exist_ok=True)
+                (root / "tools/outer.py").write_text((TOOLS / "outer.py").read_text(encoding="utf-8"), encoding="utf-8")
+                (root / "docs/tasks/_p15-scenes.json").write_text(json.dumps({"scenes": [
+                    {"id": "R1", "batch": "1", "cases": ["P15-X99/one_real"]}]}), encoding="utf-8")
+                fp = root / "docs/tasks/p15-1-cross.json"
+                doc = {"tasks": []}
+                if fp.is_file():
+                    doc = json.loads(fp.read_text(encoding="utf-8"))
+                doc.setdefault("tasks", []).append({"id": "P15-X99", "stage": "1", "cases": [{"name": "one_real", "where": "batch:1", "os": ["linux", "macos", "windows"]}]})
+                fp.write_text(json.dumps(doc), encoding="utf-8")
+                if readme is not None:
+                    (root / "README.md").write_text(readme, encoding="utf-8")
+                (sd / "real.jsonl").write_text("\n".join(json.dumps(dict(x, commit=sha) if x.get("commit") == "C" else x) for x in rows) + "\n", encoding="utf-8")
+                h._refresh_raw_artifacts(info)
+                proc = h._run_stage(info, "1")
+                return proc.returncode, h._out(proc)
+        rc, out = run2([{"commit": "C", "case": "one_real", "result": "pass"}])
+        self.assertEqual(rc, 0, out)
+        rc, out = run2([{"commit": "C", "case": "one_real", "result": "fail"}])
+        self.assertEqual(rc, 1, out)
+        rc, out = run2([{"commit": "C", "case": "one_real", "result": "not run"}], "Not checked with real models: one_real\n")
+        self.assertEqual(rc, 0, out)
+        rc, out = run2([{"commit": "C", "case": "one_real", "result": "not run"}])
+        self.assertEqual(rc, 1, out); self.assertIn("not disclosed in README", out)
+        rc, out = run2([{"commit": "OTHER", "case": "one_real", "result": "pass"}])
+        self.assertEqual(rc, 1, out); self.assertIn("not disclosed in README", out)
+        rc, out = run2([{"commit": "C", "case": "one_real", "result": "pass"}, {"commit": "C", "case": "one_real", "result": "fail"}])
+        self.assertEqual(rc, 1, out)
+        rc, out = run2([{"commit": "C", "result": "pass"}])
+        self.assertEqual(rc, 1, out); self.assertIn("not disclosed in README", out)
+        rc, out = run2([{"commit": "C", "case": "one_real", "result": "pass", "runs": ["pass", "not run"]}])
+        self.assertNotEqual(rc, 0, out)
 
 if __name__ == "__main__":
     unittest.main()
