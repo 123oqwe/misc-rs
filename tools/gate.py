@@ -754,7 +754,7 @@ def provenance_errors(nightly_text, release_text):
                     errors.append(f"nightly.yml: {key} 的全套测试步骤带了 if: 只在一个系统上跑")
                     continue
                 if any("OA_SUITE_RED=yes" in l for l in step):
-                    guard = next((st for st in steps[si + 1:] if any('[ "${OA_SUITE_RED:-no}" = no ]' in l for l in st)), None)
+                    guard = next((st for st in steps[si + 1:] if any(l.strip() in ('[ "${OA_SUITE_RED:-no}" = no ]', '- run: [ "${OA_SUITE_RED:-no}" = no ]', 'run: [ "${OA_SUITE_RED:-no}" = no ]') for l in st)), None)
                     if guard is None or any(re.match(r"^\s*(?:-\s+)?(?:if:|continue-on-error:\s*true)", l) for l in guard):
                         errors.append(f"nightly.yml: {key} 的全套失败后没有无条件的判红步骤")
         for platform in required:
