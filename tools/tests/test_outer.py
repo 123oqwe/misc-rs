@@ -3059,8 +3059,10 @@ class X49Round3Checks(unittest.TestCase):
             p = root / "t.py"; p.write_text("def test_many(x): pass\n", encoding="utf-8")
             cases = [
                 ("6 passed", [sys.executable, "-I", "-c", "print('====== 6 passed in 0.01s ======')"], "passed"),
+                ("warning", [sys.executable, "-I", "-c", "print('====== 1 passed, 1 warning in 0.01s ======')"], "passed"),
                 ("skipped", [sys.executable, "-I", "-c", "print('====== 1 passed, 1 skipped in 0.01s ======')"], "failed"),
                 ("xfailed", [sys.executable, "-I", "-c", "print('====== 1 passed, 1 xfailed in 0.01s ======')"], "failed"),
+                ("xpassed", [sys.executable, "-I", "-c", "print('====== 1 passed, 1 xpassed in 0.01s ======')"], "failed"),
                 ("failed", [sys.executable, "-I", "-c", "print('====== 1 failed in 0.01s ======'); raise SystemExit(1)"], "failed"),
             ]
             try:
@@ -3070,6 +3072,55 @@ class X49Round3Checks(unittest.TestCase):
                     self.assertEqual(res["status"], status, label + ": " + res.get("output", ""))
             finally:
                 mod["python_cmd"] = orig
+
+
+    def test_uncovered_cross_marks_export_and_report_red(self):
+        mod = _load(OUTER)
+        with tempfile.TemporaryDirectory() as tmp:
+            h = OuterCrossCases20To30("test_own_tests_do_not_count_as_a_crossing")
+            src = {"crates/agent-runner/src/db/end.rs": "fn x() { budget::close(1); }\n",
+                   "crates/agent-runner/src/budget/close.rs": 'pub fn close(n: i32) {\n    mark!("budget::close");\n    let _ = n;\n}\n'}
+            cards = outer_cards() + [mkcard("P15-R01", stage="1", owns=["crates/agent-runner/src/db/end.rs"]),
+                                      mkcard("P15-L03", stage="1", owns=["crates/agent-runner/src/budget/close.rs"])]
+            root = h.scan_repo(tmp, src, entries=[entry("a", card="P15-X07", by=["P15-R01", "P15-L03"])],
+                               cards=cards, merged=["P15-R01", "P15-L03", "P15-X07"])
+            write_results(root, "target/outer/results-linux.json", results(root, [{"name": "a", "status": "passed", "output": ""}]))
+            seam_file(root, "a", ["fn budget::close real crates/agent-runner/src/budget/close.rs:2"] * 30)
+            r = run_outer(root, "gate", "--results", str(root / "target/outer/results-linux.json"), "--seam-log", str(root / "target/seam"))
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertNotIn("加 mark!", r.stdout + r.stderr)
+            export = root / "target/outer/outer-results-linux.json"
+            data = json.loads(export.read_text(encoding="utf-8"))
+            self.assertTrue(all(t.get("status") != "passed" for t in data.get("tests") or []), data)
+            rpt = run_outer(root, "report", "--dry-run", "--results", str(export))
+            rout = rpt.stdout + rpt.stderr
+            self.assertIn("block/books-1 pending", rout)
+            self.assertNotIn("block/books-1 success", rout)
+
+
+    def test_waiting_check_unrun_results_are_red(self):
+        g = _load(OUTER); h = OuterCrossCases20To30("test_own_tests_do_not_count_as_a_crossing")
+        def go(rows, want, body=False):
+            with tempfile.TemporaryDirectory() as tmp:
+                cards = outer_cards() + [mkcard("P15-R01", stage="1", owns=["crates/agent-runner/src/db/end.rs"]),
+                                          mkcard("P15-L03", stage="1", owns=["crates/agent-runner/src/budget/close.rs"])]
+                src = {"crates/agent-runner/src/db/end.rs": "fn x() {}\n",
+                       "crates/agent-runner/src/budget/close.rs": "pub fn close(n: i32) { let _ = n; }\n"}
+                root = h.scan_repo(tmp, src, entries=[entry("a", card="P15-X07", by=["P15-R01", "P15-L03"])],
+                                   cards=cards, merged=["P15-R01", "P15-X07"])
+                write_results(root, "target/outer/results-linux.json", results(root, rows))
+                seam_file(root, "a", [])
+                if body:
+                    (root / "crates/agent-runner/tests").mkdir(parents=True, exist_ok=True)
+                    (root / "crates/agent-runner/tests/a.rs").write_text("#[test]\nfn a() { assert!(false); }\n", encoding="utf-8")
+                r = run_outer(root, "gate", "--results", str(root / "target/outer/results-linux.json"), "--seam-log", str(root / "target/seam"))
+                self.assertEqual(r.returncode == 0, want, r.stdout + r.stderr)
+        go([{"name": "a", "status": "failed", "output": "panicked at crates/x.rs: not yet: P15-L03"}], True)
+        go([{"name": "a", "status": "failed", "output": "assertion `left == right` failed", "assertion": True}], True)
+        go([], False)
+        go([{"name": "a", "status": "timeout", "output": ""}], False)
+        go([{"name": "a", "status": "passed", "output": "skipped: no docker"}], False)
+        go([{"name": "b", "status": "passed", "output": ""}], False, True)
 
 if __name__ == "__main__":
     unittest.main()
