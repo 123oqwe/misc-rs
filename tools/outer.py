@@ -1142,7 +1142,7 @@ def run_python_test(root, path, cls, func, system, name=None):
         err = r.stderr or ""
         selected_ran = bool(re.search(r"(?m)^Ran 1 test in ", err)) and bool(re.search(r"(?m)^OK\s*$", err))
     else:
-        selected_ran = bool(re.search(r"(?m)^\s*1 passed(?:\s|$)", (r.stdout or "") + "\n"))
+        selected_ran = bool(re.search(r"(?m)(?:^|=+\s*)1 passed(?:\s|$)", (r.stdout or "") + "\n"))
     ok = r.returncode == 0 and not no_tests and not skipped and selected_ran
     return {"name": name or func, "status": "passed" if ok else "failed", "output": out}, None
 def _file_has_via_async(root, rel, target):
