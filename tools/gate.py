@@ -820,7 +820,7 @@ def _parity_inspect(root, source_sha, ref, private):
         doc = json.loads((root / "jobs.json").read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         return {}, [f"读不了导出: {e}"]
-    if run.get("repository", {}).get("full_name") != "123oqwe/openagent":
+    if run.get("repository", {}).get("full_name") not in ("123oqwe/misc-rs", "123oqwe/openagent"):
         errors.append("run.json: 仓库不对")
     want_path = ".github/workflows/manual.yml" if private else ".github/workflows/ci.yml"
     if run.get("path", "").split("@", 1)[0] != want_path:

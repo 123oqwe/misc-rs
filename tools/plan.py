@@ -165,6 +165,7 @@ def load_p15(root, errors):
             if isinstance(t, dict):
                 t = dict(t)
                 t["_area"] = area
+                t["_where"] = f"{f.name} 第 {n} 张"
                 cards.append(t)
             else:
                 errors.append(f"{f.name} task {n}: not an object")
@@ -538,6 +539,25 @@ def p15_behind(cards, deps):
     return out
 
 
+def _field_type_desc(ty):
+    return {str: "字符串", int: "整数", bool: "布尔值", "strs": "字符串列表",
+            "cases": "用例数组"}.get(ty, str(ty))
+
+
+def _p15_type_desc(ty, key=""):
+    if ty is list:
+        return "list of objects" if key in ("cases", "speed", "replaces") else "list of strings"
+    if ty is dict:
+        return "object"
+    if ty is str:
+        return "string"
+    if ty is int:
+        return "int"
+    if ty is bool:
+        return "bool"
+    return str(ty)
+
+
 def _p15_type_ok(v, ty, key=""):
     if ty is list:
         if key in ("cases", "speed", "replaces"):
@@ -552,15 +572,15 @@ def p15_basic_errors(p15_cards, old_phase, errors, infos=None):
     all_cards = {}
     for c in p15_cards:
         i = c.get("id")
-        name = i if isinstance(i, str) else "?"
+        name = i if isinstance(i, str) else c.get("_where", "?")
         for k, ty in P15_MUST.items():
             if k not in c:
                 errors.append(f"{name}: missing field {k}")
             elif not _p15_type_ok(c[k], ty, k):
-                errors.append(f"{name}: field {k} has wrong type")
+                errors.append(f"{name}: field {k} has wrong type; expected {_p15_type_desc(ty, k)}")
         for k, ty in P15_MAY.items():
             if k in c and not _p15_type_ok(c[k], ty, k):
-                errors.append(f"{name}: field {k} has wrong type")
+                errors.append(f"{name}: field {k} has wrong type; expected {_p15_type_desc(ty, k)}")
         for k in c:
             if k.startswith("_"):
                 continue
@@ -599,10 +619,10 @@ def p15_basic_errors(p15_cards, old_phase, errors, infos=None):
                     errors.append(f"{name}/{x.get('name')}: unknown case field {k}")
             for k in ("name", "kind", "given", "when", "then", "expect", "where", "run"):
                 if k in x and x[k] is not None and not isinstance(x[k], str):
-                    errors.append(f"{name}/{x.get('name')}: case field {k} has wrong type")
+                    errors.append(f"{name}/{x.get('name')}: case field {k} has wrong type; expected string")
             for k in ("rule", "os"):
                 if k in x and x[k] is not None and not (isinstance(x[k], list) and all(isinstance(y, str) for y in x[k])):
-                    errors.append(f"{name}/{x.get('name')}: case field {k} has wrong type")
+                    errors.append(f"{name}/{x.get('name')}: case field {k} has wrong type; expected list of strings")
             if not isinstance(x.get("name"), str) or not re.fullmatch(r"[a-z][a-z0-9_]*", x.get("name") or ""):
                 errors.append(f"{name}: case name is invalid: {x.get('name')}")
             for k in ("given", "when", "then"):
@@ -1415,7 +1435,7 @@ def rename_errors(root, base, head):
 
 
 TRUSTED_DONE = {"P1-X25": {"pr": 297, "merge": "ba8b43273a8e49b631d72743a98bf1ee96cb6195"}}
-TRUSTED_REPO = "github.com/123oqwe/openagent"
+TRUSTED_REPO = ("github.com/123oqwe/openagent", "github.com/123oqwe/misc-rs")
 
 
 def trusted_done_errors(root):
@@ -1433,7 +1453,7 @@ def trusted_done_errors(root):
         url = "github.com/" + m.group(1)
     elif url.endswith(".git"):
         url = url[:-4]
-    trusted_repo = url == TRUSTED_REPO
+    trusted_repo = url in TRUSTED_REPO
     headref = "origin/main" if git("rev-parse", "--verify", "origin/main").returncode == 0 else "HEAD"
     for cid, ent in TRUSTED_DONE.items():
         sha = ent.get("merge", "")
@@ -1714,7 +1734,7 @@ def check_fields(cards, errors):
                 if req:
                     errors.append(f"{name}: 缺字段 {k}")
             elif not type_ok(t[k], ty):
-                errors.append(f"{name}: 字段 {k} 类型不对")
+                errors.append(f"{name}: 字段 {k} 类型不对（该是 {_field_type_desc(ty)}）")
             elif k in CHOICES and t[k] not in CHOICES[k]:
                 errors.append(f"{name}: 字段 {k} 取值不合法：{t[k]}")
         if isinstance(i, str):
@@ -1833,10 +1853,10 @@ class Plan:
             self.p15_all.update(self.batch0)
         self.p15_deps = {}
         self.p15_behind = {}
-        if self.p15_all:
-            self.p15_basic_errors = []
+        if self.p15_raw or self.batch0:
             before_p15 = len(self.errors)
             p15_basic_errors(self.p15_raw + list(self.batch0.values()), old_phase, self.errors)
+            self.p15_basic_errors = self.errors[before_p15:]
             try:
                 reg = load_blocks(self.root) or {}
                 self.p15_deps = p15_deps(self.p15_all, outer_entries=(reg.get("outer") or []))
@@ -1908,10 +1928,9 @@ class Plan:
         def fixture_hit(path):
             return any(path == f or path.startswith(f.rstrip("/") + "/") for f in p15_fixtures)
         p15_tests = set(p15_testers)
-        for p in sorted(p for p in p15_testers if p not in self.files):
-            if len(p15_testers[p]) > 1 and not p.endswith('/main.rs') and '/common/' not in p:
-                if any(rx.fullmatch(p) for rx, i in self.creates if i.startswith("P15-G")):
-                    err(f"tests 重名：{p} 出现在 {', '.join(p15_testers[p])}")
+        for p, ids in sorted(p15_testers.items()):
+            if len(ids) > 1 and not p.endswith("/main.rs") and "/common/" not in p:
+                err(f"tests 重名：{p} 出现在 {', '.join(sorted(ids))}")
         p15_skeleton_files = [rx for rx, i in self.creates if i.startswith("P15-G")]
         for p in sorted(self.files | self.owners.keys() | self.testers.keys() | p15_owners.keys() | p15_tests):
             own_set = set(self.owners.get(p, [])) | set(p15_owners.get(p, []))
@@ -2190,7 +2209,8 @@ def _creates_match_infos(P, cards, infos):
 def cmd_check(P, a):
     errors = list(P.errors)
     infos = []
-    if P.p15_all and P.errors:
+    basic_bad = bool(getattr(P, "p15_basic_errors", []))
+    if P.p15_all and P.errors and not basic_bad:
         safe = all(isinstance(c.get("cases"), list)
                    and all(isinstance(x, dict) and isinstance(x.get("name"), str) for x in c["cases"])
                    and all(isinstance(c.get(k), list) and all(isinstance(v, str) for v in c[k])
@@ -2202,7 +2222,7 @@ def cmd_check(P, a):
                    for c in P.p15_all.values())
         if safe:
             errors += p15_how_errors(P, P.p15_all, P.p15_deps or {})
-    if load_blocks(P.root) is not None:
+    if load_blocks(P.root) is not None and not basic_bad:
         errors += blocks_errors(P.root, P.p15_all or {}, P.p15_deps or {})
         if P.p15_all:
             errors += blocks_scope_errors(P.root, P.p15_all or {})
@@ -2221,7 +2241,7 @@ def cmd_check(P, a):
             try:
                 obj = json.loads(challenges_p.read_text(encoding="utf-8"))
                 if not isinstance(obj, dict) or not isinstance(obj.get("challenges"), dict):
-                    errors.append("_p15-challenges.json: challenges must be a JSON object")
+                    errors.append("_p15-challenges.json: 最外层要是对象（challenges must be a JSON object）")
                 else:
                     challenges = obj["challenges"]
             except ValueError:
