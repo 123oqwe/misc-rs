@@ -8758,10 +8758,18 @@ def break_module():
     return runpy.run_path(str(TOOLS / "break.py"))
 
 
-ORIGINAL_CI_NORMALIZED_SHA = "eaa297d7e80e11f094660298caaa45f2029da3ccb80f628862fb2eca036acdaa"
+ORIGINAL_CI_NORMALIZED_SHA = "fa978701332795fa8e37cd1d82c2bc7758b15a551af01e26b0952e3f171f41e0"
 
 
 class GateAndBreakChecks(unittest.TestCase):
+
+    def test_task_branch_tool_steps_all_have_gh_token(self):
+        ci = (TOOLS.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        tb = ci.split("  task-branch:", 1)[1].split("\n  model:", 1)[0]
+        for step in tb.split("\n      - "):
+            if "check_paths.py" in step or "check_tdd.py" in step:
+                self.assertIn("GH_TOKEN: ${{ github.token }}", step)
+
     def run_required(self, tmp, invariants, junit_xml):
         return ChecksTest.run_required(self, tmp, invariants, junit_xml)
 
@@ -10112,6 +10120,7 @@ class P15D27LeftChecks(unittest.TestCase):
         self.assertTrue(self._real_pick_strict(toml, lock, adr.replace("pick: crossterm 0.29.0", "pick: crossterm 0.29.00")))
         for crate, good, bad in (("unicode-segmentation", "1.14.0", "1.14.01"), ("crossterm", "0.29.0", "0.29.00"), ("unicode-width", "0.2.3", "0.2.30"), ("unicode-width", "0.2.3", "0.2.3-typo")):
             self.assertTrue(self._real_pick_strict(toml, lock, adr.replace(f"{crate} {good}", f"{crate} {bad}")))
+
 
 if __name__ == "__main__":
     unittest.main()

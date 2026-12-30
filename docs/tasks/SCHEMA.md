@@ -60,6 +60,21 @@
 - `depends_on`：由 `plan.py` 算。旧卡沿用原来的 phase 规则；1.5 按批推：普通卡等本批全部骨架卡；骨架按 `after` 写的前一批骨架等，并按批次表等前几版的门卡（2A 等批 1 门、3 等 2A 和 2B 门、4 等批 3 门、5 等批 4 门；2B 骨架只按 `after` 等 2A 骨架）；门卡等这一批其余全部的卡（`optional: true` 的除外），`fix` 只等自己 `after` 里写的。写着等外环卡的，等它的检查绿了，连 `by` 一起等；外环卡等另一张外环卡时只等那张自己（`P15-X01`、`P15-X07` 的例外）。批 1 的骨架依赖第 0 批最后一张和四张试验卡。同一版里等一张卡要说得出为什么。
 - `contract`（签名和规则原文）：旧卡由 `plan.py card <id>` 在出卡时现抄；1.5 的卡片必须手写 `contract`，`plan.py card` 原样渲染它（不会自动生成或补齐）。
 
+## 2.4 分块和外环登记（`docs/tasks/blocks.json`）
+
+`docs/tasks/blocks.json` 不写任务卡，是分块、施工片和外环检查的登记。
+
+| 字段 | 类型 | 含义 |
+|---|---|---|
+| `blocks` | 数组 | 每块 `{id, name, line, floor, does, gives, takes, cards}`；`floor` 为底、中、上三层 |
+| `pieces` | 数组 | 每片的 `{id, block, stage, cards, needs}`；同一批里下层片不直接等上层片 |
+| `no_block` | 字符串数组 | 本来不归块的卡：骨架、场景、题集，以及一期卡不查 |
+| `outer` | 数组 | 外环检查 `{name, level, block, stage, card, real, by, given, when, then, why, late?, on?}`；`level` 是 `scene`/`joint`/`eval`，`card` 是写正文的卡，`by` 是到期前必须合齐的卡，`on` 限制系统或 `nightly`/`hand` |
+| `areas` | 对象 | 每个领域能改的源文件路径，用于跨块调用核对 |
+| `tables` | 对象 | 每张表归哪个领域写，别家只读不写 |
+
+`outer` 里的 `given`/`when`/`then` 必须和 `card` 同名用例逐字一致；卡里只在 `given` 前多用一段 `〔在哪跑〕` 标在哪跑。`plan.py check` 校验块内卡归属、同批下层不等上层、`by` 不指向未知或可选卡，并保证每条检查的 `by` 不是全在更早的批。
+
 ## 3 冻结清单（`docs/tasks/frozen.json`）
 
 ```json
