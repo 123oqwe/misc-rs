@@ -34,13 +34,15 @@ from gate_ci import (J_DUE_COUNTS, JOBS_PARITY, PROGRESSIVE_ROWS, STAGES_ORDER, 
     _live_guard, _main_guarded, _has_secret_usage, _secret_names, _parse_yaml_list, _job_matrix_oses,
     UX_BY_STAGE, RESULT_LABELS, EXCLUDED_PREFIXES, EXCLUDED_FILES, B_ONLY_SCENES, REAL_EVIDENCE_FILES
 )
-from gate_plan import (JUDGE_V1_SAMPLE, _commit_of, _disclosed_suites, _due, _due_scenes, _gh_api_result, _is_pass,
-    _issue_lookup, _load_result, _meta_json_text, _meta_load, _parse_review, _read_acceptance, _repo_name,
-    _review_file_errors, _scene_due_cases, _sections_ok, _stage_index, _validate_jobs_rows, report_step_errors,
-    set_repo_override, _items_of, _gh, _gh_bytes, _REPO_OVERRIDE, _gh_api, _load_artifacts_mapping,
-    _artifact_id, _step_for_name, _task_cards, _stage_review_cards, _section_value, _field_valid,
-    _normalize_model, _model_recorded, _session_record_for, _judge_due, _validate_judge, _parse_slowdown,
-    _meta_common, _meta_raw_text, _prog_matches, _fn_matches, _raw_text_status, _not_run_disclosure
+from gate_plan import (JUDGE_V1_SAMPLE, _ca_manifest, _commit_of,
+    _disclosed_suites, _due, _due_scenes, _gh_api_result, _is_pass, _issue_lookup, _jobs_due, _load_result,
+    _meta_json_text, _meta_load, _parse_review, _progressive_due, _read_acceptance, _repo_name,
+    _review_file_errors, _scene_due_cases, _sections_ok, _stage_index, _validate_jobs, _validate_jobs_rows,
+    report_step_errors, set_repo_override, _items_of, _gh, _gh_bytes, _REPO_OVERRIDE, _gh_api,
+    _load_artifacts_mapping, _artifact_id, _step_for_name, _task_cards, _stage_review_cards,
+    _section_value, _field_valid, _normalize_model, _model_recorded, _session_record_for, _judge_due,
+    _parse_slowdown, _meta_common, _meta_raw_text, _prog_matches, _fn_matches, _raw_text_status,
+    _not_run_disclosure
 )
 from gate_release import (DRILL_FILES, _branch_contains, _ensure_commit, _gate_candidate,
     _git, _git_text, packaged_paths, tree_digest, digest_lines, _has_commit, _expected_gate_app, _accepted_status
@@ -53,19 +55,19 @@ from gate_steps1 import (_entries_state, _ev_step1, _ev_step2, _ev_step3, _ev_st
     _parse_test_log_entries, _progressive_raw_states, _step6_collect, _step7_baseline_toml, _step7_collect_runs,
     _step7_ux, _ca_marker_states, _no_mutants_messages, _verdicts_entries
 )
-from gate_result import (_stage_artifacts_map, _stage_evidence_verify, _stage_finish_check, _stage_judge_check,
-    _stage_merge_raw, _stage_real_models, _stage_report_tail, _stage_validate_steps
+from gate_result import (_stage_artifacts_map, _stage_evidence_verify, _stage_finish_check, _stage_jobs_check,
+    _stage_judge_check, _stage_merge_raw, _stage_real_models, _stage_report_tail, _stage_validate_steps,
+    _validate_judge
 )
 from gate_cli import (_build_parser, _cheap_steps_report, _dispatch_other, _expand_tokens, _last_nightly_file,
     _parse_duration_seconds, _print_errors, _record_last_segment, _record_not_run, _record_note_value,
-    _record_notes, _utc_now, outer_eval_lines, due_python_command, session_record_command,
-    _run_recorded, _last_nightly_segment
+    _record_notes, _utc_now, outer_eval_lines, due_python_command, session_record_command
 )
 
 GATE_STAGE_BY_VERSION = { (0, 2): "1", (0, 3): "2B", (0, 4): "3", (0, 5): "4", (1, 0): "A", }
 
-_BOOTSTRAP_CACHE = {}
 
+_BOOTSTRAP_CACHE = {}
 def _bootstrap_module(root):
     path = pathlib.Path(root) / "docs/proposals/p15/bootstrap.py"
     if not path.is_file():
@@ -81,7 +83,6 @@ def _bootstrap_module(root):
         mod = None
     _BOOTSTRAP_CACHE[key] = mod
     return mod
-
 def progressive_manifest(root):
     mod = _bootstrap_module(root)
     if mod is not None:
@@ -90,7 +91,6 @@ def progressive_manifest(root):
         except Exception:
             return None
     return None
-
 def job_manifest(root):
     mod = _bootstrap_module(root)
     if mod is not None:
@@ -109,153 +109,6 @@ def gate_stage_for_tag(tag):
     if (major, minor) == (1, 0):
         stage = "A" if "-" in tag else "B"
     return stage
-
-def _ca_manifest(root=None):
-    mod = _bootstrap_module(root) if root is not None else None
-    jobs = getattr(mod, "JOBS", None) if mod is not None else None
-    out = {}
-    if isinstance(jobs, dict):
-        idx = 0
-        for stage in STAGES_ORDER:
-            if stage not in jobs:
-                continue
-            for group in jobs.get(stage) or ():
-                idx += 1
-                jid = f"J{idx:02d}"
-                for token in str(group).split():
-                    if not re.fullmatch(r"CA\d{2}", token):
-                        continue
-                    first, owners = out.get(token, (stage, []))
-                    if 0 <= _stage_index(stage) < _stage_index(first):
-                        first = stage
-                    if jid not in owners:
-                        owners.append(jid)
-                    out[token] = (first, owners)
-    if not out:
-        out = {f"CA{i:02d}": ("2B", []) for i in range(1, 9)}
-    return out
-
-def _jobs_due(stage, root=None):
-    due = []
-    rows = job_manifest(root) if root is not None else None
-    ordered = []
-    if rows:
-        for row in rows:
-            if _due(stage, str(row.get("first_due") or "")):
-                jid = str(row.get("id") or "")
-                if jid and jid not in ordered:
-                    ordered.append(jid)
-    if ordered:
-        for jid in ordered:
-            due.append((jid, "job"))
-    else:
-        n = J_DUE_COUNTS.get(stage, 0)
-        for i in range(1, n + 1):
-            due.append(("J%02d" % i, "job"))
-    for cid, (first, _owners) in sorted(_ca_manifest(root).items()):
-        if _due(stage, str(first or "")):
-            due.append((cid, "job"))
-    return due
-
-def _progressive_due(stage, root=None):
-    wanted = []
-    rows = progressive_manifest(root) if root is not None else None
-    if rows:
-        for row in rows:
-            if not _due(stage, str(row.get("first_due") or "")):
-                continue
-            selector = str(row.get("selector") or "")
-            path = str(row.get("file") or "")
-            systems = row.get("systems") or []
-            groups = row.get("groups") or []
-            for sysname in systems:
-                for group in groups:
-                    wanted.append((selector, path, str(sysname), str(group)))
-        return wanted
-    for selector, first, author, target, systems, groups in PROGRESSIVE_ROWS:
-        if not _due(stage, first):
-            continue
-        if target.endswith(".py"):
-            path = target
-        else:
-            path = "tests/" + target + "/tests/outer_" + author.lower() + ".rs"
-        for sysname in systems.split():
-            for group in groups.split():
-                wanted.append((selector, path, sysname, group))
-    return wanted
-
-def _validate_jobs(jobs_doc, stage, candidate, root=None):
-    errors = []
-    due_lines = []
-    pending_lines = []
-    expected_pkg = ""
-    expected_crit = ""
-    jobs = []
-    if not isinstance(jobs_doc, dict):
-        return ["jobs: no result"], due_lines, pending_lines, "", ""
-    jc = _commit_of(jobs_doc)
-    if candidate and jc != candidate:
-        errors.append("jobs: result is for another commit")
-    if jobs_doc.get("result") is not None and not _is_pass(jobs_doc.get("result")):
-        errors.append(f"jobs: {jobs_doc.get('message') or jobs_doc.get('result')}")
-    expected_pkg = str(jobs_doc.get("package") or "")
-    expected_crit = str(jobs_doc.get("criteria") or "")
-    if not expected_pkg:
-        errors.append("jobs: missing package")
-    if not expected_crit:
-        errors.append("jobs: missing criteria")
-    raw_jobs = jobs_doc.get("jobs")
-    if not isinstance(raw_jobs, list):
-        errors.append("jobs: no rows")
-        return errors, due_lines, pending_lines, expected_pkg, expected_crit
-    if len(raw_jobs) == 0:
-        errors.append("jobs: 0 rows")
-        return errors, due_lines, pending_lines, expected_pkg, expected_crit
-    row_errors, _due, _pending, expected_pkg, expected_crit, jobs, packages, criteria, seen = _validate_jobs_rows(raw_jobs, candidate, expected_pkg, expected_crit, stage, root)
-    errors.extend(row_errors)
-    due_lines.extend(_due); pending_lines.extend(_pending)
-    if len(packages) > 1:
-        errors.append("same commit with another package")
-    if len(criteria) > 1:
-        errors.append("criteria version changed")
-    for want_id, kind in _jobs_due(stage, root):
-        if kind == "job":
-            row = next((r for r in jobs if not r.get("selector") and (str(r.get("id") or "") == want_id)), None)
-            if row is None:
-                errors.append(f"{want_id}: no result")
-            elif _is_pass(row.get("status")):
-                due_lines.append((want_id, row))
-            elif (want_id == "J16" and row.get("authorized") is False and row.get("disclosed")
-                  and str(row.get("status")).strip().lower() in ("not run", "not_run", "missing")):
-                pending_lines.append((want_id, row))
-            else:
-                errors.append(f"{want_id}: {row.get('status') or 'no result'}")
-    seen_job_ids = set()
-    for row in jobs:
-        if row.get("selector"):
-            continue
-        rid = str(row.get("id") or "")
-        if rid in seen_job_ids:
-            errors.append(f"{rid}: duplicate result")
-        seen_job_ids.add(rid)
-    wanted = _progressive_due(stage, root)
-    wanted_keys = {(s, sysname, grp) for s, _path, sysname, grp in wanted}
-    for selector, path, sysname, grp in wanted:
-        row = seen.get((selector, sysname, grp))
-        if row is None:
-            errors.append(f"{selector}/{sysname}/{grp}: no result")
-        elif row.get("file") and row.get("file") != path:
-            errors.append(f"{selector}/{sysname}/{grp}: wrong file")
-        elif _is_pass(row.get("status")):
-            due_lines.append((f"{selector}/{sysname}/{grp}", row))
-        else:
-            errors.append(f"{selector}/{sysname}/{grp}: {row.get('status') or 'no result'}")
-    for key, row in seen.items():
-        if key == "_jobs":
-            continue
-        if key not in wanted_keys:
-            errors.append(f"{key[0]}/{key[1]}/{key[2]}: not due")
-    return errors, due_lines, pending_lines, expected_pkg, expected_crit
 
 def _acceptance_errors(root, stage, candidate, reviews, batch_mode):
     out = []
@@ -451,48 +304,108 @@ def _stage_nightly_check(root, repo, candidate, add):
             elif str(cand_completed[0].get("conclusion") or "").strip().lower() != "success":
                 add(1, f"nightly is red since {str(cand_completed[0].get('head_sha') or candidate)[:7]}")
 
-def _stage_jobs_check(stage_dir, stage, candidate, root, raw_docs, loaded, judge_doc, add):
-    jobs_doc = None
-    jobs_path = stage_dir / "jobs.json"
-    jobs_summary = None
-    raw_jobs = "jobs.json" in raw_docs
-    if raw_jobs:
-        jobs_doc, _ = raw_docs["jobs.json"]
-        loaded["jobs.json"] = (jobs_doc, "")
-        if jobs_path.is_file():
-            jobs_summary, _ = _load_result(jobs_path)
-    elif jobs_path.is_file():
-        jobs_doc, _ = _load_result(jobs_path)
-        loaded["jobs.json"] = (jobs_doc, "")
-        if jobs_doc is None:
-            add(9, "jobs: no result")
-    elif isinstance(judge_doc, dict) and isinstance(judge_doc.get("jobs"), list):
-        jobs_doc = {"commit": candidate, "package": judge_doc.get("package") or "pkg", "criteria": judge_doc.get("criteria") or "criteria", "jobs": judge_doc.get("jobs")}
-    if jobs_doc is not None:
-        jerrs, due_lines, pending_lines, pkg, crit = _validate_jobs(jobs_doc, stage, candidate, root)
-        for e in jerrs:
-            add(9, e)
-        if raw_jobs and isinstance(jobs_summary, dict) and jerrs:
-            srows = jobs_summary.get("jobs") if isinstance(jobs_summary.get("jobs"), list) else []
-            spass = (_is_pass(jobs_summary.get("result")) if "result" in jobs_summary
-                     else bool(srows) and all(isinstance(x, dict) and _is_pass(x.get("status")) for x in srows))
-            if spass:
-                add(9, "jobs: summary JSON says pass but raw output failed")
-                add(9, "jobs.json: summary disagrees with raw log")
-            elif isinstance(jobs_summary, dict) and "result" in jobs_summary and not _is_pass(jobs_summary.get("result")) and not jerrs:
-                add(9, "jobs.json: summary disagrees with raw log")
-        if isinstance(judge_doc, dict):
-            jpkg = str(judge_doc.get("package") or "")
-            jcrit = str(judge_doc.get("criteria") or "")
-            if jpkg and pkg and jpkg != pkg:
-                add(9, "jobs: package differs from judge-all")
-            if jcrit and crit and jcrit != crit:
-                add(9, "jobs: criteria differs from judge-all")
-    else:
-        due_lines, pending_lines, pkg, crit = [], [], "", ""
-        if stage != "0":
-            add(9, "jobs: no result")
-    return due_lines, pending_lines, pkg, crit
+def _run_recorded(argv, stage_dir, base_name, step, commit, run_id, timeout_seconds,
+                  notes, token_map, split=False):
+    raw_name = base_name + ".raw.log"
+    meta_name = base_name + ".meta.json"
+    expanded = _expand_tokens(argv, token_map)
+    start = _utc_now()
+    timed_out = False
+    out = b""
+    combined = b""
+    rc = 127
+    try:
+        if split:
+            proc = subprocess.Popen(expanded, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, start_new_session=True)
+            out_chunks, err_chunks, merged = [], [], []
+            lock = threading.Lock()
+            def pump(stream, dest):
+                while True:
+                    chunk = os.read(stream.fileno(), 4096)
+                    if not chunk:
+                        break
+                    with lock:
+                        dest.append(chunk)
+                        merged.append(chunk)
+            threads = [threading.Thread(target=pump, args=(proc.stdout, out_chunks), daemon=True),
+                       threading.Thread(target=pump, args=(proc.stderr, err_chunks), daemon=True)]
+        else:
+            proc = subprocess.Popen(expanded, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+            out_chunks = []
+            def pump(stream, dest):
+                while True:
+                    chunk = stream.read(4096)
+                    if not chunk:
+                        break
+                    dest.append(chunk)
+            threads = [threading.Thread(target=pump, args=(proc.stdout, out_chunks), daemon=True)]
+        for t in threads:
+            t.start()
+        try:
+            rc = proc.wait(timeout=timeout_seconds)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            try:
+                os.killpg(proc.pid, 15)
+            except Exception:
+                pass
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                try:
+                    os.killpg(proc.pid, 9)
+                except Exception:
+                    pass
+                proc.wait()
+            rc = 124
+        for t in threads:
+            t.join(timeout=2)
+        out = b"".join(out_chunks)
+        combined = b"".join(merged) if split else out
+    except OSError as exc:
+        combined = str(exc).encode("utf-8", "replace")
+        rc = 127
+    end = _utc_now()
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    stdout_name = base_name + ".stdout.log"
+    (stage_dir / raw_name).write_bytes(combined)
+    doc = { "commit": commit, "run": run_id, "step": step, "start": start, "end": end, "exit_code": rc, "command": " ".join(expanded), "raw": raw_name, "log": raw_name, }
+    if split:
+        (stage_dir / stdout_name).write_bytes(out)
+        doc["stdout"] = stdout_name
+    if timed_out:
+        doc["timed_out"] = True
+    for key, val in notes:
+        key = str(key).replace("{" + "i" + "}", str(token_map.get("i", "")))
+        key = key.replace("{" + "shard" + "}", str(token_map.get("shard", "")))
+        value = str(val).replace("{" + "i" + "}", str(token_map.get("i", "")))
+        value = value.replace("{" + "shard" + "}", str(token_map.get("shard", "")))
+        value = value.replace("{" + "dir" + "}", str(token_map.get("dir", "")))
+        doc[key] = _record_note_value(value)
+    (stage_dir / meta_name).write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return doc
+
+def _last_nightly_segment(root, target):
+    root = pathlib.Path(root)
+    found, end = _last_nightly_file(root)
+    if found:
+        return (end, "") if end else (None, "no earlier segment")
+    rev = subprocess.run(["git", "rev-list", "--topo-order", "--max-count=50", target], cwd=str(root), capture_output=True, text=True)
+    if rev.returncode != 0 or not rev.stdout.strip():
+        return None, "no earlier segment"
+    for sha in rev.stdout.splitlines():
+        sha = sha.strip()
+        if not sha:
+            continue
+        data, err = _gh_api_result(root, f"commits/{sha}/statuses?per_page=100")
+        if err:
+            return None, "no earlier segment"
+        if not isinstance(data, list):
+            continue
+        for item in data:
+            if (isinstance(item, dict) and item.get("context") == "mutants/rolled" and str(item.get("state") or "").strip().lower() == "success"):
+                return sha, ""
+    return None, "no earlier segment"
 
 def _stage_result_errors(root, stage):
     root = pathlib.Path(root)

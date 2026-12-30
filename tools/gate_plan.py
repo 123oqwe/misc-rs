@@ -1,11 +1,12 @@
 import collections
+import importlib.util
 import json
 import os
 import pathlib
 import re
 import runpy
 import subprocess
-from gate_ci import (B_ONLY_SCENES, PROGRESSIVE_ROWS, STAGES_ORDER, STAGE_RANK, _toml
+from gate_ci import (B_ONLY_SCENES, J_DUE_COUNTS, PROGRESSIVE_ROWS, STAGES_ORDER, STAGE_RANK, _toml
 )
 
 def report_step_errors(text, label):
@@ -542,104 +543,6 @@ JUDGE_V1_SAMPLE = { "format": "judge-v1", "commit": "0" * 40, "stage": "1", "res
     },
     "not_run": [],
 }
-def _validate_judge(doc, stage, candidate, label, root=None):
-    errors = []
-    if not isinstance(doc, dict):
-        return [f"{label}: no result"]
-    if doc.get("format") != "judge-v1":
-        return [f"{label}: judge-all.json is not judge-v1"]
-    jc = _commit_of(doc)
-    if candidate and jc != candidate:
-        errors.append(f"{label}: result is for another commit")
-    if doc.get("result") is not None and not _is_pass(doc.get("result")):
-        errors.append(f"{label}: {doc.get('message') or doc.get('result')}")
-    allowed_stage = {str(stage)} | ({"5"} if stage in ("A", "B") else set())
-    if doc.get("stage") and str(doc.get("stage")) not in allowed_stage:
-        errors.append(f"{label}: result is for another batch")
-    if not str(doc.get("package") or "").strip():
-        errors.append(f"{label}: missing package")
-    if not str(doc.get("criteria") or "").strip():
-        errors.append(f"{label}: missing criteria")
-    suites = doc.get("suites")
-    if not isinstance(suites, dict):
-        suites = {}
-    reg = suites.get("regression")
-    counts, required = _judge_due(root, stage)
-    expected_n = counts.get("regression", 32)
-    reg_unauth = (isinstance(reg, dict) and str(reg.get("result", reg.get("status")) or "").strip().lower() in ("not run", "not_run", "missing")
-                  and reg.get("authorized") is False
-                  and _not_run_disclosure(root, reg, ("regression",)))
-    if reg is None:
-        errors.append(f"{label}: regression: no result")
-    elif reg_unauth:
-        pass
-    else:
-        questions = reg.get("questions") if isinstance(reg, dict) else reg
-        if not isinstance(questions, dict) or len(questions) == 0:
-            errors.append(f"{label}: regression: 0 rows")
-        else:
-            if len(questions) != expected_n:
-                errors.append(f"{label}: regression: missing rows")
-            wrong = 0
-            whole_failed = False
-            not_run_entries = doc.get("not_run") or []
-            disclosed_map = {}
-            if isinstance(not_run_entries, list):
-                for e in not_run_entries:
-                    if isinstance(e, dict) and e.get("question"):
-                        disclosed_map[str(e.get("question"))] = e
-            for qid, runs in questions.items():
-                if not isinstance(runs, list) or len(runs) != 3:
-                    errors.append(f"{label}: regression: {qid}: missing runs")
-                    continue
-                statuses = [str(x).strip().lower() if not isinstance(x, dict) else str(x.get("status", "")).strip().lower() for x in runs]
-                if all(s in ("not run", "not_run", "missing") for s in statuses):
-                    entry = disclosed_map.get(str(qid))
-                    if (not entry or entry.get("authorized") is not False or not _not_run_disclosure(root, entry, ("regression", str(qid)))):
-                        errors.append(f"{label}: regression: {qid}: failure rewritten as not run")
-                    continue
-                if any(s in ("not run", "not_run", "missing") for s in statuses):
-                    errors.append(f"{label}: regression: {qid}: failure rewritten as not run")
-                    continue
-                fails = sum(1 for s in statuses if s != "pass" and s not in ("passed", "ok", "success"))
-                wrong += fails
-                if fails == 3:
-                    whole_failed = True
-            if wrong > 3:
-                errors.append(f"{label}: regression: below the line")
-            if whole_failed:
-                errors.append(f"{label}: regression: a whole question failed")
-    reg_entries = None
-    src = None
-    if root is not None:
-        try:
-            src = _toml(pathlib.Path(root) / "evals" / "lines.toml")
-        except Exception:
-            src = None
-    for name in required:
-        entries = None
-        if isinstance(src, dict) and isinstance(src.get(name), dict):
-            entries = src[name].get("entries")
-        keys = [f"{name}.{e}" for e in entries] if isinstance(entries, list) and entries else [name]
-        for k in keys:
-            if k not in suites:
-                errors.append(f"{label}: {k}: no result")
-                continue
-            v = suites.get(k)
-            if isinstance(v, dict):
-                status = v.get("result", v.get("status"))
-                if status is None:
-                    errors.append(f"{label}: {k}: no result")
-                elif _is_pass(status):
-                    continue
-                elif (str(status).strip().lower() in ("not run", "not_run", "missing") and v.get("authorized") is False and _not_run_disclosure(root, v, (k, name))):
-                    continue
-                else:
-                    errors.append(f"{label}: {k}: {v.get('message') or status}")
-            else:
-                if not _is_pass(v):
-                    errors.append(f"{label}: {k}: {v or 'no result'}")
-    return errors
 def _due_scenes(root, stage):
     info = _scene_due_cases(root, stage)
     return None if info is None else info["scene_ids"]
@@ -903,3 +806,186 @@ def _not_run_disclosure(root, meta, names=()):
             if isinstance(value, str) and value.strip():
                 candidates.add(value.strip().lower())
     return bool(candidates & readme_names)
+
+_BOOTSTRAP_CACHE = {}
+
+def _bootstrap_module(root):
+    path = pathlib.Path(root) / "docs/proposals/p15/bootstrap.py"
+    if not path.is_file():
+        return None
+    key = str(path.resolve())
+    if key in _BOOTSTRAP_CACHE:
+        return _BOOTSTRAP_CACHE[key]
+    try:
+        spec = importlib.util.spec_from_file_location("p15_bootstrap", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    except Exception:
+        mod = None
+    _BOOTSTRAP_CACHE[key] = mod
+    return mod
+
+def progressive_manifest(root):
+    mod = _bootstrap_module(root)
+    if mod is not None:
+        try:
+            return mod.progressive_manifest()
+        except Exception:
+            return None
+    return None
+
+def job_manifest(root):
+    mod = _bootstrap_module(root)
+    if mod is not None:
+        try:
+            return mod.job_manifest("")
+        except Exception:
+            return None
+    return None
+
+def _ca_manifest(root=None):
+    mod = _bootstrap_module(root) if root is not None else None
+    jobs = getattr(mod, "JOBS", None) if mod is not None else None
+    out = {}
+    if isinstance(jobs, dict):
+        idx = 0
+        for stage in STAGES_ORDER:
+            if stage not in jobs:
+                continue
+            for group in jobs.get(stage) or ():
+                idx += 1
+                jid = f"J{idx:02d}"
+                for token in str(group).split():
+                    if not re.fullmatch(r"CA\d{2}", token):
+                        continue
+                    first, owners = out.get(token, (stage, []))
+                    if 0 <= _stage_index(stage) < _stage_index(first):
+                        first = stage
+                    if jid not in owners:
+                        owners.append(jid)
+                    out[token] = (first, owners)
+    if not out:
+        out = {f"CA{i:02d}": ("2B", []) for i in range(1, 9)}
+    return out
+
+def _jobs_due(stage, root=None):
+    due = []
+    rows = job_manifest(root) if root is not None else None
+    ordered = []
+    if rows:
+        for row in rows:
+            if _due(stage, str(row.get("first_due") or "")):
+                jid = str(row.get("id") or "")
+                if jid and jid not in ordered:
+                    ordered.append(jid)
+    if ordered:
+        for jid in ordered:
+            due.append((jid, "job"))
+    else:
+        n = J_DUE_COUNTS.get(stage, 0)
+        for i in range(1, n + 1):
+            due.append(("J%02d" % i, "job"))
+    for cid, (first, _owners) in sorted(_ca_manifest(root).items()):
+        if _due(stage, str(first or "")):
+            due.append((cid, "job"))
+    return due
+
+def _progressive_due(stage, root=None):
+    wanted = []
+    rows = progressive_manifest(root) if root is not None else None
+    if rows:
+        for row in rows:
+            if not _due(stage, str(row.get("first_due") or "")):
+                continue
+            selector = str(row.get("selector") or "")
+            path = str(row.get("file") or "")
+            systems = row.get("systems") or []
+            groups = row.get("groups") or []
+            for sysname in systems:
+                for group in groups:
+                    wanted.append((selector, path, str(sysname), str(group)))
+        return wanted
+    for selector, first, author, target, systems, groups in PROGRESSIVE_ROWS:
+        if not _due(stage, first):
+            continue
+        if target.endswith(".py"):
+            path = target
+        else:
+            path = "tests/" + target + "/tests/outer_" + author.lower() + ".rs"
+        for sysname in systems.split():
+            for group in groups.split():
+                wanted.append((selector, path, sysname, group))
+    return wanted
+
+def _validate_jobs(jobs_doc, stage, candidate, root=None):
+    errors = []
+    due_lines = []
+    pending_lines = []
+    expected_pkg = ""
+    expected_crit = ""
+    jobs = []
+    if not isinstance(jobs_doc, dict):
+        return ["jobs: no result"], due_lines, pending_lines, "", ""
+    jc = _commit_of(jobs_doc)
+    if candidate and jc != candidate:
+        errors.append("jobs: result is for another commit")
+    if jobs_doc.get("result") is not None and not _is_pass(jobs_doc.get("result")):
+        errors.append(f"jobs: {jobs_doc.get('message') or jobs_doc.get('result')}")
+    expected_pkg = str(jobs_doc.get("package") or "")
+    expected_crit = str(jobs_doc.get("criteria") or "")
+    if not expected_pkg:
+        errors.append("jobs: missing package")
+    if not expected_crit:
+        errors.append("jobs: missing criteria")
+    raw_jobs = jobs_doc.get("jobs")
+    if not isinstance(raw_jobs, list):
+        errors.append("jobs: no rows")
+        return errors, due_lines, pending_lines, expected_pkg, expected_crit
+    if len(raw_jobs) == 0:
+        errors.append("jobs: 0 rows")
+        return errors, due_lines, pending_lines, expected_pkg, expected_crit
+    row_errors, _due, _pending, expected_pkg, expected_crit, jobs, packages, criteria, seen = _validate_jobs_rows(raw_jobs, candidate, expected_pkg, expected_crit, stage, root)
+    errors.extend(row_errors)
+    due_lines.extend(_due); pending_lines.extend(_pending)
+    if len(packages) > 1:
+        errors.append("same commit with another package")
+    if len(criteria) > 1:
+        errors.append("criteria version changed")
+    for want_id, kind in _jobs_due(stage, root):
+        if kind == "job":
+            row = next((r for r in jobs if not r.get("selector") and (str(r.get("id") or "") == want_id)), None)
+            if row is None:
+                errors.append(f"{want_id}: no result")
+            elif _is_pass(row.get("status")):
+                due_lines.append((want_id, row))
+            elif (want_id == "J16" and row.get("authorized") is False and row.get("disclosed")
+                  and str(row.get("status")).strip().lower() in ("not run", "not_run", "missing")):
+                pending_lines.append((want_id, row))
+            else:
+                errors.append(f"{want_id}: {row.get('status') or 'no result'}")
+    seen_job_ids = set()
+    for row in jobs:
+        if row.get("selector"):
+            continue
+        rid = str(row.get("id") or "")
+        if rid in seen_job_ids:
+            errors.append(f"{rid}: duplicate result")
+        seen_job_ids.add(rid)
+    wanted = _progressive_due(stage, root)
+    wanted_keys = {(s, sysname, grp) for s, _path, sysname, grp in wanted}
+    for selector, path, sysname, grp in wanted:
+        row = seen.get((selector, sysname, grp))
+        if row is None:
+            errors.append(f"{selector}/{sysname}/{grp}: no result")
+        elif row.get("file") and row.get("file") != path:
+            errors.append(f"{selector}/{sysname}/{grp}: wrong file")
+        elif _is_pass(row.get("status")):
+            due_lines.append((f"{selector}/{sysname}/{grp}", row))
+        else:
+            errors.append(f"{selector}/{sysname}/{grp}: {row.get('status') or 'no result'}")
+    for key, row in seen.items():
+        if key == "_jobs":
+            continue
+        if key not in wanted_keys:
+            errors.append(f"{key[0]}/{key[1]}/{key[2]}: not due")
+    return errors, due_lines, pending_lines, expected_pkg, expected_crit

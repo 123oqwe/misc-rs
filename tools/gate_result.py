@@ -4,10 +4,11 @@ import json
 import pathlib
 import re
 import zipfile
-from gate_ci import (RESULT_LABELS, STAGE_FILES, UX_BY_STAGE, _audit_mod
+from gate_ci import (RESULT_LABELS, STAGE_FILES, UX_BY_STAGE, _audit_mod, _toml
 )
 from gate_plan import (_artifact_id, _commit_of, _due, _gh_api_result, _gh_bytes, _is_pass, _items_of,
-    _load_artifacts_mapping, _load_result, _meta_load, _parse_slowdown, _step_for_name, _validate_judge
+    _judge_due, _load_artifacts_mapping, _load_result, _meta_load, _not_run_disclosure, _parse_slowdown,
+    _step_for_name, _validate_jobs
 )
 from gate_steps2 import (_mutant_verdict_errors
 )
@@ -649,3 +650,145 @@ def _stage_report_tail(lines, root, stage, stage_dir, candidate, pkg, crit, due_
             if isinstance(status, dict) and str(status.get("status") or "").strip().lower() in ("not run", "not_run"):
                 add_not_run(str(sid), status.get("authorized", False), status.get("disclosed", False))
     return lines
+
+def _validate_judge(doc, stage, candidate, label, root=None):
+    errors = []
+    if not isinstance(doc, dict):
+        return [f"{label}: no result"]
+    if doc.get("format") != "judge-v1":
+        return [f"{label}: judge-all.json is not judge-v1"]
+    jc = _commit_of(doc)
+    if candidate and jc != candidate:
+        errors.append(f"{label}: result is for another commit")
+    if doc.get("result") is not None and not _is_pass(doc.get("result")):
+        errors.append(f"{label}: {doc.get('message') or doc.get('result')}")
+    allowed_stage = {str(stage)} | ({"5"} if stage in ("A", "B") else set())
+    if doc.get("stage") and str(doc.get("stage")) not in allowed_stage:
+        errors.append(f"{label}: result is for another batch")
+    if not str(doc.get("package") or "").strip():
+        errors.append(f"{label}: missing package")
+    if not str(doc.get("criteria") or "").strip():
+        errors.append(f"{label}: missing criteria")
+    suites = doc.get("suites")
+    if not isinstance(suites, dict):
+        suites = {}
+    reg = suites.get("regression")
+    counts, required = _judge_due(root, stage)
+    expected_n = counts.get("regression", 32)
+    reg_unauth = (isinstance(reg, dict) and str(reg.get("result", reg.get("status")) or "").strip().lower() in ("not run", "not_run", "missing")
+                  and reg.get("authorized") is False
+                  and _not_run_disclosure(root, reg, ("regression",)))
+    if reg is None:
+        errors.append(f"{label}: regression: no result")
+    elif reg_unauth:
+        pass
+    else:
+        questions = reg.get("questions") if isinstance(reg, dict) else reg
+        if not isinstance(questions, dict) or len(questions) == 0:
+            errors.append(f"{label}: regression: 0 rows")
+        else:
+            if len(questions) != expected_n:
+                errors.append(f"{label}: regression: missing rows")
+            wrong = 0
+            whole_failed = False
+            not_run_entries = doc.get("not_run") or []
+            disclosed_map = {}
+            if isinstance(not_run_entries, list):
+                for e in not_run_entries:
+                    if isinstance(e, dict) and e.get("question"):
+                        disclosed_map[str(e.get("question"))] = e
+            for qid, runs in questions.items():
+                if not isinstance(runs, list) or len(runs) != 3:
+                    errors.append(f"{label}: regression: {qid}: missing runs")
+                    continue
+                statuses = [str(x).strip().lower() if not isinstance(x, dict) else str(x.get("status", "")).strip().lower() for x in runs]
+                if all(s in ("not run", "not_run", "missing") for s in statuses):
+                    entry = disclosed_map.get(str(qid))
+                    if (not entry or entry.get("authorized") is not False or not _not_run_disclosure(root, entry, ("regression", str(qid)))):
+                        errors.append(f"{label}: regression: {qid}: failure rewritten as not run")
+                    continue
+                if any(s in ("not run", "not_run", "missing") for s in statuses):
+                    errors.append(f"{label}: regression: {qid}: failure rewritten as not run")
+                    continue
+                fails = sum(1 for s in statuses if s != "pass" and s not in ("passed", "ok", "success"))
+                wrong += fails
+                if fails == 3:
+                    whole_failed = True
+            if wrong > 3:
+                errors.append(f"{label}: regression: below the line")
+            if whole_failed:
+                errors.append(f"{label}: regression: a whole question failed")
+    reg_entries = None
+    src = None
+    if root is not None:
+        try:
+            src = _toml(pathlib.Path(root) / "evals" / "lines.toml")
+        except Exception:
+            src = None
+    for name in required:
+        entries = None
+        if isinstance(src, dict) and isinstance(src.get(name), dict):
+            entries = src[name].get("entries")
+        keys = [f"{name}.{e}" for e in entries] if isinstance(entries, list) and entries else [name]
+        for k in keys:
+            if k not in suites:
+                errors.append(f"{label}: {k}: no result")
+                continue
+            v = suites.get(k)
+            if isinstance(v, dict):
+                status = v.get("result", v.get("status"))
+                if status is None:
+                    errors.append(f"{label}: {k}: no result")
+                elif _is_pass(status):
+                    continue
+                elif (str(status).strip().lower() in ("not run", "not_run", "missing") and v.get("authorized") is False and _not_run_disclosure(root, v, (k, name))):
+                    continue
+                else:
+                    errors.append(f"{label}: {k}: {v.get('message') or status}")
+            else:
+                if not _is_pass(v):
+                    errors.append(f"{label}: {k}: {v or 'no result'}")
+    return errors
+
+def _stage_jobs_check(stage_dir, stage, candidate, root, raw_docs, loaded, judge_doc, add):
+    jobs_doc = None
+    jobs_path = stage_dir / "jobs.json"
+    jobs_summary = None
+    raw_jobs = "jobs.json" in raw_docs
+    if raw_jobs:
+        jobs_doc, _ = raw_docs["jobs.json"]
+        loaded["jobs.json"] = (jobs_doc, "")
+        if jobs_path.is_file():
+            jobs_summary, _ = _load_result(jobs_path)
+    elif jobs_path.is_file():
+        jobs_doc, _ = _load_result(jobs_path)
+        loaded["jobs.json"] = (jobs_doc, "")
+        if jobs_doc is None:
+            add(9, "jobs: no result")
+    elif isinstance(judge_doc, dict) and isinstance(judge_doc.get("jobs"), list):
+        jobs_doc = {"commit": candidate, "package": judge_doc.get("package") or "pkg", "criteria": judge_doc.get("criteria") or "criteria", "jobs": judge_doc.get("jobs")}
+    if jobs_doc is not None:
+        jerrs, due_lines, pending_lines, pkg, crit = _validate_jobs(jobs_doc, stage, candidate, root)
+        for e in jerrs:
+            add(9, e)
+        if raw_jobs and isinstance(jobs_summary, dict) and jerrs:
+            srows = jobs_summary.get("jobs") if isinstance(jobs_summary.get("jobs"), list) else []
+            spass = (_is_pass(jobs_summary.get("result")) if "result" in jobs_summary
+                     else bool(srows) and all(isinstance(x, dict) and _is_pass(x.get("status")) for x in srows))
+            if spass:
+                add(9, "jobs: summary JSON says pass but raw output failed")
+                add(9, "jobs.json: summary disagrees with raw log")
+            elif isinstance(jobs_summary, dict) and "result" in jobs_summary and not _is_pass(jobs_summary.get("result")) and not jerrs:
+                add(9, "jobs.json: summary disagrees with raw log")
+        if isinstance(judge_doc, dict):
+            jpkg = str(judge_doc.get("package") or "")
+            jcrit = str(judge_doc.get("criteria") or "")
+            if jpkg and pkg and jpkg != pkg:
+                add(9, "jobs: package differs from judge-all")
+            if jcrit and crit and jcrit != crit:
+                add(9, "jobs: criteria differs from judge-all")
+    else:
+        due_lines, pending_lines, pkg, crit = [], [], "", ""
+        if stage != "0":
+            add(9, "jobs: no result")
+    return due_lines, pending_lines, pkg, crit

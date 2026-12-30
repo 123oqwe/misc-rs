@@ -5,7 +5,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
-import unittest
+import unittest.mock
 
 TOOLS = pathlib.Path(__file__).resolve().parent.parent
 SHA = "a" * 40
@@ -298,9 +298,10 @@ class GateAuditFixChecks(unittest.TestCase):
                     write_json(stage_dir / "step4-inject.meta.json", {"commit": SHA, "start": "2026-12-28T00:00:00Z",
                         "end": "2026-12-28T00:01:00Z", "exit_code": 1 if inject == "failed" else 0,
                         "raw": "step4-inject.raw.log"})
-                [sys.modules.pop(_m, None) for _m in list(sys.modules) if _m.startswith("gate_")]
-                mod = runpy.run_path(str(root / "tools" / "gate.py"))
-                errors = mod["_stage_result_errors"](root, "1")[0]
+                with unittest.mock.patch.dict(sys.modules), unittest.mock.patch.object(sys, "path", list(sys.path)):
+                    [sys.modules.pop(_m, None) for _m in list(sys.modules) if _m.startswith("gate_")]
+                    mod = runpy.run_path(str(root / "tools" / "gate.py"))
+                    errors = mod["_stage_result_errors"](root, "1")[0]
                 step4 = [e for e in errors if e.startswith("step 4:")]
                 if want:
                     self.assertTrue(any(want in e for e in step4), step4)
