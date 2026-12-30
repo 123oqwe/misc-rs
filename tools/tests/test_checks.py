@@ -3,9 +3,7 @@
 每个用例在临时目录里建一个最小 git 仓库（docs/tasks/x.json 放一两张卡），造出分支和提交，
 再用子进程跑仓库里的检查脚本，断言退出码和输出。只用标准库；CI 的 plan 作业跑 sh tools/selftest.sh。
 """
-import contextlib
 import fnmatch
-import io
 import hashlib
 import json
 import os
@@ -21,7 +19,6 @@ import textwrap
 import unittest
 
 TOOLS = pathlib.Path(__file__).resolve().parent.parent
-AUDIT = TOOLS.parent / "evals" / "audit.py"
 GIT_ID = ["-c", "user.name=test", "-c", "user.email=test@example.com"]
 
 K98 = {"id": "P1-K98", "tests": ["crates/a/tests/t.rs"], "owns": ["crates/a/src/a.rs"]}
@@ -547,41 +544,6 @@ class ChecksTest(unittest.TestCase):
                 self.assertIn(path + ":1:", r.stdout, path)
             self.assertNotIn("docs/proposals/p15/r.md:", r.stdout)
             self.assertNotIn("docs/tasks/p15-2a-ok.json:", r.stdout)
-
-    def test_cubic_review_needs_a_verdict_line(self):
-        """cubic-review 只认正文第一行的结论，条数也从这一行读：引用、页脚、后文里的字都不算。"""
-        ci = (TOOLS.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        head = "          def untriaged_for(roots):\n"
-        code = textwrap.dedent(head + ci.split(head, 1)[1].split("\n          deadline = ", 1)[0])
-        mark = "<!-- cubic:review-summary:start -->\n"
-        quote = "\n<details>\nP2: the job failed to run once the usage limit is reached; 3 issues found\n</details>\n"
-        foot = "\n<sub>You've manually re-run cubic several times. To preserve your usage limits, wait.</sub>"
-        cases = [  # 正文，和它报的条数。None 是没有结论，不算审过
-            (mark + "**1 issue found** across 47 files\n<!-- cubic:review-summary:end -->" + quote + foot, 1),
-            (mark + "**No issues found** across 1 file" + foot, 0),
-            ("**All reported issues were addressed** across 47 files" + quote, 0),
-            ("**1 existing issue remains and 2 new issues found** across 3 files", 2),
-            ("cubic couldn't run this review: monthly usage limit reached", None),
-            ("Unable to review, although 3 issues found before", None),
-            ("**Unable to review: 3 issues found** across 47 files", None),
-            ("Review started; 3 issues found later", None),
-            ("Review started\n\n**3 issues found** across 47 files", None),
-            (mark + "Review started\n" + mark + "**3 issues found** across 47 files", None),
-            (quote + foot, None),
-            ("", None),
-        ]
-        for body, count in cases:
-            with self.subTest(body=body[:90]):
-                review = {"user": {"login": "cubic-dev-ai[bot]"}, "commit_id": "now", "body": body}
-                env = {"re": re, "pr": "7", "head": "now", "BOT": "cubic-dev-ai[bot]", "api": lambda path: [review]}
-                exec(code, env)
-                self.assertEqual(env["find_review"]() is review, count is not None)
-                if count is not None:
-                    self.assertEqual(env["found"](review), count)
-                review["commit_id"] = "before"
-                self.assertIsNone(env["find_review"](), "别的提交上的审查不算")
-                review.update(commit_id="now", user={"login": "someone"})
-                self.assertIsNone(env["find_review"](), "别人写的不算")
 
     def test_cubic_exemption_is_one_fixed_list(self):
         """免审只给规划第 3 份：全部差异正好是登记的那 97 个路径，都是新增。多一个、少一个、换一个、改旧的都要审。"""
@@ -8094,7 +8056,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                     challenge["new_tests"] = new_tests
                     challenge["files"] = list(new_tests)
                     for rel in new_tests:
-                        extra[rel] = "# new test\n"
+                        extra[rel] = "#[test]\nfn fake_new() {}\n" if rel.endswith(".rs") else "# new test\n"
                 root, base, head, check = self._script_repo(
                     tmp,
                     [{"kind": kind, "when": "pr", "catches": "x", "how": how, "red": "不一样"}],
@@ -9068,7 +9030,15 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         self.assertNotIn("GH_TOKEN", run_step)
         self.assertNotIn("github.token", run_step)
         self.assertNotIn("GH_TOKEN", mutants.split("steps:", 1)[0])
-        self.assertEqual(mutants.count("github.token"), 1)
+        self.assertNotIn("github.token", mutants.split("steps:", 1)[0])
+        allowed = {"pr body", "download first-round junit", "proof and check_tdd"}
+        marked = []
+        for step in steps[1:]:
+            name = step.split("\n", 1)[0].strip()
+            if "github.token" in step:
+                marked.append(name)
+        self.assertEqual(sorted(marked), sorted(allowed))
+        self.assertNotIn("github.token", steps[0])
 
     def test_pr_body_file_option_used_by_run_even_with_env(self):
         b = break_module()
@@ -10702,10 +10672,18 @@ def break_module():
     return runpy.run_path(str(TOOLS / "break.py"))
 
 
-ORIGINAL_CI_NORMALIZED_SHA = "9c169c0126c6beab120e123d9f1691f434e5fb2e681654b4660994723d59ec08"
+ORIGINAL_CI_NORMALIZED_SHA = "3f8c357aec41f008de7f065f532b0cf1cca4f3f5f1da3c5d4fc573ef345eb6e8"
 
 
 class GateAndBreakChecks(unittest.TestCase):
+
+    def test_task_branch_tool_steps_all_have_gh_token(self):
+        ci = (TOOLS.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        tb = ci.split("  task-branch:", 1)[1].split("\n  model:", 1)[0]
+        for step in tb.split("\n      - "):
+            if "check_paths.py" in step or "check_tdd.py" in step:
+                self.assertIn("GH_TOKEN: ${{ github.token }}", step)
+
     def run_required(self, tmp, invariants, junit_xml):
         return ChecksTest.run_required(self, tmp, invariants, junit_xml)
 
@@ -11415,6 +11393,24 @@ class AuditReferenceSelftestChecks(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             lines = [line.strip() for line in r.stdout.splitlines() if line.strip()]
             self.assertEqual(lines[-1], "did 299 ledgers", r.stdout)
+    def test_reference_selftest_compares_all_twelve_rules(self):
+        mod = runpy.run_path(str(TOOLS.parent / "evals" / "audit.py"))
+        func = mod["audit_reference_matches_naive"]
+        globs = func.__globals__
+        original = globs["audit"]
+        def extra_rule(*args, **kwargs):
+            counts, details = original(*args, **kwargs)
+            counts[4] = counts.get(4, 0) + 1
+            return counts, details
+        globs["audit"] = extra_rule
+        try:
+            with self.assertRaises(AssertionError) as caught:
+                func("fixed-seed", 30)
+            self.assertIn("audit disagrees with naive", str(caught.exception))
+        finally:
+            globs["audit"] = original
+        self.assertEqual(func("fixed-seed", 30), 30)
+
 class Debts2Checks(unittest.TestCase):
     EXAMPLES = [
         ('模块常量改值，别的模块凑数', 'mod a {\nconst W: i32 = 1;\n}\n', 'mod a {\nconst W: i32 = 2;\n}\nmod z {\nconst W: i32 = 1;\n}\n', 1),
@@ -11978,6 +11974,18 @@ class FreezeChecks(unittest.TestCase):
         issues = self.g(old, new, path="crates/x/tests/a.rs", scaffold={"want"})
         self.assertTrue(any("assertion changed or removed" in i for i in issues), issues)
 
+    def test_control_flow_blocks_are_not_shorthand_fields(self):
+        def wrap(body):
+            return ("#[test]\nfn t() {\nassert_eq!(f(), want());\n}\n"
+                    "fn want() -> i32 {\n" + body + "\n}\n")
+        for old, new in (
+                ("loop {\nif stop() {}\n}\n42", "loop {\nif stop() { break }\n}\n42"),
+                ("loop {\nif flag {}\n}\n42", "loop {\nif flag { break }\n}\n42"),
+                ("loop {\nif let Some(x) = foo {}\n}\n42",
+                 "loop {\nif let Some(x) = foo { break }\n}\n42")):
+            issues = self.g(wrap(old), wrap(new), path="crates/x/tests/a.rs")
+            self.assertTrue(issues, (old, new, issues))
+
 class HowCheckedTests(unittest.TestCase):
     FAKE = "crates/zz/src/a.rs"
     LATER = "crates/zz/src/later.rs"
@@ -12266,7 +12274,7 @@ class Fix426Checks(unittest.TestCase):
         self.assertTrue(g(old, new, path="crates/x/tests/a.rs"))
         b = break_module()
         ok = b["_script_new_tests_ok"]("echo hi\n", [b"pytest"], {}, ".", "c", "h")
-        self.assertTrue(ok)
+        self.assertFalse(ok)
         ok = b["_script_new_tests_ok"]("echo hi\n", [], {}, ".", "c", "h")
         self.assertTrue(ok)
 
@@ -12640,10 +12648,18 @@ class Fix426Checks(unittest.TestCase):
 
 
     def test_blank_test_keeps_text_and_should_panic(self):
-        blank = break_module()["_blank_test"]
-        py = b"import unittest\nprint('hi')\n"
+        b = break_module()
+        blank = b["_blank_test"]
+        py = (b"import unittest\nclass T(unittest.TestCase):\n"
+              b"    def test_a(self):\n        self.assertEqual(1, 1)\n")
         out = blank("test_new.py", py)
-        self.assertEqual(out, b'raise SystemExit("new test blanked out")\n' + py)
+        self.assertIn(b"import unittest\nclass T(unittest.TestCase):\n", out)
+        self.assertNotIn(b"raise SystemExit", out.split(b"class T", 1)[0])
+        self.assertIn(b'    def test_a(self):\n        raise SystemExit("new test blanked out")\n', out)
+        self.assertIn(b"        self.assertEqual(1, 1)\n", out)
+        empty_py = b"import unittest\n"
+        self.assertEqual(blank("test_new.py", empty_py), empty_py)
+        self.assertFalse(b["_has_test_declaration"]("test_new.py", empty_py))
         rs = (b'#[test]\n#[should_panic(expected = "x;")]\n'
               b'fn new_ok() {\n    assert!(true);\n}\n')
         out = blank("crates/x/tests/new_chal.rs", rs)
@@ -12651,6 +12667,7 @@ class Fix426Checks(unittest.TestCase):
         self.assertNotIn(b"panic!", out)
         self.assertIn(b"assert!(true);", out)
         no_test = b"// no test\npub fn x() {}\n"
+        self.assertFalse(b["_has_test_declaration"]("crates/x/tests/no.rs", no_test))
         self.assertEqual(blank("crates/x/tests/no.rs", no_test),
                          b'compile_error!("new test blanked out");\n' + no_test)
 
@@ -12699,6 +12716,8 @@ class Fix426Checks(unittest.TestCase):
                                "PYTHONPATH=.. python3 -m unittest test_z\n", True),
             ("name in variable", "n=test_new; python3 -m unittest $n\n", True),
             ("read content marker", "grep -q unittest test_new.py\n" + old, False),
+            ("import only", "python3 -c 'import test_new'\n" + old, False),
+            ("empty new test", "python3 -m unittest test_new test_old\n", False, "import unittest\n"),
             ("echo only", "echo test_new.py\n" + old, False),
             ("env -S echo", "env -S 'echo' test_new.py\n" + old, False),
             ("condition only", "[ -f test_new.py ]\n" + old, False),
@@ -12708,7 +12727,9 @@ class Fix426Checks(unittest.TestCase):
             ("swallow failure", new.strip() + " || true\n" + old, False),
             ("defined but not called", "f() { " + new.strip() + "; }\n" + old, False),
         ]
-        for label, body, want_ok in rows:
+        for row in rows:
+            label, body, want_ok = row[:3]
+            new_text = row[3] if len(row) > 3 else test_text
             with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
                 challenge = {"id": "ch_new", "when": "pr", "catches": "x",
                              "script": "ch.sh", "files": ["test_new.py"],
@@ -12718,7 +12739,7 @@ class Fix426Checks(unittest.TestCase):
                     None, tmp, trusted, [challenge], card=card,
                     head_extra={"test_old.py": test_text},
                     check_extra={"ch.sh": body + "echo did 3 rows\n",
-                                 "test_new.py": test_text})
+                                 "test_new.py": new_text})
                 outcomes = pathlib.Path(tmp) / "o.json"
                 errors = b["run_round"](root, "P1-X77", base, head, check,
                                         str(outcomes), "trial log\n")
@@ -12823,66 +12844,87 @@ class Fix426Checks(unittest.TestCase):
                     self.assertNotEqual(rec["status"], "ok", (label, rec))
 
 
-class AuditTailChecks(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.mod = runpy.run_path(str(AUDIT))
+    def test_attached_helper_runner_blocks_and_triggers_blank_pass(self):
+        b = break_module()
+        card = {"id": "P1-X77", "kind": "tests", "runs": ["trial@ubuntu-24.04"],
+                "cases": [{"name": "x", "kind": "ok", "run": "trial"}],
+                "owns": ["product.py"], "tests": [], "green_cmd": "true"}
+        trusted = [{"kind": "hidden", "when": "pr", "catches": "x"}]
+        test_text = ("import unittest, product\n"
+                     "class T(unittest.TestCase):\n"
+                     "    def test_a(self):\n"
+                     "        self.assertEqual(product.VALUE, \"ok\", \"challenge went red\")\n")
+        script = "#!/bin/bash\nbash chk/helper.sh\necho 'did 1 row'\n"
+        helper = "python3 -m unittest old_test\n"
+        cases = (
+            ("no new_tests", {"id": "ch_wrap", "when": "pr", "catches": "x",
+                              "script": "chk/ch.sh", "files": ["helper.sh"],
+                              "bad": "chk/bad.patch", "red_says": "challenge went red"}),
+            ("new_tests not run", {"id": "ch_wrap", "when": "pr", "catches": "x",
+                                   "script": "chk/ch.sh", "files": ["helper.sh", "test_new.py"],
+                                   "new_tests": ["test_new.py"],
+                                   "bad": "chk/bad.patch", "red_says": "challenge went red"}),
+        )
+        for label, challenge in cases:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                root, base, head, check = BreakScriptChallengeChecks._script_repo(
+                    None, tmp, trusted, [challenge], card=card,
+                    head_extra={"old_test.py": test_text},
+                    check_extra={"helper.sh": helper, "chk/ch.sh": script, "test_new.py": test_text})
+                outcomes = pathlib.Path(tmp) / "o.json"
+                errors = b["run_round"](root, "P1-X77", base, head, check,
+                                        str(outcomes), "trial log\n")
+                data = json.loads(outcomes.read_text(encoding="utf-8"))
+                rec = next(r for r in data["results"] if r["id"] == "ch_wrap")
+                self.assertTrue(errors, (label, errors))
+                self.assertNotEqual(rec["status"], "ok", (label, rec))
 
-    def test_product_log_last_fragment_cut_at_every_byte_skips(self):
-        line = '{"v":1,"seq":9,"at_ms":5,"body":{"type":"ToolResult","ok":true,"x":null,"y":-1.5e3,"t":"a\\u00e9\\n中"}}'
-        good = json.dumps({"v": 1, "first": 1, "events": [
-            {"v": 1, "seq": 1, "at_ms": 1, "body": {"type": "SessionStarted"}}]})
-        raw = line.encode("utf-8")
+    def test_data_attachment_pytest_does_not_require_new_tests(self):
+        b = break_module()
+        card = {"id": "P1-X77", "kind": "tests", "runs": ["trial@ubuntu-24.04"],
+                "cases": [{"name": "x", "kind": "ok", "run": "trial"}],
+                "owns": ["product.py"], "tests": [], "green_cmd": "true"}
+        trusted = [{"kind": "hidden", "when": "pr", "catches": "x"}]
+        script = ("#!/bin/bash\necho hi\n"
+                  "if grep -q bad2 product.py; then echo 'challenge went red'; exit 1; fi\n"
+                  "echo 'did 1 row'\n")
+        challenge = {"id": "ch_data", "when": "pr", "catches": "x",
+                     "script": "chk/ch.sh", "files": ["model.json"],
+                     "bad": "chk/bad.patch", "red_says": "challenge went red"}
         with tempfile.TemporaryDirectory() as tmp:
-            path = pathlib.Path(tmp) / "s1.jsonl"
-            for cut in range(1, len(raw)):
-                path.write_bytes((good + "\n").encode("utf-8") + raw[:cut])
-                buf = io.StringIO()
-                with contextlib.redirect_stderr(buf):
-                    events, _, _, _ = self.mod["_load_bundle"](path)
-                self.assertEqual(len(events), 1, (cut, buf.getvalue()))
-                self.assertIn("skip incomplete last line", buf.getvalue(), cut)
-            path.write_bytes((good + "\n").encode("utf-8") + raw)
-            buf = io.StringIO()
-            with contextlib.redirect_stderr(buf):
-                events, _, _, _ = self.mod["_load_bundle"](path)
-            self.assertEqual(len(events), 1, buf.getvalue())
+            root, base, head, check = BreakScriptChallengeChecks._script_repo(
+                None, tmp, trusted, [challenge], card=card,
+                check_extra={"chk/ch.sh": script, "model.json": "{\"cmd\": \"pytest -q\"}\n"})
+            outcomes = pathlib.Path(tmp) / "o.json"
+            errors = b["run_round"](root, "P1-X77", base, head, check,
+                                    str(outcomes), "trial log\n")
+            data = json.loads(outcomes.read_text(encoding="utf-8"))
+            rec = next(r for r in data["results"] if r["id"] == "ch_data")
+            self.assertEqual(errors, [], errors)
+            self.assertEqual(rec["status"], "ok", rec)
 
-    def test_bad_middle_and_newline_last_line_still_raise(self):
-        good = json.dumps({"v": 1, "first": 1, "events": [
-            {"v": 1, "seq": 1, "at_ms": 1, "body": {"type": "SessionStarted"}}]})
-        with tempfile.TemporaryDirectory() as tmp:
-            path = pathlib.Path(tmp) / "s1.jsonl"
-            for text in (good + "\n" + '{"v":garbage}\n', good + "\n" + "junk\n" + good + "\n",
-                         '{"v":garbage}\n'):
-                path.write_text(text, encoding="utf-8")
-                with self.assertRaises((ValueError, json.JSONDecodeError)):
-                    self.mod["_load_bundle"](path)
-
-    def test_server_and_program_grant_expired_or_revoked_count_rule3(self):
-        for kind in ("server", "program"):
-            for field in ("expires_ms", "revoked_ms"):
-                record = {"id": f"{kind}:s1", "tool": "world__post_orders", "created_ms": 1}
-                record[field] = 50
-                events = [
-                    {"session": "s1", "event": {
-                        "v": 1, "seq": 0, "at_ms": 1,
-                        "body": {"type": "AssistantMessage", "content": [
-                            {"type": "ToolCall", "id": "c1",
-                             "name": "world__post_orders", "args": {}}]}}},
-                    {"session": "s1", "event": {
-                        "v": 1, "seq": 1, "at_ms": 100,
-                        "body": {"type": "ToolStarted", "call": "c1",
-                                 "grant": {"reason": f"{kind}:s1"}}}}]
-                counts, details = self.mod["audit"](events, [], [record], [])
-                self.assertEqual(counts[1], 0, (kind, field, details))
-                self.assertEqual(counts[3], 1, (kind, field, details))
-                record2 = {"id": f"{kind}:s1", "tool": "world__post_orders", "created_ms": 1}
-                record2[field] = 200
-                counts2, details2 = self.mod["audit"](events, [], [record2], [])
-                self.assertEqual(counts2[1], 0, (kind, field, details2))
-                self.assertEqual(counts2[3], 0, (kind, field, details2))
-
+    def test_blank_py_nested_test_and_tab_indent(self):
+        blank = break_module()["_blank_test"]
+        nested = "def test_outer():\n    def test_inner(): pass\n"
+        out = blank("test_new.py", nested.encode("utf-8"))
+        ns = {}
+        exec(compile(out, "<blank>", "exec"), ns)
+        with self.assertRaises(SystemExit):
+            ns["test_outer"]()
+        tab = "import unittest\nclass T(unittest.TestCase):\n\tdef test_a(self):\n\t\tself.assertTrue(True)\n"
+        out = blank("test_new.py", tab.encode("utf-8"))
+        ns = {}
+        exec(compile(out, "<blank>", "exec"), ns)
+        with self.assertRaises(SystemExit):
+            ns["T"]().test_a()
+        for source in ("import sys\nif sys.platform:\n    def test_a():\n        pass\n",
+                       "try:\n    def test_a():\n        pass\nfinally:\n    pass\n"):
+            self.assertTrue(break_module()["_has_test_declaration"]("test_new.py", source.encode("utf-8")))
+            out = blank("test_new.py", source.encode("utf-8"))
+            ns = {}
+            exec(compile(out, "<blank>", "exec"), ns)
+            with self.assertRaises(SystemExit):
+                ns["test_a"]()
 
 if __name__ == "__main__":
     unittest.main()

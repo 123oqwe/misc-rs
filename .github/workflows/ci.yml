@@ -28,7 +28,7 @@ name: ci
 on:
   pull_request: {}
   push:
-    branches: [main]
+    branches: [main, 'release/**']
 
 permissions:
   contents: read
@@ -183,6 +183,10 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
     steps:
       # 检出 PR 的最后一个提交本身（不是 GitHub 造的合并提交），拿全部历史，origin/<目标分支> 才在。
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -200,6 +204,7 @@ jobs:
       - name: check_paths.py
         if: steps.card.outputs.id != ''
         env:
+          GH_TOKEN: ${{ github.token }}
           TASK: ${{ steps.card.outputs.id }}
           BASE_REF: ${{ github.base_ref }}
         run: python3 -I tools/check_paths.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD
@@ -207,6 +212,7 @@ jobs:
       - name: check_paths.py (no card)
         if: steps.card.outputs.id == ''
         env:
+          GH_TOKEN: ${{ github.token }}
           BASE_REF: ${{ github.base_ref }}
         run: python3 -I tools/check_paths.py --no-card --base "origin/$BASE_REF" --head HEAD
       - name: check_tdd.py
@@ -214,6 +220,7 @@ jobs:
         env:
           TASK: ${{ steps.card.outputs.id }}
           BASE_REF: ${{ github.base_ref }}
+          GH_TOKEN: ${{ github.token }}
         run: python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD
 
   model:
@@ -249,6 +256,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: toolchain
         run: |
@@ -267,18 +275,46 @@ jobs:
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet
           df -h /
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # 先在有网的时候把全部依赖的源码拿下来。
+      # 先在有网的时候把全部依赖的源码拿下来，并装好 nextest（整名过滤只它支持）。
       - name: cargo fetch
         run: cargo fetch --locked
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: filter without network expression
+        run: python3 -I tools/outer.py filter --on linux --not-due --config-blocking-out "$RUNNER_TEMP/nextest-offline.toml" > /dev/null
       # 再在没有网的网络命名空间里跑全部测试：里面先把回环网卡打开（测试要监听 127.0.0.1:0），
       # 再换回 runner 用户跑 cargo（工具链和依赖缓存都在这个用户的目录里）。
       - name: cargo test without network
         run: |
-          sudo unshare -n -- sh -c 'ip link set lo up && exec runuser -u "$1" -- env PATH="$2" HOME="$3" CARGO_HOME="$4" RUSTUP_HOME="$5" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo test --workspace --locked --offline' \
-            sh "$(id -un)" "$PATH" "$HOME" "${CARGO_HOME:-$HOME/.cargo}" "${RUSTUP_HOME:-$HOME/.rustup}"
+          sudo unshare -n -- sh -c 'ip link set lo up && runuser -u "$1" -- env PATH="$2" HOME="$3" CARGO_HOME="$4" RUSTUP_HOME="$5" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo nextest run --workspace --all-targets --locked --offline --no-tests=fail --profile ci --config-file "$6" && runuser -u "$1" -- env PATH="$2" HOME="$3" CARGO_HOME="$4" RUSTUP_HOME="$5" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo test --workspace --doc --locked --offline' \
+            sh "$(id -un)" "$PATH" "$HOME" "${CARGO_HOME:-$HOME/.cargo}" "${RUSTUP_HOME:-$HOME/.rustup}" "$RUNNER_TEMP/nextest-offline.toml"
       - name: disk after tests
         if: always()
         run: df -h /
+
+  block-status:
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, test-macos, test-windows]
+    runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: outer-results-*
+          path: target/outer/results
+      - name: outer.py report
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I tools/outer.py report --on linux --results target/outer/results
 
   changes:
     # 判断这个 PR 要不要跑 macOS、Windows（16-ci-and-gates.md#ci）。不是必过检查。
@@ -316,10 +352,46 @@ jobs:
             echo "os=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          case "${GITHUB_HEAD_REF:-}" in
+            task/*)
+              card="${GITHUB_HEAD_REF#task/}"
+              if python3 -I - "$card" <<'INLINE'
+          import glob, json, sys
+          card = sys.argv[1]
+          want = False
+          for f in glob.glob("docs/tasks/*.json") + ["docs/proposals/p15/batch0-cards.json"]:
+              try:
+                  data = json.load(open(f, encoding="utf-8"))
+              except (OSError, ValueError):
+                  continue
+              for t in data.get("tasks") or []:
+                  if isinstance(t, dict) and t.get("id") == card:
+                      systems = list(t.get("os") or []) + [x for c in t.get("cases") or [] if isinstance(c, dict) for x in c.get("os") or []]
+                      if "macos" in systems or "windows" in systems:
+                          want = True
+          try:
+              blocks = json.load(open("docs/tasks/blocks.json", encoding="utf-8"))
+          except (OSError, ValueError):
+              blocks = {}
+          for o in blocks.get("outer") or []:
+              if not isinstance(o, dict) or card not in (o.get("by") or []):
+                  continue
+              on = o.get("on") or []
+              if "macos" in on or "windows" in on or (not on and o.get("level") != "eval"):
+                  want = True
+          sys.exit(0 if want else 1)
+          INLINE
+              then
+                echo "::notice::this card needs macos, windows: add os-matrix when opening the PR and confirm both jobs start; merging needs both"
+              fi
+              ;;
+          esac
           hit=$(git diff --name-only HEAD^1 HEAD -- \
             ':(glob)crates/*/src/**/os.rs' \
             ':(glob)crates/*/src/**/os_*.rs' \
             ':(glob)crates/*/tests/os_*.rs' \
+            ':(glob)crates/*/tests/*/os_*.rs' \
+            ':(glob)tests/*/tests/os_*.rs' \
             ':(glob)crates/agent-std/src/env/**' \
             ':(glob)crates/agent-std/src/store/**' \
             ':(glob)crates/agent-std/src/ext/mcp/**' \
@@ -339,6 +411,8 @@ jobs:
 
   test:
     name: test ${{ matrix.os }}
+    permissions:
+      contents: read
     runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 90
     env:
@@ -351,6 +425,7 @@ jobs:
     steps: &test_steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: toolchain
         run: |
@@ -375,17 +450,66 @@ jobs:
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-nextest@0.9.152
+      - name: seam log directory
+        run: |
+          echo "OA_SEAM_LOG=$RUNNER_TEMP/seam-log" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/seam-log"
       # 全部包、全部目标的测试。一个测试都没有算失败（--no-tests=fail）。
       # Linux 上用 ci 档把 JUnit 写到 target/nextest/ci/junit.xml，下一步查关键测试在不在里面。
       - name: cargo nextest (linux)
         if: runner.os == 'Linux'
-        run: cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci
+        run: |
+          python3 -I tools/outer.py filter --on linux --not-due --config-blocking-out "$RUNNER_TEMP/nextest-ci.toml" > /dev/null
+          cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci --config-file "$RUNNER_TEMP/nextest-ci.toml"
       - name: cargo nextest (macos, windows)
         if: runner.os != 'Linux'
-        run: cargo nextest run --workspace --all-targets --locked --no-tests=fail
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then sys=macos; else sys=windows; fi
+          python3 -I tools/outer.py filter --on "$sys" --not-due --config-blocking-out "$RUNNER_TEMP/nextest-ci.toml" > /dev/null
+          cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci --config-file "$RUNNER_TEMP/nextest-ci.toml"
       - name: check_required_tests.py
         if: runner.os == 'Linux'
         run: python3 -I tools/check_required_tests.py target/nextest/ci/junit.xml
+      - name: keep first-round junit
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/junit-first"
+          cp target/nextest/ci/junit.xml "$RUNNER_TEMP/junit-first/junit.xml" || true
+      - name: outer.py non-due checks
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then sys=linux; elif [ "$RUNNER_OS" = "macOS" ]; then sys=macos; else sys=windows; fi
+          expr=$(python3 -I tools/outer.py filter --on "$sys" --not-due --config-out "$RUNNER_TEMP/nextest-outer.toml")
+          if [ "$expr" != "none()" ]; then
+            cargo nextest run --workspace --all-targets --locked --no-tests=pass --profile ci --config-file "$RUNNER_TEMP/nextest-outer.toml"
+          fi
+      - name: keep non-due junit
+        if: always()
+        run: cp target/nextest/ci/junit.xml "$RUNNER_TEMP/junit-first/junit-non-due.xml" || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: junit-${{ runner.os == 'Linux' && 'linux' || runner.os == 'macOS' && 'macos' || 'windows' }}
+          path: ${{ runner.temp }}/junit-first/
+          if-no-files-found: ignore
+      # 外环：已到期的检查按系统核；还没轮到的在单独一遍里跑，红着不挡。
+      - name: outer.py gate (linux)
+        if: runner.os == 'Linux' && !cancelled()
+        run: python3 -I tools/outer.py gate --on linux --results "$RUNNER_TEMP/junit-first" --seam-log "$OA_SEAM_LOG"
+      - name: outer.py gate (macos)
+        if: runner.os == 'macOS' && !cancelled()
+        run: python3 -I tools/outer.py gate --on macos --results "$RUNNER_TEMP/junit-first" --seam-log "$OA_SEAM_LOG"
+      - name: outer.py gate (windows)
+        if: runner.os == 'Windows' && !cancelled()
+        run: python3 -I tools/outer.py gate --on windows --results "$RUNNER_TEMP/junit-first" --seam-log "$OA_SEAM_LOG"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: outer-results-${{ runner.os == 'Linux' && 'linux' || runner.os == 'macOS' && 'macos' || 'windows' }}
+          path: target/outer/outer-results-*.json
+          if-no-files-found: ignore
       # nextest 不跑文档里的测试，单独跑。
       - name: cargo test --doc
         run: cargo test --workspace --doc --locked
@@ -802,6 +926,8 @@ jobs:
     needs: changes
     name: test macos-15
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.os == 'true') }}
+    permissions:
+      contents: read
     runs-on: ${{ vars.MAC_RUNNER || 'macos-15' }}
     timeout-minutes: 90
     env:
@@ -813,6 +939,8 @@ jobs:
     needs: changes
     name: test windows-2025
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.os == 'true') }}
+    permissions:
+      contents: read
     runs-on: windows-2025
     timeout-minutes: 90
     env:
@@ -820,12 +948,15 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps: *test_steps
 
+  # 作业键保留 cubic-review 不改：分支保护、tools/gate.py 和老测试按这个键认；PR 上显示名是 bot-review。
   cubic-review:
-    # 除规划第 3 份（下面核它的 97 个路径）外，这一版必须有真正的 Cubic 审查（cubic-dev-ai[bot]，commit_id == head），
-    # 且这一版上每条 Cubic 行内发现都有线内回复（修了给提交，不修给理由）。
-    # 按需触发：cubic.yaml 关闭自动审查；12 项非 review checks 全绿后人工评论
-    # `@cubic-dev-ai review this PR`，完成后只重跑本 job（不要重跑整套 CI）。
-    # 没有这一版的真实 Cubic 审查 / 额度用完 / 审查失败：都红，不许合并。
+    name: bot-review
+    # 除规划第 3 份（下面核它的 97 个路径）外，CodeRabbit 和 Codex 两家都必须审过这一版（Cursor Bugbot 可有可无；Cubic 已关掉，它以前提的行内意见仍要有人回）；
+    # 表里没有的机器人不算审过，它写审查正文/PR 留言只打印“还没登记”不拦；
+    # 这个 PR 上所有机器人（user.type == Bot，不管在不在表里）的行内意见都要有非机器人回复，
+    # CodeRabbit 只在正文的 cr-comment 也要有非机器人 PR 留言处理结果。加一家见 docs/05-runbook.md。
+    # 按需触发：CodeRabbit 推上去自动审；完成后只重跑本 job。
+    # CodeRabbit 没审这一版 / 有没处理的意见：都红，不许合并。
     if: github.event_name == 'pull_request'
     runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 5
@@ -835,7 +966,7 @@ jobs:
       issues: read
       checks: read
     steps:
-      # 只读完整历史，不执行 PR 代码。取不到历史时仍走原有 Cubic 审查。
+      # 只读完整历史，不执行 PR 代码。取不到历史时仍走原有审查检查。
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: history
         continue-on-error: true
@@ -843,7 +974,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: require real Cubic review and triaged findings
+      - name: require real review and triaged findings
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -855,10 +986,9 @@ jobs:
           CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
         run: |
           python3 -I - <<'PY'
-          import hashlib, json, os, re, subprocess, sys, time
+          import hashlib, html, json, os, re, subprocess, sys, time
 
           repo, pr, head = os.environ["REPO"], os.environ["PR"], os.environ["HEAD_SHA"]
-          BOT = "cubic-dev-ai[bot]"
 
           if os.environ.get("HEAD_BRANCH", "").startswith("check/"):
               sys.exit("check/ 只存复核材料，不可合入。")
@@ -890,10 +1020,10 @@ jobs:
 
           try:
               if additions_only():
-                  print("全部差异正好是规划第 3 份登记的 97 个新文件，免 Cubic。")
+                  print("全部差异正好是规划第 3 份登记的 97 个新文件，免审。")
                   sys.exit(0)
           except (KeyError, ValueError, OSError, subprocess.SubprocessError):
-              print("无法完整验证新增文件，继续要求真实 Cubic 审查。")
+              print("无法完整验证新增文件，继续要求审查。")
 
           def api(path):
               r = subprocess.run(["gh", "api", "--paginate", "--slurp", f"repos/{repo}/{path}"], capture_output=True, text=True)
@@ -915,93 +1045,292 @@ jobs:
 
           def roots_for():
               inline = api(f"pulls/{pr}/comments?per_page=100")
-              return [c for c in inline if (c.get("user") or {}).get("login") == BOT
-                      and c.get("in_reply_to_id") is None
-                      and (c.get("original_commit_id") == head or c.get("commit_id") == head)]
+              return [c for c in inline if (c.get("user") or {}).get("type") == "Bot"
+                      and c.get("in_reply_to_id") is None]
 
-          def untriaged_for(roots):
-              inline = api(f"pulls/{pr}/comments?per_page=100")
-              bad = []
-              for root in roots:
-                  replies = [c for c in inline if c.get("in_reply_to_id") == root.get("id")]
-                  if not any((x.get("user") or {}).get("login") not in (BOT, "cubic-dev-ai") for x in replies):
-                      bad.append(f"{root.get('path')}:{(root.get('original_line') or root.get('line') or '?')}")
-              return bad
+          def is_bot(user, row):
+              u = user or {}
+              return u.get("login") == row.get("login") and u.get("type") == "Bot"
 
-          def verdict(review):
-              # 结论只认正文第一行（先去掉 HTML 注释）。引用、页脚、后文也会写到 usage limits、issues found，都不算。
-              body = re.sub(r"<!--.*?-->", "", review.get("body") or "", flags=re.S).strip()
-              line = body.split("\n", 1)[0].strip().lower()
-              return line if re.fullmatch(r"\*\*[^*]*\bissues? (found|remains?|were addressed)\*\* across \d+ files?", line) else ""
+          def not_bot(comment, rows):
+              u = comment.get("user") or {}
+              return u.get("type") != "Bot" and u.get("login") not in ({r.get("login") for r in rows} | {"coderabbitai"})
 
-          def found(review):
-              m = re.search(r"(\d+) (new )?issues? found", verdict(review))
-              return int(m.group(1)) if m else 0
+          BOTS = [
+              {"name": "CodeRabbit", "login": "coderabbitai[bot]", "app": "coderabbitai", "mode": "coderabbit", "required": True},
+              {"name": "Codex", "login": "chatgpt-codex-connector[bot]", "app": "", "mode": "codex", "required": True},
+              {"name": "Cursor Bugbot", "login": "cursor[bot]", "app": "cursor", "mode": "cursor", "required": False},
+          ]
 
-          def find_review():
-              rev = None
+          def check_runs_for(row):
+              data = api_one(f"commits/{head}/check-runs?per_page=100")
+              runs = data if isinstance(data, list) else (data or {}).get("check_runs", [])
+              return [c for c in runs if (c.get("app") or {}).get("slug") == row.get("app")]
+
+          def code_check_error(row):
+              cbs = check_runs_for(row)
+              if not cbs:
+                  return f"没有 {row.get('app')} 的检查"
+              latest = max(cbs, key=lambda c: c.get("id", 0))
+              out = latest.get("output") or {}
+              title = out.get("title")
+              if latest.get("status") != "completed" or latest.get("conclusion") != "success" or title != "Finished":
+                  return (f"{row.get('name')} 检查不是 Finished：status={latest.get('status')} "
+                          f"conclusion={latest.get('conclusion')} title={title!r}")
+              return ""
+
+          def code_summary_error(row, comments):
+              seen = None
+              for c in comments:
+                  if not is_bot(c.get("user"), row):
+                      continue
+                  body = c.get("body") or ""
+                  for m in re.finditer(r"<!--\s*final_review_risk_coverage:(\{.*?\})\s*-->", body, re.S):
+                      try:
+                          data = json.loads(m.group(1))
+                      except ValueError:
+                          continue
+                      seen = data
+                      if data.get("coveredCommitId") == head and data.get("kind") == "reviewed":
+                          return ""
+              if seen is None:
+                  return f"没有 {row.get('login')} 的 final_review_risk_coverage 总结"
+              if seen.get("coveredCommitId") != head:
+                  return f"{row.get('name')} 总结 coveredCommitId={seen.get('coveredCommitId')} 不是 {head}"
+              return f"{row.get('name')} 总结 kind={seen.get('kind')!r} 不是 reviewed"
+
+          def cr_title(body, pos):
+              start = body.rfind("<li>", 0, pos)
+              block = body[start:pos] if start != -1 else body[:pos]
+              m = re.search(r"<strong>(.*?)</strong>", block, re.S)
+              if not m:
+                  return "Outside diff"
+              text = re.sub(r"<[^>]+>", "", m.group(1))
+              return html.unescape(text).strip() or "Outside diff"
+
+          def marker_result(body, marker):
+              next_marker = re.compile(r"cr-comment:v1:[0-9a-f]{24}")
+              start = 0
+              while True:
+                  idx = body.find(marker, start)
+                  if idx == -1:
+                      return False
+                  after = idx + len(marker)
+                  nxt = next_marker.search(body, after)
+                  segment = body[after:nxt.start() if nxt else len(body)]
+                  cleaned = segment.strip().strip("`\"'*_~").strip()
+                  if cleaned and any(ch.isalnum() for ch in cleaned):
+                      return True
+                  start = after
+
+          def code_outside(comments, inline, row):
+              inline_marks = set()
+              for c in inline:
+                  if is_bot(c.get("user"), row) and c.get("in_reply_to_id") is None:
+                      inline_marks.update(re.findall(r"cr-comment:v1:([0-9a-f]{24})", c.get("body") or ""))
+              outside = {}
               for r in api(f"pulls/{pr}/reviews?per_page=100"):
-                  u = (r.get("user") or {}).get("login")
-                  low = verdict(r)
-                  if u == BOT and r.get("commit_id") == head and low and "couldn't run" not in low and "usage limit" not in low and "failed to run" not in low and "unable to review" not in low:
-                      rev = r
-              return rev
+                  if not is_bot(r.get("user"), row):
+                      continue
+                  body = r.get("body") or ""
+                  on_head = r.get("commit_id") == head
+                  for m in re.finditer(r"cr-comment:v1:([0-9a-f]{24})", body):
+                      cid = m.group(1)
+                      if cid not in inline_marks:
+                          title = cr_title(body, m.start())
+                          old_title, old_head = outside.get(cid, (title, False))
+                          outside[cid] = (old_title, old_head or on_head)
+              missing = []
+              for cid in sorted(outside):
+                  marker = f"cr-comment:v1:{cid}"
+                  done = False
+                  for c in comments:
+                      if not not_bot(c, [row]):
+                          continue
+                      if marker_result(c.get("body") or "", marker):
+                          done = True
+                          break
+                  if not done:
+                      title, on_head = outside[cid]
+                      missing.append((cid, title, on_head))
+              return missing
+
+          def has_bot_inline(row, inline):
+              return any(is_bot(c.get("user"), row) and c.get("in_reply_to_id") is None
+                         for c in inline)
+
+          def codex_state(row, comments):
+              state, old, last_quota = None, False, False
+              for c in comments:
+                  if not is_bot(c.get("user"), row):
+                      continue
+                  body = c.get("body") or ""
+                  last_quota = "codex usage limit" in body.lower()
+                  if last_quota:
+                      continue
+                  for m in re.finditer(r"<!--\s*codex-review-state:v1\s+(\{.*?\})\s*-->", body, re.S):
+                      try:
+                          data = json.loads(m.group(1))
+                      except ValueError:
+                          continue
+                      review = data.get("code_review") or {}
+                      sha = review.get("commit_sha")
+                      if sha == head:
+                          state = review
+                      elif sha:
+                          old = True
+              return state, last_quota, old
+
+          def code_quota(row):
+              cbs = check_runs_for(row)
+              if not cbs:
+                  return False
+              latest = max(cbs, key=lambda c: c.get("id", 0))
+              title = (latest.get("output") or {}).get("title") or ""
+              return "rate limit" in title.lower()
+
+          def cursor_review(row):
+              cbs = [c for c in check_runs_for(row) if c.get("name") == "Cursor Bugbot"]
+              if not cbs:
+                  return False, None
+              latest = max(cbs, key=lambda c: c.get("id", 0))
+              out = latest.get("output") or {}
+              ok = (latest.get("status") == "completed"
+                    and latest.get("conclusion") in ("success", "neutral")
+                    and out.get("title") == "Bugbot Review")
+              return ok, latest
+
+          def unknown_notices(rows, comments):
+              logins = {r.get("login") for r in rows if r.get("login")}
+              unknown = {}
+              for r in api(f"pulls/{pr}/reviews?per_page=100"):
+                  u = r.get("user") or {}
+                  if u.get("type") == "Bot" and u.get("login") not in logins and (r.get("body") or "").strip():
+                      unknown[u.get("login") or "未知机器人"] = True
+              for c in comments:
+                  u = c.get("user") or {}
+                  if u.get("type") == "Bot" and u.get("login") not in logins and (c.get("body") or "").strip():
+                      unknown[u.get("login") or "未知机器人"] = True
+              return [f"{login} 还没登记，它写在总评里的意见要人看" for login in sorted(unknown)]
+
+          def untriaged_bot_inline(rows):
+              inline = api(f"pulls/{pr}/comments?per_page=100")
+              grouped = {}
+              for root in roots_for():
+                  replies = [c for c in inline if c.get("in_reply_to_id") == root.get("id")]
+                  if any(not_bot(r, rows) for r in replies):
+                      continue
+                  u = root.get("user") or {}
+                  row = next((r for r in rows if r.get("login") == u.get("login")), None)
+                  legacy = {"cubic-dev-ai[bot]": "Cubic"}
+                  label = row["name"] if row else legacy.get(u.get("login"), u.get("login") or "未知机器人")
+                  loc = f"{root.get('path')}:{(root.get('original_line') or root.get('line') or '?')}"
+                  grouped.setdefault(label, []).append(loc)
+              return grouped
+
+          def evaluate():
+              rows = [dict(r) for r in BOTS]
+              inline = api(f"pulls/{pr}/comments?per_page=100")
+              comments = api(f"issues/{pr}/comments?per_page=100")
+              reviewed = {}
+              labels = {}
+              details = []
+              errors = []
+              quota = []
+              for row in rows:
+                  mode = row.get("mode") or "default"
+                  if mode == "coderabbit":
+                      check_err = code_check_error(row)
+                      summary_err = code_summary_error(row, comments)
+                      reviewed[row["name"]] = not check_err and not summary_err
+                      labels[row["name"]] = "审过" if reviewed[row["name"]] else "没审"
+                      if check_err:
+                          details.append(check_err)
+                      if summary_err:
+                          details.append(summary_err)
+                      if code_quota(row):
+                          quota.append(f"{row.get('name')} 额度用完了，要 owner 定")
+                  elif mode == "codex":
+                      cx, last_quota, old = codex_state(row, comments)
+                      cx_status = (cx or {}).get("status")
+                      if cx is not None and cx_status == "completed":
+                          reviewed[row["name"]] = True
+                          labels[row["name"]] = "审过"
+                          if cx.get("has_any_findings") is True and not has_bot_inline(row, inline):
+                              errors.append(f"{row['name']} 它说有意见，还没看到（整个 PR 上一条它写在代码旁边的意见都没有）")
+                      else:
+                          reviewed[row["name"]] = False
+                          if last_quota:
+                              labels[row["name"]] = "没审"
+                              quota.append(f"{row.get('name')} 额度用完了，要 owner 定")
+                          elif cx is not None and cx_status in ("running", "in_progress"):
+                              labels[row["name"]] = "在跑"
+                              details.append(f"{row.get('name')} 还在跑这一版")
+                          elif cx is not None:
+                              labels[row["name"]] = "没跑成"
+                              details.append(f"{row.get('name')} 没跑成")
+                          elif old:
+                              labels[row["name"]] = "没请"
+                              details.append(f"{row.get('name')} 没请这一版（它审的是旧版）")
+                          else:
+                              labels[row["name"]] = "没请"
+                              details.append(f"{row.get('name')} 没请")
+                  elif mode == "cursor":
+                      cur_ok, latest = cursor_review(row)
+                      reviewed[row["name"]] = cur_ok
+                      labels[row["name"]] = "审过" if cur_ok else "没审"
+                      if not cur_ok:
+                          details.append(f"{row.get('name')} 没有这一版 completed、标题 Bugbot Review 的成功/neutral 检查")
+                      elif latest.get("conclusion") == "neutral" and not has_bot_inline(row, inline):
+                          errors.append(f"{row.get('name')} 它说有意见，还没看到（整个 PR 上一条它写在代码旁边的意见都没有）")
+                  else:
+                      labels[row["name"]] = "没审"
+                      details.append(f"{row.get('name')} 判法未登记")
+              for label, locs in sorted(untriaged_bot_inline(rows).items()):
+                  errors.append(f"{label} 行内意见没有别人回复（没回）：" + ", ".join(locs))
+              for row in rows:
+                  if (row.get("mode") or "default") == "coderabbit":
+                      missing_outside = code_outside(comments, inline, row)
+                      blocking = [(cid, title) for cid, title, on_head in missing_outside
+                                  if on_head or reviewed.get(row["name"])]
+                      if blocking:
+                          names = ", ".join(f"cr-comment:v1:{cid}（{title}）" for cid, title in blocking)
+                          errors.append(f"{row['name']} 只在正文的意见没有留言处理：" + names)
+              notices = unknown_notices(rows, comments)
+              required = [row for row in rows if row.get("required")]
+              status = "；".join(f"{row['name']} {labels.get(row['name'], '没审')}" for row in required)
+              if not all(reviewed[row["name"]] for row in required) or errors:
+                  return False, [status] + errors + quota + details + notices
+              return True, notices
 
           deadline = time.time() + 45
-          review = None
-          settled_at = None
+          messages = []
           while time.time() < deadline:
-              review = find_review()
-              if review is not None:
-                  expected = found(review)
-                  roots = roots_for()
-                  if settled_at is None:
-                      settled_at = time.time() + 15
-                      deadline = max(deadline, settled_at + 15)
-                  if time.time() >= settled_at:
-                      untriaged = untriaged_for(roots)
-                      missing = max(0, expected - len(roots))
-                      if missing == 0 and not untriaged:
-                          print("Cubic 真实审查已完成；这一版没有未处理的 Cubic 行内发现。")
-                          sys.exit(0)
-              else:
-                  checks = api_one(f"commits/{head}/check-runs?per_page=100").get("check_runs", [])
-                  latest = None
-                  for c in checks:
-                      if (c.get("app") or {}).get("slug") == "cubic-dev-ai" and c.get("status") == "completed":
-                          if latest is None or c.get("id", 0) > latest.get("id", 0):
-                              latest = c
-                  if latest is not None and latest.get("conclusion") in ("failure", "cancelled", "timed_out"):
-                      out = latest.get("output") or {}
-                      text = (out.get("text") or "") + (out.get("summary") or "")
-                      print("::error::Cubic 没有在这一版上完成审查：\n" + text)
-                      sys.exit(1)
+              ok, messages = evaluate()
+              if ok:
+                  for message in messages:
+                      print(message)
+                  print("审查通过：已登记的机器人已审这一版且意见都处理完。")
+                  sys.exit(0)
               time.sleep(15)
-
-          if review is None:
-              print(f"::error::这一版（{head}）还没有 Cubic 真实审查。请先在 12 项非 review checks 全绿后评论 `@cubic-dev-ai review this PR`，完成后只重跑本 job。")
-              sys.exit(1)
-
-          expected = found(review)
-          roots = roots_for()
-          untriaged = untriaged_for(roots)
-          missing = max(0, expected - len(roots))
-          if missing:
-              print(f"::error::Cubic 审查说发现了问题，但这一版只看到 {expected - missing}/{expected} 条行内评论，继续等或重跑。")
-          if untriaged:
-              print("::error::这一版上还有没处理的 Cubic 行内评论：" + ", ".join(untriaged))
-          print("逐条处理（修掉或在线程里回复不修的理由），再对新 head 评论一次 `@cubic-dev-ai review this PR` 并重跑本 job。")
+          if messages:
+              for message in messages:
+                  print("::error::" + message)
+          else:
+              print(f"::error::这一版（{head}）还没有可通过的审查。")
           sys.exit(1)
           PY
 
 
   mutants:
     if: github.event_name == 'pull_request'
-    runs-on: ${{ vars.MUTANTS_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 120
     permissions:
       contents: read
+      actions: read
+      issues: read
       pull-requests: read
+    runs-on: ${{ vars.MUTANTS_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 120
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
@@ -1039,6 +1368,35 @@ jobs:
           HEAD_REF: ${{ github.head_ref }}
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: sh tools/card_id.sh "$HEAD_REF" "$PR_TITLE" >> "$GITHUB_OUTPUT"
+      - name: download first-round junit
+        if: steps.card.outputs.id != '' && startsWith(steps.card.outputs.id, 'P15-')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+          TASK: ${{ steps.card.outputs.id }}
+        run: |
+          base=$(git merge-base "origin/$BASE_REF" HEAD)
+          revs=$(git rev-list --reverse "$base..HEAD")
+          first=${revs%%$'\n'*}
+          if [ -z "$first" ]; then echo "no first-round run for -------"; exit 1; fi
+          echo "first=${first:0:7}" >> "$GITHUB_ENV"
+          echo "first_sha=$first" >> "$GITHUB_ENV"
+          if [ "$first" = "$(git rev-parse HEAD)" ]; then
+            if python3 -I tools/outer.py single "$TASK" --base "origin/$BASE_REF"; then
+              echo "SINGLE_FIRST=1" >> "$GITHUB_ENV"
+              echo "single-commit card: proving from break results"
+              exit 0
+            else
+              echo "SKIP_PROOF=1" >> "$GITHUB_ENV"
+              echo "first round, nothing to prove yet"
+              exit 0
+            fi
+          fi
+          run_id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --event pull_request --commit "$first" --json databaseId,createdAt --jq 'sort_by(.createdAt) | last | .databaseId')
+          if [ -z "$run_id" ] || [ "$run_id" = "null" ]; then echo "no first-round run for ${first:0:7}"; exit 1; fi
+          mkdir -p target/tdd/first
+          gh run download "$run_id" --repo "$GITHUB_REPOSITORY" -D target/tdd/first -p 'junit-*' || true
+          if [ -z "$(find target/tdd/first -name '*.xml' -print -quit)" ]; then echo "no first-round run for ${first:0:7}"; exit 1; fi
       - name: pr body
         if: steps.card.outputs.id != ''
         env:
@@ -1054,3 +1412,45 @@ jobs:
         run: |
           if [ -z "$TASK" ]; then echo "no card id: skip"; exit 0; fi
           python3 -I tools/break.py run --repo . --card "$TASK" --base "origin/$BASE_REF" --head HEAD --check "origin/check/$TASK" --outcomes "$RUNNER_TEMP/break-outcomes.json" --pr-body "$RUNNER_TEMP/pr-body.txt"
+      - name: proof and check_tdd
+        if: steps.card.outputs.id != '' && startsWith(steps.card.outputs.id, 'P15-')
+        env:
+          TASK: ${{ steps.card.outputs.id }}
+          BASE_REF: ${{ github.base_ref }}
+          GH_TOKEN: ${{ github.token }}
+          PR_BODY_FILE: ${{ runner.temp }}/pr-body.txt
+        run: |
+          if [ "${SKIP_PROOF:-}" = "1" ]; then echo "first round, nothing to prove yet"; exit 0; fi
+          gh pr view "${{ github.event.pull_request.number }}" --repo "$GITHUB_REPOSITORY" --json body -q .body > "$PR_BODY_FILE"
+          redcmd=$(python3 -I tools/outer.py red-cmd --card "$TASK")
+          case "$redcmd" in
+            *python3*)
+              git worktree add --detach "$RUNNER_TEMP/first-tree" "$first_sha"
+              rest="$redcmd"
+              while [ -n "$rest" ]; do
+                part=${rest%%&&*}
+                case "$rest" in
+                  *"&&"*) rest=${rest#*&&} ;;
+                  *) rest="" ;;
+                esac
+                case "$part" in
+                  *python3*)
+                    case "$part" in
+                      *"outer.py mine"*) extra=" --python-only" ;;
+                      *pytest*) extra=" -rA" ;;
+                      *unittest*|*test_*.py*) extra=" -v" ;;
+                      *) extra="" ;;
+                    esac
+                    (cd "$RUNNER_TEMP/first-tree" && bash -c "$part$extra") >> "$GITHUB_WORKSPACE/target/tdd/first/python.log" 2>&1 || true
+                    ;;
+                esac
+              done
+              git worktree remove --force "$RUNNER_TEMP/first-tree"
+              ;;
+          esac
+          if [ "${SINGLE_FIRST:-}" = "1" ]; then
+            python3 -I tools/outer.py proof --card "$TASK" --breaks "$RUNNER_TEMP/break-outcomes.json"
+          else
+            python3 -I tools/outer.py proof --card "$TASK" --first target/tdd/first --breaks "$RUNNER_TEMP/break-outcomes.json"
+          fi
+          python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD --proof target/tdd/proof.json

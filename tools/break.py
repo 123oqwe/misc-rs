@@ -26,6 +26,7 @@ unviable 与 zero_enumeration 都按包分开；关键卡每个包单独一份�
     python3 -I tools/break.py verify --manifest FILE --outcomes FILE --head SHA
 """
 import argparse
+import ast
 import collections
 import hashlib
 import json
@@ -928,6 +929,67 @@ def _script_did(output):
 
 
 _TEST_RUNNER_BYTES_RE = re.compile(rb"\b(?:nextest|unittest|pytest)\b|cargo[^\n]*\btest\b|\btest_\w+\.py\b")
+_DATA_ATTACH_SUFFIXES = (".json", ".jsonl", ".txt", ".md", ".toml", ".yaml", ".yml",
+                         ".csv", ".log", ".diff", ".patch")
+_RS_TEST_FN_RE = re.compile(rb"(#\[(?:\w+::)*test(?:\([^\]]*\))?\](?:(?!\bfn\s).)*\bfn\s+\w+[^{;]*\{)", re.S)
+_BLANK_RAISE = b'raise SystemExit("new test blanked out")\n'
+
+
+def _py_test_nodes(tree):
+    out = []
+    def walk(node):  # 类、if、try 里面都找，函数里面套的不找
+        for n in ast.iter_child_nodes(node):
+            if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                walk(n)
+            elif n.name.startswith("test"):
+                out.append(n)
+    walk(tree)
+    return out
+
+
+def _has_test_declaration(rel, text):
+    if rel.endswith(".rs"):
+        return bool(_RS_TEST_FN_RE.search(text))
+    if rel.endswith(".py"):
+        try:
+            tree = ast.parse(text.decode("utf-8"))
+        except (SyntaxError, UnicodeDecodeError):
+            return False
+        return bool(_py_test_nodes(tree))
+    return False
+
+
+def _blank_py(text):
+    try:
+        tree = ast.parse(text.decode("utf-8"))
+    except (SyntaxError, UnicodeDecodeError):
+        return text
+    funcs = _py_test_nodes(tree)
+    if not funcs:
+        return text
+    lines = text.splitlines(keepends=True)
+    edits = {}
+    for fn in funcs:
+        if not fn.body:
+            continue
+        first = fn.body[0]
+        idx, col = first.lineno - 1, first.col_offset
+        if 0 <= idx < len(lines):
+            edits.setdefault(idx, set()).add(col)
+    for idx in sorted(edits, reverse=True):
+        line = lines[idx]
+        for col in sorted(edits[idx], reverse=True):
+            prefix, rest = line[:col], line[col:]
+            if prefix.strip():
+                head = prefix.rstrip(b" \t")
+                if head.endswith(b":"):
+                    lead = prefix[:len(prefix) - len(prefix.lstrip(b" \t"))]
+                    unit = b"\t" if b"\t" in lead or any(l[:1] == b"\t" for l in lines) else b"    "
+                    indent = lead + unit
+                    lines[idx:idx + 1] = [head + b"\n", indent + _BLANK_RAISE, indent + rest]
+            else:
+                lines.insert(idx, prefix + _BLANK_RAISE)
+    return b"".join(lines)
 
 
 def _script_text_bytes(value):
@@ -952,8 +1014,8 @@ def _is_new_test_path(rel):
 
 
 def _script_new_tests_ok(script_text, attached_texts, ch, repo, check_sha, head_sha, exclude=()):
-    text = _script_text_bytes(script_text)
-    if not _TEST_RUNNER_BYTES_RE.search(text):
+    if not any(_TEST_RUNNER_BYTES_RE.search(_script_text_bytes(t))
+               for t in [script_text, *(attached_texts or ())]):
         return True
     new_tests = ch.get("new_tests")
     if not isinstance(new_tests, list) or not new_tests:
@@ -1220,10 +1282,11 @@ def _script_dest_paths(ch):
 def _blank_test(rel, text):
     """把新测试改成一跑就红，别的字一个不动。真跑到它的脚本一定红；只提名字、只读文件、把失败吞掉的，照样绿。"""
     if rel.endswith(".rs"):
-        out, n = re.subn(rb"(#\[(?:\w+::)*test(?:\([^\]]*\))?\](?:(?!\bfn\s).)*\bfn\s+\w+[^{;]*\{)",
-                         rb"\1 std::process::exit(101);", text, flags=re.S)
+        out, n = _RS_TEST_FN_RE.subn(rb"\1 std::process::exit(101);", text)
         return out if n else b'compile_error!("new test blanked out");\n' + text
-    return b'raise SystemExit("new test blanked out")\n' + text
+    if rel.endswith(".py"):
+        return _blank_py(text)
+    return text
 
 
 def _blank_check_ref(repo, check_sha, rel, tmp):
@@ -1551,7 +1614,7 @@ def _script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
     attached = []
     files = ch.get("files") if isinstance(ch.get("files"), list) else []
     for rel in files:
-        if _safe_rel(rel):
+        if _safe_rel(rel) and not rel.lower().endswith(_DATA_ATTACH_SUFFIXES):
             data = _show_bytes(repo, check_sha, rel)
             if data is not None:
                 attached.append(data)
@@ -1560,6 +1623,14 @@ def _script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
         rec["message"] = "script reruns existing tests"
         rec["challenge_error"] = "reruns tests that are already there"
         return rec
+    blank_rels = ((ch.get("new_tests") or []) if any(_TEST_RUNNER_BYTES_RE.search(_script_text_bytes(t))
+                  for t in [script_text, *attached]) else [])
+    for rel in blank_rels:
+        data = _show_bytes(repo, check_sha, rel)
+        if data is None or not _has_test_declaration(rel, data):
+            rec["message"] = f"new test has no test declaration: {rel}"
+            rec["challenge_error"] = "new test has no test declaration"
+            return rec
     bad_text = _show(repo, check_sha, bad_rel)
     if bad_text is None:
         rec["message"] = f"missing bad patch {bad_rel}"
@@ -1639,7 +1710,7 @@ def _script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
             rec["message"] = out1[-1800:]
             rec["challenge_error"] = f"did {got} < 1"
             return rec
-        for rel in (ch.get("new_tests") or []) if _TEST_RUNNER_BYTES_RE.search(_script_text_bytes(script_text)) else []:
+        for rel in blank_rels:
             err = add_tree()
             script_path, err = (None, err) if err else stage_tree({rel})
             if err:
