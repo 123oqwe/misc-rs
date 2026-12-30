@@ -1,15 +1,21 @@
-"""查这次新加、改过的代码是否守住 AGENTS.md 的机器可查规矩。
+"""查这次新加、改过的代码是否守住 docs/proposals/p15/12-coding.md 的机器可查规矩。
 用法：python3 -I tools/check_code.py --base <主干> --head HEAD [--root <仓库>]
+现有超标登记在 docs/proposals/p15/12-coding-baseline.json，只许减、不许加。
 退出码：0 过，1 有不合规，2 自己没跑成。
 """
 import argparse
 import ast
 import difflib
+import json
 import pathlib
 import re
 import runpy
 import subprocess
 import sys
+
+
+BASELINE = "docs/proposals/p15/12-coding-baseline.json"
+CP = runpy.run_path(str(pathlib.Path(__file__).resolve().with_name("check_paths.py")))
 
 
 def _git(root, *args):
@@ -42,10 +48,15 @@ def _changed(root, base, head):
         for (p, ln, _x), old in zip(h_plus, h_minus):
             removed[(p, ln)] = old
     for line in diff.stdout.splitlines():
-        if line.startswith("+++ b/"):
+        if line.startswith("+++ "):
             flush(); h_plus, h_minus = [], []
-            cur = line[6:]
-            files.setdefault(cur, [])
+            if line.startswith("+++ b/"):
+                cur = line[6:]
+                files.setdefault(cur, [])
+            else:
+                cur = None
+        elif line.startswith("--- "):
+            continue
         elif line.startswith("@@ "):
             flush(); h_plus, h_minus = [], []
             m = re.search(r"\+(\d+)(?:,\d+)?", line)
@@ -135,138 +146,172 @@ def _cmd_is_sleep(word):
 
 # 只管照平常写法写的 sleep：引号外的 sleep <时长>，带常见前缀、重定向、
 # 命令替换的也算。故意拐弯的写法（把名字拆开、用变量拼、eval）不管，靠看代码的人。
-# 长：shell 词法扫描器，处理引号、命令替换与前缀包装
-def _shell_has_sleep(line):
-    exempt = ("echo", "printf", "grep", "sed", "awk", "cat")
+def _scan_region(line, start, stop):
+    return _ShellScan(line).scan(start, stop)
 
-    # 长：shell 扫描主循环
-    def scan(start, stop):
-        i = start
-        cmd = wrapper = None
-        skip_next = timeout_dur = False
 
-        def accept(word, pos):
-            nonlocal cmd, wrapper, skip_next, timeout_dur
-            if cmd is None:
-                if wrapper == "timeout":
-                    if word.startswith("-"):
-                        if word in ("-s", "-k", "--signal", "--kill-after"):
-                            skip_next = True
-                        return False
-                    if skip_next:
-                        skip_next = False
-                        return False
-                    if timeout_dur:
-                        timeout_dur = False
-                        wrapper = None
-                        return False
-                if wrapper == "env" and (word.startswith("-") or re.match(r"^[A-Za-z_]\w*=", word)):
-                    return False
-                if word in ("env", "time", "nohup", "timeout"):
-                    wrapper = word
-                    if word == "timeout":
-                        timeout_dur = True
-                    return False
-                if word in ("do", "then", "else", "if", "elif", "while", "until", "case", "esac", "in"):
-                    return False
-                if wrapper:
-                    wrapper = None
-                if re.match(r"^[A-Za-z_]\w*=", word) or word.startswith("-"):
-                    return False
-                cmd = word
-            if _cmd_is_sleep(word) and cmd not in exempt and _shell_sleep_arg(line, pos, stop):
-                return True
-            return False
+class _ShellScan:
+    EXEMPT = ("echo", "printf", "grep", "sed", "awk", "cat")
 
+    def __init__(self, line):
+        self.line = line
+        self.stop = len(line)
+        self.cmd = None
+        self.wrapper = None
+        self.skip_next = False
+        self.timeout_dur = False
+
+    def accept(self, word, pos):
+        if self.cmd is None:
+            if self.wrapper == "timeout":
+                if word.startswith("-"):
+                    if word in ("-s", "-k", "--signal", "--kill-after"):
+                        self.skip_next = True
+                    return False
+                if self.skip_next:
+                    self.skip_next = False
+                    return False
+                if self.timeout_dur:
+                    self.timeout_dur = False
+                    self.wrapper = None
+                    return False
+            if self.wrapper == "env" and (word.startswith("-") or re.match(r"^[A-Za-z_]\w*=", word)):
+                return False
+            if word in ("env", "time", "nohup", "timeout"):
+                self.wrapper = word
+                if word == "timeout":
+                    self.timeout_dur = True
+                return False
+            if word in ("do", "then", "else", "if", "elif", "while", "until", "case", "esac", "in"):
+                return False
+            if self.wrapper:
+                self.wrapper = None
+            if re.match(r"^[A-Za-z_]\w*=", word) or word.startswith("-"):
+                return False
+            self.cmd = word
+        if _cmd_is_sleep(word) and self.cmd not in self.EXEMPT and _shell_sleep_arg(self.line, pos, self.stop):
+            return True
+        return False
+
+    def _single(self, i, stop):
+        j = self.line.find("'", i + 1, stop)
+        if j < 0:
+            j = stop
+        elif self.cmd is None and self.accept(self.line[i + 1:j], j + 1):
+            return j + 1, True
+        return j + 1, False
+
+    def _backtick(self, i, stop):
+        j = self.line.find("`", i + 1, stop)
+        if j < 0:
+            return i + 1, False
+        if _scan_region(self.line, i + 1, j):
+            return j + 1, True
+        return j + 1, False
+
+    def _subst(self, i, stop):
+        line = self.line
+        j = min(_shell_sub_end(line, i + 2), stop)
+        inner_end = j - 1 if line[j - 1:j] == ")" else j
+        if _scan_region(line, i + 2, inner_end):
+            return j, True
+        return j, False
+
+    def _double(self, i, stop):
+        line = self.line
+        i += 1
+        content = []
         while i < stop:
-            c = line[i]
-            if c == "#":
-                break
-            if c == "\\":
+            d = line[i]
+            if d == "\\":
+                if i + 1 < stop:
+                    content.append(line[i + 1])
                 i += 2
                 continue
-            if c == "'":
-                j = line.find("'", i + 1, stop)
-                if j < 0:
-                    j = stop
-                elif cmd is None and accept(line[i + 1:j], j + 1):
-                    return True
-                i = j + 1
-                continue
-            if c == '"':
+            if d == '"':
                 i += 1
-                content = []
-                while i < stop:
-                    d = line[i]
-                    if d == "\\":
-                        if i + 1 < stop:
-                            content.append(line[i + 1])
-                        i += 2
-                        continue
-                    if d == '"':
-                        i += 1
-                        break
-                    if d == "`":
-                        j = line.find("`", i + 1, stop)
-                        if j < 0:
-                            i = stop
-                        else:
-                            if scan(i + 1, j):
-                                return True
-                            i = j + 1
-                        continue
-                    if line.startswith("$(", i):
-                        j = min(_shell_sub_end(line, i + 2), stop)
-                        inner_end = j - 1 if line[j - 1:j] == ")" else j
-                        if scan(i + 2, inner_end):
-                            return True
-                        i = j
-                        continue
-                    content.append(d)
-                    i += 1
-                if cmd is None and content and accept("".join(content).strip(), i):
-                    return True
-                continue
-            if c == "`":
+                break
+            if d == "`":
                 j = line.find("`", i + 1, stop)
                 if j < 0:
-                    i += 1
-                    continue
-                if scan(i + 1, j):
-                    return True
-                i = j + 1
+                    i = stop
+                else:
+                    if _scan_region(line, i + 1, j):
+                        return i, True
+                    i = j + 1
                 continue
             if line.startswith("$(", i):
                 j = min(_shell_sub_end(line, i + 2), stop)
                 inner_end = j - 1 if line[j - 1:j] == ")" else j
-                if scan(i + 2, inner_end):
-                    return True
+                if _scan_region(line, i + 2, inner_end):
+                    return i, True
                 i = j
                 continue
+            content.append(d)
+            i += 1
+        if self.cmd is None and content and self.accept("".join(content).strip(), i):
+            return i, True
+        return i, False
+
+    def _word(self, i, stop):
+        line = self.line
+        start = i
+        while i < stop and line[i] not in " \t\r\n;&|(){}<!\"'`":
+            if line[i] == "\\":
+                i += 2
+                continue
+            i += 1
+        word = line[start:i]
+        if not word:
+            return i + 1, False
+        return i, self.accept(word, i)
+
+    def scan(self, start, stop):
+        self.stop = stop
+        i = start
+        while i < stop:
+            c = self.line[i]
+            if c == "#":
+                return False
+            if c == "\\":
+                i += 2
+                continue
+            if c == "'":
+                i, hit = self._single(i, stop)
+                if hit:
+                    return True
+                continue
+            if c == '"':
+                i, hit = self._double(i, stop)
+                if hit:
+                    return True
+                continue
+            if c == "`":
+                i, hit = self._backtick(i, stop)
+                if hit:
+                    return True
+                continue
+            if self.line.startswith("$(", i):
+                i, hit = self._subst(i, stop)
+                if hit:
+                    return True
+                continue
             if c in ";&|(){}":
-                cmd = wrapper = None
-                skip_next = timeout_dur = False
+                self.cmd = self.wrapper = None
+                self.skip_next = self.timeout_dur = False
                 i += 1
                 continue
             if c in " \t\r\n<>":
                 i += 1
                 continue
-            start_word = i
-            while i < stop and line[i] not in " \t\r\n;&|(){}<!\"'`":
-                if line[i] == "\\":
-                    i += 2
-                    continue
-                i += 1
-            word = line[start_word:i]
-            if not word:
-                i += 1
-                continue
-            if accept(word, i):
+            i, hit = self._word(i, stop)
+            if hit:
                 return True
         return False
 
-    return scan(0, len(line))
 
+def _shell_has_sleep(line):
+    return _ShellScan(line).scan(0, len(line))
 
 def _strip_code(line, lang):
     out = []
@@ -305,58 +350,7 @@ def _strip_code(line, lang):
 
 def _strip_lines(lines, lang):
     if lang == "rs":
-        out, block, raw_end = [], 0, None
-        for line in lines:
-            res, quote, i = [], None, 0
-            while i < len(line):
-                if raw_end:
-                    pos = line.find(raw_end, i)
-                    if pos < 0:
-                        i = len(line)
-                    else:
-                        i = pos + len(raw_end)
-                        raw_end = None
-                    continue
-                if block:
-                    if line.startswith("/*", i):
-                        block += 1; i += 2
-                    elif line.startswith("*/", i):
-                        block -= 1; i += 2
-                    else:
-                        i += 1
-                    continue
-                c = line[i]
-                if quote:
-                    if c == "\\" and i + 1 < len(line):
-                        i += 2
-                    else:
-                        if c == quote:
-                            quote = None
-                        i += 1
-                    continue
-                if line.startswith("//", i):
-                    break
-                rm = re.match(r'(?:b)?r(#*)"', line[i:])
-                if rm:
-                    raw_end = '"' + rm.group(1)
-                    i += rm.end()
-                    continue
-                if line.startswith("/*", i):
-                    block += 1; i += 2
-                    continue
-                if c == "'":
-                    m = re.match(r"'(?:\\.|[^'\\])'", line[i:])
-                    if m:
-                        i += m.end()
-                        continue
-                    res.append(c); i += 1
-                    continue
-                if c == '"':
-                    quote = c; i += 1
-                    continue
-                res.append(c); i += 1
-            out.append("".join(res))
-        return out
+        return CP["_rust_strip_lines"](lines)
     if lang != "py":
         return [_strip_code(line, lang) for line in lines]
     out, triple = [], None
@@ -414,8 +408,6 @@ def _comment_text(line, lang):
     return ""
 
 
-CP = runpy.run_path(str(pathlib.Path(__file__).resolve().with_name("check_paths.py")))
-
 def _py_functions(src):
     try:
         tree = ast.parse(src)
@@ -456,8 +448,89 @@ def _rust_test_lines(lines):
     return marks
 
 
-def _rule_function_len(root, mb, head, files):
+def _func_label(key):
+    if isinstance(key, str):
+        return key
+    cls, name = key
+    return f"{cls}.{name}" if cls else name
+
+def _rust_outer(scope):
+    parts = [p.strip() for p in str(scope or "").split("::") if p.strip()]
+    for part in reversed(parts):
+        m = re.match(r"^(?:unsafe\s+)?impl\b(.*)$", part)
+        if m:
+            rest = m.group(1).strip()
+            rest = re.sub(r"^<[^>]*>\s*", "", rest)
+            if " for " in rest:
+                rest = rest.split(" for ", 1)[1].strip()
+            rest = rest.split(" where ")[0].strip()
+            name = re.split(r"[<\s{]", rest)[0].strip("&'") if rest else ""
+            if name:
+                return name.split("::")[-1]
+        m = re.match(r"^(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?trait\s+([A-Za-z_][A-Za-z0-9_]*)", part)
+        if m:
+            return m.group(1)
+        m = re.match(r"^(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)", part)
+        if m:
+            return m.group(1)
+    return ""
+
+def _rust_funcs(lines):
+    blocks = CP["_fn_blocks"](lines)
+    mods = CP["_module_paths"](lines)
+    out = {}
+    for name, segs in blocks.items():
+        for start, seg_lines, _t in segs:
+            outer = _rust_outer(mods[start][0]) if start < len(mods) else ""
+            label = f"{outer}.{name}" if outer else name
+            out.setdefault(label, []).append((start, len(seg_lines), seg_lines))
+    return out
+
+
+def _load_baseline(raw):
+    if raw is None:
+        return {"files": {}, "functions": {}}
+    try:
+        obj = json.loads(raw)
+    except ValueError as exc:
+        raise RuntimeError(f"{BASELINE}: 读不懂：{exc}")
+    if not isinstance(obj, dict):
+        raise RuntimeError(f"{BASELINE}: 最外层要是对象")
+    out = {}
+    for sec in ("files", "functions"):
+        val = obj.get(sec, {})
+        if not isinstance(val, dict):
+            raise RuntimeError(f"{BASELINE}: {sec} 要是对象")
+        for key, num in val.items():
+            if not isinstance(key, str) or isinstance(num, bool) or not isinstance(num, int) or num < 0:
+                raise RuntimeError(f"{BASELINE}: {sec} 里的数要是非负整数")
+        out[sec] = val
+    return out
+
+
+def _baseline_at(root, rev):
+    if not rev:
+        return {"files": {}, "functions": {}}, False
+    raw = _show(root, rev, BASELINE)
+    return _load_baseline(raw), raw is not None
+
+
+def _baseline_grow_errors(old, new, old_present=None):
     errors = []
+    has_old = bool(old["files"] or old["functions"]) if old_present is None else old_present
+    for sec in ("files", "functions"):
+        for key, val in new[sec].items():
+            if key not in old[sec]:
+                if has_old:
+                    errors.append(f"{BASELINE}: 名单只许减，不许加：{sec} 多了 {key}")
+            elif val > old[sec][key]:
+                errors.append(f"{BASELINE}: 名单里的数只许减：{key} 从 {old[sec][key]} 改成了 {val}")
+    return errors
+
+
+def _rule_function_len(root, mb, head, files, baseline=None, old_present=True):
+    errors = []
+    allowed = (baseline or {}).get("functions", {})
     for path in files:
         if not path.endswith((".rs", ".py")):
             continue
@@ -471,23 +544,46 @@ def _rule_function_len(root, mb, head, files):
                 clean = _strip_lines(src_lines, "rs")
                 return [re.sub(r"^(\s*(?:pub(?:\([^)]*\))?\s+)?)extern\s+(?:\"[^\"]*\"\s+)?(fn\b)",
                                r"\1\2", x) for x in clean]
-            new_blocks = CP["_fn_blocks"](rs_lines(new_lines))
-            new_funcs = {k: [(s, len(ls), ls) for s, ls, _t in v] for k, v in new_blocks.items()}
-            old_blocks = (CP["_fn_blocks"](rs_lines(old.splitlines()))
-                          if old is not None else {})
-            old_funcs = {k: [(s, len(ls), ls) for s, ls, _t in v] for k, v in old_blocks.items()}
+            new_funcs = _rust_funcs(rs_lines(new_lines))
+            old_funcs = _rust_funcs(rs_lines(old.splitlines())) if old is not None else {}
             mark = "// 长："
         else:
-            new_funcs = {str(k): [(s, ln, None) for s, _e, ln in v]
+            new_funcs = {_func_label(k): [(s, ln, None) for s, _e, ln in v]
                          for k, v in _py_functions(new).items()}
-            old_funcs = {str(k): [(s, ln, None) for s, _e, ln in v]
+            old_funcs = {_func_label(k): [(s, ln, None) for s, _e, ln in v]
                          for k, v in _py_functions(old).items()} if old is not None else {}
             mark = "# 长："
         for name, segs in new_funcs.items():
             olds = old_funcs.get(name, [])
+            extra_count = len(segs) > len(olds)
+            matched, used_new, used_old = {}, set(), set()
+            if extra_count:
+                pairs = []
+                for idx, (start, length, seg_lines) in enumerate(segs):
+                    if seg_lines is None:
+                        continue
+                    text = "\n".join(seg_lines)
+                    for j, o in enumerate(olds):
+                        if o[2] is None:
+                            continue
+                        score = difflib.SequenceMatcher(None, "\n".join(o[2]), text).ratio()
+                        if score >= 0.7:
+                            pairs.append((score, idx, j, o[1]))
+                for score, idx, j, oldn in sorted(pairs, key=lambda x: (-x[0], x[1], x[2])):
+                    if idx in used_new or j in used_old:
+                        continue
+                    matched[idx] = oldn
+                    used_new.add(idx)
+                    used_old.add(j)
+                for idx in range(min(len(segs), len(olds))):
+                    if idx not in matched and segs[idx][2] is None and olds[idx][2] is None:
+                        matched[idx] = olds[idx][1]
             for idx, (start, length, seg_lines) in enumerate(segs):
+                is_extra = extra_count and idx not in matched
                 old_len = 0
-                if olds:
+                if extra_count:
+                    old_len = matched.get(idx, 0)
+                elif olds:
                     if seg_lines is not None:
                         text = "\n".join(seg_lines)
                         scored = [(difflib.SequenceMatcher(None, "\n".join(o[2]), text).ratio(), o[1])
@@ -496,18 +592,33 @@ def _rule_function_len(root, mb, head, files):
                         old_len = best_len if best_score >= 0.7 else 0
                     else:
                         old_len = olds[idx][1] if idx < len(olds) else 0
+                prev = new_lines[start - 1] if start > 0 else ""
+                comment = _comment_text(prev, "rs" if path.endswith(".rs") else "py")
+                if "长：" in comment:
+                    reason = comment.split("长：", 1)[1].strip()
+                    print(f"跳过：{path}:{start + 1}: function too long（{length} 行，"
+                          f"{mark}{reason}）")
+                    continue
+                limit = None if is_extra else allowed.get(f"{path}::{name}")
+                if limit is None and "." in name and not is_extra:
+                    outer, short = name.rsplit(".", 1)
+                    limit = allowed.get(f"{path}::{outer}::{short}")
+                if limit is not None and length > limit:
+                    msg = f"{path}:{start + 1}: function too long（{length} 行，名单上限 {limit}）："
+                    errors.append(f"{msg}拆小，或上一行写 {mark}<理由>")
+                    continue
+                if limit is not None and not old_present:
+                    continue
                 bad = length > 100 and (old_len <= 100 or length > old_len)
                 if not bad:
-                    continue
-                prev = new_lines[start - 1] if start > 0 else ""
-                if "长：" in _comment_text(prev, "rs" if path.endswith(".rs") else "py"):
                     continue
                 errors.append(f"{path}:{start + 1}: function too long（{length} 行）："
                               f"拆小，或上一行写 {mark}<理由>")
     return errors
 
-def _rule_file_len(root, mb, head, files):
+def _rule_file_len(root, mb, head, files, baseline=None, old_present=True):
     errors = []
+    allowed = (baseline or {}).get("files", {})
     for path in files:
         old = _show(root, mb, path)
         new = _show(root, head, path)
@@ -515,8 +626,15 @@ def _rule_file_len(root, mb, head, files):
             continue
         n = len(new.splitlines())
         oldn = len(old.splitlines()) if old is not None else 0
-        if n > 1000 and (old is None or n > oldn or oldn <= 1000):
-            errors.append(f"{path}:1001: file too long（{n} 行）：拆成小文件")
+        if n > 1000:
+            limit = allowed.get(path)
+            if limit is not None and n > limit:
+                errors.append(f"{path}:1001: file too long（{n} 行，名单上限 {limit}）：拆成小文件")
+                continue
+            if limit is not None and not old_present:
+                continue
+            if old is None or n > oldn or oldn <= 1000:
+                errors.append(f"{path}:1001: file too long（{n} 行）：拆成小文件")
     return errors
 
 
@@ -637,9 +755,17 @@ def main(argv=None):
     root = pathlib.Path(a.root).resolve()
     try:
         mb, files, removed = _changed(root, a.base, a.head)
+        old_base, old_present = _baseline_at(root, mb)
+        raw_new = _show(root, a.head, BASELINE)
         errs = []
-        errs += _rule_function_len(root, mb, a.head, files)
-        errs += _rule_file_len(root, mb, a.head, files)
+        if old_present and raw_new is None:
+            errs.append(f"少了 {BASELINE}：不能删名单文件")
+            new_base = old_base
+        else:
+            new_base = _load_baseline(raw_new)
+        errs += _baseline_grow_errors(old_base, new_base, old_present)
+        errs += _rule_function_len(root, mb, a.head, files, new_base, old_present)
+        errs += _rule_file_len(root, mb, a.head, files, new_base, old_present)
         errs += _rule_line_width(root, mb, a.head, files, removed)
         errs += _rule_crash(root, mb, a.head, files)
         errs += _rule_dropped(root, mb, a.head, files)
