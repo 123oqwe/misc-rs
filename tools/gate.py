@@ -33,9 +33,9 @@ import tomllib
 import zipfile
 PACKAGES = ("agent-cli", "agent-std", "agent-runtime")
 BIG = {"offline", "clippy", "mutants", "test ubuntu-24.04"}
-SMALL = {"fmt", "deny", "rails", "docs", "plan", "model", "changes", "cubic-review", "task-branch"}
+SMALL = {"fmt", "deny", "rails", "docs", "plan", "model", "changes", "cubic-review", "codex-review", "task-branch"}
 MAC, WIN = "test macos-15", "test windows-2025"
-SKIP_PARITY = {"task-branch", "cubic-review", "mutants"}
+SKIP_PARITY = {"task-branch", "cubic-review", "codex-review", "mutants"}
 JOBS_PARITY = BIG | SMALL | {MAC, WIN}
 def _toml(path):
     with open(path, "rb") as f:
@@ -197,7 +197,7 @@ def unchanged_errors(ci_text, original_digest):
     got = hashlib.sha256(normalize_ci(ci_text).encode()).hexdigest()
     if got != original_digest:
         errors.append("ci.yml: 去掉 mutants 和 runs-on 后与已合首片原文不同")
-    required = {"fmt", "clippy", "deny", "rails", "docs", "plan", "task-branch", "model", "offline", "changes", "test", "test-macos", "test-windows", "cubic-review"}
+    required = {"fmt", "clippy", "deny", "rails", "docs", "plan", "task-branch", "model", "offline", "changes", "test", "test-macos", "test-windows", "cubic-review", "codex-review"}
     missing = sorted(required - set(ci_jobs(ci_text)))
     if missing:
         errors.append("ci.yml: 少了作业 " + ", ".join(missing))
@@ -235,17 +235,14 @@ def route_table(ci_text, event, os_true, variables):
                 runner = _eval_runner(m.group(1), variables)
                 break
         runs = True
-        if key in ("task-branch", "cubic-review"):
+        if key in ("task-branch", "cubic-review", "codex-review"):
             runs = event == "pull_request"
         elif key == "mutants":
             runs = event == "pull_request"
         elif key in ("test-macos", "test-windows"):
             runs = event != "pull_request" or bool(os_true)
-        info = {"key": key, "runner": runner, "runs": runs}
-        out[name] = info
-        if key == "cubic-review" and name != "cubic-review":
-            out["cubic-review"] = dict(info)
-    return out
+        out[name] = {"key": key, "runner": runner, "runs": runs}
+    return out | {"cubic-review": out["bot-review"]} if "bot-review" in out and "cubic-review" not in out else out
 def assign_slots(jobs, slots):
     free = [s for s in sorted(slots, key=lambda s: s["name"]) if not s.get("busy")]
     used = set()
@@ -311,9 +308,7 @@ def check_jobs_run(ci_text, event, os_true, sha, results, expected=None, pure_te
     got = results.get("jobs", {})
     all_os = ["linux", "macos", "windows"]
     for name, info in sorted(table.items()):
-        entry = got.get(name)
-        if entry is None and info.get("key") == "cubic-review":
-            entry = got.get("bot-review" if name == "cubic-review" else "cubic-review")
+        entry = got.get(name) or got.get({"cubic-review": "bot-review", "bot-review": "cubic-review"}.get(name, name))
         if entry is None:
             if info["runs"]:
                 errors.append(f"{name}: 缺少这一项")
@@ -832,9 +827,7 @@ def _parity_inspect(root, source_sha, ref, private):
         errors.append("jobs.json: 作业编号重复")
     observed = {}
     for job in jobs:
-        name = job.get("name")
-        if name == "bot-review":
-            name = "cubic-review"
+        name = "cubic-review" if job.get("name") == "bot-review" else job.get("name")
         if (job.get("run_id") != run.get("id") or job.get("run_attempt") != run.get("run_attempt") or job.get("head_sha") != ref or job.get("status") != "completed"
                 or type(job.get("id")) is not int):
             errors.append(f"{name}: run 或结果字段不对")
