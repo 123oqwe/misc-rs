@@ -2635,7 +2635,7 @@ class X49Round3Checks(unittest.TestCase):
     def test_cfg_test_strip_handles_strings_and_chars(self):
         mod = _load(OUTER)
         cases = [
-            '#[cfg(test)]\nmod t { fn a() { let c = \'{ \'; } }\nfn after() { stub!("P15-R12"); }\n',
+            '#[cfg(test)]\nmod t { fn a() { let c = \'{\'; } }\nfn after() { stub!("P15-R12"); }\n',
             "#[cfg(test)]\nmod t { fn a() { let c = '\"'; } }\nfn after() { stub!(\"P15-R12\"); }\n",
             '#[cfg(test)]\nmod t { fn a() { let s = \"}\"; } }\nfn after() {}\n',
             '#[cfg(test)]\nmod t { fn a() { let s = r#\"{\"#; } }\nfn after() {}\n',
