@@ -73,7 +73,7 @@ def _words(lines):
     body = "\n".join(lines).partition("{")[2]
     body = re.sub(r'(\.\s*expect(?:_err)?\s*\()\s*"(?:\\.|[^"\\])*"\s*\)', r"\1)", body[:body.rfind("}")] if "}" in body else body)
     words = [w for w in WORD_RE.findall(body) if not w.startswith(("//", "/*"))]
-    out, stack, pending = [], [["block", None, {}, []]], 0  # 每层：[哪种括号, 现在在哪个单元, 见过的字段名, 这层的单元]
+    out, stack, pending = [], [["block", None, {}, [], False]], 0  # 每层：[哪种括号, 现在在哪个单元, 见过的字段名, 这层的单元, 宏大括号]
     for k, w in enumerate(words):
         top, after = stack[-1], words[k + 1:k + 3]
         if w in ")]}":
@@ -89,7 +89,7 @@ def _words(lines):
         starts = top[1] is None and k and words[k - 1] in "{,}"
         if top[0] == "{" and w == "..":
             top[2][".."] = True
-        elif top[0] == "{" and starts and w.isidentifier() and w not in top[2] and (after[:1] == [":"] or after[:1] in ([","], ["}"])):
+        elif top[0] == "{" and starts and w.isidentifier() and w not in top[2] and not top[4] and (after[:1] == [":"] or after[:1] in ([","], ["}"])):
             top[1] = (next(UNIT_IDS), None); top[2][w] = True; top[3].append(top[1])
         elif top[0] == "match" and starts and w != "}":
             top[1] = (next(UNIT_IDS), top[2].setdefault("match", next(UNIT_IDS))); top[3].append(top[1])
@@ -98,7 +98,7 @@ def _words(lines):
             pending = len(stack)
         elif w in "([{":
             arms = w == "{" and pending == len(stack)
-            stack.append(["match" if arms else w, None, {}, []])
+            stack.append(["match" if arms else w, None, {}, [], w == "{" and k > 0 and words[k - 1] == "!"])
             pending = 0 if arms else pending
         elif w == "}" and top[0] == "match":  # `=> { … }` 后面可以没有逗号
             top[1] = None
@@ -496,7 +496,7 @@ def _assert_stmts(lines):
     out, i = [], 0
     while i < len(lines):
         s = lines[i].strip()
-        if re.search(r"\b(?:debug_|prop_)?assert(?:_\w+)?\s*[!(]|\bassert_\w+\s*\(", s) and not s.startswith("//") and not FN_RE.match(lines[i]):
+        if re.search(r"\b(?:\w+_)?assert(?:_\w+)?\s*[!(]", s) and not s.startswith("//") and not FN_RE.match(lines[i]):
             start, buf = i, [s]
             c = _clean(lines[i])
             bal = sum(c.count(x) for x in "({[") - sum(c.count(x) for x in ")}]")
