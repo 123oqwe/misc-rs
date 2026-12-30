@@ -138,6 +138,62 @@ class CodeRulesChecks(unittest.TestCase):
             self.assertIn("file too long", r.stdout)
             self.assertNotIn("名单上限 1200", r.stdout)
 
+    def test_first_baseline_allows_growth_up_to_registered_limit(self):
+        for kind in ("file", "function"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                if kind == "file":
+                    make_repo(tmp, None, base_files={"tools/old.py": "x\n" * 1001})
+                    commit(tmp, "tools/old.py", "x\n" * 1002)
+                    baseline = {"files": {"tools/old.py": 1002}, "functions": {}}
+                else:
+                    old = "fn big() {\n" + "    let x = 1;\n" * 99 + "}\n"
+                    new = "fn big() {\n" + "    let x = 1;\n" * 100 + "}\n"
+                    key = "crates/a/src/a.rs::big"
+                    make_repo(tmp, None, base_files={"crates/a/src/a.rs": old})
+                    commit(tmp, "crates/a/src/a.rs", new)
+                    baseline = {"files": {}, "functions": {key: 102}}
+                commit(tmp, BASELINE, json.dumps(baseline))
+                r = run_check(tmp)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_first_baseline_rejects_over_limit_or_unregistered_growth(self):
+        for kind in ("file", "function"):
+            for case in ("over", "missing"):
+                with self.subTest(kind=kind, case=case), tempfile.TemporaryDirectory() as tmp:
+                    if kind == "file":
+                        make_repo(tmp, None, base_files={"tools/old.py": "x\n" * 1001})
+                        commit(tmp, "tools/old.py", "x\n" * (1003 if case == "over" else 1002))
+                        baseline = ({"files": {"tools/old.py": 1002}, "functions": {}}
+                                    if case == "over" else {"files": {}, "functions": {}})
+                    else:
+                        old = "fn big() {\n" + "    let x = 1;\n" * 99 + "}\n"
+                        new = "fn big() {\n" + "    let x = 1;\n" * (101 if case == "over" else 100) + "}\n"
+                        key = "crates/a/src/a.rs::big"
+                        make_repo(tmp, None, base_files={"crates/a/src/a.rs": old})
+                        commit(tmp, "crates/a/src/a.rs", new)
+                        baseline = ({"files": {}, "functions": {key: 102}}
+                                    if case == "over" else {"files": {}, "functions": {}})
+                    commit(tmp, BASELINE, json.dumps(baseline))
+                    r = run_check(tmp)
+                    self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
+    def test_existing_baseline_still_rejects_growth_under_limit(self):
+        for kind in ("file", "function"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                if kind == "file":
+                    baseline = {"files": {"tools/old.py": 1002}, "functions": {}}
+                    make_repo(tmp, baseline, base_files={"tools/old.py": "x\n" * 1001})
+                    commit(tmp, "tools/old.py", "x\n" * 1002)
+                else:
+                    old = "fn big() {\n" + "    let x = 1;\n" * 99 + "}\n"
+                    new = "fn big() {\n" + "    let x = 1;\n" * 100 + "}\n"
+                    key = "crates/a/src/a.rs::big"
+                    baseline = {"files": {}, "functions": {key: 102}}
+                    make_repo(tmp, baseline, base_files={"crates/a/src/a.rs": old})
+                    commit(tmp, "crates/a/src/a.rs", new)
+                r = run_check(tmp)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
     def test_duplicate_same_name_extra_function_is_new(self):
         def impl_block(outer, name, extra):
             return (f"impl {outer} {{\n    fn {name}() {{\n"

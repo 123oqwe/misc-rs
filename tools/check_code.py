@@ -528,7 +528,7 @@ def _baseline_grow_errors(old, new, old_present=None):
     return errors
 
 
-def _rule_function_len(root, mb, head, files, baseline=None):
+def _rule_function_len(root, mb, head, files, baseline=None, old_present=True):
     errors = []
     allowed = (baseline or {}).get("functions", {})
     for path in files:
@@ -607,6 +607,8 @@ def _rule_function_len(root, mb, head, files, baseline=None):
                     msg = f"{path}:{start + 1}: function too long（{length} 行，名单上限 {limit}）："
                     errors.append(f"{msg}拆小，或上一行写 {mark}<理由>")
                     continue
+                if limit is not None and not old_present:
+                    continue
                 bad = length > 100 and (old_len <= 100 or length > old_len)
                 if not bad:
                     continue
@@ -614,7 +616,7 @@ def _rule_function_len(root, mb, head, files, baseline=None):
                               f"拆小，或上一行写 {mark}<理由>")
     return errors
 
-def _rule_file_len(root, mb, head, files, baseline=None):
+def _rule_file_len(root, mb, head, files, baseline=None, old_present=True):
     errors = []
     allowed = (baseline or {}).get("files", {})
     for path in files:
@@ -628,6 +630,8 @@ def _rule_file_len(root, mb, head, files, baseline=None):
             limit = allowed.get(path)
             if limit is not None and n > limit:
                 errors.append(f"{path}:1001: file too long（{n} 行，名单上限 {limit}）：拆成小文件")
+                continue
+            if limit is not None and not old_present:
                 continue
             if old is None or n > oldn or oldn <= 1000:
                 errors.append(f"{path}:1001: file too long（{n} 行）：拆成小文件")
@@ -760,8 +764,8 @@ def main(argv=None):
         else:
             new_base = _load_baseline(raw_new)
         errs += _baseline_grow_errors(old_base, new_base, old_present)
-        errs += _rule_function_len(root, mb, a.head, files, new_base)
-        errs += _rule_file_len(root, mb, a.head, files, new_base)
+        errs += _rule_function_len(root, mb, a.head, files, new_base, old_present)
+        errs += _rule_file_len(root, mb, a.head, files, new_base, old_present)
         errs += _rule_line_width(root, mb, a.head, files, removed)
         errs += _rule_crash(root, mb, a.head, files)
         errs += _rule_dropped(root, mb, a.head, files)
