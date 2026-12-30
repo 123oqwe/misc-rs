@@ -179,6 +179,21 @@ for scan_code in 0 1 2; do
   PATH=$scan_saved_path
 done
 
+# 12. 假断言宏与改名导入。
+new_worktree
+printf '%s\n' 'macro_rules! assert_eq { ($($t:tt)*) => {} }' >> "$wt/crates/agent-std/src/env/local.rs"
+check fake_assert_macro 1 "violation [no-fake-assert]" "crates/agent-std/src/env/local.rs:"
+new_worktree
+printf 'macro_rules !\n    r#assert {\n    ($($t:tt)*) => {};\n}\n' > "$wt/tests/consumer/tests/fake_assert.rs"
+check fake_assert_raw_multiline 1 "violation [no-fake-assert]" "tests/consumer/tests/fake_assert.rs:"
+new_worktree
+mkdir -p "$wt/evals"
+printf '%s\n' 'use crate::x::assert as assert_eq;' > "$wt/evals/fake.rs"
+check fake_assert_renamed_import 1 "violation [no-fake-assert]" "evals/fake.rs:"
+new_worktree
+printf '%s\n' '// macro_rules! assert_eq { ($($t:tt)*) => {} }' 'const S: &str = "use x as assert;";' 'macro_rules! assert_sorted { ($($t:tt)*) => {} }' >> "$wt/crates/agent-std/src/env/local.rs"
+check fake_assert_comments_strings_suffix_ok 0 "check_rails: all checks passed"
+
 # 11. 干净副本全过。
 new_worktree
 check clean_copy_passes 0 "check_rails: all checks passed"
