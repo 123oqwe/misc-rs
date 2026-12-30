@@ -12301,6 +12301,37 @@ class Fix426Checks(unittest.TestCase):
         finally:
             fn.__globals__["_show_bytes"] = orig
 
+    def test_filename_checks_shlex_forms(self):
+        b = break_module()
+        fn = b["_script_new_tests_ok"]
+        orig = fn.__globals__["_show_bytes"]
+        def fake(repo, sha, rel):
+            if sha == "c" and rel == "crates/x/tests/new_chal.rs":
+                return b"test"
+            return None
+        fn.__globals__["_show_bytes"] = fake
+        try:
+            bad = [
+                "if true; then echo new_chal; fi\ncargo test --test old\n",
+                "( echo new_chal )\ncargo test --test old\n",
+                "X=1 echo new_chal\ncargo test --test old\n",
+                "cargo test a # new_chal\n",
+                ": new_chal\ncargo test --test old\n",
+                'echo "a; new_chal"\ncargo test --test old\n',
+            ]
+            for script in bad:
+                self.assertFalse(fn(script, [], {"new_tests": ["crates/x/tests/new_chal.rs"]}, ".", "c", "h"), script)
+            good = [
+                "cargo nextest run -E \"test(new_chal)\"\n",
+                "echo hi && cargo test new_chal\n",
+                "printf 'x' > crates/x/tests/new_chal.rs\n",
+                "cat <<EOF > crates/x/tests/new_chal.rs\nEOF\n",
+            ]
+            for script in good:
+                self.assertTrue(fn(script, [], {"new_tests": ["crates/x/tests/new_chal.rs"]}, ".", "c", "h"), script)
+        finally:
+            fn.__globals__["_show_bytes"] = orig
+
     def test_fixture_bad_patch_requires_no_shipped_product(self):
         b = break_module()
         card = {"id": "P15-C08", "kind": "tests",
