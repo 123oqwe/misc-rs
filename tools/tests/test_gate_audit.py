@@ -1,13 +1,11 @@
-import copy
-import importlib.util
+import copy, importlib.util
 import io
-import json
-import os
+import json, os
 import pathlib
 import subprocess
 import sys
 import tempfile
-import unittest
+import unittest.mock
 import zipfile
 
 TOOLS = pathlib.Path(__file__).resolve().parent.parent
@@ -430,11 +428,12 @@ class GateAuditChecks(unittest.TestCase):
                 legacy = {str(i): 0 for i in range(1, 13)}
                 legacy.update({"bad": 0, "of": 0, "who": [], "ok": True})
                 (stage_dir / "step4-audit.raw.log").write_text(sqlite_dump := json.dumps(legacy), encoding="utf-8")
-                [sys.modules.pop(_m, None) for _m in list(sys.modules) if _m.startswith("gate_")]
-                mod = runpy.run_path(str(root / "tools" / "gate.py"))
-                docs, errors = {}, []
-                ctx = {"docs": docs, "errors": errors}
-                mod["_ev_step4"](stage_dir, SHA, ctx)
+                with unittest.mock.patch.dict(sys.modules), unittest.mock.patch.object(sys, "path", list(sys.path)):
+                    [sys.modules.pop(_m, None) for _m in list(sys.modules) if _m.startswith("gate_")]
+                    mod = runpy.run_path(str(root / "tools" / "gate.py"))
+                    docs, errors = {}, []
+                    ctx = {"docs": docs, "errors": errors}
+                    mod["_ev_step4"](stage_dir, SHA, ctx)
                 joined = "\n".join(msg for _, msg in errors)
                 self.assertIn("gate_audit.py", joined, (mode, errors))
                 self.assertEqual(docs["audit.json"][0]["result"], "fail", (mode, docs))
@@ -766,10 +765,11 @@ class GateAuditChecks(unittest.TestCase):
                 "audit: linux: audit failed to run: boom",
                 "audit: macos: no result (/x)"]}
             (stage_dir / "step4-audit.raw.log").write_text(json.dumps(raw), encoding="utf-8")
-            [sys.modules.pop(_m, None) for _m in list(sys.modules) if _m.startswith("gate_")]
-            mod = runpy.run_path(str(root / "tools" / "gate.py"))
-            docs, errors = {}, []
-            mod["_ev_step4"](stage_dir, SHA, {"docs": docs, "errors": errors})
+            with unittest.mock.patch.dict(sys.modules), unittest.mock.patch.object(sys, "path", list(sys.path)):
+                [sys.modules.pop(_m, None) for _m in list(sys.modules) if _m.startswith("gate_")]
+                mod = runpy.run_path(str(root / "tools" / "gate.py"))
+                docs, errors = {}, []
+                mod["_ev_step4"](stage_dir, SHA, {"docs": docs, "errors": errors})
             joined = "\n".join(msg for _, msg in errors)
             self.assertIn("boom", joined)
             self.assertIn("audit failed to run", joined)
