@@ -366,5 +366,92 @@ class ReviewBotsChecks(unittest.TestCase):
                 self.assertFalse(ok)
 
 
+class BotReviewTableChecks(unittest.TestCase):
+    def test_unknown_bot_inline_comment_needs_human_reply(self):
+        root = {
+            "id": 901, "in_reply_to_id": None,
+            "user": {"login": "otherbot[bot]", "type": "Bot"},
+            "path": "tools/other.py", "line": 12, "original_line": 12,
+            "commit_id": HEAD, "original_commit_id": HEAD, "body": "P2: check this",
+        }
+        ok, messages = evaluate(check_runs=[cb_check()], issue_comments=[cb_summary()], inline=[root])
+        self.assertFalse(ok)
+        self.assertTrue(any("tools/other.py:12" in m for m in messages), messages)
+        ok, messages = evaluate(
+            check_runs=[cb_check()], issue_comments=[cb_summary()],
+            inline=[root, reply(902, 901)],
+        )
+        self.assertTrue(ok, messages)
+
+    def test_only_unknown_bot_reviewed_is_red(self):
+        check = {"id": 5, "app": {"slug": "newbot"}, "status": "completed",
+                 "conclusion": "success", "output": {"title": "Finished"}}
+        ok, messages = evaluate(check_runs=[check])
+        self.assertFalse(ok)
+        review = {"user": {"login": "newbot[bot]", "type": "Bot"},
+                  "commit_id": HEAD, "body": "Looks fine"}
+        ok, messages = evaluate(reviews=[review])
+        self.assertFalse(ok)
+
+    def test_new_table_row_uses_default_review_rule(self):
+        row = {"name": "NewBot", "login": "newbot[bot]", "app": "newbot"}
+        check = {"id": 7, "app": {"slug": "newbot"}, "status": "completed",
+                 "conclusion": "success", "output": {"title": "Finished"}}
+        env = run_script(check_runs=[check])
+        env["BOTS"].append(row)
+        self.assertTrue(env["evaluate"]()[0])
+        review = {"user": {"login": "newbot[bot]", "type": "Bot"},
+                  "commit_id": HEAD, "body": "LGTM"}
+        env = run_script(reviews=[review])
+        env["BOTS"].append(row)
+        self.assertTrue(env["evaluate"]()[0])
+        for bad in (
+            {"user": {"login": "newbot[bot]", "type": "Bot"},
+             "commit_id": OLD, "body": "LGTM"},
+            {"user": {"login": "newbot[bot]", "type": "Bot"},
+             "commit_id": HEAD, "body": "  "},
+            {"user": {"login": "newbot[bot]", "type": "Bot"},
+             "commit_id": HEAD, "body": "I couldn't run this review"},
+        ):
+            env = run_script(reviews=[bad])
+            env["BOTS"].append(row)
+            self.assertFalse(env["evaluate"]()[0], bad)
+
+    def test_human_inline_comment_is_not_a_bot_comment(self):
+        root = cb_inline(531, 13, path="tools/outer.py", line=99)
+        root["user"] = {"login": "123oqwe", "type": "User"}
+        ok, messages = evaluate(
+            check_runs=[cb_check()], issue_comments=[cb_summary()], inline=[root],
+        )
+        self.assertTrue(ok, messages)
+
+    def test_failure_names_reviewed_and_unhandled(self):
+        root = {
+            "id": 903, "in_reply_to_id": None,
+            "user": {"login": "otherbot[bot]", "type": "Bot"},
+            "path": "tools/other.py", "line": 3, "original_line": 3,
+            "commit_id": HEAD, "original_commit_id": HEAD, "body": "fix",
+        }
+        ok, messages = evaluate(
+            check_runs=[cb_check()], issue_comments=[cb_summary()], inline=[root],
+        )
+        self.assertFalse(ok)
+        text = "\n".join(messages)
+        self.assertIn("CodeRabbit 审过", text)
+        self.assertIn("Cubic 没审", text)
+        self.assertIn("tools/other.py:3", text)
+
+    def test_gate_accepts_both_display_names(self):
+        import runpy
+        g = runpy.run_path(str(ROOT / "tools" / "gate.py"))
+        ci = CI.read_text(encoding="utf-8")
+        table = g["route_table"](ci, "pull_request", False, {})
+        self.assertIn("cubic-review", table)
+        self.assertIn("bot-review", table)
+        self.assertEqual(table["cubic-review"]["key"], "cubic-review")
+        self.assertEqual(table["bot-review"]["key"], "cubic-review")
+        self.assertEqual(table["cubic-review"]["runner"], table["bot-review"]["runner"])
+
+
 if __name__ == "__main__":
     unittest.main()
