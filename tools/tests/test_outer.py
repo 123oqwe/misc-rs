@@ -2859,6 +2859,8 @@ class X49Round3Checks(unittest.TestCase):
         self.assertGreater(len(mod["provenance_errors"](trailing, release)), len(orig))
         set_e = nightly.replace(real, '          set +e\n' + real, 1)
         self.assertGreater(len(mod["provenance_errors"](set_e, release)), len(orig))
+        commented = nightly.replace(real, real + ' # propagate full suite failure', 1)
+        self.assertEqual(len(mod["provenance_errors"](commented, release)), len(orig))
 
 if __name__ == "__main__":
     unittest.main()
