@@ -699,17 +699,19 @@ def _func_calls_and_marked(root):
                 for item in rest.rsplit("}", 1)[0].split(","):
                     bits = item.strip().split(" as ")
                     if bits[0].strip().isidentifier():
-                        imports[bits[-1].strip()] = mod or bits[0].strip()
+                        tgt = f"{mod}::{bits[0].strip()}" if mod else bits[0].strip()
+                        imports[bits[-1].strip()] = tgt
             else:
                 parts = [x.strip() for x in txt.split("::")]
                 if len(parts) >= 2 and parts[-1].isidentifier() and parts[-1] != "*":
-                    imports[parts[-1]] = parts[-2]
+                    imports[parts[-1]] = "::".join(parts[-2:])
         for mm in re.finditer(r"\buse\s+([\w:]+)::(\w+)\s+as\s+(\w+);", code):
-            imports[mm.group(3)] = mm.group(2)
+            imports[mm.group(3)] = f"{mm.group(1).rsplit('::', 1)[-1]}::{mm.group(2)}"
         for lineno, line in enumerate(code.splitlines(), 1):
             for m in re.finditer(r"\b([a-z_][A-Za-z0-9_]*)\s*\(", line):
                 if m.group(1) in imports and (m.start() == 0 or line[m.start()-1] != ":"):
-                    calls.append((rel, f"{imports[m.group(1)]}::{m.group(1)}", lineno))
+                    tgt = imports[m.group(1)]
+                    calls.append((rel, tgt if "::" in tgt else f"{tgt}::{m.group(1)}", lineno))
             for m in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_]*)::([a-z_][A-Za-z0-9_]*)\s*\(", line):
                 mod, fn = m.group(1), m.group(2)
                 prefix = line[:m.start()]
