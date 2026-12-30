@@ -829,7 +829,7 @@ jobs:
   # 作业键保留 cubic-review 不改：分支保护、tools/gate.py 和老测试按这个键认；PR 上显示名是 bot-review。
   cubic-review:
     name: bot-review
-    # 除规划第 3 份（下面核它的 97 个路径）外，这一版至少要有一家表内机器人审过（BOTS 表：CodeRabbit、Codex、Cursor Bugbot；Cubic 已关掉，它以前提的行内意见仍要有人回）；
+    # 除规划第 3 份（下面核它的 97 个路径）外，CodeRabbit 和 Codex 两家都要审过这一版（BOTS 表 required 为真；Cursor Bugbot 可有可无；Cubic 已关掉，它以前提的行内意见仍要有人回）；
     # 表里没有的机器人不算审过，它写审查正文/PR 留言只打印“还没登记”不拦；
     # 这个 PR 上所有机器人（user.type == Bot，不管在不在表里）的行内意见都要有非机器人回复，
     # CodeRabbit 只在正文的 cr-comment 也要有非机器人 PR 留言处理结果。加一家见 docs/05-runbook.md。
@@ -935,9 +935,9 @@ jobs:
               return u.get("type") != "Bot" and u.get("login") not in ({r.get("login") for r in rows} | {"coderabbitai"})
 
           BOTS = [
-              {"name": "CodeRabbit", "login": "coderabbitai[bot]", "app": "coderabbitai", "mode": "coderabbit"},
-              {"name": "Codex", "login": "chatgpt-codex-connector[bot]", "app": "", "mode": "codex"},
-              {"name": "Cursor Bugbot", "login": "cursor[bot]", "app": "cursor", "mode": "cursor"},
+              {"name": "CodeRabbit", "login": "coderabbitai[bot]", "app": "coderabbitai", "mode": "coderabbit", "required": True},
+              {"name": "Codex", "login": "chatgpt-codex-connector[bot]", "app": "", "mode": "codex", "required": True},
+              {"name": "Cursor Bugbot", "login": "cursor[bot]", "app": "cursor", "mode": "cursor", "required": False},
           ]
 
           def check_runs_for(row):
@@ -1038,12 +1038,13 @@ jobs:
                          for c in inline)
 
           def codex_review(row, comments):
-              state = None
+              state, quota = None, False
               for c in comments:
                   if not is_bot(c.get("user"), row):
                       continue
                   body = c.get("body") or ""
-                  if "you have reached your codex usage limits" in body.lower():
+                  if "codex usage limit" in body.lower():
+                      quota = True
                       continue
                   for m in re.finditer(r"<!--\s*codex-review-state:v1\s+(\{.*?\})\s*-->", body, re.S):
                       try:
@@ -1053,7 +1054,15 @@ jobs:
                       review = data.get("code_review") or {}
                       if review.get("commit_sha") == head and review.get("status") == "completed":
                           state = review
-              return state
+              return state, quota
+
+          def code_quota(row):
+              cbs = check_runs_for(row)
+              if not cbs:
+                  return False
+              latest = max(cbs, key=lambda c: c.get("id", 0))
+              title = (latest.get("output") or {}).get("title") or ""
+              return "rate limit" in title.lower()
 
           def cursor_review(row):
               cbs = [c for c in check_runs_for(row) if c.get("name") == "Cursor Bugbot"]
@@ -1101,6 +1110,7 @@ jobs:
               reviewed = {}
               details = []
               errors = []
+              quota = []
               for row in rows:
                   mode = row.get("mode") or "default"
                   if mode == "coderabbit":
@@ -1111,13 +1121,17 @@ jobs:
                           details.append(check_err)
                       if summary_err:
                           details.append(summary_err)
+                      if code_quota(row):
+                          quota.append(f"{row.get('name')} 额度用完了，要 owner 定")
                   elif mode == "codex":
-                      cx = codex_review(row, comments)
+                      cx, cx_quota = codex_review(row, comments)
                       reviewed[row["name"]] = cx is not None
                       if cx is None:
                           details.append(f"{row.get('name')} 没有这一版 completed 的审查记录")
                       elif cx.get("has_any_findings") is True and not has_bot_inline(row, inline):
                           errors.append(f"{row.get('name')} 它说有意见，还没看到（整个 PR 上一条它写在代码旁边的意见都没有）")
+                      if cx_quota:
+                          quota.append(f"{row.get('name')} 额度用完了，要 owner 定")
                   elif mode == "cursor":
                       cur_ok, latest = cursor_review(row)
                       reviewed[row["name"]] = cur_ok
@@ -1138,12 +1152,10 @@ jobs:
                           names = ", ".join(f"cr-comment:v1:{cid}（{title}）" for cid, title in blocking)
                           errors.append(f"{row['name']} 只在正文的意见没有留言处理：" + names)
               notices = unknown_notices(rows, comments)
-              if not any(reviewed.values()):
-                  status = "；".join(f"{name} {'审过' if ok else '没审'}" for name, ok in reviewed.items())
-                  return False, details + errors + notices + ["没有机器人审过这一版：" + status]
-              if errors:
-                  status = "审查状态：" + "；".join(f"{name} {'审过' if ok else '没审'}" for name, ok in reviewed.items())
-                  return False, errors + notices + [status]
+              required = [row for row in rows if row.get("required")]
+              status = "；".join(f"{row['name']} {'审过' if reviewed[row['name']] else '没审'}" for row in required)
+              if not all(reviewed[row["name"]] for row in required) or errors:
+                  return False, [status] + errors + quota + details + notices
               return True, notices
 
           deadline = time.time() + 45
