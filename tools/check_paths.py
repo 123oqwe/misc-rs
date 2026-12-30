@@ -68,13 +68,34 @@ WORD_RE = re.compile(r"""//[^\n]*|/\*.*?\*/|b?"(?:\\.|[^"\\])*"|b?'(?:\\[^']{1,8
 VALUE_RE = re.compile(r"""b?["']|\d|[A-Z]|(?:true|false|null)$""")
 UNIT_IDS = itertools.count()
 
+def _is_struct_brace(words, k):
+    if not k:
+        return False
+    prev = words[k - 1]
+    before = words[k - 2] if k >= 2 else ""
+    ctl = {"!", "=>", "=", "|", ",", ";", "{", "}", "(", ")", "[", "]", ":",
+           "if", "else", "while", "for", "loop", "match", "fn", "unsafe",
+           "const", "async", "move", "return"}
+    if prev in ctl or not (prev == ">" or prev.isidentifier()):
+        return False
+    if before in ("if", "while", "for", "in", "impl", "trait", "mod", "struct",
+                  "enum", "union", "fn", "match"):
+        return False
+    j = k - 2
+    while j >= 0 and words[j] not in (";", "{", "}", "=>"):
+        if words[j] in ("if", "while", "for", "match", "else", "loop"):
+            return False
+        j -= 1
+    return True
+
+
 def _words(lines):
     """函数体拆成一个个词，注释、换行、行尾逗号、`expect` 的说明不算。每个词带着它在哪几个“能整个新加”的东西里。
     能整个新加的只有两样：结构体里的新字段（同一层没有同名的、也没有 `..`），`match` 最后面的新分支。"""
     body = "\n".join(lines).partition("{")[2]
     body = re.sub(r'(\.\s*expect(?:_err)?\s*\()\s*"(?:\\.|[^"\\])*"\s*\)', r"\1)", body[:body.rfind("}")] if "}" in body else body)
     words = [w for w in WORD_RE.findall(body) if not w.startswith(("//", "/*"))]
-    out, stack, pending = [], [["block", None, {}, []]], 0  # 每层：[哪种括号, 现在在哪个单元, 见过的字段名, 这层的单元]
+    out, stack, pending = [], [["block", None, {}, [], False]], 0  # 每层：[哪种括号, 现在在哪个单元, 见过的字段名, 这层的单元, 宏大括号]
     for k, w in enumerate(words):
         top, after = stack[-1], words[k + 1:k + 3]
         if w in ")]}":
@@ -90,7 +111,7 @@ def _words(lines):
         starts = top[1] is None and k and words[k - 1] in "{,}"
         if top[0] == "{" and w == "..":
             top[2][".."] = True
-        elif top[0] == "{" and starts and w.isidentifier() and w not in top[2] and (after[:1] == [":"] or after[:1] in ([",", "}"],)):
+        elif top[0] == "{" and starts and w.isidentifier() and w not in top[2] and not top[4] and (after[:1] == [":"] or after[:1] in ([","], ["}"])):
             top[1] = (next(UNIT_IDS), None); top[2][w] = True; top[3].append(top[1])
         elif top[0] == "match" and starts and w != "}":
             top[1] = (next(UNIT_IDS), top[2].setdefault("match", next(UNIT_IDS))); top[3].append(top[1])
@@ -99,7 +120,13 @@ def _words(lines):
             pending = len(stack)
         elif w in "([{":
             arms = w == "{" and pending == len(stack)
-            stack.append(["match" if arms else w, None, {}, []])
+            if arms:
+                kind = "match"
+            elif w == "{":
+                kind = "{" if _is_struct_brace(words, k) else "block"
+            else:
+                kind = w
+            stack.append([kind, None, {}, [], False])
             pending = 0 if arms else pending
         elif w == "}" and top[0] == "match":  # `=> { … }` 后面可以没有逗号
             top[1] = None
@@ -497,7 +524,7 @@ def _assert_stmts(lines):
     out, i = [], 0
     while i < len(lines):
         s = lines[i].strip()
-        if "assert" in s and not s.startswith("//") and not FN_RE.match(lines[i]):
+        if re.search(r"\b(?:\w+_)?assert(?:_\w+)?\s*[!(]", s) and not s.startswith("//") and not FN_RE.match(lines[i]):
             start, buf = i, [s]
             c = _clean(lines[i])
             bal = sum(c.count(x) for x in "({[") - sum(c.count(x) for x in ")}]")
