@@ -1321,8 +1321,8 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
                 infos.append(f'"{name}" judged on {", ".join(judged_on(root, cards, e))}')
             continue
         if missing:
-            got = tests.get(name) or ((result_now(root, tests, e, system, cards) or {}) if tests and _body_present(root, name) else None)
-            if got is not None and (got.get("status") not in ("passed", "failed") or SKIP_LINE_RE.search(got.get("output") or "")):
+            got = result_now(root, tests, e, system, cards) or ({} if tests and _body_present(root, name) else None)
+            if got is not None and (got.get("status") not in ("passed", "failed") or SKIP_LINE_RE.search(got.get("output") or "") or re.search(r"(?m)^OK \(.*skipped=\d|^=+ .*\d skipped\b.* in [\d.]+s", got.get("output") or "")):
                 errors.append(f'"{name}" did not run')
             waiting_by_piece.setdefault(pid, []).append((name, missing))
             continue

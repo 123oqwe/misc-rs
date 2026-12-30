@@ -2635,6 +2635,7 @@ class X49Round3Checks(unittest.TestCase):
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             data = json.loads((root / "target/outer/outer-results-linux.json").read_text(encoding="utf-8"))
             got = {t.get("name"): t.get("status") for t in data.get("tests") or []}
+            self.assertEqual(len(data.get("tests") or []), 2, data)
             self.assertEqual(got.get("a"), "failed", data)
             self.assertEqual(got.get("b"), "passed", data)
 
@@ -3098,7 +3099,9 @@ class X49Round3Checks(unittest.TestCase):
             self.assertNotIn("加 mark!", r.stdout + r.stderr)
             export = root / "target/outer/outer-results-linux.json"
             data = json.loads(export.read_text(encoding="utf-8"))
-            self.assertTrue(all(t.get("status") != "passed" for t in data.get("tests") or []), data)
+            arows = [t for t in data.get("tests") or [] if t.get("name") == "a"]
+            self.assertEqual(len(arows), 1, data)
+            self.assertEqual(arows[0].get("status"), "failed", data)
             rpt = run_outer(root, "report", "--dry-run", "--results", str(export))
             rout = rpt.stdout + rpt.stderr
             self.assertIn("block/books-1 pending", rout)
@@ -3107,7 +3110,7 @@ class X49Round3Checks(unittest.TestCase):
 
     def test_waiting_check_unrun_results_are_red(self):
         g = _load(OUTER); h = OuterCrossCases20To30("test_own_tests_do_not_count_as_a_crossing")
-        def go(rows, want, body=False):
+        def go(rows, want, body=False, py=None):
             with tempfile.TemporaryDirectory() as tmp:
                 cards = outer_cards() + [mkcard("P15-R01", stage="1", owns=["crates/agent-runner/src/db/end.rs"]),
                                           mkcard("P15-L03", stage="1", owns=["crates/agent-runner/src/budget/close.rs"])]
@@ -3120,14 +3123,22 @@ class X49Round3Checks(unittest.TestCase):
                 if body:
                     (root / "crates/agent-runner/tests").mkdir(parents=True, exist_ok=True)
                     (root / "crates/agent-runner/tests/a.rs").write_text("#[test]\nfn a() { assert!(false); }\n", encoding="utf-8")
+                if py is not None:
+                    (root / "tests").mkdir(parents=True, exist_ok=True)
+                    (root / "tests/a.py").write_text(py, encoding="utf-8")
                 r = run_outer(root, "gate", "--results", str(root / "target/outer/results-linux.json"), "--seam-log", str(root / "target/seam"))
                 self.assertEqual(r.returncode == 0, want, r.stdout + r.stderr)
         go([{"name": "a", "status": "failed", "output": "panicked at crates/x.rs: not yet: P15-L03"}], True)
         go([{"name": "a", "status": "failed", "output": "assertion `left == right` failed", "assertion": True}], True)
+        go([{"name": "a", "status": "failed", "output": 'assertion failed: left: "skipped"'}], True)
         go([], False)
         go([{"name": "a", "status": "timeout", "output": ""}], False)
         go([{"name": "a", "status": "passed", "output": "skipped: no docker"}], False)
         go([{"name": "b", "status": "passed", "output": ""}], False, True)
+        red_py = 'import unittest\nclass T(unittest.TestCase):\n    def test_a(self): self.assertEqual(1, 2)\nif __name__ == "__main__": unittest.main()\n'
+        go([{"name": "b", "status": "passed", "output": ""}], True, py=red_py)
+        skip_py = 'import unittest\nclass T(unittest.TestCase):\n    @unittest.skip("no")\n    def test_a(self): self.assertEqual(1, 1)\nif __name__ == "__main__": unittest.main()\n'
+        go([{"name": "b", "status": "passed", "output": ""}], False, py=skip_py)
 
 if __name__ == "__main__":
     unittest.main()
