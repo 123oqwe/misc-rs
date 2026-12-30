@@ -669,8 +669,10 @@ def _log_line(line):
 
 def _picker_skip(root, repo, run_id):
     data, err = _gh_bytes(root, repo, f"actions/runs/{run_id}/logs")
-    if err or not data:
-        return False
+    if err:
+        return False, err
+    if not data:
+        return False, f"nightly: run {run_id} logs: empty response"
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             files = [info for info in archive.infolist() if not info.is_dir()]
@@ -690,10 +692,10 @@ def _picker_skip(root, repo, run_id):
                 end = next((j for j in range(start + 1, len(lines))
                             if lines[j].startswith("##[group]Run")), len(lines))
                 if any(x == "skip" for x in lines[start + 1:end]):
-                    return True
+                    return True, ""
     except (OSError, RuntimeError, zipfile.BadZipFile):
-        return False
-    return False
+        return False, ""
+    return False, ""
 
 def _run_reviews(root, repo, run_id, require_systems=True):
     data, err = _gh_json(root, repo, f"actions/runs/{run_id}/artifacts?per_page=100")
@@ -742,7 +744,12 @@ def _nightly_run_row(root, repo, raw):
         return None, jerr
     conclusions = [jobs[key] for key in TRACKED_JOBS if key in jobs]
     all_skipped = bool(conclusions) and all(c.strip().lower() in ("skipped", "neutral", "") for c in conclusions)
-    picker = "skip" if all_skipped and _picker_skip(root, repo, rid) else "run"
+    picker = "run"
+    if all_skipped:
+        is_skip, perr = _picker_skip(root, repo, rid)
+        if perr:
+            return None, perr
+        picker = "skip" if is_skip else "run"
     skipped = picker == "skip"
     reviews, rerr = _run_reviews(root, repo, rid, require_systems=not skipped)
     if rerr:

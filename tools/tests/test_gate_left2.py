@@ -59,5 +59,19 @@ class CheapStepsLeft2Checks(unittest.TestCase):
             self.assertTrue(any("违规" in x or "violation" in x for x in out), out)
 
 
+class NightlyLogErrorLeft2Checks(unittest.TestCase):
+    def test_picker_skip_surfaces_log_download_error(self):
+        mod = __import__("runpy").run_path(str(TOOLS / "gate_audit.py"))
+        gl = mod["_picker_skip"].__globals__
+        orig = gl["_gh_bytes"]
+        gl["_gh_bytes"] = lambda *a, **k: (None, "gh api logs failed: boom")
+        try:
+            skip, err = mod["_picker_skip"]("", "o/r", 9001)
+        finally:
+            gl["_gh_bytes"] = orig
+        self.assertFalse(skip)
+        self.assertIn("gh api logs failed: boom", err)
+
+
 if __name__ == "__main__":
     unittest.main()
