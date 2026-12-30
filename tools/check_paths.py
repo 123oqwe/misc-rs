@@ -359,11 +359,12 @@ def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回�
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
         return set()
-    off, real = set(), {"pytest": "pytest", "unittest": "unittest", "sys": "sys"}  # 名字 -> 它真正是谁
+    off, real = set(), {"pytest": "pytest", "unittest": "unittest", "sys": "sys", "os": "os", "builtins": "builtins"}  # 名字 -> 它真正是谁
+    roots = ("pytest", "unittest", "sys", "os", "builtins")
     for n in ast.walk(tree):
         for a in n.names if isinstance(n, (ast.Import, ast.ImportFrom)) else []:
             full = a.name if isinstance(n, ast.Import) else f"{n.module}.{a.name}"
-            if full.split(".")[0] in ("pytest", "unittest", "sys"):
+            if full.split(".")[0] in roots:
                 real[a.asname or a.name] = full
     def full_name(n):
         root, _, rest = ast.unparse(n).partition(".")
@@ -375,15 +376,72 @@ def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回�
                 v = full_name(n.value.func if isinstance(n.value, ast.Call) else n.value)
             except Exception:
                 v = ""
-            if v.split(".")[0] in ("pytest", "unittest", "sys"):
+            if v.split(".")[0] in roots or v in ("exit", "quit"):
                 real[n.targets[0].id] = v
-    def is_zero_exit(expr):
-        said = ast.unparse(expr)
-        if re.fullmatch(r"(?:sys\.exit|exit|quit)\((?:0|None|False)?\)|SystemExit(?:\((?:0|None|False)?\))?", said):
+    parents = {}
+    for p in ast.walk(tree):
+        for c in ast.iter_child_nodes(p):
+            parents[c] = p
+    def zero_args(expr):
+        if not isinstance(expr, ast.Call):
             return True
-        return (isinstance(expr, ast.Call) and full_name(expr.func) in ("sys.exit", "exit", "quit")
-                and (not expr.args or (len(expr.args) == 1 and isinstance(expr.args[0], ast.Constant)
-                                       and expr.args[0].value in (0, None, False))))
+        if not expr.args and not expr.keywords:
+            return True
+        if len(expr.args) == 1 and not expr.keywords and isinstance(expr.args[0], ast.Constant) and expr.args[0].value in (0, None, False):
+            return True
+        if not expr.args and len(expr.keywords) == 1 and expr.keywords[0].arg in ("code", "status") and isinstance(expr.keywords[0].value, ast.Constant) and expr.keywords[0].value.value in (0, None, False):
+            return True
+        return False
+    EXIT_CALLS = ("sys.exit", "os._exit", "exit", "quit")
+    def exit_name(expr):
+        if isinstance(expr, ast.Call):
+            return full_name(expr.func).rstrip(".")
+        if isinstance(expr, (ast.Name, ast.Attribute)):
+            return full_name(expr).rstrip(".")
+        return ""
+    def is_exit_name(fn):
+        return fn in EXIT_CALLS or fn.rsplit(".", 1)[-1] == "SystemExit"
+    def is_zero_exit(expr):
+        fn = exit_name(expr)
+        if not is_exit_name(fn):
+            return False
+        return zero_args(expr) if isinstance(expr, ast.Call) else True
+    def in_test_function(node):
+        cur = parents.get(node)
+        while cur is not None:
+            if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)) and cur.name.startswith("test_"):
+                return True
+            cur = parents.get(cur)
+        return False
+    def catches_system_exit(expr):
+        if expr is None:
+            return True
+        if isinstance(expr, ast.Tuple):
+            return any(catches_system_exit(x) for x in expr.elts)
+        if isinstance(expr, (ast.Name, ast.Attribute)):
+            return full_name(expr).rstrip(".").rsplit(".", 1)[-1] in ("SystemExit", "BaseException")
+        return False
+    def caught(node):
+        child, cur = node, parents.get(node)
+        while cur is not None:
+            if isinstance(cur, (ast.With, ast.AsyncWith)):
+                for item in cur.items:
+                    ce = item.context_expr
+                    if isinstance(ce, ast.Call) and full_name(ce.func).rstrip(".").rsplit(".", 1)[-1] in ("assertRaises", "assertRaisesRegex", "raises") and any(catches_system_exit(a) for a in ce.args):
+                        return True
+            elif isinstance(cur, ast.ExceptHandler):
+                if catches_system_exit(cur.type):
+                    return True
+            elif isinstance(cur, (ast.Try, getattr(ast, "TryStar", ast.Try))):
+                if child in cur.body and any(catches_system_exit(h.type) for h in cur.handlers):
+                    return True
+            child, cur = cur, parents.get(cur)
+        return False
+    def direct_top_call(node):
+        p = parents.get(node)
+        return isinstance(p, ast.Expr) and p in tree.body
+    def direct_top_raise(node):
+        return node in tree.body
     for i, n in enumerate(tree.body):  # 顶格退出：前面什么都没查，或者后面还有测试
         expr = n.value if isinstance(n, ast.Expr) else n.exc if isinstance(n, ast.Raise) and n.exc else None
         if expr is not None and is_zero_exit(expr) and (
@@ -393,16 +451,15 @@ def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回�
             off.add(n.lineno - 1)
     skip_names = ("pytest.skip", "pytest.importorskip", "pytest.mark.skip", "unittest.skip",
                   "unittest.skipIf", "unittest.skipUnless", "unittest.SkipTest", "unittest.case.SkipTest",
-                  "unittest.expectedFailure", "sys.exit")
+                  "unittest.expectedFailure")
     for n in ast.walk(tree):
         if isinstance(n, ast.Call):
             fn = full_name(n.func).rstrip(".")
-            if fn.startswith(skip_names) or fn == "self.skipTest" or fn in ("exit", "quit"):
-                if fn in ("sys.exit", "exit", "quit"):
-                    top_lines = {x.lineno - 1 for x in tree.body}
-                    if n.lineno - 1 not in top_lines and (not n.args or (isinstance(n.args[0], ast.Constant) and n.args[0].value in (0, None, False))):
-                        off.add(n.lineno - 1)
-                elif fn not in ("unittest.skipTest",):
+            if fn in EXIT_CALLS:
+                if not direct_top_call(n) and is_zero_exit(n) and not in_test_function(n) and not caught(n):
+                    off.add(n.lineno - 1)
+            elif fn.startswith(skip_names) or fn == "self.skipTest":
+                if fn not in ("unittest.skipTest",):
                     off.add(n.lineno - 1)
         elif isinstance(n, ast.Attribute) and re.match(r"pytest\.mark\.skip|unittest\.(?:skip|SkipTest)", full_name(n)):
             off.add(n.lineno - 1)
@@ -411,7 +468,10 @@ def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回�
                        for k in range(n.lineno - 1, n.end_lineno) if re.search(rf"\b{a.name}\b", lines[k]))
         elif isinstance(n, ast.Raise) and n.exc is not None:
             fn = full_name(n.exc.func if isinstance(n.exc, ast.Call) else n.exc).rstrip(".")
-            if fn.startswith(skip_names) or fn in ("SystemExit", "sys.exit", "exit", "quit"):
+            if is_exit_name(fn):
+                if not direct_top_raise(n) and is_zero_exit(n.exc) and not in_test_function(n) and not caught(n):
+                    off.add(n.lineno - 1)
+            elif fn.startswith(skip_names):
                 off.add(n.lineno - 1)
     return off
 

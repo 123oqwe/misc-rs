@@ -11799,17 +11799,27 @@ class P413BaitChecks(unittest.TestCase):
         base = "import sys\nfrom sys import exit as e\ndef test_a():\n    pass\n"
         old_fn = "def test_a():\n    x()\n    pass\n"
         cases = [
-            ("top alias e(0)", base, base + "e(0)\n"),
+            ("top alias e(0)", base, base + "e(0)\n", 1),
             ("top s.exit with import alias", "import sys as s\ndef test_a():\n    pass\n",
-             "import sys as s\ns.exit(0)\ndef test_a():\n    pass\n"),
-            ("inside builtin exit(0)", old_fn, old_fn.replace("    pass", "    exit(0)\n    pass")),
+             "import sys as s\ns.exit(0)\ndef test_a():\n    pass\n", 1),
+            ("inside builtin exit(0)", old_fn, old_fn.replace("    pass", "    exit(0)\n    pass"), 0),
             ("imported SkipTest raised bare",
              "from unittest.case import SkipTest\n" + old_fn,
-             "from unittest.case import SkipTest\n" + old_fn.replace("    pass", "    raise SkipTest\n    pass")),
+             "from unittest.case import SkipTest\n" + old_fn.replace("    pass", "    raise SkipTest\n    pass"), 1),
+            ("top SystemExit(1)", "", "raise SystemExit(1)\ndef test_a(): pass\n", 0),
+            ("top SystemExit string", "", "raise SystemExit('out')\ndef test_a(): pass\n", 0),
+            ("top os._exit(0)", "", "import os\nos._exit(0)\ndef test_a(): pass\n", 1),
+            ("top os._exit(1)", "", "import os\nos._exit(1)\ndef test_a(): pass\n", 0),
+            ("top if exit(0)", "", "if True:\n    exit(0)\ndef test_a(): pass\n", 1),
+            ("class SystemExit(0)", "", "class T:\n    raise SystemExit(0)\ndef test_a(): pass\n", 1),
+            ("test raise SystemExit(0)", "", "def test_a():\n    raise SystemExit(0)\n", 0),
+            ("with assertRaises SystemExit 0", "", "import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        with self.assertRaises(SystemExit):\n            raise SystemExit(0)\n", 0),
+            ("except SystemExit 0", "", "try:\n    raise SystemExit(0)\nexcept SystemExit:\n    pass\ndef test_a(): pass\n", 0),
+            ("os._exit inside test", "", "import os\ndef test_a():\n    os._exit(0)\n", 0),
         ]
-        for name, old, new in cases:
+        for name, old, new, red in cases:
             out = self.g(old, new, (), False, True, False, path='tools/tests/test_x.py')
-            self.assertTrue(bool(out), (name, out))
+            self.assertEqual(bool(out), bool(red), (name, out))
 
 
 
@@ -11826,15 +11836,16 @@ class P413BaitChecks(unittest.TestCase):
             h.commit(tmp)
             r = h.run_tool(tmp, "check_tdd.py", "P15-A02")
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        with tempfile.TemporaryDirectory() as tmp:
-            card = h.card("P15-A02", owns=["tools/fake.py"], edits=["tools/tests/test_a.py"], tests=["tools/tests/test_a.py"])
-            h.mk_repo(tmp, {"tools/tests/test_a.py": old}, [card])
-            write(tmp, "tools/fake.py", "impl\n")
-            h.commit(tmp)
-            write(tmp, "tools/tests/test_a.py", old + "\ndef test_z(x=setattr(T, 'test_a', None)):\n    pass\n")
-            h.commit(tmp)
-            r = h.run_tool(tmp, "check_tdd.py", "P15-A02")
-            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        M = runpy.run_path(str(TOOLS / "check_tdd.py"))
+        cases = [
+            ("default setattr", "\ndef test_z(x=setattr(T, 'test_a', None)):\n    pass\n", 1),
+            ("name contains setattr", "\ndef test_setattr_is_rejected():\n    pass\n", 0),
+            ("string contains setattr", "\ndef test_z():\n    assert \"setattr(T, 'test_a', None)\"\n", 0),
+            ("real mock patch call", "\ndef test_z():\n    import unittest.mock as mock\n    with mock.patch.object(T, 'test_a'):\n        pass\n", 1),
+        ]
+        for label, addition, want in cases:
+            bad = M["_late_py"](old, old + addition, set(), False, True)
+            self.assertEqual(bool(bad), bool(want), (label, bad))
 
     def test_issue_413_cases(self):
         g = self.g

@@ -91,11 +91,46 @@ def _py_names(src):  # {(哪个类里, 名字): [(哪一类, 内容)…]}，没�
                 put(scope, None, "other", ast.dump(n))
     walk(ast.parse(src).body, "")
     return out
+def _py_call_name(n):
+    if isinstance(n, ast.Name):
+        return n.id
+    if isinstance(n, ast.Attribute):
+        base = _py_call_name(n.value)
+        return f"{base}.{n.attr}" if base else n.attr
+    return ""
+
+def _bad_py_calls(src):
+    try:
+        tree = ast.parse(src)
+    except (SyntaxError, ValueError):
+        return set()
+    bad = set()
+    def hits(node):
+        for x in ast.walk(node):
+            if isinstance(x, ast.Call):
+                parts = _py_call_name(x.func).split(".")
+                if "setattr" in parts or "patch" in parts:
+                    return True
+        return False
+    def walk(body, scope):
+        for n in body:
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if hits(n):
+                    bad.add((scope, n.name))
+                walk(n.body, scope)
+            elif isinstance(n, ast.ClassDef):
+                if hits(n):
+                    bad.add((scope, n.name))
+                walk(n.body, f"{scope}{n.name}.")
+    walk(tree.body, "")
+    return bad
+
 def _late_py(before, after, mine, scaffold, add):  # 开始写实现以后，这次改动里不许的名字
     try:
         old, new = _py_names(before), _py_names(after)
     except (SyntaxError, ValueError):
         return ["解析不了"]
+    bad_calls = _bad_py_calls(after)
     bad = []
     for key in sorted(set(old) | set(new), key=str):
         (scope, name), was, now = key, old.get(key, []), new.get(key, [])
@@ -110,7 +145,7 @@ def _late_py(before, after, mine, scaffold, add):  # 开始写实现以后，这
         elif hook or (not scope and hasattr(builtins, root)):  # 新名字盖住框架的、Python 自带的
             ok = False
         elif kinds == {"class"} or (kinds == {"def"} and name.startswith("test_")):
-            ok = add and (kinds == {"def"} or not scope) and "setattr" not in now[0][1]
+            ok = add and (kinds == {"def"} or not scope) and key not in bad_calls
         elif kinds == {"import"} and add:
             same = [x for (s, n), v in old.items() if not s and n and n.split(".")[0] == root for x in v]
             if same:
