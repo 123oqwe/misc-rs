@@ -1104,7 +1104,11 @@ jobs:
                       reason = "Cubic 没有在这一版上完成审查：" + text.strip()
                   else:
                       reason = f"这一版（{head}）还没有 Cubic 真实审查"
-                  return {"ok": False, "review": None, "outstanding": False, "reasons": [reason]}
+                  untriaged = untriaged_for(roots_for())
+                  reasons = [reason]
+                  if untriaged:
+                      reasons.append("这一版上还有没处理的 Cubic 行内评论：" + ", ".join(untriaged))
+                  return {"ok": False, "review": None, "outstanding": bool(untriaged), "reasons": reasons}
               expected = found(review)
               roots = roots_for()
               untriaged = untriaged_for(roots)
