@@ -384,10 +384,11 @@ class ReviewBotsChecks(unittest.TestCase):
         self.assertTrue(any("tools/outer.py:99" in m for m in messages), messages)
         ok, messages = evaluate(
             check_runs=failed,
-            issue_comments=[cb_summary()],
+            issue_comments=[cb_summary(), codex_ok()],
             reviews=[cubic],
         )
-        self.assertTrue(ok, messages)
+        self.assertFalse(ok)
+        self.assertTrue(any("CodeRabbit 没审" in m for m in messages), messages)
 
     def test_failed_coderabbit_check_keeps_head_outside_finding(self):
         marker = "40e7b1714f0c4b63d300ac1d"
