@@ -646,8 +646,7 @@ def _prog_matches(prog, path):
             tail = p.split(mark, 1)[1]
             cands.add(tail)
             cands.add(tail.rsplit(".", 1)[0])
-            cands.add(tail.split("/", 1)[0].rsplit(".", 1)[0])
-            if p.startswith("crates/") and mark == "/tests/":
+            if mark == "/tests/" and p.startswith(("crates/", "tests/")):
                 pkg = p.split("/", 1)[1].split("/", 1)[0]
                 first = tail.split("/", 1)[0].rsplit(".", 1)[0]
                 cands.add(pkg + "::" + first)

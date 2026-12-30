@@ -85,8 +85,6 @@ def _step9_judge(stage_dir, stage, candidate, errors):
                 judge_doc = parsed
                 if not _commit_of(judge_doc):
                     judge_doc["commit"] = candidate
-                if not judge_doc.get("stage"):
-                    judge_doc["stage"] = stage
                 if "result" not in judge_doc:
                     judge_doc["result"] = "pass" if meta.get("exit_code") == 0 else "fail"
                 if meta.get("exit_code") != 0:
@@ -109,6 +107,14 @@ def _step9_reg_rows(root, stage_dir, candidate, judge_doc, errors):
                 reg_ok = False
                 continue
             if str(meta.get("status") or "").strip().lower() in ("not_run", "not run"):
+                if not str(meta.get("commit") or "").strip():
+                    errors.append((9, f"{label}: meta has no commit"))
+                    reg_ok = False
+                    continue
+                if candidate and _commit_of(meta) != candidate:
+                    errors.append((9, f"{label}: result is for another commit"))
+                    reg_ok = False
+                    continue
                 if meta.get("exit_code") not in (None, 0):
                     errors.append((9, f"{label}: exited {meta.get('exit_code')}"))
                     reg_ok = False
@@ -348,6 +354,10 @@ def fin_run_pass(text):
     if m:
         return int(m.group(2)) > 0 and m.group(1) == m.group(2)
     if re.search(r"(?<![a-z0-9_])(fail|failed|failure)(?![a-z0-9_])", low):
+        return False
+    if re.search(r"(?<![a-z0-9_])(0|zero)\s+(?:[a-z]+\s+){0,3}(pass|passed|ok|success)(?![a-z0-9_])", low):
+        return False
+    if re.search(r"(?<![a-z0-9_])no\s+(?:[a-z]+\s+){0,2}tests?\s+passed(?![a-z0-9_])", low):
         return False
     return bool(re.search(r"(?<![a-z0-9_])(pass|passed|ok|success)(?![a-z0-9_])", low))
 def _no_mutants_messages():

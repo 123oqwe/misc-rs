@@ -760,9 +760,21 @@ def build_nightly(root, stage, commit, base, repo):
         return None, f"nightly: base commit {base} cannot be read"
     if _git_text(root, "cat-file", "-e", f"{commit}^{{commit}}") is None:
         return None, f"nightly: candidate commit {commit} cannot be read"
-    allowed = _range_set(root, base, commit)
+    base_full = _git_text(root, "rev-parse", f"{base}^{{commit}}")
+    commit_full = _git_text(root, "rev-parse", f"{commit}^{{commit}}")
+    end = commit_full or commit
+    if str(stage) == "B":
+        data, qerr = _gh_json(root, repo, "commits/main")
+        end = str(data.get("sha") or "").strip() if isinstance(data, dict) else ""
+        if qerr or not _commit_id(end):
+            return None, f"nightly: main commit cannot be queried: {qerr or 'bad sha'}"
+        if _git_text(root, "cat-file", "-e", f"{end}^{{commit}}") is None:
+            return None, f"nightly: main commit {end} is not local"
+    allowed = _range_set(root, base_full or base, end)
     if allowed is None:
-        return None, f"nightly: cannot list commits from {base} to {commit}"
+        return None, f"nightly: cannot list commits from {base} to {end}"
+    if commit_full:
+        allowed.add(commit_full)
     runs_all, err = _fetch_runs(root, repo, allowed)
     if err:
         return None, err
