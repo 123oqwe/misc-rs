@@ -56,7 +56,7 @@
 
 ### 1.1.2 什么时候叫审查机器人、怎么叫 {#call-review-bots}
 
-Cubic 不用了。**CodeRabbit 一推上去就和检查同时审；Codex 等别的检查全绿了才叫。**
+Cubic 不用了。**CodeRabbit 一推上去就和检查同时审；Codex 等别的检查全绿了才叫。** Codex 已装好：合并命令会查它审没审完最后那一版。
 
 1. 推上去：CodeRabbit 会自己开始。一两分钟后看一眼，它没开始（写着 `paused`、`skipped`）就留言 `@coderabbitai review`。`@coderabbitai ignore` 作废，PR 正文里有就删掉。
 2. 等检查和 CodeRabbit 都出来，一起改，只推一次，不要看到一条推一次。
