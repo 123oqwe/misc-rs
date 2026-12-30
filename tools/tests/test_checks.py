@@ -12688,6 +12688,35 @@ class Fix426Checks(unittest.TestCase):
                     self.assertTrue(errors, (label, errors))
                     self.assertNotEqual(rec["status"], "ok", (label, rec))
 
+    def test_new_tests_blank_check_branch_copy(self):
+        b = break_module()
+        card = {"id": "P1-X77", "kind": "tests", "runs": ["trial@ubuntu-24.04"],
+                "cases": [{"name": "x", "kind": "ok", "run": "trial"}],
+                "owns": ["product.py"], "tests": [], "green_cmd": "true"}
+        trusted = [{"kind": "hidden", "when": "pr", "catches": "x"}]
+        test_text = ("import unittest, product\n"
+                     "class T(unittest.TestCase):\n"
+                     "    def test_a(self):\n"
+                     "        self.assertEqual(product.VALUE, \"ok\", \"challenge went red\")\n")
+        script = ("git show origin/check/P1-X77:test_new.py > test_new.py\n"
+                  "python3 -m unittest test_new\n"
+                  "echo did 3 rows\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            challenge = {"id": "ch_new", "when": "pr", "catches": "x",
+                         "script": "ch.sh", "new_tests": ["test_new.py"],
+                         "bad": "chk/bad.patch", "red_says": "challenge went red"}
+            root, base, head, check = BreakScriptChallengeChecks._script_repo(
+                None, tmp, trusted, [challenge], card=card,
+                check_extra={"ch.sh": script, "test_new.py": test_text})
+            git_repo(root, "update-ref", "refs/remotes/origin/check/P1-X77", check)
+            outcomes = pathlib.Path(tmp) / "o.json"
+            errors = b["run_round"](root, "P1-X77", base, head, check,
+                                    str(outcomes), "trial log\n")
+            data = json.loads(outcomes.read_text(encoding="utf-8"))
+            rec = next(r for r in data["results"] if r["id"] == "ch_new")
+            self.assertEqual(errors, [], errors)
+            self.assertEqual(rec["status"], "ok", rec)
+
     def test_new_tests_blank_rust_cargo(self):
         import os
         import shutil
