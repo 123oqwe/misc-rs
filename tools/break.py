@@ -1218,11 +1218,12 @@ def _script_dest_paths(ch):
 
 
 def _blank_test(rel, text):
-    """把新测试改成一跑就红。真跑到它的脚本一定红；只提名字、只读文件、把失败吞掉的，照样绿。"""
+    """把新测试改成一跑就红，别的字一个不动。真跑到它的脚本一定红；只提名字、只读文件、把失败吞掉的，照样绿。"""
     if rel.endswith(".rs"):
-        out, n = re.subn(rb"(#\[(?:\w+::)*test(?:\([^\]]*\))?\][^{;]*\{)", rb'\1 panic!("new test blanked out");', text)
-        return out if n else b'compile_error!("new test blanked out");\n'
-    return b'raise SystemExit("new test blanked out")\n'
+        out, n = re.subn(rb"(#\[(?:\w+::)*test(?:\([^\]]*\))?\](?:(?!\bfn\s).)*\bfn\s+\w+[^{;]*\{)",
+                         rb"\1 std::process::exit(101);", text, flags=re.S)
+        return out if n else b'compile_error!("new test blanked out");\n' + text
+    return b'raise SystemExit("new test blanked out")\n' + text
 
 
 def _blank_check_ref(repo, check_sha, rel, tmp):
@@ -1645,7 +1646,7 @@ def _script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
                 rec["status"], rec["message"] = "restore_failed", err
                 return rec
             base, ref = _blank_check_ref(repo, check_sha, rel, tmp)
-            blank_env = dict(run_env, GIT_REPLACE_REF_BASE=base) if base else run_env
+            blank_env = dict(run_env or os.environ, GIT_REPLACE_REF_BASE=base) if base else run_env
             try:
                 rc, out, timed = _run_cmd(tree, f"bash -euo pipefail {shlex.quote(script_path)}",
                                           env=blank_env)
