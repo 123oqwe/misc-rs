@@ -848,6 +848,57 @@ class GuardsLeft3Checks(unittest.TestCase):
         new = w42 + mkmod("a", "") + mkmod("other", o) + mkmod("d0", t) + keep
         self.assertEqual(g(old, new, pythonish=False, path="crates/a/tests/x.rs"), [])
 
+    def test_482_27_original_place_assertions_no_decoy(self):
+        g = mod("check_paths.py")["growth_issues"]
+        keep = "#[test]\nfn keep() {\n    assert!(ok());\n}\n"
+        ind = lambda s: "".join("    " + l + "\n" for l in s.splitlines())
+        mkmod = lambda n, body: f"mod {n} {{\n{ind(body)}}}\n"
+        t = lambda v: f"#[test]\nfn t() {{\n    assert_eq!(f(), {v});\n}}\n"
+        old = t(1) + keep
+        self.assertTrue(g(old, t(2) + mkmod("z", t(1)) + keep,
+                            pythonish=False, path="crates/a/tests/x.rs"))
+        old_mod = mkmod("a", t(1)) + keep
+        self.assertTrue(g(old_mod, mkmod("a", t(2)) + mkmod("z", t(1)) + keep,
+                            pythonish=False, path="crates/a/tests/x.rs"))
+        x = lambda v: ('#[test]\nfn t() {\n    assert_eq!(f(), "a' + str(v) +
+                       ' b");\n    assert!(g());\n}\n')
+        old_x = mkmod("a", mkmod("b", x(1))) + keep
+        self.assertTrue(g(old_x, mkmod("a", mkmod("b", x(2))) + mkmod("z", x(1)) + keep,
+                            pythonish=False, path="crates/a/tests/x.rs"))
+        self.assertEqual(g(old, old + mkmod("z", t(1)) + keep,
+                            pythonish=False, path="crates/a/tests/x.rs"), [])
+        self.assertEqual(g(old, old + mkmod("z", t(7)) + keep,
+                            pythonish=False, path="crates/a/tests/x.rs"), [])
+        two = t(1) + mkmod("z", t(1))
+        self.assertTrue(g(two + keep, t(2) + mkmod("z", t(1)) + keep,
+                            pythonish=False, path="crates/a/tests/x.rs"))
+
+    def test_482_28_should_panic_removed(self):
+        g = mod("check_paths.py")["growth_issues"]
+        keep = "#[test]\nfn keep() {\n    assert!(ok());\n}\n"
+        ind = lambda s: "".join("    " + l + "\n" for l in s.splitlines())
+        mkmod = lambda n, body: f"mod {n} {{\n{ind(body)}}}\n"
+        for attr in ("#[should_panic]", '#[should_panic(expected = "a b")]'):
+            old = f"#[test]\n{attr}\nfn t() {{\n    go();\n}}\n"
+            new = "#[test]\nfn t() {\n    go();\n}\n"
+            out = g(old + keep, new + keep, pythonish=False, path="crates/a/tests/x.rs")
+            self.assertTrue(any("should_panic removed: t" in x for x in out), (attr, out))
+            out = g(old + keep, new + mkmod("z", old) + keep,
+                    pythonish=False, path="crates/a/tests/x.rs")
+            self.assertTrue(any("should_panic removed: t" in x for x in out), (attr, out))
+            self.assertEqual(g(old + keep, old + keep, pythonish=False,
+                                path="crates/a/tests/x.rs"), [])
+            swapped = old.replace(f"#[test]\n{attr}\n", f"{attr}\n#[test]\n")
+            self.assertEqual(g(old + keep, swapped + keep, pythonish=False,
+                                path="crates/a/tests/x.rs"), [])
+            old_mod = mkmod("a", old) + keep
+            moved = mkmod("a", "") + mkmod("q", new) + keep
+            out = g(old_mod, moved, pythonish=False, path="crates/a/tests/x.rs")
+            self.assertTrue(any("should_panic removed: t" in x for x in out), (attr, out))
+        allowed = g(old + keep, new + keep, allow_funcs=("t",), pythonish=False,
+                    path="crates/a/tests/x.rs")
+        self.assertEqual(allowed, [])
+
 
 if __name__ == "__main__":
     unittest.main()
