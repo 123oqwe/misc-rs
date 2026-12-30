@@ -2378,7 +2378,8 @@ class X49Round3Checks(unittest.TestCase):
             es = [entry("a", card="P15-L03")]
             root = outer_repo(tmp, es, cards, merged=["P15-L03"], branch="task/P15-L07")
             r = run_outer(root, "filter", "--on", "linux")
-            self.assertNotIn("a", r.stdout)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(r.stdout.strip(), "none()")
 
     def test_declared_test_target_name_wins(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2965,10 +2966,18 @@ class X49Round3Checks(unittest.TestCase):
                                capture_output=True, text=True, env=env)
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn("推送要写 --ref", r.stdout + r.stderr)
-            r2 = subprocess.run([sys.executable, "-I", str(GATE), "jobs", "--ci", str(REPO / ".github/workflows/ci.yml"),
-                                 "--event", "push", "--os", "false", "--sha", "a" * 40, "--results", str(d / "results.json"),
-                                 "--ref", "refs/heads/release/1.0"], capture_output=True, text=True, env=env)
-            self.assertNotIn("block-status: 条件误跳", r2.stdout + r2.stderr)
+            sha = "a" * 40
+            def build(ref):
+                t = mod["route_table"](ci, "push", False, {}, ref=ref)
+                jobs = {}
+                for name, info in t.items():
+                    ok = info["runs"]
+                    skipped = (name == "block-status") or not ok
+                    jobs[name] = {"sha": sha, "run_attempt": 1, "conclusion": "skipped" if skipped else "success", "tests": [], "skipped_lines": []}
+                return {"sha": sha, "run_attempt": 1, "jobs": jobs}
+            self.assertEqual(mod["check_jobs_run"](ci, "push", False, sha, build("refs/heads/release/1.0"), [], ref="refs/heads/release/1.0"), [])
+            errs = mod["check_jobs_run"](ci, "push", False, sha, build("refs/heads/main"), [], ref="refs/heads/main")
+            self.assertIn("block-status: 条件误跳", errs)
 
     def test_batch_real_evidence_drives_gate_stage(self):
         tc = _load(TOOLS / "tests" / "test_checks.py")
