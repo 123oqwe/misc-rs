@@ -1974,7 +1974,9 @@ class X49ReviewFollowupTests(unittest.TestCase):
 
     def test_5084189680_gate_evidence_requires_candidate_ancestor_for_2a(self):
         mod = _load(PLAN)
+        _orig_mc = mod["_main_ci_green"]
         mod["_main_ci_green"] = lambda root, card: True
+        self.addCleanup(lambda: mod.__setitem__("_main_ci_green", _orig_mc))
 
         def make(root, ancestor):
             root.mkdir(parents=True, exist_ok=True)
@@ -2435,7 +2437,9 @@ class X49Round3Checks(unittest.TestCase):
 
     def test_squashed_gate_record_is_accepted(self):
         mod = _load(PLAN)
+        _orig_mc = mod["_main_ci_green"]
         mod["_main_ci_green"] = lambda root, card: True
+        self.addCleanup(lambda: mod.__setitem__("_main_ci_green", _orig_mc))
         def make(root, stage, kind, binary=False):
             root.mkdir(parents=True, exist_ok=True)
             _git(root, "init", "-b", "main")
@@ -2727,6 +2731,84 @@ class X49Round3Checks(unittest.TestCase):
                     os.environ["GITHUB_REPOSITORY"] = old_env
             self.assertTrue(ok)
             self.assertEqual(seen, [good])
+
+
+    def test_directory_unreadable_child_is_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            d = root / "res"; d.mkdir(); (d / "bad.xml").write_text("<not-xml", encoding="utf-8")
+            mod = _load(OUTER)
+            data, err = mod["load_results"](d, root)
+            self.assertIsNone(data)
+            self.assertIn("bad.xml", err or "")
+
+    def test_seam_log_uses_result_binary_and_full_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            d = root / "seam"; d.mkdir()
+            (d / "s__s.a.log").write_text("want db.commit.after@run/wait_closed:1\n", encoding="utf-8")
+            (d / "other__other.a.log").write_text("want other.cut:x:1\n", encoding="utf-8")
+            mod = _load(OUTER)
+            text = mod["_read_seam_log"](d, "a", {"binary": "s", "name": "s::a"})
+            self.assertIn("db.commit.after", text or "")
+            self.assertNotIn("other.cut", text or "")
+
+    def test_alias_import_call_target_resolves(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write(root, "crates/x/src/lib.rs", "use crate::budget::close as finish;\nfn a() { finish(); }\n")
+            mod = _load(OUTER)
+            calls = mod["_func_calls_and_marked"](root)
+            self.assertIn(("crates/x/src/lib.rs", "budget::close"), [(c[0], c[1]) for c in calls])
+
+    def test_python_lookup_disambiguates_by_card_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write(root, "tests/a.py", "def test_same():\n    pass\n")
+            _write(root, "tools/tests/b.py", "def test_same():\n    pass\n")
+            mod = _load(OUTER)
+            got = mod["python_test_for"](root, "same", ["tools/tests/b.py"])
+            self.assertTrue(str(got[0]).endswith("tools/tests/b.py"))
+
+    def test_python_file_without_main_does_not_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            p = root / "t.py"
+            p.write_text("import unittest\nprint('test_ghost ... ok')\nclass T(unittest.TestCase):\n    def test_ghost(self): pass\n", encoding="utf-8")
+            mod = _load(OUTER)
+            res, err = mod["run_python_test"](root, p, "T", "test_ghost", "linux")
+            self.assertIsNone(err)
+            self.assertEqual(res.get("status"), "failed")
+
+    def test_first_round_bad_tree_and_stale_breaks_are_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cards = outer_cards() + [mkcard("P15-X09", kind="outer", cases=[mkcase("a", where="outer")])]
+            root = outer_repo(tmp, [], cards, merged=[], branch="task/P15-X09")
+            write_results(root, "target/tdd/first/junit.json", results(root, {"a": "passed"}))
+            fp = root / "target/tdd/first/junit.json"
+            d = json.loads(fp.read_text()); d["tree"] = "0" * 40; fp.write_text(json.dumps(d))
+            r = run_outer(root, "proof", "--card", "P15-X09", "--first", "target/tdd/first")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("metadata", r.stdout + r.stderr)
+            bp = root / "breaks.json"; bp.write_text(json.dumps({"head": "0" * 40, "results": []}))
+            r = run_outer(root, "proof", "--card", "P15-X09", "--breaks", str(bp))
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("another head", r.stdout + r.stderr)
+
+
+    def test_empty_blocks_registry_is_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp); (root / "docs/tasks").mkdir(parents=True)
+            mod = _load(PLAN)
+            for body in ("{}", json.dumps({"outer": []})):
+                (root / "docs/tasks/blocks.json").write_text(body)
+                err = mod["load_blocks"](root)
+                self.assertIn("_error", err or {}, body)
+
+    def test_ci_doc_section_mentions_release_branch(self):
+        doc = (REPO / "docs/04-spec/16-ci-and-gates.md").read_text(encoding="utf-8")
+        sec = doc.split("## 1 CI", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("release/**", sec)
 
 if __name__ == "__main__":
     unittest.main()
