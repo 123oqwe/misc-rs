@@ -189,6 +189,9 @@ class Issue474Checks(unittest.TestCase):
             ("tests/test_x.py::test_x[b] SKIPPED (理由) [100%]\n", "skipped"),
             ("tests/test_x.py::test_x[c] SKIPPED (will be PASSED)\n", "skipped"),
             ("tests/test_x.py::test_x[d] XPASS (flaky PASSED) [100%]\n", "fail"),
+            ("tests/test_x.py::test_x[expected PASSED (cached)] SKIPPED (no service) [100%]\n", "skipped"),
+            ("tests/test_x.py::test_x[a FAILED b] PASSED\n", "fail"),
+            ("tests/test_x.py::test_x[was FAILED] PASSED\n", "pass"),
         ):
             with self.subTest(reason_line=line):
                 _s, entries = g["_parse_test_log_entries"](line)
@@ -199,6 +202,13 @@ class Issue474Checks(unittest.TestCase):
         self.assertEqual(g["_entries_state"](entries, "test_x", ["tests/test_x.py"]), "skipped")
         _s, entries = g["_parse_test_log_entries"](
             "tests/test_x.py::test_x PASSED trailing junk\n")
+        self.assertTrue(any(name == "__unrecognized__" for _p, name, _line in entries), entries)
+        _s, entries = g["_parse_test_log_entries"](
+            "tests/test_x.py::test_x[ok] PASSED\n"
+            "tests/test_x.py::test_x[ERROR]\n")
+        self.assertEqual(g["_entries_state"](entries, "test_x", ["tests/test_x.py"]), "pass")
+        self.assertFalse(any(name == "__unrecognized__" for _p, name, _line in entries), entries)
+        _s, entries = g["_parse_test_log_entries"]("tests/test_x.py::test_x[a] PASSED,\n")
         self.assertTrue(any(name == "__unrecognized__" for _p, name, _line in entries), entries)
         self.assertEqual(g["_entries_state"]([("x.py", "test_y[a]", "pass"), ("x.py", "test_y[b]", "pass")],
                                              "test_y", ["x.py"]), "pass")

@@ -12,6 +12,29 @@ from gate_release import (DRILL_FILES, _git
 from gate_steps2 import (_no_mutants_messages, _verdicts_doc, _verdicts_entries
 )
 
+_PYTEST_WORDS = {
+    "PASSED": "pass", "XFAIL": "pass", "FAILED": "fail", "ERROR": "fail",
+    "XPASS": "fail", "SKIPPED": "skipped",
+}
+_PYTEST_RANK = {"PASSED": 0, "XFAIL": 0, "SKIPPED": 1, "FAILED": 2, "ERROR": 2, "XPASS": 2}
+
+def pytest_outcome_state(rest):
+    words = re.findall(r"(?<=\s)(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)(?=\s|$)", rest)
+    if not words:
+        return None
+    worst = max(words, key=lambda w: _PYTEST_RANK[w])
+    rem = re.sub(r"(?<=\s)(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)(?=\s|$)", " ", rest)
+    prev = None
+    while rem != prev:
+        prev = rem
+        rem = re.sub(r"\([^()]*\)", " ", rem)
+        rem = re.sub(r"\[[^\[\]]*\]", " ", rem)
+        rem = re.sub(r"\bin\s+\d+(?:\.\d+)?s\b", " ", rem)
+        rem = re.sub(r"\b\d+(?:\.\d+)?s\b", " ", rem)
+    if rem.strip() and not rest.lstrip().startswith(("[" , "FAILED")):
+        return None
+    return _PYTEST_WORDS[worst]
+
 def _parse_test_log_entries(text):
     entries = []
     status = {}
@@ -71,19 +94,34 @@ def _parse_test_log_entries(text):
             last = [(prog, name)]
             current = []
             continue
-        m = re.match(r"^\s*(\S+\.py)::(.+?)\s+(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)"
-                     r"(?:\s+\(.*\))?(?:\s+\[\s*\d+\s*%\s*\])?(?:\s+(?:in\s+)?\d+(?:\.\d+)?s)?\s*$", line)
+        m = re.match(r"^\s*(\S+\.py)::([^\s\[]+)", line)
         if m:
-            tail = m.group(2).split("[", 1)[0].rsplit("::", 1)[-1]
-            state = {"PASSED": "pass", "XFAIL": "pass", "FAILED": "fail", "ERROR": "fail", "XPASS": "fail", "SKIPPED": "skipped"}[m.group(3)]
+            tail = m.group(2).rsplit("::", 1)[-1]
+            rest = line[m.end():]
+            state = pytest_outcome_state(rest)
+            if state is None:
+                only = rest.strip()
+                prev = None
+                while only != prev:
+                    prev = only
+                    only = re.sub(r"\[[^\[\]]*\]", "", only)
+                if not only.strip():
+                    continue
+                entries.append(("", "__unrecognized__", line.strip()))
+                continue
             record(m.group(1), tail, state)
             last = [(m.group(1), tail)]
             current = []
             continue
-        m = re.match(r"^\s*FAILED\s+(\S+\.py)::(.+?)(?:\s+-\s+.*)?$", line)
+        m = re.match(r"^\s*FAILED\s+(\S+\.py)::([^\s\[]+)", line)
         if m:
-            tail = m.group(2).split("[", 1)[0].rsplit("::", 1)[-1]
-            record(m.group(1), tail, "fail")
+            tail = m.group(2).rsplit("::", 1)[-1]
+            rest = line[m.end():]
+            state = pytest_outcome_state(" FAILED " + rest.lstrip())
+            if state is None:
+                entries.append(("", "__unrecognized__", line.strip()))
+                continue
+            record(m.group(1), tail, state)
             last = [(m.group(1), tail)]
             current = []
             continue
