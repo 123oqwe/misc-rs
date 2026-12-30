@@ -32,7 +32,7 @@ for _name in ("SYSTEMS", "BENIGN", "VIOLATION", "TRACKED_JOBS", "STAGE_RANK", "G
               "_nonneg_int", "_conclusion_ok", "_status_ok", "_section", "_find_entry",
               "_entry_commit_ok", "_verdict_word", "_request_line", "_check_review_item",
               "_job_conclusion", "_job_key", "_is_success", "_merge_job_value", "_review_item_errors",
-              "_nightly_review_items", "_nightly_jobs", "_need_walk", "_run_jobs_by_key",
+              "_nightly_review_items", "_nightly_jobs", "_need_walk", "_run_jobs_by_key", "MissingVerdict",
               "_run_is_green", "_last_green_run", "_manifest_jobs_errors", "_check_nightly_run",
               "nightly_errors", "_nightly_from_disk"):
     globals()[_name] = getattr(_N, _name)
@@ -289,7 +289,7 @@ def cheap_step4_errors(root, stage_dir, stage, candidate, audit_doc):
     errs = step4_errors(root, stage_dir, stage, candidate, audit_doc)[0]
     out, skipped = [], 0
     for msg in errs:
-        if ("needs a verdict" in msg or " has no verdict" in msg) and "verdict rejected" not in msg:
+        if isinstance(msg, MissingVerdict):
             skipped += 1
             continue
         out.append(msg if msg.startswith("step ") else f"step 4: {msg}")
@@ -627,6 +627,7 @@ def _run_jobs_full(root, repo, run_id, system_jobs_out=None):
             return None, None, f"nightly: run {run_id} jobs: got {len(rows)} of {total}"
     jobs = {}
     attempts = {}
+    latest_by_name = {}
     for idx, row in enumerate(rows, 1):
         if not isinstance(row, dict) or not isinstance(row.get("name"), str) or not row["name"].strip():
             return None, None, f"nightly: run {run_id} jobs: bad job row {idx}"
@@ -646,12 +647,19 @@ def _run_jobs_full(root, repo, run_id, system_jobs_out=None):
         value = _job_conclusion(status if conclusion is None else conclusion)
         key = _job_key(name)
         jobs[key] = value if key not in jobs else _merge_job_value(jobs[key], value)
-        sysname = _system_from_job_name(name)
-        if sysname and system_jobs_out is not None:
-            system_jobs_out[sysname] = (value if sysname not in system_jobs_out
-                                        else _merge_job_value(system_jobs_out[sysname], value))
+        latest = latest_by_name.get(name)
+        if latest is None or attempt > latest[0]:
+            latest_by_name[name] = (attempt, value)
+        elif attempt == latest[0]:
+            latest_by_name[name] = (attempt, _merge_job_value(latest[1], value))
         per = attempts.setdefault(attempt, {})
         per[key] = value if key not in per else _merge_job_value(per[key], value)
+    if system_jobs_out is not None:
+        for name, (_attempt, value) in latest_by_name.items():
+            sysname = _system_from_job_name(name)
+            if sysname:
+                system_jobs_out[sysname] = (value if sysname not in system_jobs_out
+                                            else _merge_job_value(system_jobs_out[sysname], value))
     return jobs, [{"attempt": n, "jobs": attempts[n]} for n in sorted(attempts)], ""
 
 def _run_jobs(root, repo, run_id):

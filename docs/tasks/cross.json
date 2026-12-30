@@ -1771,12 +1771,8 @@
         "tools/tests/test_guards_left.py",
         "tools/tests/test_nightly_left.py",
         "tools/tests/test_code_rules.py",
-<<<<<<< HEAD
-        "tools/tests/test_gate_left2.py"
-=======
         "tools/tests/test_gate_left2.py",
         "tools/tests/test_rails_left.py"
->>>>>>> origin/main
       ],
       "read": [
         "docs/04-spec/16-ci-and-gates.md#ci"

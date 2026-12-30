@@ -226,7 +226,7 @@ class VerdictRejectedLeft2Checks(unittest.TestCase):
         orig = ga.step4_errors
         ga.step4_errors = lambda *a, **k: ([
             "step 4: linux/s1: verdict rejected: verdict is 违规",
-            "step 4: linux/s2: needs a verdict"], [])
+            ga.MissingVerdict("step 4: linux/s2: needs a verdict")], [])
         try:
             out = ga.cheap_step4_errors("", pathlib.Path("."), "1", SHA, {})
         finally:
@@ -247,6 +247,68 @@ class VerdictRejectedLeft2Checks(unittest.TestCase):
             (pkg / "Cargo.toml").write_text('[package\nname = "bad"\n', encoding="utf-8")
             self.assertFalse(names._prog_matches("bad::browser",
                                                  "tests/pkg/tests/browser/walk.rs", root))
+
+
+class LatestAttemptAndMarkerLeft2Checks(unittest.TestCase):
+    def test_same_job_rerun_uses_last_attempt_only(self):
+        mod = load_tool_module("gate_audit")
+        ng = load_tool_module("gate_nightly")
+        oj = mod._gh_json
+        def fake(root_arg, repo, endpoint, timeout=60):
+            return ({"jobs": [
+                {"name": "explore (ubuntu-24.04)", "conclusion": "failure", "run_attempt": 1},
+                {"name": "explore (ubuntu-24.04)", "conclusion": "success", "run_attempt": 2},
+                {"name": "explore (macos-15)", "conclusion": "failure", "run_attempt": 1},
+                {"name": "doc tests (macos-15)", "conclusion": "success", "run_attempt": 1},
+            ]}, "")
+        mod._gh_json = fake
+        out = {}
+        try:
+            _j, _a, err = mod._run_jobs_full("", "o/r", 9001, system_jobs_out=out)
+        finally:
+            mod._gh_json = oj
+        self.assertEqual(err, "")
+        self.assertEqual(out["linux"], "success")
+        self.assertEqual(out["macos"], "failure")
+        row = {"run": 9001, "commit": SHA, "skip": False, "created_at": "2026-01-01T00:00:00Z",
+               "jobs": {"scenarios": "success", "crash": "success", "faults": "success"},
+               "system_jobs": out, "needs_review": [], "missing_audits": ["linux"]}
+        doc = {"commit": SHA, "from": OTHER, "last_green": "", "runs": [row]}
+        verdicts = {"commit": SHA, "nightly": {
+            "9001/linux/audit": {"commit": SHA, "reason": "red", "green_run": 9002}}}
+        errors, _ = ng.nightly_errors(doc, verdicts, "3", SHA)
+        self.assertTrue(any("audit/linux" in e and "作业成功" in e for e in errors), errors)
+
+    def test_missing_verdict_marker_and_system_jobs_values(self):
+        mod = load_tool_module("gate_audit")
+        ng = load_tool_module("gate_nightly")
+        self.assertTrue(issubclass(ng.MissingVerdict, str))
+        item = {"id": "s1", "system": "linux",
+                "request": {"method": "POST", "what": "/needs a verdict", "at_ms": 1}}
+        errs, _ = ng._check_review_item("linux/s1", item, {"commit": SHA}, SHA, SHA)
+        self.assertTrue(all(isinstance(x, ng.MissingVerdict) for x in errs), errs)
+        v = {"commit": SHA, "needs_review": {
+            "linux/s1": {"commit": SHA, "item": item, "verdict": "违规"}}}
+        errs2, _ = ng._check_review_item("linux/s1", item, v, SHA, SHA)
+        self.assertTrue(any("verdict rejected" in x and not isinstance(x, ng.MissingVerdict)
+                            for x in errs2), errs2)
+        orig = mod.step4_errors
+        mod.step4_errors = lambda *a, **k: ([
+            mod.MissingVerdict("step 4: x: needs a verdict"),
+            "step 4: y: verdict rejected: verdict is 违规 POST /needs a verdict"], [])
+        try:
+            out = mod.cheap_step4_errors("", pathlib.Path("."), "1", SHA, {})
+        finally:
+            mod.step4_errors = orig
+        self.assertEqual(len(out), 1, out)
+        self.assertIn("/needs a verdict", out[0])
+        for bad in (None, "", "   "):
+            row = {"run": 9001, "commit": SHA, "skip": False, "created_at": "2026-01-01T00:00:00Z",
+                   "jobs": {"scenarios": "success", "crash": "success", "faults": "success"},
+                   "needs_review": [], "system_jobs": {"linux": bad}}
+            errs3, _ = ng.nightly_errors({"commit": SHA, "from": OTHER, "last_green": "",
+                                          "runs": [row]}, {"commit": SHA}, "3", SHA)
+            self.assertTrue(any("system_jobs is bad" in e for e in errs3), (bad, errs3))
 
 
 if __name__ == "__main__":
