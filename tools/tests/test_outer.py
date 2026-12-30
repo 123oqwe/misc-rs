@@ -2378,7 +2378,8 @@ class X49Round3Checks(unittest.TestCase):
             es = [entry("a", card="P15-L03")]
             root = outer_repo(tmp, es, cards, merged=["P15-L03"], branch="task/P15-L07")
             r = run_outer(root, "filter", "--on", "linux")
-            self.assertNotIn("a", r.stdout)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(r.stdout.strip(), "none()")
 
     def test_declared_test_target_name_wins(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2965,10 +2966,18 @@ class X49Round3Checks(unittest.TestCase):
                                capture_output=True, text=True, env=env)
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn("推送要写 --ref", r.stdout + r.stderr)
-            r2 = subprocess.run([sys.executable, "-I", str(GATE), "jobs", "--ci", str(REPO / ".github/workflows/ci.yml"),
-                                 "--event", "push", "--os", "false", "--sha", "a" * 40, "--results", str(d / "results.json"),
-                                 "--ref", "refs/heads/release/1.0"], capture_output=True, text=True, env=env)
-            self.assertNotIn("block-status: 条件误跳", r2.stdout + r2.stderr)
+            sha = "a" * 40
+            def build(ref):
+                t = mod["route_table"](ci, "push", False, {}, ref=ref)
+                jobs = {}
+                for name, info in t.items():
+                    ok = info["runs"]
+                    skipped = (name == "block-status") or not ok
+                    jobs[name] = {"sha": sha, "run_attempt": 1, "conclusion": "skipped" if skipped else "success", "tests": [], "skipped_lines": []}
+                return {"sha": sha, "run_attempt": 1, "jobs": jobs}
+            self.assertEqual(mod["check_jobs_run"](ci, "push", False, sha, build("refs/heads/release/1.0"), [], ref="refs/heads/release/1.0"), [])
+            errs = mod["check_jobs_run"](ci, "push", False, sha, build("refs/heads/main"), [], ref="refs/heads/main")
+            self.assertIn("block-status: 条件误跳", errs)
 
     def test_batch_real_evidence_drives_gate_stage(self):
         tc = _load(TOOLS / "tests" / "test_checks.py")
@@ -3009,6 +3018,58 @@ class X49Round3Checks(unittest.TestCase):
         self.assertEqual(rc, 1, out); self.assertIn("not disclosed in README", out)
         rc, out = run2([{"commit": "C", "case": "one_real", "result": "pass", "runs": ["pass", "not run"]}])
         self.assertNotEqual(rc, 0, out)
+
+
+    def test_async_cross_needs_caller_marker_run(self):
+        mod = _load(OUTER); h = OuterCrossCases20To30("test_own_tests_do_not_count_as_a_crossing")
+        P = "fn x() { budget::close(1).await; }\n"
+        M = 'pub async fn end() {\n    mark!("db::end", ?);\n    budget::close(1).await;\n}\n'
+        def go(seam, caller, want):
+            with tempfile.TemporaryDirectory() as tmp:
+                src = {"crates/agent-runner/src/db/end.rs": caller,
+                       "crates/agent-runner/src/budget/close.rs": 'pub async fn close(n: i32) {\n    mark!("budget::close", ?);\n    let _ = n;\n}\n'}
+                cards = outer_cards() + [mkcard("P15-R01", stage="1", owns=["crates/agent-runner/src/db/end.rs"]),
+                                          mkcard("P15-L03", stage="1", owns=["crates/agent-runner/src/budget/close.rs"])]
+                root = h.scan_repo(tmp, src, entries=[entry("a", card="P15-X07", by=["P15-R01", "P15-L03"])],
+                                   cards=cards, merged=["P15-R01", "P15-L03", "P15-X07"])
+                write_results(root, "target/outer/results-linux.json", results(root, [{"name": "a", "status": "passed", "output": ""}]))
+                seam_file(root, "a", seam)
+                r = run_outer(root, "gate", "--results", str(root / "target/outer/results-linux.json"), "--seam-log", str(root / "target/seam"))
+                self.assertEqual(r.returncode == 0, want, r.stdout + r.stderr)
+                if not want and "replaced" not in (r.stdout + r.stderr):
+                    self.assertIn("加 mark!", r.stdout + r.stderr)
+        go(["fn budget::close real ?"] * 3, P, False)
+        go(["fn budget::close real ?"], M, False)
+        go(["fn db::end real ?", "fn budget::close real ?"], M, True)
+        go(["fn db::end fake", "fn budget::close real ?"], M, False)
+
+    def test_stub_other_spellings_are_red(self):
+        mod = _load(OUTER)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write(root, "crates/a/src/bad.rs", 'fn a() { stub!(r#"P15-R12"#); stub!["P15-R12"]; stub!(); }\n')
+            cards = {"P15-R12": mkcard("P15-R12", stage="1", owns=["crates/a/src/bad.rs"])}
+            errs = mod["scan_errors"](root, {"outer": []}, cards, set())[0]
+            self.assertGreaterEqual(len([e for e in errs if "crates/a/src/bad.rs:1:" in e and "no such card" in e]), 3, errs)
+
+    def test_pytest_parameterized_and_kinds(self):
+        mod = _load(OUTER); orig = mod["python_cmd"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            p = root / "t.py"; p.write_text("def test_many(x): pass\n", encoding="utf-8")
+            cases = [
+                ("6 passed", [sys.executable, "-I", "-c", "print('====== 6 passed in 0.01s ======')"], "passed"),
+                ("skipped", [sys.executable, "-I", "-c", "print('====== 1 passed, 1 skipped in 0.01s ======')"], "failed"),
+                ("xfailed", [sys.executable, "-I", "-c", "print('====== 1 passed, 1 xfailed in 0.01s ======')"], "failed"),
+                ("failed", [sys.executable, "-I", "-c", "print('====== 1 failed in 0.01s ======'); raise SystemExit(1)"], "failed"),
+            ]
+            try:
+                for label, cmd, status in cases:
+                    mod["python_cmd"] = lambda *a, _cmd=cmd: _cmd
+                    res, _ = mod["run_python_test"](root, p, None, "test_many", "linux")
+                    self.assertEqual(res["status"], status, label + ": " + res.get("output", ""))
+            finally:
+                mod["python_cmd"] = orig
 
 if __name__ == "__main__":
     unittest.main()
