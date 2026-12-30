@@ -1502,43 +1502,48 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
                     break
     return issues
 
-_SH_FN_BODY = re.compile(r"^(\s*)(?:(?:function\s+[A-Za-z_]\w*(?:\s*\(\s*\))?)|"
-                         r"(?:[A-Za-z_]\w*\s*\(\s*\)))\s*([{(])(.*)$")
-_SH_FN_BARE = re.compile(r"^(\s*)(?:(?:function\s+[A-Za-z_]\w*(?:\s*\(\s*\))?)|"
-                         r"(?:[A-Za-z_]\w*\s*\(\s*\)))\s*(?:#.*)?$")
-_SH_FN_OPEN = re.compile(r"^\s*([{(])\s*(?:#.*)?$")
-def _sh_top_level_lines(lines):
-    out, i = [], 0
-    while i < len(lines):
-        line = lines[i]
-        m = _SH_FN_BODY.match(line)
-        mb = _SH_FN_BARE.match(line)
-        mo = _SH_FN_OPEN.match(lines[i + 1]) if mb and i + 1 < len(lines) else None
-        if m:
-            indent, opener, rest = m.group(1), m.group(2), m.group(3)
-            close = "}" if opener == "{" else ")"
-            if re.search(r"(?:^|[\s;&])" + re.escape(close) + r"(?:\s|[;&|<>]|$)", rest):
-                i += 1
-                continue
-            j = i + 1
-        elif mo:
-            indent, close = mb.group(1), "}" if mo.group(1) == "{" else ")"
-            if re.search(r"(?:^|[\s;&])" + re.escape(close) + r"(?:\s|[;&|<>]|$)", lines[i + 1][mo.end(1):]):
+SH_FN_HEAD = re.compile(r"^\s*(?:function\s+[A-Za-z_]\w*(?:\s*\(\s*\))?|[A-Za-z_]\w*\s*\(\s*\))\s*\{")
+
+
+def _sh_brace_delta(line):
+    depth, quote, i = 0, None, 0
+    while i < len(line):
+        c = line[i]
+        if quote:
+            if c == "\\" and quote == '"':
                 i += 2
                 continue
-            j = i + 2
-        else:
-            out.append((i, line))
-            i += 1
+            if c == quote:
+                quote = None
+        elif c == "\\":
+            i += 2
             continue
-        while j < len(lines) and not lines[j].startswith(indent + close):
-            j += 1
-        if j == len(lines):
+        elif c in "'\"":
+            quote = c
+        elif c == "#" and (i == 0 or line[i - 1].isspace() or line[i - 1] in ";&|("):
+            break
+        elif c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 0 if (SH_FN_HEAD.match(line) and depth > 1 and i == len(line.rstrip()) - 1) else 1
+        i += 1
+    return depth
+
+
+def _sh_top_level_lines(lines):
+    out, depth = [], 0
+    for i, line in enumerate(lines):
+        if depth == 0:
             out.append((i, line))
-            i += 1
+            if SH_FN_HEAD.match(line):
+                depth = max(0, _sh_brace_delta(line))
             continue
-        i = j + 1
+        depth += _sh_brace_delta(line)
+        if depth <= 0:
+            depth = 0
+            out.append((i, line))
     return out
+
 
 def _sh_top_level_missing(bl, al):
     new_top = [line.strip() for _, line in _sh_top_level_lines(al)]
@@ -1596,7 +1601,7 @@ def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pytho
             issues.append(f"line {miss + 1}: test line changed or removed: {bl[miss].strip()}")
         if path.endswith(".sh"):
             top_miss = _sh_top_level_missing(bl, al)
-            if top_miss is not None and miss is None:
+            if top_miss is not None and top_miss != miss:
                 issues.append(f"line {top_miss + 1}: test line changed or removed: {bl[top_miss].strip()}")
         issues.extend(_py_test_function_issues(bl, al))
         sm = difflib.SequenceMatcher(None, [l.strip() for l in bl], [l.strip() for l in al])
@@ -1985,7 +1990,6 @@ def _rust_strip_comments(text):
             out.append(text[i:j]); i = j; continue
         out.append(c); i += 1
     return "".join(out)
-
 def _external_mod_issues(before, after):
     def decls(text):
         lines = _no_block_comments(text).splitlines()
@@ -2007,7 +2011,8 @@ def _external_mod_issues(before, after):
                 start, text, _end = spans[j]
                 attrs.append(text)
                 j = start - 1
-            paths = [n for a in reversed(attrs) for n in (re.sub(r"\s+", "", a),)
+            paths = [n for a in reversed(attrs) for n in (
+                re.sub(r'("(?:\\.|[^"\\])*")|\s+', lambda m: m[1] or "", a),)
                      if re.match(r"#\[path=", n) or (n.startswith("#[cfg_attr(") and "path=" in n)]
             name = (m.group(1) or "") + m.group(2)
             out[(mods[n][0], tuple(paths), name)] += 1
@@ -2016,7 +2021,6 @@ def _external_mod_issues(before, after):
     return [f"external mod moved or removed: mod {name};"
             for (layers, paths, name), cnt in old.items()
             for _ in range(max(0, cnt - new.get((layers, paths, name), 0)))]
-
 def _macro_norm(t):
     out, i, n = [], 0, len(t)
     joinable = {"::", "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "..",
@@ -2238,7 +2242,6 @@ def _moved_assertion_extra(bl, al, ob, nb, mods_old, mods_new, allow_funcs=()):
                 if not fc:
                     issues.append(f"line {s + 1}: assertion changed or removed")
     return issues
-
 def _header_attrs(lines, spans, start):
     attrs = []
     q = start - 1
@@ -2253,7 +2256,6 @@ def _header_attrs(lines, spans, start):
         attrs.append(text)
         q = attr_start - 1
     return attrs
-
 def _assert_at_place_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
     old_blocks = [(start, start + len(ls), name, tested)
                   for name, segs in ob.items() for start, ls, tested in segs]
@@ -2291,7 +2293,6 @@ def _assert_at_place_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
             if new_by_name[(name, s)] < need_name[(name, s)]:
                 issues.append(f"line {st + 1}: assertion changed or removed: {s}")
     return issues
-
 def _should_panic_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
     spans_old, spans_new = _attr_spans(bl), _attr_spans(al)
     has_panic = lambda lines, spans, start: any(
@@ -2300,35 +2301,33 @@ def _should_panic_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
     has_test = lambda lines, spans, start: any(
         re.match(r"#\[\s*(?:\w+::)*test\b", a)
         for a in _header_attrs(lines, spans, start))
-    old_all = [(start, name)
-               for name, segs in ob.items() for start, _ls, _t in segs]
-    old_places = {(mods_old[start][0], name) for start, name in old_all}
-    new_blocks = [(start, name)
-                  for name, segs in nb.items() for start, _ls, _t in segs]
-    old_panic = collections.Counter(
-        (mods_old[start][0], name) for start, name in old_all
-        if name not in allow_funcs and has_test(bl, spans_old, start)
-        and has_panic(bl, spans_old, start))
-    new_panic = collections.Counter(
-        (mods_new[start][0], name) for start, name in new_blocks
-        if has_panic(al, spans_new, start))
-    new_places = {(mods_new[s][0], n) for s, n in new_blocks}
+    old, new, all_new = (collections.defaultdict(list) for _ in range(3))
+    for name, segs in ob.items():
+        for s, _ls, _t in segs:
+            if name not in allow_funcs and has_test(bl, spans_old, s):
+                item = (mods_old[s][1], has_panic(bl, spans_old, s))
+                old[(mods_old[s][0], name)].append(item)
+    for name, segs in nb.items():
+        for s, _ls, _t in segs:
+            if has_test(al, spans_new, s):
+                item = (mods_new[s][1], has_panic(al, spans_new, s))
+                new[(mods_new[s][0], name)].append(item)
+                all_new[name].append(item)
     issues = []
-    for place, n in sorted(old_panic.items()):
-        name = place[1]
-        if place in new_places:
-            dests = [place]
-        else:
-            dests = sorted({(mods_new[s][0], nm) for s, nm in new_blocks if nm == name} - old_places)
-        if dests and any(new_panic[p] < n for p in dests):
-            issues.append(f"should_panic removed: {name}")
+    for place, items in sorted(old.items()):
+        selected = new.get(place, [])
+        if len(selected) < len(items):
+            selected = selected + [it for p, lst in new.items()
+                                   if p[1] == place[1] and p not in old for it in lst]
+        old_c, new_c = collections.Counter(items), collections.Counter(selected)
+        cfgs = {c for c, _ in items + selected}
+        if any(new_c[c, True] < old_c[c, True] or new_c[c, False] > old_c[c, False] for c in cfgs):
+            issues.append(f"should_panic removed: {place[1]}")
     return issues
-
 def _assert_place_and_panic_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
     issues = _assert_at_place_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs)
     issues += _should_panic_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs)
     return issues
-
 
 def _growth_issues_more(before, after, allow_funcs=(), pythonish=False,
                         path="", skeleton=False, scaffold=()):

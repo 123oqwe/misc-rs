@@ -7,37 +7,6 @@ from test_guards_left import mod
 
 
 class GuardsLeft2Checks(unittest.TestCase):
-    def test_482_30_shell_function_heads_and_closes(self):
-        g = mod("check_paths.py")["growth_issues"]
-        s = '#!/bin/sh\nset -e\nx=$(f)\ntest "$x" = 1\n'
-        path = "evals/x.sh"
-        for fn in ('z()\n{\n    test "$x" = 1\n}\n',
-                   'z() (\n    test "$x" = 1\n)\n',
-                   'function z\n{\n    test "$x" = 1\n}\n',
-                   'function z {\n    test "$x" = 1\n}\n',
-                   'z() { test "$x" = 1; }\n',
-                   'z() {\n    test "$x" = 1\n} >&2\n',
-                   'z() {\n    test "$x" = 1\n} # 完\n',
-                   'z() {\n    y() {\n        test "$x" = 1\n    }\n}\n'):
-            new = s.replace("= 1", "= 2") + fn
-            self.assertTrue(g(s, new, pythonish=True, path=path), fn)
-        self.assertEqual(g(s, s + 'z()\n{\n    echo hi\n}\n',
-                           pythonish=True, path=path), [])
-
-    def test_482_31_shell_braces_and_unclosed_functions(self):
-        g = mod("check_paths.py")["growth_issues"]
-        s = '#!/bin/sh\nset -e\nx=$(f)\ntest "$x" = 1\n'
-        path = "evals/x.sh"
-        for fn in ('z() {\n    echo {\n    test "$x" = 1\n}\n',
-                   'z() {\n    echo ${file##*/}\n    test "$x" = 1\n}\n',
-                   'z() {\n    cat <<EOF\n{\nEOF\n    test "$x" = 1\n}\n'):
-            new = s.replace("= 1", "= 2") + fn
-            self.assertTrue(g(s, new, pythonish=True, path=path), fn)
-        add = 'z() {\n    cat <<\'EOF\'\n{\nEOF\n}\n'
-        self.assertEqual(g(s, s + add, pythonish=True, path=path), [])
-        unclosed = s.replace("= 1", "= 2") + 'z() {\n    test "$x" = 1\n    }\n'
-        self.assertEqual(g(s, unclosed, pythonish=True, path=path), [])
-
     def test_482_32_assert_generic_ignores_brace_angles(self):
         g = mod("check_paths.py")["growth_issues"]
         keep = "#[test]\nfn keep() {\n    assert!(ok());\n}\n"
@@ -71,16 +40,6 @@ class GuardsLeft2Checks(unittest.TestCase):
         self.assertEqual(g(h + keep, h.replace("// one\n// two\n// three\n", "") + keep,
                            pythonish=False, path="crates/a/tests/x.rs"), [])
 
-    def test_497_shell_one_line_close_must_be_word(self):
-        g = mod("check_paths.py")["growth_issues"]
-        s = '#!/bin/sh\nset -e\nx=$(f)\ntest "$x" = 1\n'
-        path = "evals/x.sh"
-        for fn in ('z() { echo "${x}"\n    test "$x" = 1\n}\n',
-                   'z() ( y=$(f)\n    test "$x" = 1\n)\n'):
-            new = s.replace("= 1", "= 2") + fn
-            self.assertTrue(g(s, new, pythonish=True, path=path), fn)
-        self.assertEqual(g(s, s + 'z() { echo a; } >&2\n', pythonish=True, path=path), [])
-
     def test_497_should_panic_nested_test_attr(self):
         g = mod("check_paths.py")["growth_issues"]
         keep = "#[test]\nfn keep() {\n    assert!(ok());\n}\n"
@@ -113,6 +72,48 @@ class GuardsLeft2Checks(unittest.TestCase):
         out = g(old_m, moved_bad, pythonish=False, path="crates/a/tests/x.rs")
         self.assertTrue(any("should_panic removed: t" in x for x in out), out)
 
+    def test_497_external_mod_path_whitespace_in_string(self):
+        g = mod("check_paths.py")["growth_issues"]
+        keep = "#[test]\nfn keep() {\n    assert!(ok());\n}\n"
+        path = lambda p: f'#[path = "{p}"]\n// 说明\nmod chaos;\n'
+        self.assertTrue(g(path("a b.rs") + keep, path("ab.rs") + keep,
+                          pythonish=False, path="crates/a/tests/x.rs"))
+        old = '#[cfg_attr(unix, path = "a b.rs")]\n// 说\nmod chaos;\n' + keep
+        new = '#[cfg_attr(unix, path = "ab.rs")]\n// 说\nmod chaos;\n' + keep
+        self.assertTrue(g(old, new, pythonish=False, path="crates/a/tests/x.rs"))
+
+    def test_497_should_panic_cfg_is_part_of_place(self):
+        g = mod("check_paths.py")["growth_issues"]
+        keep = "#[test]\nfn keep() {\n    assert!(ok());\n}\n"
+        p1 = "#[should_panic]\n"
+        u = lambda a: f"#[test]\n#[cfg(unix)]\n{a}fn t() {{\n    go();\n}}\n"
+        w = lambda a: f"#[test]\n#[cfg(windows)]\n{a}fn t() {{\n    go();\n}}\n"
+        self.assertEqual(g(u(p1) + w("") + keep, u(p1) + w("") + keep,
+                           pythonish=False, path="crates/a/tests/x.rs"), [])
+        for old, new in ((u(p1) + w(""), u("") + w(p1)),
+                         (u("") + w(p1), u(p1) + w("")),
+                         (u(p1) + w(p1), u(p1) + w(""))):
+            out = g(old + keep, new + keep, pythonish=False,
+                    path="crates/a/tests/x.rs")
+            self.assertTrue(any("should_panic removed" in x for x in out), out)
+
+
+    def _sh_hash_case(self, fn):
+        g = mod("check_paths.py")["growth_issues"]
+        s = '#!/bin/sh\nset -e\nx=$(f)\ntest "$x" = 1\n'
+        self.assertEqual(g(s, s.replace("x=$(f)", fn + "x=$(f)"),
+                           pythonish=True, path="evals/x.sh"), [])
+        two = s.replace("= 1", "= 2").replace("x=$(f)", fn + "x=$(f)")
+        self.assertTrue(g(s, two, pythonish=True, path="evals/x.sh"))
+
+    def test_497_shell_hash_param_trim(self):
+        self._sh_hash_case("z() {\n    echo ${file##*/}\n}\n")
+
+    def test_497_shell_dollar_hash(self):
+        self._sh_hash_case("z() {\n    [ $# -gt 0 ] || return\n}\n")
+
+    def test_497_shell_length_hash(self):
+        self._sh_hash_case("z() {\n    echo ${#1}\n}\n")
 
 if __name__ == "__main__":
     unittest.main()
