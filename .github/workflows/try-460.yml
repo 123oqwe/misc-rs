@@ -1,0 +1,213 @@
+name: try-460
+
+on:
+  pull_request: {}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  old-win:
+    name: old-win-${{ matrix.machine }}
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          if [ -z "$channel" ]; then
+            echo "::error::no channel found in rust-toolchain.toml"
+            exit 1
+          fi
+          rustup toolchain install "$channel" --profile minimal
+          rustup run "$channel" rustc --version
+      - name: python
+        run: python3 --version || python --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: old cancel_kills 100 rounds
+        run: |
+          set +e
+          cargo nextest run --locked -p agent-std --features testkit --test env_local --no-fail-fast --no-tests=fail --stress-count 100 -E 'test(=cancel_kills)' 2>&1 | tee out.txt
+          rc=${PIPESTATUS[0]}
+          echo "machine=${{ matrix.machine }} rc=$rc"
+          echo "failure_lines=$(grep -c 'FAIL \[' out.txt || true)"
+          echo "permission_denied_lines=$(grep -c 'Permission denied' out.txt || true)"
+          grep -E 'stress run iterations' out.txt | tail -n 1 || true
+          grep -E 'FAIL \[|panicked|assertion|left:|right:|Permission denied' out.txt | tail -n 120 || true
+          grep -q 'stress run iterations' out.txt || { echo '::error::old stress run did not finish'; exit 1; }
+
+  new-win:
+    name: new-win-${{ matrix.machine }}
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          if [ -z "$channel" ]; then
+            echo "::error::no channel found in rust-toolchain.toml"
+            exit 1
+          fi
+          rustup toolchain install "$channel" --profile minimal
+          rustup run "$channel" rustc --version
+      - name: python
+        run: python3 --version || python --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: new cancel_kills_new 100 rounds
+        run: |
+          cargo nextest run --locked -p agent-std --features testkit --test env_local --no-fail-fast --no-tests=fail --stress-count 100 -E 'test(=cancel_kills_new)'
+
+  new-linux:
+    name: new-linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          if [ -z "$channel" ]; then
+            echo "::error::no channel found in rust-toolchain.toml"
+            exit 1
+          fi
+          rustup toolchain install "$channel" --profile minimal
+          rustup run "$channel" rustc --version
+      - name: python
+        run: python3 --version || python --version
+      - name: free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet
+          df -h /
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: new cancel_kills_new 20 rounds
+        run: |
+          cargo nextest run --locked -p agent-std --features testkit --test env_local --no-fail-fast --no-tests=fail --stress-count 20 -E 'test(=cancel_kills_new)'
+
+  new-macos:
+    name: new-macos
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          if [ -z "$channel" ]; then
+            echo "::error::no channel found in rust-toolchain.toml"
+            exit 1
+          fi
+          rustup toolchain install "$channel" --profile minimal
+          rustup run "$channel" rustc --version
+      - name: python
+        run: python3 --version || python --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: new cancel_kills_new 20 rounds
+        run: |
+          cargo nextest run --locked -p agent-std --features testkit --test env_local --no-fail-fast --no-tests=fail --stress-count 20 -E 'test(=cancel_kills_new)'
+
+  broken:
+    name: broken-${{ matrix.mutation }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    strategy:
+      fail-fast: false
+      matrix:
+        mutation: [flag, nokill]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          if [ -z "$channel" ]; then
+            echo "::error::no channel found in rust-toolchain.toml"
+            exit 1
+          fi
+          rustup toolchain install "$channel" --profile minimal
+          rustup run "$channel" rustc --version
+      - name: python
+        run: python3 --version || python --version
+      - name: free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet
+          df -h /
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: apply mutation
+        run: |
+          if [ "${{ matrix.mutation }}" = flag ]; then
+            git apply .github/try-460-mut-flag.patch
+          else
+            git apply .github/try-460-mut-nokill.patch
+          fi
+          git diff --stat
+      - name: must be red on expected assertion
+        run: |
+          if cargo nextest run --locked -p agent-std --features testkit --test env_local --no-capture --no-fail-fast --no-tests=fail -E 'test(=cancel_kills_new)' > out.txt 2>&1; then
+            cat out.txt
+            echo "::error::still green for ${{ matrix.mutation }}"
+            exit 1
+          fi
+          cat out.txt
+          if [ "${{ matrix.mutation }}" = flag ]; then
+            grep -q 'status.cancelled' out.txt || { echo '::error::wrong failure line'; exit 1; }
+          else
+            grep -q 'exec returns within 5 seconds' out.txt || { echo '::error::wrong failure line'; exit 1; }
+          fi
