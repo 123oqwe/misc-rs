@@ -755,7 +755,7 @@ def provenance_errors(nightly_text, release_text):
                     continue
                 if any("OA_SUITE_RED=yes" in l for l in step):
                     guard = next((st for st in steps[si + 1:] if any(l.strip() in ('[ "${OA_SUITE_RED:-no}" = no ]', '- run: [ "${OA_SUITE_RED:-no}" = no ]', 'run: [ "${OA_SUITE_RED:-no}" = no ]') for l in st)), None)
-                    if guard is None or any(re.match(r"^\s*(?:-\s+)?(?:if:|continue-on-error:\s*true)", l) for l in guard):
+                    if guard is None or any(re.match(r"^\s*(?:-\s+)?(?:if:|continue-on-error:\s*true)", l) for l in guard) or any(re.search(r"^\s*set\s+\+e\b", l) for l in guard) or not ([l.strip() for l in guard if l.strip() and not l.strip().startswith("#")] or [""])[-1].endswith('[ "${OA_SUITE_RED:-no}" = no ]'):
                         errors.append(f"nightly.yml: {key} 的全套失败后没有无条件的判红步骤")
         for platform in required:
             if not any(platform in _job_matrix_oses(v) for _, v in suite_jobs):
