@@ -183,6 +183,10 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
     steps:
       # 检出 PR 的最后一个提交本身（不是 GitHub 造的合并提交），拿全部历史，origin/<目标分支> 才在。
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -200,6 +204,7 @@ jobs:
       - name: check_paths.py
         if: steps.card.outputs.id != ''
         env:
+          GH_TOKEN: ${{ github.token }}
           TASK: ${{ steps.card.outputs.id }}
           BASE_REF: ${{ github.base_ref }}
         run: python3 -I tools/check_paths.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD
@@ -207,6 +212,7 @@ jobs:
       - name: check_paths.py (no card)
         if: steps.card.outputs.id == ''
         env:
+          GH_TOKEN: ${{ github.token }}
           BASE_REF: ${{ github.base_ref }}
         run: python3 -I tools/check_paths.py --no-card --base "origin/$BASE_REF" --head HEAD
       - name: check_tdd.py
@@ -823,11 +829,11 @@ jobs:
   # 作业键保留 cubic-review 不改：分支保护、tools/gate.py 和老测试按这个键认；PR 上显示名是 bot-review。
   cubic-review:
     name: bot-review
-    # 除规划第 3 份（下面核它的 97 个路径）外，这一版至少要有一家表内机器人审过（BOTS 表：Cubic、CodeRabbit、Codex、Cursor Bugbot）；
+    # 除规划第 3 份（下面核它的 97 个路径）外，这一版至少要有一家表内机器人审过（BOTS 表：CodeRabbit、Codex、Cursor Bugbot；Cubic 已关掉，它以前提的行内意见仍要有人回）；
     # 表里没有的机器人不算审过，它写审查正文/PR 留言只打印“还没登记”不拦；
     # 这个 PR 上所有机器人（user.type == Bot，不管在不在表里）的行内意见都要有非机器人回复，
     # CodeRabbit 只在正文的 cr-comment 也要有非机器人 PR 留言处理结果。加一家见 docs/05-runbook.md。
-    # 按需触发：cubic.yaml 关闭自动审查；12 项非 review checks 全绿后人工评论请审，完成后只重跑本 job。
+    # 按需触发：CodeRabbit 推上去自动审、Codex 等别的检查全绿后叫；完成后只重跑本 job。
     # 没有任何一家审过这一版 / 有没处理的意见：都红，不许合并。
     if: github.event_name == 'pull_request'
     runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}
@@ -838,7 +844,7 @@ jobs:
       issues: read
       checks: read
     steps:
-      # 只读完整历史，不执行 PR 代码。取不到历史时仍走原有 Cubic 审查。
+      # 只读完整历史，不执行 PR 代码。取不到历史时仍走原有审查检查。
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: history
         continue-on-error: true
@@ -846,7 +852,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: require real Cubic or CodeRabbit review and triaged findings
+      - name: require real review and triaged findings
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -861,7 +867,6 @@ jobs:
           import hashlib, html, json, os, re, subprocess, sys, time
 
           repo, pr, head = os.environ["REPO"], os.environ["PR"], os.environ["HEAD_SHA"]
-          BOT = "cubic-dev-ai[bot]"
 
           if os.environ.get("HEAD_BRANCH", "").startswith("check/"):
               sys.exit("check/ 只存复核材料，不可合入。")
@@ -930,7 +935,6 @@ jobs:
               return u.get("type") != "Bot" and u.get("login") not in ({r.get("login") for r in rows} | {"coderabbitai"})
 
           BOTS = [
-              {"name": "Cubic", "login": "cubic-dev-ai[bot]", "app": "cubic-dev-ai", "mode": "cubic"},
               {"name": "CodeRabbit", "login": "coderabbitai[bot]", "app": "coderabbitai", "mode": "coderabbit"},
               {"name": "Codex", "login": "chatgpt-codex-connector[bot]", "app": "", "mode": "codex"},
               {"name": "Cursor Bugbot", "login": "cursor[bot]", "app": "cursor", "mode": "cursor"},
@@ -940,28 +944,6 @@ jobs:
               data = api_one(f"commits/{head}/check-runs?per_page=100")
               runs = data if isinstance(data, list) else (data or {}).get("check_runs", [])
               return [c for c in runs if (c.get("app") or {}).get("slug") == row.get("app")]
-
-          def latest_check(row):
-              cbs = check_runs_for(row)
-              return max(cbs, key=lambda c: c.get("id", 0)) if cbs else None
-
-          def verdict(review):
-              # 结论只认正文第一行（先去掉 HTML 注释）。引用、页脚、后文也会写到 usage limits、issues found，都不算。
-              body = re.sub(r"<!--.*?-->", "", review.get("body") or "", flags=re.S).strip()
-              line = body.split("\n", 1)[0].strip().lower()
-              return line if re.fullmatch(r"\*\*[^*]*\bissues? (found|remains?|were addressed)\*\* across \d+ files?", line) else ""
-
-          def found(review):
-              m = re.search(r"(\d+) (new )?issues? found", verdict(review))
-              return int(m.group(1)) if m else 0
-
-          def cubic_review_for(row):
-              rev = None
-              for r in api(f"pulls/{pr}/reviews?per_page=100"):
-                  low = verdict(r)
-                  if is_bot(r.get("user"), row) and r.get("commit_id") == head and low and "couldn't run" not in low and "usage limit" not in low and "failed to run" not in low and "unable to review" not in low:
-                      rev = r
-              return rev
 
           def code_check_error(row):
               cbs = check_runs_for(row)
@@ -1106,7 +1088,8 @@ jobs:
                       continue
                   u = root.get("user") or {}
                   row = next((r for r in rows if r.get("login") == u.get("login")), None)
-                  label = row["name"] if row else (u.get("login") or "未知机器人")
+                  legacy = {"cubic-dev-ai[bot]": "Cubic"}
+                  label = row["name"] if row else legacy.get(u.get("login"), u.get("login") or "未知机器人")
                   loc = f"{root.get('path')}:{(root.get('original_line') or root.get('line') or '?')}"
                   grouped.setdefault(label, []).append(loc)
               return grouped
@@ -1120,33 +1103,7 @@ jobs:
               errors = []
               for row in rows:
                   mode = row.get("mode") or "default"
-                  if mode == "cubic":
-                      rev = cubic_review_for(row)
-                      reviewed[row["name"]] = rev is not None
-                      if rev is None:
-                          cbs = check_runs_for(row)
-                          latest = None
-                          for c in cbs:
-                              if c.get("status") == "completed" and (latest is None or c.get("id", 0) > latest.get("id", 0)):
-                                  latest = c
-                          if latest is not None and latest.get("conclusion") in ("failure", "cancelled", "timed_out"):
-                              out = latest.get("output") or {}
-                              text = (out.get("text") or "") + (out.get("summary") or "")
-                              details.append("Cubic 没有在这一版上完成审查：" + text.strip())
-                          else:
-                              details.append(f"这一版（{head}）还没有 Cubic 真实审查")
-                      else:
-                          expected = found(rev)
-                          roots = [c for c in inline if is_bot(c.get("user"), row)
-                                   and c.get("in_reply_to_id") is None
-                                   and (c.get("original_commit_id") == head or c.get("commit_id") == head)]
-                          missing = max(0, expected - len(roots))
-                          if missing:
-                              errors.append(
-                                  "Cubic 审查说发现了问题，"
-                                  f"但这一版只看到 {expected - missing}/{expected} 条行内评论，继续等或重跑。"
-                              )
-                  elif mode == "coderabbit":
+                  if mode == "coderabbit":
                       check_err = code_check_error(row)
                       summary_err = code_summary_error(row, comments)
                       reviewed[row["name"]] = not check_err and not summary_err

@@ -544,41 +544,6 @@ class ChecksTest(unittest.TestCase):
             self.assertNotIn("docs/proposals/p15/r.md:", r.stdout)
             self.assertNotIn("docs/tasks/p15-2a-ok.json:", r.stdout)
 
-    def test_cubic_review_needs_a_verdict_line(self):
-        """cubic-review 只认正文第一行的结论，条数也从这一行读：引用、页脚、后文里的字都不算。"""
-        ci = (TOOLS.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        head = "          def untriaged_for(roots):\n"
-        code = textwrap.dedent(head + ci.split(head, 1)[1].split("\n          deadline = ", 1)[0])
-        mark = "<!-- cubic:review-summary:start -->\n"
-        quote = "\n<details>\nP2: the job failed to run once the usage limit is reached; 3 issues found\n</details>\n"
-        foot = "\n<sub>You've manually re-run cubic several times. To preserve your usage limits, wait.</sub>"
-        cases = [  # 正文，和它报的条数。None 是没有结论，不算审过
-            (mark + "**1 issue found** across 47 files\n<!-- cubic:review-summary:end -->" + quote + foot, 1),
-            (mark + "**No issues found** across 1 file" + foot, 0),
-            ("**All reported issues were addressed** across 47 files" + quote, 0),
-            ("**1 existing issue remains and 2 new issues found** across 3 files", 2),
-            ("cubic couldn't run this review: monthly usage limit reached", None),
-            ("Unable to review, although 3 issues found before", None),
-            ("**Unable to review: 3 issues found** across 47 files", None),
-            ("Review started; 3 issues found later", None),
-            ("Review started\n\n**3 issues found** across 47 files", None),
-            (mark + "Review started\n" + mark + "**3 issues found** across 47 files", None),
-            (quote + foot, None),
-            ("", None),
-        ]
-        for body, count in cases:
-            with self.subTest(body=body[:90]):
-                review = {"user": {"login": "cubic-dev-ai[bot]"}, "commit_id": "now", "body": body}
-                env = {"re": re, "pr": "7", "head": "now", "BOT": "cubic-dev-ai[bot]", "api": lambda path: [review]}
-                exec(code, env)
-                self.assertEqual(env["find_review"]() is review, count is not None)
-                if count is not None:
-                    self.assertEqual(env["found"](review), count)
-                review["commit_id"] = "before"
-                self.assertIsNone(env["find_review"](), "别的提交上的审查不算")
-                review.update(commit_id="now", user={"login": "someone"})
-                self.assertIsNone(env["find_review"](), "别人写的不算")
-
     def test_cubic_exemption_is_one_fixed_list(self):
         """免审只给规划第 3 份：全部差异正好是登记的那 97 个路径，都是新增。多一个、少一个、换一个、改旧的都要审。"""
         ci = (TOOLS.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8").split("\n  cubic-review:\n", 1)[1]
@@ -8758,7 +8723,7 @@ def break_module():
     return runpy.run_path(str(TOOLS / "break.py"))
 
 
-ORIGINAL_CI_NORMALIZED_SHA = "3af654b27e2bebffc64eb0ffe421e54ba66be795706b6aa0feede89770270900"
+ORIGINAL_CI_NORMALIZED_SHA = "ba7271894cca62801bbdeff1623a1e3dac0346c22df87005dca5393cd9a3a811"
 
 
 class GateAndBreakChecks(unittest.TestCase):

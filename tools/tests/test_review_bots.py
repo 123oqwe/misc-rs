@@ -564,7 +564,7 @@ class BotReviewTableChecks(unittest.TestCase):
         self.assertFalse(ok)
         text = "\n".join(messages)
         self.assertIn("CodeRabbit 审过", text)
-        self.assertIn("Cubic 没审", text)
+        self.assertIn("Codex 没审", text)
         self.assertIn("tools/other.py:3", text)
 
     def test_gate_accepts_both_display_names(self):
