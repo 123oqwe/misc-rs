@@ -15,11 +15,7 @@ import tempfile
 import threading
 import tomllib
 import zipfile
-def _ev_step9(root, stage, stage_dir, candidate, ctx):
-    docs, errors = ctx["docs"], ctx["errors"]
-    test_status = ctx["test_status"]
-    prog_status, ca_marker = ctx["prog"], ctx["ca"]
-    # step 9 finish, judge-all, regression, jobs from raw step1 tests
+def _step9_finish(stage_dir, stage, candidate, errors, docs):
     if stage not in ("A", "B"):
         single_finish = stage_dir / f"step9-finish-{stage}.meta.json"
         if single_finish.is_file():
@@ -75,6 +71,8 @@ def _ev_step9(root, stage, stage_dir, candidate, ctx):
             docs[finish_key] = ({"commit": candidate, "run": "", "result": "fail",
                                   "message": fake_msg or (cur_doc.get("message") if isinstance(cur_doc, dict) else "") or "finish did not pass",
                                   "runs": cur_doc.get("runs", []) if isinstance(cur_doc, dict) else []}, "")
+
+def _step9_judge(stage_dir, stage, candidate, errors):
     judge_meta_path = stage_dir / "step9-judge-all.meta.json"
     judge_doc = None
     if judge_meta_path.is_file():
@@ -103,9 +101,9 @@ def _ev_step9(root, stage, stage_dir, candidate, ctx):
                 if meta.get("exit_code") != 0:
                     judge_doc["result"] = "fail"
                     judge_doc["message"] = f"judge: exited {meta.get('exit_code')}"
-        if judge_doc is not None:
-            docs["judge-all.json"] = (judge_doc, "")
-    # regression raw rows (evals/run.sh output jsonl saved by manual)
+    return judge_doc
+
+def _step9_reg_rows(root, stage_dir, candidate, judge_doc, errors):
     reg_metas = [p for p in sorted(stage_dir.glob("step9-regression*.meta.json"))]
     reg_rows = []
     reg_present = bool(reg_metas)
@@ -161,6 +159,9 @@ def _ev_step9(root, stage, stage_dir, candidate, ctx):
                         continue
                     if isinstance(row, dict):
                         reg_rows.append(row)
+    return reg_rows, reg_present, reg_ok, reg_not_run
+
+def _step9_reg_suites(root, stage_dir, candidate, judge_doc, docs, reg_rows, reg_present, reg_ok, reg_not_run):
     if isinstance(judge_doc, dict):
         suites = judge_doc.setdefault("suites", {})
         if not isinstance(suites, dict):
@@ -197,146 +198,178 @@ def _ev_step9(root, stage, stage_dir, candidate, ctx):
         suites["regression"] = {"questions": questions, "result": "pass" if questions and reg_ok and all(
             all(s == "pass" for s in v) for v in questions.values()) else "fail"}
         docs["judge-all.json"] = (judge_doc, "")
-    # jobs from raw test status and manifest
-    any_tests = any(test_status.get(s) for s in ("linux", "macos", "windows"))
-    if any_tests or any((stage_dir / n).is_file() for n in ("step9-j16.meta.json",)):
-        disclosed = _disclosed_suites(root)
-        jobs_rows = []
-        package = ""
-        criteria = ""
-        if isinstance(judge_doc, dict):
-            package = str(judge_doc.get("package") or "")
-            criteria = str(judge_doc.get("criteria") or "")
-        rows_manifest = job_manifest(root) or []
-        by_id = {}
-        for row in rows_manifest:
-            by_id.setdefault(str(row.get("id") or ""), []).append(row)
-        def test_state(selector, system):
-            st = test_status.get(system, {})
-            val = st.get(selector)
-            if val is None:
-                val = st.get("test_" + selector)
-            return str(val or "not run")
-        def combined_state(parts):
-            states = []
-            for selector, systems in parts:
-                for system in systems:
-                    states.append(test_state(selector, system))
-            if any(s == "fail" for s in states):
-                return "fail"
-            if states and all(s == "pass" for s in states):
-                return "pass"
-            return "not run"
-        for jid, _kind in _jobs_due(stage, root):
-            if jid.startswith("CA"):
-                pat = re.compile(r"(?:^|_)ca" + re.escape(jid[2:].lower()) + r"(?:_|$)")
-                matched = [str(ca_marker.get(sysname, {}).get(jid)) for sysname in ("linux", "macos", "windows") if ca_marker.get(sysname, {}).get(jid)]
-                if not matched:
-                    for sysname in ("linux", "macos", "windows"):
-                        for k, v in test_status.get(sysname, {}).items():
-                            if pat.search(k.lower()):
-                                matched.append(str(v))
-                if any(s == "fail" for s in matched):
+
+def _job_test_state(test_status, selector, system):
+    st = test_status.get(system, {})
+    val = st.get(selector)
+    if val is None:
+        val = st.get("test_" + selector)
+    return str(val or "not run")
+
+def _job_combined_state(test_status, parts):
+    states = []
+    for selector, systems in parts:
+        for system in systems:
+            states.append(_job_test_state(test_status, selector, system))
+    if any(s == "fail" for s in states):
+        return "fail"
+    if states and all(s == "pass" for s in states):
+        return "pass"
+    return "not run"
+
+def _step9_ca_row(jid, candidate, package, criteria, ca_marker, test_status):
+    pat = re.compile(r"(?:^|_)ca" + re.escape(jid[2:].lower()) + r"(?:_|$)")
+    matched = [str(ca_marker.get(sysname, {}).get(jid)) for sysname in ("linux", "macos", "windows") if ca_marker.get(sysname, {}).get(jid)]
+    if not matched:
+        for sysname in ("linux", "macos", "windows"):
+            for k, v in test_status.get(sysname, {}).items():
+                if pat.search(k.lower()):
+                    matched.append(str(v))
+    if any(s == "fail" for s in matched):
+        status = "fail"
+    elif matched and all(s == "pass" for s in matched):
+        status = "pass"
+    else:
+        status = "no result"
+    return {"id": jid, "commit": candidate, "package": package, "criteria": criteria, "step": "9", "status": status,
+            "authorized": True, "disclosed": False}
+
+def _step9_j16_row(root, stage_dir, candidate, errors, disclosed):
+    jm = stage_dir / "step9-j16.meta.json"
+    authorized = False
+    status = "not run"
+    j16_disclosed = any(str(x).strip().lower() in ("j16", "one_agent_or_a_team_on_the_same_money") for x in disclosed)
+    if jm.is_file():
+        meta = _meta_load(jm)
+        if isinstance(meta, dict):
+            m_status = str(meta.get("status") or "").strip().lower()
+            authorized = meta.get("authorized") is True
+            j16_disclosed = _not_run_disclosure( root, meta, ("J16", "one_agent_or_a_team_on_the_same_money"))
+            if m_status in ("not_run", "not run"):
+                if not str(meta.get("commit") or "").strip():
+                    errors.append((9, "J16: meta has no commit"))
                     status = "fail"
-                elif matched and all(s == "pass" for s in matched):
-                    status = "pass"
-                else:
-                    status = "no result"
-                jobs_rows.append({"id": jid, "commit": candidate, "package": package, "criteria": criteria, "step": "9", "status": status,
-                                  "authorized": True, "disclosed": False})
-                continue
-            parts = by_id.get(jid) or []
-            if jid == "J14":
-                part_parts = [(str(r.get("selector")), r.get("systems") or []) for r in parts]
-                part_states = [combined_state([(sel, syss)]) for sel, syss in part_parts]
-                status = ("pass" if part_parts and all(s == "pass" for s in part_states) else "fail" if any(s == "fail" for s in part_states) else "not run")
-                ux_sel = next((str(r.get("selector")) for r in parts if str(r.get("part")) == "UX04"), "test_j14_ux04")
-                ux_state = combined_state([(ux_sel, next((r.get("systems") or [] for r in parts if str(r.get("part")) == "UX04"), ["linux"]))])
-                row = {"id": "J14", "groups": ["UX04"], "full_load": ux_state == "pass", "status": status, "authorized": True, "disclosed": False}
-            elif jid == "J16":
-                jm = stage_dir / "step9-j16.meta.json"
-                authorized = False
-                status = "not run"
-                j16_disclosed = any(str(x).strip().lower() in ("j16", "one_agent_or_a_team_on_the_same_money") for x in disclosed)
-                if jm.is_file():
-                    meta = _meta_load(jm)
-                    if isinstance(meta, dict):
-                        m_status = str(meta.get("status") or "").strip().lower()
-                        authorized = meta.get("authorized") is True
-                        j16_disclosed = _not_run_disclosure( root, meta, ("J16", "one_agent_or_a_team_on_the_same_money"))
-                        if m_status in ("not_run", "not run"):
-                            if not str(meta.get("commit") or "").strip():
-                                errors.append((9, "J16: meta has no commit"))
-                                status = "fail"
-                            elif candidate and _commit_of(meta) != candidate:
-                                errors.append((9, "J16: result is for another commit"))
-                                status = "fail"
-                            elif meta.get("exit_code") not in (None, 0):
-                                errors.append((9, f"J16: exited {meta.get('exit_code')}"))
-                                status = "fail"
-                            elif authorized:
-                                errors.append((9, "J16: authorized but not run"))
-                                status = "fail"
-                            elif not j16_disclosed:
-                                errors.append((9, "J16: not run without disclosure"))
-                                status = "not run"
-                            else:
-                                status = "not run"
-                        elif _meta_common(meta, candidate, 9, "J16", errors):
-                            raw_text, _ = _meta_raw_text(stage_dir, meta, "step9-j16.raw.log")
-                            if raw_text is None or not raw_text.strip():
-                                errors.append((9, "J16: raw output missing"))
-                                status = "fail"
-                            else:
-                                j16_state, j16_msg = _raw_text_status(raw_text, meta.get("exit_code"), "J16", errors, 9)
-                                if meta.get("exit_code") != 0:
-                                    errors.append((9, f"J16: exited {meta.get('exit_code')}"))
-                                    status = "fail"
-                                elif j16_state == "fail":
-                                    errors.append((9, j16_msg or "J16: failed in raw output"))
-                                    status = "fail"
-                                elif authorized:
-                                    status = "pass"
-                                else:
-                                    errors.append((9, "J16: ran without authorization"))
-                                    status = "fail"
-                        else:
-                            status = "fail"
-                row = {"id": "J16", "groups": [], "authorized": authorized, "disclosed": j16_disclosed}
-                if status == "pass":
-                    row["status"] = "pass"
-                elif status == "fail":
-                    row.update(status="fail")
-                else:
-                    row.update(status="not run")
-            else:
-                if parts:
-                    sel_parts = [(str(r.get("selector")), r.get("systems") or []) for r in parts]
-                    status = combined_state(sel_parts)
+                elif candidate and _commit_of(meta) != candidate:
+                    errors.append((9, "J16: result is for another commit"))
+                    status = "fail"
+                elif meta.get("exit_code") not in (None, 0):
+                    errors.append((9, f"J16: exited {meta.get('exit_code')}"))
+                    status = "fail"
+                elif authorized:
+                    errors.append((9, "J16: authorized but not run"))
+                    status = "fail"
+                elif not j16_disclosed:
+                    errors.append((9, "J16: not run without disclosure"))
+                    status = "not run"
                 else:
                     status = "not run"
-                row = {"id": jid, "groups": [], "authorized": True, "disclosed": False}
-                row["status"] = status
-            row.update({"commit": candidate, "package": package, "criteria": criteria, "step": "9"})
-            if jid != "J16":
-                row.setdefault("authorized", True)
-                row.setdefault("disclosed", False)
-            jobs_rows.append(row)
-        if isinstance(judge_doc, dict):
-            for row in judge_doc.get("jobs", []) if isinstance(judge_doc.get("jobs"), list) else []:
-                if isinstance(row, dict) and row.get("id") in [r.get("id") for r in jobs_rows]:
-                    continue
-                if isinstance(row, dict):
-                    jobs_rows.append(row)
-        due_prog = _progressive_due(stage, root)
-        for selector, path, sysname, group in due_prog:
-            states = prog_status.get(sysname, {})
-            if (selector, group) not in states:
+            elif _meta_common(meta, candidate, 9, "J16", errors):
+                raw_text, _ = _meta_raw_text(stage_dir, meta, "step9-j16.raw.log")
+                if raw_text is None or not raw_text.strip():
+                    errors.append((9, "J16: raw output missing"))
+                    status = "fail"
+                else:
+                    j16_state, j16_msg = _raw_text_status(raw_text, meta.get("exit_code"), "J16", errors, 9)
+                    if meta.get("exit_code") != 0:
+                        errors.append((9, f"J16: exited {meta.get('exit_code')}"))
+                        status = "fail"
+                    elif j16_state == "fail":
+                        errors.append((9, j16_msg or "J16: failed in raw output"))
+                        status = "fail"
+                    elif authorized:
+                        status = "pass"
+                    else:
+                        errors.append((9, "J16: ran without authorization"))
+                        status = "fail"
+            else:
+                status = "fail"
+    row = {"id": "J16", "groups": [], "authorized": authorized, "disclosed": j16_disclosed}
+    if status == "pass":
+        row["status"] = "pass"
+    elif status == "fail":
+        row.update(status="fail")
+    else:
+        row.update(status="not run")
+    return row
+
+def _step9_regular_row(jid, parts, candidate, package, criteria, test_status):
+    if parts:
+        sel_parts = [(str(r.get("selector")), r.get("systems") or []) for r in parts]
+        status = _job_combined_state(test_status, sel_parts)
+    else:
+        status = "not run"
+    row = {"id": jid, "groups": [], "authorized": True, "disclosed": False}
+    row["status"] = status
+    return row
+
+def _step9_j14_row(parts, candidate, package, criteria, test_status):
+    part_parts = [(str(r.get("selector")), r.get("systems") or []) for r in parts]
+    part_states = [_job_combined_state(test_status, [(sel, syss)]) for sel, syss in part_parts]
+    status = ("pass" if part_parts and all(s == "pass" for s in part_states) else "fail" if any(s == "fail" for s in part_states) else "not run")
+    ux_sel = next((str(r.get("selector")) for r in parts if str(r.get("part")) == "UX04"), "test_j14_ux04")
+    ux_state = _job_combined_state(test_status, [(ux_sel, next((r.get("systems") or [] for r in parts if str(r.get("part")) == "UX04"), ["linux"]))])
+    return {"id": "J14", "groups": ["UX04"], "full_load": ux_state == "pass", "status": status, "authorized": True, "disclosed": False}
+
+def _step9_jobs_rows(root, stage, stage_dir, candidate, ctx, judge_doc, errors, disclosed, docs):
+    test_status = ctx["test_status"]
+    prog_status, ca_marker = ctx["prog"], ctx["ca"]
+    any_tests = any(test_status.get(s) for s in ("linux", "macos", "windows"))
+    if not (any_tests or any((stage_dir / n).is_file() for n in ("step9-j16.meta.json",))):
+        return
+    jobs_rows = []
+    package = ""
+    criteria = ""
+    if isinstance(judge_doc, dict):
+        package = str(judge_doc.get("package") or "")
+        criteria = str(judge_doc.get("criteria") or "")
+    rows_manifest = job_manifest(root) or []
+    by_id = {}
+    for row in rows_manifest:
+        by_id.setdefault(str(row.get("id") or ""), []).append(row)
+    for jid, _kind in _jobs_due(stage, root):
+        if jid.startswith("CA"):
+            jobs_rows.append(_step9_ca_row(jid, candidate, package, criteria, ca_marker, test_status))
+            continue
+        parts = by_id.get(jid) or []
+        if jid == "J16":
+            row = _step9_j16_row(root, stage_dir, candidate, errors, disclosed)
+        elif jid == "J14":
+            row = _step9_j14_row(parts, candidate, package, criteria, test_status)
+        else:
+            row = _step9_regular_row(jid, parts, candidate, package, criteria, test_status)
+        row.update({"commit": candidate, "package": package, "criteria": criteria, "step": "9"})
+        if jid != "J16":
+            row.setdefault("authorized", True)
+            row.setdefault("disclosed", False)
+        jobs_rows.append(row)
+    if isinstance(judge_doc, dict):
+        for row in judge_doc.get("jobs", []) if isinstance(judge_doc.get("jobs"), list) else []:
+            if isinstance(row, dict) and row.get("id") in [r.get("id") for r in jobs_rows]:
                 continue
-            status = states[(selector, group)]
-            jobs_rows.append({"kind": "progressive", "selector": selector, "file": path, "system": sysname, "group": group, "status": status,
-                              "commit": candidate, "package": package, "criteria": criteria, "step": "9"})
-        docs["jobs.json"] = ({"commit": candidate, "package": package, "criteria": criteria, "jobs": jobs_rows}, "")
+            if isinstance(row, dict):
+                jobs_rows.append(row)
+    due_prog = _progressive_due(stage, root)
+    for selector, path, sysname, group in due_prog:
+        states = prog_status.get(sysname, {})
+        if (selector, group) not in states:
+            continue
+        status = states[(selector, group)]
+        jobs_rows.append({"kind": "progressive", "selector": selector, "file": path, "system": sysname, "group": group, "status": status,
+                          "commit": candidate, "package": package, "criteria": criteria, "step": "9"})
+    docs["jobs.json"] = ({"commit": candidate, "package": package, "criteria": criteria, "jobs": jobs_rows}, "")
+
+def _ev_step9(root, stage, stage_dir, candidate, ctx):
+    docs, errors = ctx["docs"], ctx["errors"]
+    # step 9 finish, judge-all, regression, jobs from raw step1 tests
+    _step9_finish(stage_dir, stage, candidate, errors, docs)
+    judge_doc = _step9_judge(stage_dir, stage, candidate, errors)
+    if judge_doc is not None:
+        docs["judge-all.json"] = (judge_doc, "")
+    reg_rows, reg_present, reg_ok, reg_not_run = _step9_reg_rows(root, stage_dir, candidate, judge_doc, errors)
+    _step9_reg_suites(root, stage_dir, candidate, judge_doc, docs, reg_rows, reg_present, reg_ok, reg_not_run)
+    disclosed = _disclosed_suites(root)
+    _step9_jobs_rows(root, stage, stage_dir, candidate, ctx, judge_doc, errors, disclosed, docs)
+
 def _ev_pending_gate(stage, ctx):
     docs, errors = ctx["docs"], ctx["errors"]
     pending_gate = ctx["pending_gate"]
