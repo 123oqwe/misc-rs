@@ -227,7 +227,9 @@ def blocks_scope_errors(root, cards):
             errors.append(f"{name}: no case named {name} on {cid}")
             continue
         by_card.setdefault(cid, set()).add(name)
-        if o.get("given") != _strip_where_prefix(case.get("given")) or \
+        gv = case.get("given")
+        gv = _strip_where_prefix(gv) if isinstance(gv, str) else gv
+        if o.get("given") != gv or \
                 o.get("when") != case.get("when") or o.get("then") != case.get("then"):
             errors.append(f"{name}: given, when and then must match the {cid} case word for word")
     for cid, card in cards.items():
@@ -366,8 +368,6 @@ def _gate_evidence_ok(root, card):
     run = lambda *a: subprocess.run(["git", *a], cwd=root, capture_output=True, text=True)
     ref = next((x for x in ("origin/main", "main") if run("cat-file", "-e", f"{x}:{gate_file}").returncode == 0), None)
     if ref is None:
-        if gate_file == f"docs/gates/{stage}.md" and not (root / gate_file).is_file():
-            return True
         return False
     text = run("show", f"{ref}:{gate_file}").stdout
     m = re.search(r"(?m)^Commit:\s*([0-9a-f]{40})\s*$", text)
@@ -1838,7 +1838,11 @@ class Plan:
             before_p15 = len(self.errors)
             p15_basic_errors(self.p15_raw + list(self.batch0.values()), old_phase, self.errors)
             try:
-                reg = load_blocks(self.root) or {}
+                reg = load_blocks(self.root)
+                if isinstance(reg, dict) and reg.get("_error"):
+                    self.errors.append(reg["_error"])
+                    reg = {}
+                reg = reg or {}
                 self.p15_deps = p15_deps(self.p15_all, outer_entries=(reg.get("outer") or []))
                 self.p15_deps = registry_body_deps(self.root, self.p15_all, self.p15_deps)
                 self.p15_behind = p15_behind(self.p15_all, self.p15_deps)
