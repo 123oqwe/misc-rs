@@ -284,7 +284,6 @@ def due_eval_entries(root, stage):
         out.append((f"outer:{cid}", fn, cid, tests, where))
     return out
 
-
 def batch_real_state(root, stage, candidate, case_name):
     base = pathlib.Path(root) / "target" / "gate" / str(stage)
     rows = []
@@ -947,8 +946,9 @@ def compute_cross(root, reg, cards, merged):
     ambiguous_calls = []
     codes = {rel: _strip_code(t, keep_strings=False) for rel, t in texts}
     for mk in [m for m in markers if m["fn"] and m["log"][:1].isupper()]:  # 方法：调的地方只写 `x.refresh(`，看不出是谁的
+        only = sum(len(re.findall(rf"\bfn\s+{re.escape(mk['fn'])}\s*[<(]", c)) for c in codes.values()) == 1
         for rel in [r for r, c in codes.items() if re.search(rf"\.{re.escape(mk['fn'])}\s*\(", c)]:
-            if re.search(rf"\b{re.escape(mk['log'].split('::')[0])}\b", codes[rel]):
+            if only or re.search(rf"\b{re.escape(mk['log'].split('::')[0])}\b", codes[rel]):
                 calls.append((rel, mk["log"], 0))
             elif rel != mk["file"]:
                 ambiguous_calls.append(f"{_caller_short(rel)} -> .{mk['fn']}( (is it {mk['log']}?)")

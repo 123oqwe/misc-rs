@@ -121,22 +121,6 @@ class Issue468Checks(unittest.TestCase):
             calls = mod["_func_calls_and_marked"](root)
             self.assertIn("budget::close", [t for _r, t, _n in calls])
 
-    def test_unique_method_name_alone_is_ambiguous_not_crossing(self):
-        mod = outer_mod()
-        with tempfile.TemporaryDirectory() as tmp:
-            root = outer_repo(tmp, [], outer_cards(), files={
-                "crates/agent-runner/src/budget/probe.rs": 'impl EnvProbe { pub fn refresh(&self) { mark!("EnvProbe::refresh"); } }\n',
-                "crates/agent-runner/src/verify/frame.rs": "fn f(x: External) { x.refresh(); }\n"})
-            unc, amb = mod["compute_cross"](root, mod["load_registry"](root), mod["load_cards"](root), set())[:2]
-            self.assertNotIn("EnvProbe::refresh", [t for _, t in unc])
-            self.assertTrue(any(".refresh(" in a for a in amb), amb)
-        with tempfile.TemporaryDirectory() as tmp:
-            root = outer_repo(tmp, [], outer_cards(), files={
-                "crates/agent-runner/src/budget/probe.rs": 'impl EnvProbe { pub fn refresh(&self) { mark!("EnvProbe::refresh"); } }\n',
-                "crates/agent-runner/src/verify/frame.rs": "fn f(x: EnvProbe) { x.refresh(); }\n"})
-            unc, _amb = mod["compute_cross"](root, mod["load_registry"](root), mod["load_cards"](root), set())[:2]
-            self.assertIn("EnvProbe::refresh", [t for _, t in unc])
-
     def test_run_tests_now_uses_card_file_and_reports_file(self):
         mod = outer_mod()
         with tempfile.TemporaryDirectory() as tmp:
