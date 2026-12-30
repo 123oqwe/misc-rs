@@ -8025,7 +8025,8 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                 if ".git" in p.parts or not p.is_file():
                     continue
                 try:
-                    if b"new test blanked out" in p.read_bytes():
+                    data = p.read_bytes()
+                    if b"new test blanked out" in data or b"std::process::exit(101);" in data:
                         return 1, (red_out if red_out is not None else red_says + "\n"), False
                 except OSError:
                     continue
@@ -12635,6 +12636,47 @@ class Fix426Checks(unittest.TestCase):
 
 
 
+    def test_blank_test_keeps_text_and_should_panic(self):
+        blank = break_module()["_blank_test"]
+        py = b"import unittest\nprint('hi')\n"
+        out = blank("test_new.py", py)
+        self.assertEqual(out, b'raise SystemExit("new test blanked out")\n' + py)
+        rs = (b'#[test]\n#[should_panic(expected = "x;")]\n'
+              b'fn new_ok() {\n    assert!(true);\n}\n')
+        out = blank("crates/x/tests/new_chal.rs", rs)
+        self.assertIn(b"fn new_ok() { std::process::exit(101);", out)
+        self.assertNotIn(b"panic!", out)
+        self.assertIn(b"assert!(true);", out)
+        no_test = b"// no test\npub fn x() {}\n"
+        self.assertEqual(blank("crates/x/tests/no.rs", no_test),
+                         b'compile_error!("new test blanked out");\n' + no_test)
+
+    def test_blank_pass_accepts_none_run_env(self):
+        b = break_module()
+        card = {"id": "P1-X77", "kind": "tests", "runs": ["trial@ubuntu-24.04"],
+                "cases": [{"name": "x", "kind": "ok", "run": "trial"}],
+                "owns": ["product.py"], "tests": [], "green_cmd": "true"}
+        trusted = [{"kind": "hidden", "when": "pr", "catches": "x"}]
+        test_text = ("import unittest, product\n"
+                     "class T(unittest.TestCase):\n"
+                     "    def test_a(self):\n"
+                     "        self.assertEqual(product.VALUE, \"ok\", \"challenge went red\")\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            challenge = {"id": "ch_new", "when": "pr", "catches": "x",
+                         "script": "ch.sh", "files": ["test_new.py"],
+                         "new_tests": ["test_new.py"], "bad": "chk/bad.patch",
+                         "red_says": "challenge went red"}
+            root, base, head, check = BreakScriptChallengeChecks._script_repo(
+                None, tmp, trusted, [challenge], card=card,
+                check_extra={"ch.sh": "python3 -m unittest test_new\necho did 3 rows\n",
+                             "test_new.py": test_text})
+            rec = b["_script_record"](
+                root, check, head, card,
+                {"id": "ch_new", "script": "ch.sh", "files": ["test_new.py"],
+                 "new_tests": ["test_new.py"], "patch": "chk/bad.patch",
+                 "assertion": "challenge went red"}, None, tmp, "ch_new")
+            self.assertEqual(rec["status"], "ok", rec)
+
     def test_new_tests_blank_pass_matrix(self):
         b = break_module()
         card = {"id": "P1-X77", "kind": "tests", "runs": ["trial@ubuntu-24.04"],
@@ -12653,6 +12695,7 @@ class Fix426Checks(unittest.TestCase):
             ("copy elsewhere", "mkdir -p z; cp test_new.py z/test_z.py; cd z; "
                                "PYTHONPATH=.. python3 -m unittest test_z\n", True),
             ("name in variable", "n=test_new; python3 -m unittest $n\n", True),
+            ("read content marker", "grep -q unittest test_new.py\n" + old, False),
             ("echo only", "echo test_new.py\n" + old, False),
             ("env -S echo", "env -S 'echo' test_new.py\n" + old, False),
             ("condition only", "[ -f test_new.py ]\n" + old, False),
@@ -12718,10 +12761,10 @@ class Fix426Checks(unittest.TestCase):
         import os
         import shutil
         b = break_module()
-        if not shutil.which("cargo"):
-            self.skipTest("cargo not installed")
         if not os.environ.get("GITHUB_ACTIONS"):
             self.skipTest("本地不跑 cargo；云端必须真跑到")
+        if not shutil.which("cargo"):
+            self.fail("GitHub Actions 里没有 cargo，必须真跑到")
         card = {"id": "P1-X77", "kind": "tests", "runs": ["trial@ubuntu-24.04"],
                 "cases": [{"name": "x", "kind": "ok", "run": "trial"}],
                 "owns": ["product.py", "crates/x/src/lib.rs"],
@@ -12737,6 +12780,10 @@ class Fix426Checks(unittest.TestCase):
                     "    assert_eq!(value(), 42, \"challenge went red\");\n}\n")
         new_test = ("use x::value;\n#[test]\nfn new_ok() {\n"
                     "    assert_eq!(value(), 42, \"challenge went red\");\n}\n")
+        should_panic_test = ("use x::value;\n#[test]\n"
+                             "#[should_panic(expected = \"x;\")]\nfn new_ok() {\n"
+                             "    if value() == 42 {\n        panic!(\"x;\");\n    }\n"
+                             "    panic!(\"challenge went red\");\n}\n")
         bad_patch = ("--- a/crates/x/src/lib.rs\n+++ b/crates/x/src/lib.rs\n"
                      "@@ -1,3 +1,3 @@\n pub fn value() -> i32 {\n-    42\n+    41\n }\n")
         script_ok = ("mkdir -p crates/x/tests\n"
@@ -12744,8 +12791,10 @@ class Fix426Checks(unittest.TestCase):
                      "trap 'rm -f crates/x/tests/new_chal.rs' EXIT\n"
                      "cargo test --quiet --offline -p x --test new_chal\n")
         script_old = "cargo test --quiet --offline -p x --test old\n"
-        for label, script, want_ok in (("runs new", script_ok, True),
-                                       ("runs old only", script_old, False)):
+        for label, script, new_text, want_ok in (
+                ("runs new", script_ok, new_test, True),
+                ("should panic honest", script_ok, should_panic_test, True),
+                ("runs old only", script_old, new_test, False)):
             with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
                 challenge = {"id": "ch_rust", "when": "pr", "catches": "x",
                              "script": "ch.sh", "files": ["crates/x/tests/new_chal.rs"],
@@ -12756,7 +12805,7 @@ class Fix426Checks(unittest.TestCase):
                     base_extra=base_extra,
                     head_extra={"crates/x/tests/old.rs": old_test},
                     check_extra={"ch.sh": script + "echo did 3 rows\n",
-                                 "crates/x/tests/new_chal.rs": new_test,
+                                 "crates/x/tests/new_chal.rs": new_text,
                                  "chk/bad.patch": bad_patch})
                 outcomes = pathlib.Path(tmp) / "o.json"
                 errors = b["run_round"](root, "P1-X77", base, head, check,
