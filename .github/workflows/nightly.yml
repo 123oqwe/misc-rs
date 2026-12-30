@@ -33,6 +33,7 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
+      OA_AUDIT_DIR: ${{ github.workspace }}/target/audit/nightly/${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -94,6 +95,13 @@ jobs:
           fi
       - name: keep non-due junit
         run: cp target/nextest/ci/junit.xml "$RUNNER_TEMP/junit-nightly/junit-non-due.xml" || true
+      - name: upload audits
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: nightly-audit-${{ matrix.os }}
+          path: target/audit/nightly/${{ matrix.os }}
+          if-no-files-found: warn
+          retention-days: 90
       - name: outer.py gate (nightly)
         run: |
           if [ "${{ matrix.os }}" = "macos-15" ]; then sys=macos; elif [ "${{ matrix.os }}" = "windows-2025" ]; then sys=windows; else sys=linux; fi
