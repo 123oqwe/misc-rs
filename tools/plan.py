@@ -196,7 +196,7 @@ def load_blocks(root):
         return {"_error": f"blocks.json: not valid JSON: {e}"}
     if not isinstance(data, dict):
         return {"_error": "blocks.json: top level must be a JSON object"}
-    if not data or not isinstance(data.get("outer"), list) or not data.get("outer"):
+    if not data or (set(data) <= {"outer"} and isinstance(data.get("outer"), list) and not data.get("outer")):
         return {"_error": "blocks.json: empty registry"}
     return data
 
@@ -336,8 +336,9 @@ def registry_body_deps(root, cards, deps):
         by = [b for b in o.get("by") or [] if b in cards]
         if not by or author not in cards or author in by:
             continue
-        last = max(by, key=lambda x: (deep(x), x))
-        if cards[last].get("stage") == o.get("stage"):
+        same = [b for b in by if cards[b].get("stage") == o.get("stage")]
+        if same:
+            last = max(same, key=lambda x: (deep(x), x))
             seen, stack = set(), list(out.get(author, []))
             while stack:
                 cur = stack.pop()
@@ -404,9 +405,14 @@ def _ci_outer(e):
 
 def _main_ci_green(root, card):
     cid = str(card.get("id") or "")
-    r = subprocess.run(["git", "log", "origin/main", "--format=%H", "--grep", f"^\\[{cid}\\]"],
+    r = subprocess.run(["git", "log", "origin/main", "--format=%H%x00%s"],
                        cwd=root, capture_output=True, text=True)
-    shas = [x.strip() for x in r.stdout.splitlines() if x.strip()]
+    shas = []
+    for line in r.stdout.splitlines():
+        if "\x00" in line:
+            h, subj = line.split("\x00", 1)
+            if re.match(rf"^\[{re.escape(cid)}\]", subj):
+                shas.append(h.strip())
     if not shas:
         print("cannot ask GitHub about main", file=sys.stderr)
         return False
@@ -489,7 +495,7 @@ def p15_deps(cards_dict, outer_outer_by=True, outer_entries=None):
         low[i] = 1 + max([deep(x, seen + (i,)) for x in out.get(i, []) if x in out] or [0])
         return low[i]
     for o in outer.values():
-        b = [x for x in (o.get("by") or []) if x in by]
+        b = [x for x in (o.get("by") or []) if x in by and by[x].get("stage") == o.get("stage")]
         if b and o["id"] != "P15-X01":
             last = max(b, key=lambda x: (deep(x), x))
             out[last] = sorted(set(out[last]) | {o["id"]})

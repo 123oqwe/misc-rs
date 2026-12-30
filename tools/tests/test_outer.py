@@ -1338,7 +1338,7 @@ class OuterCrossCases20To30(unittest.TestCase):
             self.assertEqual(r.returncode, 1, out)
             self.assertIn("a", out)
             # missing registration
-            reg["outer"] = []
+            reg["outer"] = [{**reg["outer"][0], "name": "b"}]
             write(root, "docs/tasks/blocks.json", json.dumps(reg))
             r = run_plan(root, "check", "--scope")
             out = r.stdout + r.stderr
@@ -2589,11 +2589,12 @@ class X49Round3Checks(unittest.TestCase):
         t5["outer"] = t5["outer"][:-1]
         self.assertTrue(mod["blocks_copy_errors"](prop, t5, real_cards))
         t6 = copy.deepcopy(task)
-        if len(t6["outer"]) > 1 and len(t6["outer"][0].get("by") or []) + len(t6["outer"][1].get("by") or []) >= 2:
-            t6["outer"][0]["by"] = list(reversed(t6["outer"][0]["by"]))
-            if t6["outer"][0]["by"] != t6["outer"][0]["by"]:
-                pass
-        self.check_order = True
+        for a in t6["outer"]:
+            if len(a.get("by") or []) >= 2:
+                a["by"] = list(reversed(a["by"]))
+                self.assertNotEqual(a["by"], next(x for x in task["outer"] if x.get("name") == a.get("name")).get("by"))
+                self.assertTrue(mod["blocks_copy_errors"](prop, t6, real_cards))
+                break
 
 
     def test_unknown_macro_ignores_printed_assertion_text(self):
@@ -2649,6 +2650,82 @@ class X49Round3Checks(unittest.TestCase):
                 out = mod["_strip_code"](t, keep_strings=keep)
                 self.assertIn("fn after", out, (keep, t, out))
                 self.assertNotIn("mod t", out, (keep, t, out))
+
+
+    def test_history_state_main_only_drops_branch_card(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "r"; root.mkdir(); _write(root, "docs/tasks/blocks.json", json.dumps({"outer": []}))
+            _git(root, "init", "-b", "main"); _git(root, "add", "."); _git(root, "commit", "-m", "[P15-K01] main")
+            _git(root, "update-ref", "refs/remotes/origin/main", "main"); _git(root, "checkout", "-b", "task/P15-K07")
+            _git(root, "commit", "--allow-empty", "-m", "[P15-K07] work")
+            mod = _load(OUTER)
+            merged, _ = mod["history_state"](root, main_only=True)
+            self.assertEqual(merged, {"P15-K01"})
+
+    def test_directory_results_reject_stale_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            es = [entry("a", by=["P15-L07"])]
+            root = outer_repo(tmp, es, outer_cards(), merged=["P15-L07"], branch="task/P15-L07")
+            make_red(root, "a", commit="0" * 40, system="linux")
+            mod = _load(OUTER)
+            data, err = mod["load_results"](root / "target/outer", root)
+            self.assertIsNone(data)
+            self.assertIn("results-linux.json", err or "")
+
+    def test_real_registry_orders_same_stage_provider(self):
+        mt = _load(PLAN)
+        cards = {}
+        for rel in (REPO / "docs/tasks").glob("*.json"):
+            try:
+                d = json.loads(rel.read_text(encoding="utf-8"))
+            except ValueError:
+                continue
+            for t in d.get("tasks") or []:
+                if isinstance(t, dict) and t.get("id"):
+                    cards[t["id"]] = t
+        reg = json.loads((REPO / "docs/tasks/blocks.json").read_text(encoding="utf-8"))
+        deps = mt["registry_body_deps"](REPO, cards, mt["p15_deps"](cards, outer_entries=reg.get("outer")))
+        self.assertIn("P15-X43", deps.get("P15-X36", []))
+
+    def test_ci_notice_tells_authors_to_label_at_open(self):
+        ci = (REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertIn("add os-matrix when opening the PR", ci)
+
+
+    def test_main_ci_uses_commit_subject_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "r"; root.mkdir()
+            _git(root, "init", "-b", "main")
+            _write(root, "a.txt", "a\n"); _git(root, "add", "."); _git(root, "commit", "-m", "[P15-X06] gate")
+            good = _git(root, "rev-parse", "HEAD").stdout.strip()
+            _write(root, "b.txt", "b\n"); _git(root, "add", ".")
+            _git(root, "commit", "-m", "[P15-A01] other", "-m", "body line\n[P15-X06] not a subject")
+            _git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+            mod = _load(PLAN)
+            seen = []
+            orig = mod["subprocess"]
+            class Fake:
+                class R:  # noqa: N801
+                    returncode = 0; stdout = '[{"status":"completed","conclusion":"success"}]'; stderr = ""
+                @staticmethod
+                def run(args, **kw):
+                    if args and args[0] == "gh":
+                        seen.append(args[args.index("--commit") + 1])
+                        return Fake.R()
+                    return orig.run(args, **kw)
+            mod["subprocess"] = Fake
+            old_env = os.environ.get("GITHUB_REPOSITORY")
+            os.environ["GITHUB_REPOSITORY"] = "o/r"
+            try:
+                ok = mod["_main_ci_green"](root, {"id": "P15-X06"})
+            finally:
+                mod["subprocess"] = orig
+                if old_env is None:
+                    os.environ.pop("GITHUB_REPOSITORY", None)
+                else:
+                    os.environ["GITHUB_REPOSITORY"] = old_env
+            self.assertTrue(ok)
+            self.assertEqual(seen, [good])
 
 if __name__ == "__main__":
     unittest.main()
