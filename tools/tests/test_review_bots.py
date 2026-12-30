@@ -510,9 +510,17 @@ class BotReviewTableChecks(unittest.TestCase):
             return {"id": run_id, "name": name, "app": {"slug": slug},
                     "status": status, "conclusion": conclusion,
                     "output": {"title": title}}
-        for good in (cursor_check(conclusion="success"), cursor_check(run_id=2, conclusion="neutral")):
-            ok, messages = evaluate(check_runs=[good])
-            self.assertTrue(ok, messages)
+        ok, messages = evaluate(check_runs=[cursor_check(conclusion="success")])
+        self.assertTrue(ok, messages)
+        neutral_root = {"id": 1402, "in_reply_to_id": None,
+                        "user": {"login": "cursor[bot]", "type": "Bot"},
+                        "path": "tools/outer.py", "line": 21, "original_line": 21,
+                        "commit_id": HEAD, "original_commit_id": HEAD, "body": "P2: edge case"}
+        ok, messages = evaluate(
+            check_runs=[cursor_check(run_id=2, conclusion="neutral")],
+            inline=[neutral_root, reply(1403, 1402)],
+        )
+        self.assertTrue(ok, messages)
         for bad in (
             cursor_check(title="Error"),
             cursor_check(conclusion="failure"),
@@ -569,6 +577,55 @@ class BotReviewTableChecks(unittest.TestCase):
         self.assertEqual(table["cubic-review"]["key"], "cubic-review")
         self.assertEqual(table["bot-review"]["key"], "cubic-review")
         self.assertEqual(table["cubic-review"]["runner"], table["bot-review"]["runner"])
+
+
+class FindingsClaimChecks(unittest.TestCase):
+    CODEX = {"login": "chatgpt-codex-connector[bot]", "type": "Bot"}
+
+    def codex_marker(self, has_findings):
+        return ("<!-- codex-review-state:v1 "
+                + json.dumps({"code_review": {"commit_sha": HEAD, "status": "completed",
+                                              "has_any_findings": has_findings}})
+                + " -->")
+
+    def test_codex_claims_findings_without_inline_is_red(self):
+        comment = {"id": 1301, "user": self.CODEX, "body": self.codex_marker(True)}
+        ok, messages = evaluate(issue_comments=[comment])
+        self.assertFalse(ok)
+        self.assertTrue(any("它说有意见，还没看到" in m for m in messages), messages)
+
+    def test_codex_claims_findings_with_inline_is_green(self):
+        comment = {"id": 1301, "user": self.CODEX, "body": self.codex_marker(True)}
+        root = {"id": 1302, "in_reply_to_id": None, "user": self.CODEX,
+                "path": "tools/outer.py", "line": 20, "original_line": 20,
+                "commit_id": HEAD, "original_commit_id": HEAD,
+                "body": "P1: missing test"}
+        ok, messages = evaluate(
+            issue_comments=[comment], inline=[root, reply(1303, 1302)],
+        )
+        self.assertTrue(ok, messages)
+
+    def test_cursor_bugbot_neutral_without_inline_is_red(self):
+        check = {"id": 1401, "name": "Cursor Bugbot", "app": {"slug": "cursor"},
+                 "status": "completed", "conclusion": "neutral",
+                 "output": {"title": "Bugbot Review"}}
+        ok, messages = evaluate(check_runs=[check])
+        self.assertFalse(ok)
+        self.assertTrue(any("它说有意见，还没看到" in m for m in messages), messages)
+
+    def test_cursor_bugbot_neutral_with_inline_is_green(self):
+        check = {"id": 1401, "name": "Cursor Bugbot", "app": {"slug": "cursor"},
+                 "status": "completed", "conclusion": "neutral",
+                 "output": {"title": "Bugbot Review"}}
+        root = {"id": 1402, "in_reply_to_id": None,
+                "user": {"login": "cursor[bot]", "type": "Bot"},
+                "path": "tools/outer.py", "line": 21, "original_line": 21,
+                "commit_id": HEAD, "original_commit_id": HEAD,
+                "body": "P2: edge case"}
+        ok, messages = evaluate(
+            check_runs=[check], inline=[root, reply(1403, 1402)],
+        )
+        self.assertTrue(ok, messages)
 
 
 if __name__ == "__main__":

@@ -1051,7 +1051,12 @@ jobs:
                       missing.append((cid, title, on_head))
               return missing
 
-          def codex_reviewed(row, comments):
+          def has_bot_inline(row, inline):
+              return any(is_bot(c.get("user"), row) and c.get("in_reply_to_id") is None
+                         for c in inline)
+
+          def codex_review(row, comments):
+              state = None
               for c in comments:
                   if not is_bot(c.get("user"), row):
                       continue
@@ -1065,18 +1070,19 @@ jobs:
                           continue
                       review = data.get("code_review") or {}
                       if review.get("commit_sha") == head and review.get("status") == "completed":
-                          return True
-              return False
+                          state = review
+              return state
 
-          def cursor_reviewed(row):
+          def cursor_review(row):
               cbs = [c for c in check_runs_for(row) if c.get("name") == "Cursor Bugbot"]
               if not cbs:
-                  return False
+                  return False, None
               latest = max(cbs, key=lambda c: c.get("id", 0))
               out = latest.get("output") or {}
-              return (latest.get("status") == "completed"
-                      and latest.get("conclusion") in ("success", "neutral")
-                      and out.get("title") == "Bugbot Review")
+              ok = (latest.get("status") == "completed"
+                    and latest.get("conclusion") in ("success", "neutral")
+                    and out.get("title") == "Bugbot Review")
+              return ok, latest
 
           def unknown_notices(rows, comments):
               logins = {r.get("login") for r in rows if r.get("login")}
@@ -1149,13 +1155,19 @@ jobs:
                       if summary_err:
                           details.append(summary_err)
                   elif mode == "codex":
-                      reviewed[row["name"]] = codex_reviewed(row, comments)
-                      if not reviewed[row["name"]]:
+                      cx = codex_review(row, comments)
+                      reviewed[row["name"]] = cx is not None
+                      if cx is None:
                           details.append(f"{row.get('name')} 没有这一版 completed 的审查记录")
+                      elif cx.get("has_any_findings") is True and not has_bot_inline(row, inline):
+                          errors.append(f"{row.get('name')} 它说有意见，还没看到（整个 PR 上一条它写在代码旁边的意见都没有）")
                   elif mode == "cursor":
-                      reviewed[row["name"]] = cursor_reviewed(row)
-                      if not reviewed[row["name"]]:
+                      cur_ok, latest = cursor_review(row)
+                      reviewed[row["name"]] = cur_ok
+                      if not cur_ok:
                           details.append(f"{row.get('name')} 没有这一版 completed、标题 Bugbot Review 的成功/neutral 检查")
+                      elif latest.get("conclusion") == "neutral" and not has_bot_inline(row, inline):
+                          errors.append(f"{row.get('name')} 它说有意见，还没看到（整个 PR 上一条它写在代码旁边的意见都没有）")
                   else:
                       details.append(f"{row.get('name')} 判法未登记")
               for label, locs in sorted(untriaged_bot_inline(rows).items()):
