@@ -1048,9 +1048,9 @@ def scan_errors(root, reg, cards, merged):
         text = p.read_text(encoding="utf-8", errors="replace")
         code_all = _strip_code(text, keep_strings=True)
         code_expr = _strip_code(text, keep_strings=False)
-        for m in re.finditer(r'stub!\s*\(\s*"([^"]+)"', code_all):
+        for m in re.finditer(r'\bstub!\s*(?:\(\s*"([^"]+)")?', code_all):
             lineno = code_all.count("\n", 0, m.start()) + 1
-            cid = m.group(1)
+            cid = m.group(1) or 'here: write stub!("P15-...")' 
             if not ID_RE.fullmatch(cid) or cid not in cards:
                 errors.append(f"{rel}:{lineno}: no such card {cid}")
                 stub_errors += 1
@@ -1184,13 +1184,13 @@ def run_python_test(root, path, cls, func, system, name=None):
     out = (r.stdout or "") + (r.stderr or "")
     no_tests = (not out.strip()) or bool(re.search(r"Ran 0 tests|NO TESTS RAN|no tests ran", out, re.I))
     skipped = (bool(SKIP_LINE_RE.search(out)) or bool(re.search(r"skipped=[1-9]\d*", out))
-               or bool(re.search(r"\b[1-9]\d*\s+skipped\b", out)))
+               or bool(re.search(r"\b[1-9]\d*\s+(?:skipped|xfailed|failed)\b", out)))
     unittest_mode = bool(cls and re.search(rf"(?m)^class\s+{re.escape(cls)}\s*\([^)]*TestCase", text))
     if unittest_mode:
         err = r.stderr or ""
         selected_ran = bool(re.search(r"(?m)^Ran 1 test in ", err)) and bool(re.search(r"(?m)^OK\s*$", err))
     else:
-        selected_ran = bool(re.search(r"(?m)(?:^|=+\s*)1 passed(?:\s|$)", (r.stdout or "") + "\n"))
+        selected_ran = bool(re.search(r"(?m)(?:^|=+\s*)[1-9]\d* passed(?: in |\s*$)", (r.stdout or "") + "\n"))
     ok = r.returncode == 0 and not no_tests and not skipped and selected_ran
     return {"name": name or func, "status": "passed" if ok else "failed", "output": out}, None
 def _file_has_via_async(root, rel, target):
@@ -1426,8 +1426,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
         async_marker = _file_has_via_async(root, target_rel_cov, target)
         for name, log in green_logs:
             for sym, loc in log.get("real", []):
-                if sym == target and (loc.startswith(caller_rel) or loc == "?" or
-                                      (async_marker and str(loc).startswith(target_rel_cov))):
+                if sym == target and (loc.startswith(caller_rel) or ((cr := any(marked.get(y) == caller_rel or str(l).startswith(caller_rel) for y, l in log.get("real", []) if y != target)) and (loc == "?" or (async_marker and str(loc).startswith(target_rel_cov))))):
                     covered = True
                     break
             if covered:
@@ -1450,7 +1449,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
                                            _own_test_loc(loc))
                         for _n, log in green_logs for sym, loc in log.get("real", []))
         if attempted:
-            errors.append(f"no green outer test crosses {disp} with both sides real")
+            errors.append(f"no green outer test crosses {disp} with both sides real; 在 {caller_rel} 加 mark!")
         elif (gate_card or last_all) and system == "linux":
             errors.append(f"not crossed yet: {disp}")
         else:
