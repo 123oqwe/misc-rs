@@ -2862,5 +2862,32 @@ class X49Round3Checks(unittest.TestCase):
         commented = nightly.replace(real, real + ' # propagate full suite failure', 1)
         self.assertEqual(len(mod["provenance_errors"](commented, release)), len(orig))
 
+
+    def test_nightly_guard_bypasses_are_rejected(self):
+        mod = _load(GATE)
+        nightly = NIGHTLY.read_text(encoding="utf-8")
+        release = (REPO / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        real = '          [ "${OA_SUITE_RED:-no}" = no ]'
+        self.assertIn(real, nightly)
+        orig = mod["provenance_errors"](nightly, release)
+        bad_lines = [
+            "          echo '[ \"${OA_SUITE_RED:-no}\" = no ]'",
+            "          printf %s '[ \"${OA_SUITE_RED:-no}\" = no ]'",
+            "          true || [ \"${OA_SUITE_RED:-no}\" = no ]",
+            "          false && [ \"${OA_SUITE_RED:-no}\" = no ]",
+            "          ! [ \"${OA_SUITE_RED:-no}\" = no ]",
+            "          : [ \"${OA_SUITE_RED:-no}\" = no ]",
+            "          exit 0\n" + real,
+            "          trap 'exit 0' EXIT\n" + real,
+            "          OA_SUITE_RED=no\n" + real,
+            "          echo `\n" + real,
+        ]
+        for bad_line in bad_lines:
+            text = nightly.replace(real, bad_line, 1)
+            self.assertNotEqual(text, nightly, bad_line)
+            self.assertGreater(len(mod["provenance_errors"](text, release)), len(orig), bad_line)
+        commented = nightly.replace(real, real + ' # propagate full suite failure', 1)
+        self.assertEqual(len(mod["provenance_errors"](commented, release)), len(orig))
+
 if __name__ == "__main__":
     unittest.main()
