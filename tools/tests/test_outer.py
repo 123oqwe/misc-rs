@@ -2589,11 +2589,12 @@ class X49Round3Checks(unittest.TestCase):
         t5["outer"] = t5["outer"][:-1]
         self.assertTrue(mod["blocks_copy_errors"](prop, t5, real_cards))
         t6 = copy.deepcopy(task)
-        if len(t6["outer"]) > 1 and len(t6["outer"][0].get("by") or []) + len(t6["outer"][1].get("by") or []) >= 2:
-            t6["outer"][0]["by"] = list(reversed(t6["outer"][0]["by"]))
-            if t6["outer"][0]["by"] != t6["outer"][0]["by"]:
-                pass
-        self.check_order = True
+        for a in t6["outer"]:
+            if len(a.get("by") or []) >= 2:
+                a["by"] = list(reversed(a["by"]))
+                self.assertNotEqual(a["by"], next(x for x in task["outer"] if x.get("name") == a.get("name")).get("by"))
+                self.assertTrue(mod["blocks_copy_errors"](prop, t6, real_cards))
+                break
 
 
     def test_unknown_macro_ignores_printed_assertion_text(self):

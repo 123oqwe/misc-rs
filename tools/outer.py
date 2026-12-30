@@ -1507,7 +1507,7 @@ def cmd_filter(a, root):
         print(f"登记 {len(entries)} 条，这一遍判 {len(judged)} 条，排除 {len(excluded)} 条", file=sys.stderr)
         names = excluded
         if getattr(a, "not_due", False):
-            names = [n for n in excluded if any(e.get("name") == n and system in judged_on(root, cards, e) for e in entries)]
+            names = [n for n in excluded if any(e.get("name") == n and judged_here(root, cards, e, system, getattr(a, "runner_os", None)) for e in entries)]
         if names:
             expr = " | ".join(f"test(/(^|::){re.escape(n)}$/)" for n in sorted(set(names)))
         elif getattr(a, "not_due", False):

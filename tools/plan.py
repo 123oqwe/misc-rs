@@ -404,9 +404,14 @@ def _ci_outer(e):
 
 def _main_ci_green(root, card):
     cid = str(card.get("id") or "")
-    r = subprocess.run(["git", "log", "origin/main", "--format=%H", "--grep", f"^\\[{cid}\\]"],
+    r = subprocess.run(["git", "log", "origin/main", "--format=%H%x00%s"],
                        cwd=root, capture_output=True, text=True)
-    shas = [x.strip() for x in r.stdout.splitlines() if x.strip()]
+    shas = []
+    for line in r.stdout.splitlines():
+        if "\x00" in line:
+            h, subj = line.split("\x00", 1)
+            if re.match(rf"^\[{re.escape(cid)}\]", subj):
+                shas.append(h.strip())
     if not shas:
         print("cannot ask GitHub about main", file=sys.stderr)
         return False
