@@ -28,12 +28,12 @@ SQL_RE = re.compile(r"""\b(?:
 SQL_EXCEPTIONS = {"crates/agent-runner/src/task/scrub.rs", "crates/agent-runner/src/ops/chats.rs"}
 SKIP_LINE_RE = re.compile(r"(?m)^(?:\s*skipped:\s*no\b|test_?\w+\s*\([^)]*\)\s*\.\.\.\s*"
                           r"(?:skipped|expected failure|unexpected success)\b|(?:SKIPPED|XFAIL|XPASS)\s+\S+::\S+"
-                          r"|\S+::test_\w+\S*\s+(?:SKIPPED|XFAIL|XPASS)\b"
-                          r"|[= ]*(?:[^,\n]+,\s*)*[1-9]\d*\s+(?:skipped|xfailed|xpassed)\b.*?\bin\s+\d+(?:\.\d+)?s\b)")
-_PY_SUM_RE = re.compile(r"(?m)^[= ]*(?:[^,\n]+,\s*)*[1-9]\d*\s+(?:failed|skipped|xfailed)\b"
-                        r".*?\bin\s+\d+(?:\.\d+)?s\b")
-_PY_RAN_RE = re.compile(r"(?m)^(?:Ran 1 test in |[= ]*(?:[^,\n]+,\s*)*[1-9]\d*\s+failed\b"
-                        r".*?\bin\s+\d+(?:\.\d+)?s\b)")
+                          r"|\S+::test_\w+\S*\s+(?:SKIPPED|XFAIL|XPASS)\b)")
+def _py_summary(line):
+    body = line.strip().strip("=").strip()
+    return {m.group(1) for part in body.split(",") for m in [re.match(r"[1-9]\d*\s+(failed|skipped|xfailed|xpassed)\b", part.strip())] if m} if re.search(r"\bin\s+\d+(?:\.\d+)?s\b", body) else set()
+def _skip_line(text):
+    return bool(SKIP_LINE_RE.search(text)) or any(_py_summary(line) & {"skipped", "xfailed", "xpassed"} for line in text.splitlines())
 FAKE_OK = re.compile(r"(^|::)(model|provider|world|clock|time|os_service|guard)(::|$)")
 def load_json(path):
     try:
@@ -41,11 +41,7 @@ def load_json(path):
     except (OSError, ValueError):
         return None
 def registry_path(root):
-    for rel in ("docs/tasks/blocks.json", "docs/proposals/p15/blocks.json"):
-        p = root / rel
-        if p.is_file():
-            return p
-    return None
+    return next((root / rel for rel in ("docs/tasks/blocks.json", "docs/proposals/p15/blocks.json") if (root / rel).is_file()), None)
 def load_registry(root):
     p = registry_path(root)
     if p is None:
@@ -127,19 +123,11 @@ def history_state(root, main_only=False):
         merged.add(bc)
     return merged, None
 def history_at(root, sha):
-    merged, _ = _history_titles(root, sha)
-    return merged
+    return _history_titles(root, sha)[0]
 def entry_lane(e):
-    if e.get("level") == "eval":
-        return "eval"
+    if e.get("level") == "eval": return "eval"
     on = e.get("on") or []
-    if on == ["hand"] or "hand" in on:
-        return "hand"
-    if on == ["nightly"] or "nightly" in on:
-        return "nightly"
-    if on:
-        return "ci"
-    return "ci"
+    return "hand" if "hand" in on else ("nightly" if "nightly" in on else "ci")
 def entry_systems(e, cards):
     on = e.get("on") or []
     if on:
@@ -160,20 +148,15 @@ def judged_on(root, cards, e):
     return entry_systems(e, cards)
 def run_by(card, name):
     """用例写着 `where: run:…` 的，由那条命令判；外环卡自己的不算。"""
-    for c in (card.get("cases") or []) if card.get("kind") != "outer" else []:
-        if isinstance(c, dict) and c.get("name") == name and str(c.get("where") or "").startswith("run:"):
-            return c["where"][4:]
-    return ""
+    return next((c["where"][4:] for c in ((card.get("cases") or []) if card.get("kind") != "outer" else []) if isinstance(c, dict) and c.get("name") == name and str(c.get("where") or "").startswith("run:")), "")
 def judged_here(root, cards, e, system, runner_os=None):
     on = judged_on(root, cards, e)
-    if system == "nightly" and entry_lane(e) == "ci":
-        return bool(on) and (not runner_os or runner_os in on)
-    return system in on
+    return (bool(on) and (not runner_os or runner_os in on)) if system == "nightly" and entry_lane(e) == "ci" else system in on
 def outer_due(root, cards, e, system, merged, runner_os=None):
     """到期了没有：在这儿判，而且 `by` 里的都合了。"""
     return judged_here(root, cards, e, system, runner_os) and all(x in merged for x in e.get("by") or [])
 def passed(res):
-    return isinstance(res, dict) and res.get("status") == "passed" and not SKIP_LINE_RE.search(res.get("output") or "")
+    return isinstance(res, dict) and res.get("status") == "passed" and not _skip_line(res.get("output") or "")
 def stub_says(e, stubs, merged, cards):
     """占位的那几句对不对，逐个给 (是不是错, 怎么说)。"""
     name, out = e.get("name"), []
@@ -234,7 +217,7 @@ def classify_result(res, name, commit=None, expected_commit=None, root=None, fir
     if status in ("ignored", "skipped"):
         return {"state": "blocked", "reason": "test was ignored or skipped"}
     if status == "failed":
-        if SKIP_LINE_RE.search(output):
+        if _skip_line(output):
             return {"state": "blocked", "reason": "test printed skipped"}
         assertion = res.get("assertion")
         if assertion is True:
@@ -248,7 +231,7 @@ def classify_result(res, name, commit=None, expected_commit=None, root=None, fir
             return {"state": "red", "reason": "assertion failed"}
         return {"state": "blocked", "reason": why or "no assertion failure recorded"}
     if status == "passed":
-        if SKIP_LINE_RE.search(output):
+        if _skip_line(output):
             return {"state": "blocked", "reason": "test printed skipped"}
         return {"state": "blocked", "reason": "passed"}
     return {"state": "blocked", "reason": f"unknown status {status}"}
@@ -281,7 +264,6 @@ def due_eval_entries(root, stage):
         where = str(case.get("where") or (f"test:{tests[0]}" if tests else "test:"))
         out.append((f"outer:{cid}", fn, cid, tests, where))
     return out
-
 
 def batch_real_state(root, stage, candidate, case_name):
     base = pathlib.Path(root) / "target" / "gate" / str(stage)
@@ -716,6 +698,26 @@ def _strip_code(text, keep_strings=False, drop_cfg_test=True):
     return s
 def _blanked_code(text):
     return _strip_code(text, keep_strings=False), _strip_code(text, keep_strings=True)
+def _brace_pairs(text):
+    stack, pairs = [], {}
+    for i, ch in enumerate(text):
+        if ch == "{": stack.append(i)
+        elif ch == "}" and stack: pairs[stack.pop()] = i
+    return pairs
+def _fn_body_open(text, start):
+    paren = bracket = angle = brace = 0
+    for i, ch in enumerate(text[start:], start):
+        if brace: brace += (ch == "{") - (ch == "}"); continue
+        if ch == "(": paren += 1
+        elif ch == ")": paren = max(0, paren - 1)
+        elif ch == "[": bracket += 1
+        elif ch == "]": bracket = max(0, bracket - 1)
+        elif ch == "<": angle += 1
+        elif ch == ">": angle = max(0, angle - 1)
+        elif ch == "{" and not (paren or bracket or angle): return i
+        elif ch == "{": brace = 1
+        elif ch == ";" and not (paren or bracket or angle): return -1
+    return -1
 def area_patterns(reg):
     return reg.get("areas") or {}
 def area_of(path, reg):
@@ -785,6 +787,7 @@ def _func_calls_and_marked(root, markers=None):
         for lineno, line in enumerate(code.splitlines(), 1):
             for m in re.finditer(r"\b([a-z_][A-Za-z0-9_]*)\s*\(", line):
                 name = m.group(1)
+                if re.search(r"\bfn\s+$", line[:m.start()]): continue
                 if name in imports and (m.start() == 0 or line[m.start()-1] != ":"):
                     tgt = imports[name]
                     calls.append((rel, tgt if "::" in tgt else f"{tgt}::{name}", lineno))
@@ -802,13 +805,9 @@ def _func_calls_and_marked(root, markers=None):
                 calls.append((rel, f"{mod}::{fn}", lineno))
     return calls
 def _caller_short(caller_rel):
-    parts = caller_rel.split("/")
-    tail = parts[parts.index("src") + 1:] if "src" in parts else parts
-    if tail and tail[0] == "db":
-        return "runner/db"
-    if len(tail) >= 2:
-        return f'{tail[0]}/{tail[-1].rsplit(".", 1)[0]}'
-    return tail[0].rsplit(".", 1)[0] if tail else caller_rel
+    parts = caller_rel.split("/"); tail = parts[parts.index("src") + 1:] if "src" in parts else parts
+    if tail and tail[0] == "db": return "runner/db"
+    return f'{tail[0]}/{tail[-1].rsplit(".", 1)[0]}' if len(tail) >= 2 else (tail[0].rsplit(".", 1)[0] if tail else caller_rel)
 def _seam_decls(texts):
     seams = {}
     for rel, text in texts:
@@ -821,8 +820,14 @@ def _collect_markers_from_texts(texts, seams=None):
     out = []
     for rel, text in texts:
         blank, code = _blanked_code(text)
-        fns = [(m.start(), m.group(1)) for m in re.finditer(r'\bfn\s+([A-Za-z_]\w*)\s*[<(]', blank)]
-        def enclosing(pos): return max(((p, fn) for p, fn in fns if p < pos), default=(0, ""))[1]
+        pairs = _brace_pairs(blank)
+        fns = []
+        for m in re.finditer(r'\bfn\s+([A-Za-z_]\w*)\s*[<(]', blank):
+            j = _fn_body_open(blank, m.end() - 1)
+            if j >= 0 and j in pairs: fns.append((m.start(), pairs[j], m.group(1)))
+        def enclosing(pos):
+            hit = max(((p, fn) for p, end, fn in fns if p < pos < end), default=(0, ""))[1]
+            return hit or max(((m.start(), m.group(1)) for m in re.finditer(r'\bfn\s+([A-Za-z_]\w*)\s*[<(]', blank) if m.start() < pos), default=(0, ""))[1]
         pp = pathlib.PurePosixPath(rel); stem, parent = pp.stem, pp.parent.name
         parts = rel.split("/")
         crate = parts[1] if rel.startswith("crates/") and len(parts) > 1 else ""
@@ -830,11 +835,11 @@ def _collect_markers_from_texts(texts, seams=None):
         moddirs = (set(parts[parts.index("src") + 1:-1]) if "src" in parts else set()) | {stem, parent, crate_short}
         moddirs.discard(""); moddirs.discard("src")
         modname = parent if stem == "mod" else stem
-        def rec(log, fn, pos, qualify=False, asyn=False):
+        def rec(log, fn, pos, qualify=False, asyn=False, raw=None):
             if not fn and "::" in log: fn = log.split("::")[-1]
             if qualify and "::" not in log and modname:
                 log = f"{modname}::{log}"
-            out.append({"log": log, "file": rel, "fn": fn, "mods": moddirs | {log.split("::")[0]}, "crate": crate, "async": asyn})
+            out.append({"log": log, "file": rel, "fn": fn, "raw": log if raw is None else raw, "mods": moddirs | {log.split("::")[0]}, "crate": crate, "async": asyn})
         for m in re.finditer(r'\b(mark|hit|via|via_async)!', blank):
             kind = m.group(1)
             if kind in ("via", "via_async"):
@@ -844,7 +849,7 @@ def _collect_markers_from_texts(texts, seams=None):
             q = re.match(r'\s*\(\s*"([^"]+)"', code[m.end():])
             if not q: continue
             raw = q.group(1)
-            if kind == "mark": rec(raw, enclosing(m.start()), m.start(), qualify=True)
+            if kind == "mark": rec(raw, enclosing(m.start()), m.start(), qualify=True, raw=raw)
             elif "::" not in raw and crate_short:
                 rec(f"{crate_short}::{raw}", enclosing(m.start()), m.start(), qualify=False)
             else: rec(raw, enclosing(m.start()), m.start(), qualify=True)
@@ -867,11 +872,7 @@ def _uses_target(caller_text, caller_rel, marker):
                 return True
     return False
 def _call_matches_marker(mod, fn, caller_rel, caller_text, marker):
-    if fn != marker.get("fn"):
-        return False
-    if mod not in (marker.get("mods") or set()):
-        return False
-    return _uses_target(caller_text, caller_rel, marker)
+    return fn == marker.get("fn") and mod in (marker.get("mods") or set()) and _uses_target(caller_text, caller_rel, marker)
 def _marker_called(marker, texts, calls, text_by_rel):
     for caller_rel, target, _ln in calls:
         if "::" not in target:
@@ -918,7 +919,7 @@ def marker_removed_errors(root):
     current_by_rel = dict(current_texts)
     seams = _seam_decls(current_texts)
     current_markers = _collect_markers_from_texts(current_texts, seams)
-    current_logs = {(mk["file"], mk["log"]) for mk in current_markers}
+    current_logs = {(mk["file"], mk["fn"], mk["log"]) for mk in current_markers}
     for rel in changed:
         if rel not in current_by_rel:
             continue
@@ -933,7 +934,7 @@ def marker_removed_errors(root):
                 continue
             if not re.search(rf'\bfn\s+{re.escape(fn)}\s*[<(]', cur_text):
                 continue
-            if (rel, mk.get("log")) not in current_logs:
+            if (rel, fn, mk.get("log")) not in current_logs:
                 errs.append(f'跨块的函数记号没了: {mk.get("log")} ({rel}::{fn})')
     return list(dict.fromkeys(errs))
 def compute_cross(root, reg, cards, merged):
@@ -1178,8 +1179,8 @@ def run_python_test(root, path, cls, func, system, name=None):
     out = (r.stdout or "") + (r.stderr or "")
     no_tests = (not out.strip()) or bool(re.search(r"Ran 0 tests|NO TESTS RAN|no tests ran", out, re.I))
     unittest_mode = bool(cls and re.search(rf"(?m)^class\s+{re.escape(cls)}\s*\([^)]*TestCase", text))
-    skip_out = _PY_SUM_RE.sub("", out) if unittest_mode else out
-    skipped = bool(SKIP_LINE_RE.search(skip_out)) or bool(re.search(r"skipped=[1-9]\d*", out))
+    skip_out = "\n".join(line for line in out.splitlines() if not (_py_summary(line) & {"failed", "skipped", "xfailed"})) if unittest_mode else out
+    skipped = _skip_line(skip_out) or bool(re.search(r"skipped=[1-9]\d*", out))
     if unittest_mode:
         err = r.stderr or ""
         selected_ran = bool(re.search(r"(?m)^Ran 1 test in ", err)) and bool(re.search(r"(?m)^OK\s*$", err))
@@ -1187,7 +1188,7 @@ def run_python_test(root, path, cls, func, system, name=None):
         selected_ran = bool(re.search(r"(?m)(?:^|=+\s*)[1-9]\d* passed(?:, \d+ warnings?)?(?: in |\s*$)", (r.stdout or "") + "\n"))
     ok = r.returncode == 0 and not no_tests and not skipped and selected_ran
     bad_run = re.search(r"(?m)_FailedTest|^(?:OK \((?:skipped|expected failures)=|FAILED \(unexpected successes=)", out)
-    ran = not bad_run and bool(_PY_RAN_RE.search(out))
+    ran = not bad_run and (bool(re.search(r"(?m)^Ran 1 test in ", out)) or any("failed" in _py_summary(line) for line in out.splitlines()))
     return {"name": name or func, "status": "passed" if ok else "failed" if ran else "error", "output": out}, None
 def _file_has_via_async(root, rel, target):
     if not rel:
@@ -1322,7 +1323,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
             continue
         if missing:
             got = result_now(root, tests, e, system, cards) or ({} if tests and _body_present(root, name) else None)
-            if got is not None and (got.get("status") not in ("passed", "failed") or SKIP_LINE_RE.search(got.get("output") or "")):
+            if got is not None and (got.get("status") not in ("passed", "failed") or _skip_line(got.get("output") or "")):
                 errors.append(f'"{name}" did not run')
             waiting_by_piece.setdefault(pid, []).append((name, missing))
             continue
@@ -1341,7 +1342,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
             seam_text = _read_seam_log(seam_dir, name, res) or ""
             stubs = stub_cards(output, seam_text)
             if not stubs and cr.get("state") != "red":
-                hard_bad = (res.get("assertion") is False or bool(SKIP_LINE_RE.search(output))
+                hard_bad = (res.get("assertion") is False or _skip_line(output)
                             or bool(re.search(r"error\[E\d+\]|could not compile|Compilation failed|panicked at", output)))
                 if hard_bad:
                     errors.append(f'"{name}": {cr.get("reason")}')
@@ -1360,7 +1361,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
                 errors.append(f'"{name}" is red again in block {e.get("block")} ({pid})')
             continue
         LAST_GATE_BAD.add(name)
-        if res.get("status") in ("ignored", "skipped") or SKIP_LINE_RE.search(res.get("output") or ""):
+        if res.get("status") in ("ignored", "skipped") or _skip_line(res.get("output") or ""):
             errors.append(f'"{name}" did not run (skipped)')
         else:
             errors.append(f'"{name}" did not run')
@@ -1421,8 +1422,8 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
         last_all = bool(others) and all(o in merged_known for o in others)
     for caller_rel, target in uncovered:
         target_rel = marked.get(target, "")
-        if target_rel and re.search(rf'\bmark!\s*\(\s*"{re.escape(target.split("::")[-1])}"',
-                                    dict(source_texts(root)).get(target_rel, "")):
+        if target_rel and any(m["log"] == target and m["raw"] != target
+                              for m in _collect_markers_from_texts([(target_rel, dict(source_texts(root)).get(target_rel, ""))])):
             errors.append(f'记号要写全：mark!("{target}")'); LAST_GATE_BAD.add("*"); continue
         covered = False
         target_rel_cov = target_rel
@@ -1713,7 +1714,7 @@ def _python_log_results(first_dir):
             add(m, next(g for g in m.groups() if g), "skipped", "", "")
         for m in re.finditer(r"(?ms)^test_?(\w+) \([^)\n]*\)(.*?)(?=^test_?\w+ \(|^[=-]{20,}$|\Z)", text):  # 说明文字占第二行的、中间印过东西的
             if re.search(r"\bok\s*\Z", m[2]) and not re.search(r"\.\.\. (?:FAIL|ERROR|skipped)", m[2]) and m[1] not in out:
-                add(m, m[1], "skipped" if SKIP_LINE_RE.search(m[2]) else "passed", "", "")
+                add(m, m[1], "skipped" if _skip_line(m[2]) else "passed", "", "")
         for m in re.finditer(r"(?ms)^(FAIL|ERROR): test_?(\w+)(.*?)(?=^={20,}$|^-{20,}\nRan |\Z)", text):  # unittest 的一段
             real = m[1] == "FAIL" and "AssertionError" in m[3]
             add(m, m[2], "failed", m[0][:2000], "" if real else f"unittest {m[1]}: no AssertionError")
@@ -1841,11 +1842,11 @@ def cmd_red_cmd(a, root):
     card = load_cards(root).get(a.card)
     print((card or {}).get("red_cmd") or "" if isinstance(card, dict) else "")
     return 0
-def run_tests_now(root, names, system, python_only=False):
+def run_tests_now(root, names, system, python_only=False, paths=None):
     dyn = []
     rust_names = []
     for nm in names:
-        py = python_test_for(root, nm)
+        py = python_test_for(root, nm, paths.get(nm) if isinstance(paths, dict) else paths)
         if py is not None:
             pres, why = run_python_test(root, py[0], py[1], py[2], system, name=nm)
             if pres is not None and not why:
@@ -1853,7 +1854,7 @@ def run_tests_now(root, names, system, python_only=False):
                 if out:
                     sys.stdout.write(out)
                     sys.stdout.flush()
-                dyn.append(pres)
+                dyn.append(dict(pres, file=str(py[0])))
         elif not python_only and find_test_file(root, nm):
             rust_names.append(nm)
     if rust_names:
@@ -2002,7 +2003,7 @@ def cmd_proof(a, root):
     if first_dir is None and card.get("kind") == "outer":
         names_run = [n for n, ok in case_by_all.items() if not ok]
         if names_run:
-            current_outer_tests, run_err = run_tests_now(root, names_run, "linux")
+            current_outer_tests, run_err = run_tests_now(root, names_run, "linux", paths={n: case_files(card, n) for n in names_run})
             if run_err:
                 print(run_err)
                 return 1
@@ -2109,9 +2110,9 @@ def cmd_mine(a, root):
     rp = a.results or str(root / "target/outer" / f"results-{a.on}.json")
     data, rerr = load_results(rp, root)
     if data is None and not a.results and not rerr:
-        e_names = [e["name"] for e in reg.get("outer", []) if isinstance(e, dict) and isinstance(e.get("name"), str)
-                   and a.card in (e.get("card"), *(e.get("by") or [])) and judged_here(root, cards, e, a.on, a.runner_os)]
-        dyn_tests, run_err = run_tests_now(root, e_names, a.on, a.python_only)
+        es = [e for e in reg.get("outer", []) if isinstance(e, dict) and isinstance(e.get("name"), str)
+              and a.card in (e.get("card"), *(e.get("by") or [])) and judged_here(root, cards, e, a.on, a.runner_os)]
+        dyn_tests, run_err = run_tests_now(root, [e["name"] for e in es], a.on, a.python_only, {e["name"]: case_files(cards.get(e.get("card")), e["name"]) for e in es})
         if run_err:
             print(run_err)
             return 1
