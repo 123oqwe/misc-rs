@@ -257,6 +257,10 @@ class GateAuditFixChecks(unittest.TestCase):
     def test_review_request_missing_method_or_address_is_red(self):
         mod = load_audit_tool()
         base = {"id": "s1#1", "system": "linux"}
+        missing = mod._review_item_errors(base, "x", True)
+        empty = mod._review_item_errors(dict(base, request={}), "x", True)
+        self.assertEqual(missing, empty)
+        self.assertTrue(missing)
         for req, needles in (({}, ["method", "what", "time"]),
                              ({"what": "/orders", "at_ms": 1}, ["method"]),
                              ({"method": "POST", "at_ms": 1}, ["what", "path", "url"])):

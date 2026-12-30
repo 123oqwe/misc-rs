@@ -171,7 +171,8 @@ def _review_item_errors(item, where, need_system):
     req = item.get("request")
     if "request" in item and not isinstance(req, dict):
         errs.append(f"{where}: request is not an object")
-    elif isinstance(req, dict):
+    else:
+        req = req if isinstance(req, dict) else {}
         if "method" not in req:
             errs.append(f"{where}: missing request method")
         elif not isinstance(req.get("method"), str) or not req["method"].strip():
