@@ -29,6 +29,7 @@ import argparse
 import ast
 import collections
 import hashlib
+import io
 import json
 import os
 import pathlib
@@ -37,6 +38,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import tokenize
 
 
 def is_key_card(card):
@@ -147,6 +149,7 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
     if not isinstance(patches, list) or not patches:
         return errors + ["check.json: 没有补丁"]
     case_names = {c.get("name") for c in card.get("cases", []) if isinstance(c, dict)}
+    bad_cases = lambda xs: isinstance(xs, list) and any(not isinstance(x, str) or x not in case_names for x in xs)
     seen_ids = set()
     break_locs = set()
     all_locs = []
@@ -172,8 +175,8 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
             errors.append(f"补丁 {pid}: 没有点名用例")
         else:
             for name in cases:
-                if name not in case_names:
-                    errors.append(f"补丁 {pid}: 认不得的用例 {name}")
+                if not isinstance(name, str) or name not in case_names:
+                    errors.append(f"补丁 {pid}: 用例名认不得：{name!r}")
         if not str(p.get("assertion") or "").strip():
             errors.append(f"补丁 {pid}: 没有写预期断言原文")
         if not str(p.get("patch") or "").strip():
@@ -285,18 +288,18 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
                 seen_challenge_patches.append(ch.get("patch"))
             trial_script = _is_trial_card(card) and _has_script(ch)
             if trial_script:
-                if isinstance(cases, list) and any(name not in case_names for name in cases):
+                if bad_cases(cases):
                     errors.append(f"挑战 {cid}: 用例名认不得")
             elif trial_result_entry:
-                if isinstance(cases, list) and any(name not in case_names for name in cases):
+                if bad_cases(cases):
                     errors.append(f"挑战 {cid}: 用例名认不得")
             elif kind != "mutation" or not script:
                 if not isinstance(cases, list) or not cases:
                     errors.append(f"挑战 {cid}: 没有点名用例")
-                elif any(name not in case_names for name in cases):
+                elif bad_cases(cases):
                     errors.append(f"挑战 {cid}: 用例名认不得")
             elif isinstance(cases, list) and cases:
-                if any(name not in case_names for name in cases):
+                if bad_cases(cases):
                     errors.append(f"挑战 {cid}: 用例名认不得")
         for dup in sorted({s for s in seen_scripts if seen_scripts.count(s) > 1}):
             errors.append(f"挑战 script 重复使用: {dup}")
@@ -983,6 +986,19 @@ def _has_test_declaration(rel, text):
     return False
 
 
+def _line_continuation(raw):
+    stripped = raw.rstrip(b" \t")
+    if not stripped.endswith(b"\\"):
+        return False
+    slash = len(stripped) - 1
+    try:
+        for tok in tokenize.tokenize(io.BytesIO(raw + b"\n").readline):
+            if tok.type == tokenize.COMMENT and tok.start[1] <= slash:
+                return False
+    except (tokenize.TokenError, IndentationError, SyntaxError):  # 单行切词失败按非续行处理
+        pass
+    return True
+
 def _blank_py(text):
     try:
         tree = ast.parse(text.decode("utf-8"))
@@ -998,8 +1014,8 @@ def _blank_py(text):
         idx = start - 1
         if not 0 <= idx < len(lines): continue
         prev = lines[idx - 1].rstrip(b"\r\n") if idx else b""
-        if idx and first.lineno - 1 == idx and prev.endswith(b"\\") and not prev.lstrip().startswith(b"#"):
-            base = prev[:-1].rstrip(b" \t")
+        if idx and first.lineno - 1 == idx and _line_continuation(lines[idx - 1].rstrip(b"\r\n")):
+            base = prev.rstrip(b" \t")[:-1].rstrip(b" \t")
             lines[idx - 1] = base + b" " + _BLANK_RAISE.strip() + b"; \\" + lines[idx - 1][len(prev):]
             continue
         edits.setdefault(idx, set()).add(
