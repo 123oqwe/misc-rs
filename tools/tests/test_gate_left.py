@@ -71,6 +71,7 @@ class Issue474Checks(unittest.TestCase):
         self.assertTrue(plan._prog_matches("foo.T", "tests/scenarios/foo.py"))
         self.assertTrue(plan._prog_matches("foo.T.test_x", "tests/scenarios/foo.py"))
         self.assertTrue(plan._prog_matches("tests/scenarios/foo.py", "tests/scenarios/foo.py"))
+        self.assertTrue(plan._prog_matches("consumer::browser", "tests/consumer/tests/browser/walk.rs"))
         g = __import__("runpy").run_path(str(TOOLS / "gate.py"))
         entries = [("tests/scenarios/bar.py", "test_x", "pass")]
         self.assertIsNone(g["_entries_state"](entries, "test_x", ["tests/scenarios/foo.py"]))
@@ -160,6 +161,16 @@ class Issue474Checks(unittest.TestCase):
             "tests/test_x.py::test_x[one] PASSED\n"
             "tests/test_x.py::test_x[two] FAILED\n")
         self.assertEqual(g["_entries_state"](entries, "test_x", ["tests/test_x.py"]), "fail")
+        for bad_param in ("left::right", "one two", "a/b", "[inner]", "a]b"):
+            with self.subTest(param=bad_param):
+                _s, entries = g["_parse_test_log_entries"](
+                    "tests/test_x.py::test_x[ok] PASSED\n"
+                    f"tests/test_x.py::test_x[{bad_param}] FAILED\n")
+                self.assertEqual(g["_entries_state"](entries, "test_x", ["tests/test_x.py"]), "fail")
+        _s, entries = g["_parse_test_log_entries"](
+            "tests/test_x.py::test_x[ok] PASSED\n"
+            "FAILED tests/test_x.py::test_x[a b/c] - AssertionError: boom\n")
+        self.assertEqual(g["_entries_state"](entries, "test_x", ["tests/test_x.py"]), "fail")
         self.assertEqual(g["_entries_state"]([("x.py", "test_y[a]", "pass"), ("x.py", "test_y[b]", "pass")],
                                              "test_y", ["x.py"]), "pass")
 
@@ -188,6 +199,10 @@ class Issue474Checks(unittest.TestCase):
                     and lines[i].strip()), len(lines))
         block = "\n".join(lines[start:end])
         self.assertIn("issues: read", block)
+        cheap = "\n".join(lines[lines.index("  batch-cheap:"):lines.index("  batch:")])
+        self.assertIn('name: "gate-${{ inputs.batch }}-step4-nightly"', cheap)
+        self.assertIn('pattern: "gate-${{ inputs.batch }}-audit-*"', cheap)
+        self.assertIn('path: "target/audit/${{ inputs.batch }}"', cheap)
 
 
 class Issue476Item5Checks(unittest.TestCase):
@@ -252,6 +267,8 @@ class Issue472Checks(unittest.TestCase):
         ]}
 
         def fake(r, repo, ep, timeout=60):
+            if ep == "commits/main":
+                return {"sha": main}, ""
             if ep.startswith("actions/workflows/nightly.yml/runs"):
                 return runs, ""
             if "/artifacts" in ep:
@@ -284,6 +301,55 @@ class Issue472Checks(unittest.TestCase):
                         self.assertEqual(errors, [], errors)
                     else:
                         self.assertTrue(any("9003" in e for e in errors), errors)
+        finally:
+            mod._gh_json = orig
+
+    def test_batch_b_uses_remote_main_head_not_local_refs(self):
+        mod = load_audit_tool()
+        orig = mod._gh_json
+        try:
+            for mode in ("stale", "absent"):
+                with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                    root, cand, main = self._repo(tmp)
+                    if mode == "stale":
+                        subprocess.run(["git", "update-ref", "refs/remotes/origin/main", cand],
+                                       cwd=root, check=True, capture_output=True)
+                    else:
+                        subprocess.run(["git", "update-ref", "-d", "refs/remotes/origin/main"],
+                                       cwd=root, check=True, capture_output=True)
+                        subprocess.run(["git", "checkout", "--detach", cand], cwd=root,
+                                       check=True, capture_output=True)
+                        subprocess.run(["git", "update-ref", "-d", "refs/heads/main"], cwd=root,
+                                       check=True, capture_output=True)
+                    seen = []
+                    self._fake(mod, root, cand, main, True)
+                    fake = mod._gh_json
+                    def recording(r, repo, ep, timeout=60):
+                        seen.append(ep)
+                        return fake(r, repo, ep, timeout)
+                    mod._gh_json = recording
+                    doc, err = mod.build_nightly(root, "B", cand, cand, "o/r")
+                    self.assertEqual(err, "", err)
+                    self.assertIn("commits/main", seen)
+                    self.assertIn(9003, {r["run"] for r in doc["runs"]})
+        finally:
+            mod._gh_json = orig
+
+    def test_batch_b_main_query_and_missing_local_fail(self):
+        mod = load_audit_tool()
+        orig = mod._gh_json
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                root, cand, main = self._repo(tmp)
+                self._fake(mod, root, cand, main, True)
+                mod._gh_json = lambda r, repo, ep, timeout=60: (None, "gh down") if ep == "commits/main" else (None, "boom")
+                doc, err = mod.build_nightly(root, "B", cand, cand, "o/r")
+                self.assertIsNone(doc)
+                self.assertIn("main", err)
+                mod._gh_json = lambda r, repo, ep, timeout=60: ({"sha": "d" * 40}, "") if ep == "commits/main" else (None, "boom")
+                doc, err = mod.build_nightly(root, "B", cand, cand, "o/r")
+                self.assertIsNone(doc)
+                self.assertIn("main", err)
         finally:
             mod._gh_json = orig
 

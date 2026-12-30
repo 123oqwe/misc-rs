@@ -412,6 +412,8 @@ jobs:
         with: { pattern: "gate-${{ inputs.batch }}-step1-*", path: "target/gate/${{ inputs.batch }}", merge-multiple: true, if-no-files-found: warn }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { pattern: "gate-${{ inputs.batch }}-audit-*", path: "target/audit/${{ inputs.batch }}", merge-multiple: true, if-no-files-found: warn }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: "gate-${{ inputs.batch }}-step4-nightly", path: "target/gate/${{ inputs.batch }}", if-no-files-found: warn }
       - name: step 2 extension drill
         if: always()
         env:
