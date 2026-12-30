@@ -1,10 +1,10 @@
 diff --git a/tools/outer.py b/tools/outer.py
-index 32128bee..19c03ac5 100644
+index f1c1fdf5..eb8cb8ef 100644
 --- a/tools/outer.py
 +++ b/tools/outer.py
-@@ -1241,7 +1241,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
+@@ -1304,7 +1304,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
              continue
-         res = result_now(root, tests, e, system)
+         res = result_now(root, tests, e, system, cards)
          if res is None:
 -            errors.append(f'no results yet: "{name}" did not run' if data is None else f'no test named "{name}"')
 +            errors.append(f'no results yet: "{name}" did not run' if data is None else f'missing test "{name}"')
