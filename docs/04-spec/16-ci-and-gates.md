@@ -495,7 +495,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TASK: ${{ steps.card.outputs.id }}
           BASE_REF: ${{ github.base_ref }}
-          GH_TOKEN: ${{ github.token }}
         run: python3 -I tools/check_paths.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD
       # 没有卡号的 PR 不许改 crates/（issue #320）：看改了什么文件，不按分支名前缀做白名单。
       - name: check_paths.py (no card)
@@ -503,7 +502,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BASE_REF: ${{ github.base_ref }}
-          GH_TOKEN: ${{ github.token }}
         run: python3 -I tools/check_paths.py --no-card --base "origin/$BASE_REF" --head HEAD
       - name: check_tdd.py
         if: steps.card.outputs.id != ''
