@@ -1195,7 +1195,8 @@ def _helper_more_state(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, 
     near_old, near_new, direct = (_helper_near(ob, mods_old, noise),
                                   _helper_near(nb, mods_new, noise),
                                   _helper_near(ob, mods_old, noise, scaffold))
-    tests = {t: [t] if t in near_new else sorted(x for x in near_new if x[1] == t[1])
+    tests = {t: [t] if t in near_new else sorted(
+                 x for x in near_new if x[1] == t[1] and x not in near_old)
              for t in near_old}
     users = {(mods_old[n][0], name): set() for name, segs in ob.items() for n, _, _ in segs}
     for t, seen in near_old.items():
@@ -1359,7 +1360,9 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
             return seen - {t}
         return {t: reach(t) for t in tests}
     near_old, near_new, direct = near(ob, mods_old), near(nb, mods_new), near(ob, mods_old, scaffold)
-    tests = {t: t if t in near_new else next((x for x in near_new if x[1] == t[1]), None) for t in near_old}  # 搬了家的测试按名字认
+    tests = {t: t if t in near_new else next(
+        (x for x in near_new if x[1] == t[1] and x not in near_old), None)
+        for t in near_old}  # 搬了家的测试按名字认
     users = {(mods_old[n][0], name): set() for name, segs in ob.items() for n, _, _ in segs}
     for t, seen in near_old.items():
         for f in seen if t[1] not in allow_funcs else ():
@@ -1882,14 +1885,23 @@ def _external_mod_issues(before, after):
     def decls(text):
         lines = _no_block_comments(text).splitlines()
         mods = _module_paths(lines)
+        spans = _attr_spans(lines)
         out = collections.Counter()
         for n, line in enumerate(lines):
             m = re.match(r"\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(r#)?(\w+)\s*;", line)
             if not m:
                 continue
             attrs, j = [], n - 1
-            while j >= 0 and lines[j].strip().startswith("#["):
-                attrs.append(lines[j]); j -= 1
+            while j >= 0:
+                s = lines[j].strip()
+                if not s or s.startswith("//"):
+                    j -= 1
+                    continue
+                if j not in spans:
+                    break
+                start, text, _end = spans[j]
+                attrs.append(text)
+                j = start - 1
             pm = re.search(r'\bpath\s*=\s*("(?:\\.|[^"\\])*")', "\n".join(reversed(attrs)))
             name = (m.group(1) or "") + m.group(2)
             out[(mods[n][0], pm.group(1) if pm else "", name)] += 1
@@ -1901,6 +1913,9 @@ def _external_mod_issues(before, after):
 
 def _macro_norm(t):
     out, i, n = [], 0, len(t)
+    joinable = {"::", "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "..",
+                "->", "=>", "+=", "-=", "*=", "/=", "%=", "^=", "&=", "|=",
+                "//", "/*", ".="}
     while i < n:
         c = t[i]
         if c.isspace():
@@ -1909,8 +1924,11 @@ def _macro_norm(t):
                 j += 1
             prev = out[-1][-1] if out else ""
             nxt = t[j] if j < n else ""
-            if prev and nxt and bool(re.match(r"\w", prev)) == bool(re.match(r"\w", nxt)):
-                out.append(" ")
+            if prev and nxt:
+                word = bool(re.match(r"\w", prev))
+                if ((word and bool(re.match(r"\w", nxt)))
+                        or (word and nxt in "\"\'#") or prev + nxt in joinable):
+                    out.append(" ")
             i = j
             continue
         if c in "\"'" or (c == "r" and i + 1 < n and t[i + 1] in "\"#") or (
