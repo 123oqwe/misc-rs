@@ -22,17 +22,20 @@ def pytest_outcome_state(rest):
     words = re.findall(r"(?<=\s)(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)(?=\s|$)", rest)
     if not words:
         return None
-    worst = max(words, key=lambda w: _PYTEST_RANK[w])
-    rem = re.sub(r"(?<=\s)(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)(?=\s|$)", " ", rest)
-    prev = None
-    while rem != prev:
-        prev = rem
-        rem = re.sub(r"\([^()]*\)", " ", rem)
-        rem = re.sub(r"\[[^\[\]]*\]", " ", rem)
-        rem = re.sub(r"\bin\s+\d+(?:\.\d+)?s\b", " ", rem)
-        rem = re.sub(r"\b\d+(?:\.\d+)?s\b", " ", rem)
-    if rem.strip() and not rest.lstrip().startswith(("[" , "FAILED")):
-        return None
+    top, depth, i = [], 0, 0
+    while i < len(rest):
+        c = rest[i]
+        if c in "([{":
+            depth += 1; i += 1; continue
+        if c in ")]}":
+            depth = max(0, depth - 1); i += 1; continue
+        if depth == 0:
+            m = re.match(r"(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)(?=\s|$|[^A-Za-z0-9_])", rest[i:])
+            if m:
+                top.append(m.group(1)); i += m.end(); continue
+        i += 1
+    chosen = top if len(top) == 1 else words
+    worst = max(chosen, key=lambda w: _PYTEST_RANK[w])
     return _PYTEST_WORDS[worst]
 
 def _parse_test_log_entries(text):

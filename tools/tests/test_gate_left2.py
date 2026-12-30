@@ -86,5 +86,20 @@ class ProgMatchesLeft2Checks(unittest.TestCase):
         self.assertTrue(m("x.py", "tests/scenarios/x.py"))
 
 
+class PytestOutcomeLeft2Checks(unittest.TestCase):
+    def test_result_word_and_unbalanced_skip_reason(self):
+        mod = load_tool_module("gate_steps1")
+        cases = [
+            ("tests/a.py::test_x[a FAILED b] PASSED\n", "test_x", "pass"),
+            ("tests/a.py::test_x XFAIL (known FAILED case)\n", "test_x", "pass"),
+            ("tests/a.py::test_x SKIPPED (known ) issue)\n", "test_x", "skipped"),
+            ("tests/a.py::test_x XFAIL (known ) issue)\n", "test_x", "pass"),
+        ]
+        for text, name, state in cases:
+            status, entries = mod._parse_test_log_entries(text)
+            self.assertEqual(status.get(name), state, (text, entries))
+            self.assertFalse(any(n == "__unrecognized__" for _, n, _ in entries), entries)
+
+
 if __name__ == "__main__":
     unittest.main()
