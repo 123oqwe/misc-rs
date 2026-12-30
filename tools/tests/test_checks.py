@@ -12417,6 +12417,29 @@ class Fix426Checks(unittest.TestCase):
         self.assertEqual(b["_trial_challenge_errors"](
             manifest, trusted, "trial log\n", card_id="P1-X77"), [])
 
+    def test_script_continuation_still_counts_as_test_runner(self):
+        b = break_module()
+        script = "cargo \\\ntest --test old\n"
+        self.assertFalse(b["_script_new_tests_ok"](script, [], {}, ".", "c", "h"))
+
+    def test_trial_manifest_extra_challenge_catches_red(self):
+        b = break_module()
+        trusted = [{"kind": "hidden", "when": "pr", "catches": "x"}]
+        manifest = {"card": "P1-X77", "challenges": [
+            {"id": "h", "when": "pr", "catches": "x"},
+            {"id": "extra", "when": "pr", "catches": "z"}]}
+        errors = b["_trial_challenge_errors"](
+            manifest, trusted, "RESULT challenge_h ok\nRESULT challenge_extra ok\n",
+            card_id="P1-X77")
+        self.assertTrue(any("catches 与登记表对不上" in e for e in errors), errors)
+        manifest["challenges"] = [
+            {"id": "h", "when": "pr", "catches": "x"},
+            {"id": "dup", "when": "pr", "catches": "x"}]
+        errors = b["_trial_challenge_errors"](
+            manifest, trusted, "RESULT challenge_h ok\nRESULT challenge_dup ok\n",
+            card_id="P1-X77")
+        self.assertIn("PR 挑战没有交齐或多出", errors)
+
     def test_mixed_trial_case_entry_in_check_json_is_allowed(self):
         b = break_module()
         card = {"id": "P1-X77", "title": "x", "kind": "tests",
