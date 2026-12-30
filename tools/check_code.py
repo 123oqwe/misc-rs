@@ -62,6 +62,212 @@ def _changed(root, base, head):
     return use_base, {p: v for p, v in files.items() if v}, removed
 
 
+def _shell_sub_end(line, start):
+    depth, i, quote = 1, start, None
+    while i < len(line):
+        c = line[i]
+        if quote:
+            if c == "\\" and quote in ('"', '`') and i + 1 < len(line):
+                i += 2
+                continue
+            if c == quote:
+                quote = None
+            i += 1
+            continue
+        if c == "\\" and i + 1 < len(line):
+            i += 2
+            continue
+        if c in ("'", '"', '`'):
+            quote = c
+            i += 1
+            continue
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return len(line)
+
+
+def _shell_sleep_arg(line, i, stop):
+    while True:
+        while i < stop and line[i] in " \t":
+            i += 1
+        if line.startswith("--", i):
+            i += 2
+            continue
+        if i < stop and line[i] in "<>":
+            while i < stop and line[i] in "<>":
+                i += 1
+            while i < stop and line[i] in " \t":
+                i += 1
+            while i < stop and line[i] not in " \t\r\n;&|(){}<>!":
+                i += 1
+            continue
+        break
+    if i < stop and (line[i] == "`" or line.startswith("$(", i)):
+        return True
+    if i < stop and line[i] == "(":
+        i += 1
+        while i < stop and line[i] in " \t":
+            i += 1
+    if i >= stop:
+        return False
+    if line[i] in "0123456789.$":
+        return True
+    if line[i] in ("'", '"'):
+        quote = line[i]
+        j = line.find(quote, i + 1, stop)
+        if j < 0:
+            return False
+        k = i + 1
+        while k < j and line[k] in " \t":
+            k += 1
+        return k < j and line[k] in "0123456789.$"
+    return False
+
+
+def _cmd_is_sleep(word):
+    return word.rsplit("/", 1)[-1] == "sleep"
+
+
+# 只管照平常写法写的 sleep：引号外的 sleep <时长>，带常见前缀、重定向、
+# 命令替换的也算。故意拐弯的写法（把名字拆开、用变量拼、eval）不管，靠看代码的人。
+# 长：shell 词法扫描器，处理引号、命令替换与前缀包装
+def _shell_has_sleep(line):
+    exempt = ("echo", "printf", "grep", "sed", "awk", "cat")
+
+    # 长：shell 扫描主循环
+    def scan(start, stop):
+        i = start
+        cmd = wrapper = None
+        skip_next = timeout_dur = False
+
+        def accept(word, pos):
+            nonlocal cmd, wrapper, skip_next, timeout_dur
+            if cmd is None:
+                if wrapper == "timeout":
+                    if word.startswith("-"):
+                        if word in ("-s", "-k", "--signal", "--kill-after"):
+                            skip_next = True
+                        return False
+                    if skip_next:
+                        skip_next = False
+                        return False
+                    if timeout_dur:
+                        timeout_dur = False
+                        wrapper = None
+                        return False
+                if wrapper == "env" and (word.startswith("-") or re.match(r"^[A-Za-z_]\w*=", word)):
+                    return False
+                if word in ("env", "time", "nohup", "timeout"):
+                    wrapper = word
+                    if word == "timeout":
+                        timeout_dur = True
+                    return False
+                if word in ("do", "then", "else", "if", "elif", "while", "until", "case", "esac", "in"):
+                    return False
+                if wrapper:
+                    wrapper = None
+                if re.match(r"^[A-Za-z_]\w*=", word) or word.startswith("-"):
+                    return False
+                cmd = word
+            if _cmd_is_sleep(word) and cmd not in exempt and _shell_sleep_arg(line, pos, stop):
+                return True
+            return False
+
+        while i < stop:
+            c = line[i]
+            if c == "#":
+                break
+            if c == "\\":
+                i += 2
+                continue
+            if c == "'":
+                j = line.find("'", i + 1, stop)
+                if j < 0:
+                    j = stop
+                elif cmd is None and accept(line[i + 1:j], j + 1):
+                    return True
+                i = j + 1
+                continue
+            if c == '"':
+                i += 1
+                content = []
+                while i < stop:
+                    d = line[i]
+                    if d == "\\":
+                        if i + 1 < stop:
+                            content.append(line[i + 1])
+                        i += 2
+                        continue
+                    if d == '"':
+                        i += 1
+                        break
+                    if d == "`":
+                        j = line.find("`", i + 1, stop)
+                        if j < 0:
+                            i = stop
+                        else:
+                            if scan(i + 1, j):
+                                return True
+                            i = j + 1
+                        continue
+                    if line.startswith("$(", i):
+                        j = min(_shell_sub_end(line, i + 2), stop)
+                        inner_end = j - 1 if line[j - 1:j] == ")" else j
+                        if scan(i + 2, inner_end):
+                            return True
+                        i = j
+                        continue
+                    content.append(d)
+                    i += 1
+                if cmd is None and content and accept("".join(content).strip(), i):
+                    return True
+                continue
+            if c == "`":
+                j = line.find("`", i + 1, stop)
+                if j < 0:
+                    i += 1
+                    continue
+                if scan(i + 1, j):
+                    return True
+                i = j + 1
+                continue
+            if line.startswith("$(", i):
+                j = min(_shell_sub_end(line, i + 2), stop)
+                inner_end = j - 1 if line[j - 1:j] == ")" else j
+                if scan(i + 2, inner_end):
+                    return True
+                i = j
+                continue
+            if c in ";&|(){}":
+                cmd = wrapper = None
+                skip_next = timeout_dur = False
+                i += 1
+                continue
+            if c in " \t\r\n<>":
+                i += 1
+                continue
+            start_word = i
+            while i < stop and line[i] not in " \t\r\n;&|(){}<!\"'`":
+                if line[i] == "\\":
+                    i += 2
+                    continue
+                i += 1
+            word = line[start_word:i]
+            if not word:
+                i += 1
+                continue
+            if accept(word, i):
+                return True
+        return False
+
+    return scan(0, len(line))
+
+
 def _strip_code(line, lang):
     out = []
     quote = None
@@ -226,46 +432,6 @@ def _py_functions(src):
                 walk(n.body, cls)
     walk(tree.body, None)
     return out
-
-def _rust_functions(lines):
-    funcs = {}
-    i = 0
-    pat = re.compile(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>(]*>)?\s*\(")
-    while i < len(lines):
-        code = _strip_code(lines[i], "rs")
-        m = pat.search(code)
-        if not m:
-            i += 1
-            continue
-        name = m.group(1)
-        j, started, depth = i, False, 0
-        found = False
-        while j < len(lines):
-            c = _strip_code(lines[j], "rs")
-            start = m.end() if j == i else 0
-            for ch in c[start:]:
-                if ch == "{" and not started:
-                    started = True
-                    depth = 1
-                elif started and ch == "{":
-                    depth += 1
-                elif started and ch == "}":
-                    depth -= 1
-                    if depth == 0:
-                        funcs.setdefault(name, []).append((i, j, j - i + 1))
-                        i = j
-                        found = True
-                        break
-                elif ch == ";" and not started:
-                    break
-            if found:
-                break
-            if not started and c.rstrip().endswith(";"):
-                break
-            j += 1
-        i += 1
-    return funcs
-
 
 def _rust_test_lines(lines):
     marks = set()
@@ -448,8 +614,12 @@ def _rule_test_sleep(root, mb, head, files):
         lines = (_show(root, head, path) or "").splitlines()
         code_lines = _strip_lines(lines, lang)
         for line_no, line in added:
-            code = code_lines[line_no - 1] if line_no - 1 < len(code_lines) else _strip_code(line, lang)
-            if not re.search(r"\bsleep\s*\(", code):
+            if lang == "sh":
+                is_sleep = _shell_has_sleep(line)
+            else:
+                code = code_lines[line_no - 1] if line_no - 1 < len(code_lines) else _strip_code(line, lang)
+                is_sleep = re.search(r"\bsleep\s*\(", code)
+            if not is_sleep:
                 continue
             prev = lines[line_no - 2] if line_no > 1 else ""
             if "等：" in _comment_text(prev, lang) or "等：" in _comment_text(line, lang):
