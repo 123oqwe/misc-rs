@@ -626,50 +626,7 @@ def _stage_result_errors(root, stage):
         for msg in errors_by_step[step]:
             ordered.append(f"step {step}: {msg}")
     return ordered, candidate, pkg, crit, due_lines, pending_lines, not_due_lines, real_line, loaded, stage_dir
-def stage_report(root, stage):
-    root = pathlib.Path(root)
-    errors, candidate, pkg, crit, due_lines, pending_lines, not_due_lines, real_line, loaded, stage_dir = _stage_result_errors(root, stage)
-    if errors:
-        return errors, None
-    lines = [ "Result: pass", f"Commit: {candidate}", f"Candidate: {candidate}", f"Batch: {stage}", f"Package: {pkg}", f"Criteria: {crit}", ]
-    for step in range(1, 11):
-        parts = []
-        if step == 1:
-            names = ["linux.json", "macos.json", "windows.json"]
-        elif step in STAGE_FILES:
-            names = list(STAGE_FILES[step])
-            if step == 3 and _due(stage, "2A"):
-                names.append("daily.json")
-        elif step == 8:
-            names = []
-        elif step == 9:
-            names = [f"finish-{stage}.json", "judge-all.json"]
-            if (stage_dir / "jobs.json").is_file():
-                names.append("jobs.json")
-        elif step == 10:
-            names = []
-        else:
-            names = []
-        for name in names:
-            path = stage_dir / name
-            if not path.is_file() and name not in loaded:
-                continue
-            doc, _ = loaded.get(name, _load_result(path))
-            run = ""
-            art = ""
-            if isinstance(doc, dict):
-                run = str(doc.get("run") or doc.get("run_id") or "")
-                if run:
-                    run = f" run {run}"
-                if doc.get("artifact"):
-                    art = f" artifact {doc.get('artifact')}"
-            parts.append(f"{name}{run}{art}")
-        if step in (8, 10):
-            reviews = sorted((root / "docs" / "gates").glob(f"{stage}-review-*.md"))
-            for p in reviews:
-                parts.append(str(p.relative_to(root)))
-        if parts:
-            lines.append(f"step {step}: " + "; ".join(parts))
+def _stage_report_tail(lines, root, stage, stage_dir, candidate, pkg, crit, due_lines, pending_lines, not_due_lines, real_line, loaded):
     lines.append(real_line)
     ga = _audit_mod()
     if ga:
@@ -730,6 +687,54 @@ def stage_report(root, stage):
         for sid, status in scenes.items():
             if isinstance(status, dict) and str(status.get("status") or "").strip().lower() in ("not run", "not_run"):
                 add_not_run(str(sid), status.get("authorized", False), status.get("disclosed", False))
+    return lines
+
+
+def stage_report(root, stage):
+    root = pathlib.Path(root)
+    errors, candidate, pkg, crit, due_lines, pending_lines, not_due_lines, real_line, loaded, stage_dir = _stage_result_errors(root, stage)
+    if errors:
+        return errors, None
+    lines = [ "Result: pass", f"Commit: {candidate}", f"Candidate: {candidate}", f"Batch: {stage}", f"Package: {pkg}", f"Criteria: {crit}", ]
+    for step in range(1, 11):
+        parts = []
+        if step == 1:
+            names = ["linux.json", "macos.json", "windows.json"]
+        elif step in STAGE_FILES:
+            names = list(STAGE_FILES[step])
+            if step == 3 and _due(stage, "2A"):
+                names.append("daily.json")
+        elif step == 8:
+            names = []
+        elif step == 9:
+            names = [f"finish-{stage}.json", "judge-all.json"]
+            if (stage_dir / "jobs.json").is_file():
+                names.append("jobs.json")
+        elif step == 10:
+            names = []
+        else:
+            names = []
+        for name in names:
+            path = stage_dir / name
+            if not path.is_file() and name not in loaded:
+                continue
+            doc, _ = loaded.get(name, _load_result(path))
+            run = ""
+            art = ""
+            if isinstance(doc, dict):
+                run = str(doc.get("run") or doc.get("run_id") or "")
+                if run:
+                    run = f" run {run}"
+                if doc.get("artifact"):
+                    art = f" artifact {doc.get('artifact')}"
+            parts.append(f"{name}{run}{art}")
+        if step in (8, 10):
+            reviews = sorted((root / "docs" / "gates").glob(f"{stage}-review-*.md"))
+            for p in reviews:
+                parts.append(str(p.relative_to(root)))
+        if parts:
+            lines.append(f"step {step}: " + "; ".join(parts))
+    lines = _stage_report_tail(lines, root, stage, stage_dir, candidate, pkg, crit, due_lines, pending_lines, not_due_lines, real_line, loaded)
     out = root / "docs" / "gates" / f"{stage}.md"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")
