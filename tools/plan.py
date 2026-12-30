@@ -180,7 +180,15 @@ def load_batch0(root, errors=None):
         data = json.loads(p.read_text(encoding="utf-8"))
         if not isinstance(data, dict) or not isinstance(data.get("tasks"), list):
             raise ValueError("top level needs an object with a tasks array")
-        return {t["id"]: dict(t) for t in data.get("tasks", []) if isinstance(t, dict) and "id" in t}
+        out = {}
+        for n, t in enumerate(data.get("tasks", []), 1):
+            if not isinstance(t, dict) or "id" not in t:
+                continue
+            c = dict(t)
+            c["_where"] = f"{p.name} 第 {n} 张"
+            key = t["id"] if isinstance(t["id"], str) else f"__bad_id_{n}__"
+            out[key] = c
+        return out
     except (OSError, ValueError, KeyError, TypeError) as e:
         if errors is not None:
             errors.append(f"batch0-cards.json: cannot read authoritative cards: {e}")
@@ -228,7 +236,9 @@ def blocks_scope_errors(root, cards):
             errors.append(f"{name}: no case named {name} on {cid}")
             continue
         by_card.setdefault(cid, set()).add(name)
-        if o.get("given") != _strip_where_prefix(case.get("given")) or \
+        gv = case.get("given")
+        gv = _strip_where_prefix(gv) if isinstance(gv, str) else gv
+        if o.get("given") != gv or \
                 o.get("when") != case.get("when") or o.get("then") != case.get("then"):
             errors.append(f"{name}: given, when and then must match the {cid} case word for word")
     for cid, card in cards.items():
@@ -572,7 +582,7 @@ def p15_basic_errors(p15_cards, old_phase, errors, infos=None):
     all_cards = {}
     for c in p15_cards:
         i = c.get("id")
-        name = i if isinstance(i, str) else c.get("_where", "?")
+        name = i if isinstance(i, str) and i.strip() else c.get("_where", "?")
         for k, ty in P15_MUST.items():
             if k not in c:
                 errors.append(f"{name}: missing field {k}")
@@ -975,7 +985,11 @@ def p15_custom_errors(P, cards, deps, infos):
                 existing_testers[p].append(i)
     for p, ids in sorted(existing_testers.items()):
         if len(ids) > 1:
-            errors.append(f"tests 重名：{p} 出现在 {', '.join(sorted(ids))}")
+            uniq = sorted(set(ids))
+            if len(uniq) == 1:
+                errors.append(f"tests 重名：{p} 在 {uniq[0]} 这张卡里写了两遍")
+            else:
+                errors.append(f"tests 重名：{p} 出现在 {', '.join(uniq)}")
     return errors
 
 
@@ -1967,10 +1981,11 @@ class Plan:
             self.p15_cards, self.p15_all, self.p15_deps = {}, {}, {}
             return
         self.cards = {t["id"]: t for _, t in sorted(cards, key=lambda c: c[1]["id"])}
-        self._p15_ids = {c["id"] for c in self.p15_raw if isinstance(c.get("id"), str)} | set(self.batch0)
+        self._p15_ids = {c["id"] for c in self.p15_raw if isinstance(c.get("id"), str)} | \
+            {c["id"] for c in self.batch0.values() if isinstance(c.get("id"), str)}
         self.p15_all = {c["id"]: c for c in self.p15_raw if isinstance(c.get("id"), str)}
         if self.has_batch0 and self.p15_all:
-            self.p15_all.update(self.batch0)
+            self.p15_all.update({k: v for k, v in self.batch0.items() if isinstance(v.get("id"), str)})
         self.globs = [(glob_re(e["glob"]), e["by"]) for e in self.frozen]
         self.creates = [(glob_re(g), i) for i, t in self.cards.items() for g in t.get("creates", [])]
         self.check_files()
@@ -1995,7 +2010,7 @@ class Plan:
         self.p15_cards = {c["id"]: c for c in self.p15_raw if isinstance(c.get("id"), str)}
         self.p15_all = dict(self.p15_cards)
         if self.has_batch0 and self.p15_all:
-            self.p15_all.update(self.batch0)
+            self.p15_all.update({k: v for k, v in self.batch0.items() if isinstance(v.get("id"), str)})
         self.p15_deps = {}
         self.p15_behind = {}
         if self.p15_raw or self.batch0:
@@ -2003,7 +2018,11 @@ class Plan:
             p15_basic_errors(self.p15_raw + list(self.batch0.values()), old_phase, self.errors)
             self.p15_basic_errors = self.errors[before_p15:]
             try:
-                reg = load_blocks(self.root) or {}
+                reg = load_blocks(self.root)
+                if isinstance(reg, dict) and reg.get("_error"):
+                    self.errors.append(reg["_error"])
+                    reg = {}
+                reg = reg or {}
                 self.p15_deps = p15_deps(self.p15_all, outer_entries=(reg.get("outer") or []))
                 self.p15_deps = registry_body_deps(self.root, self.p15_all, self.p15_deps)
                 self.p15_behind = p15_behind(self.p15_all, self.p15_deps)
@@ -2073,9 +2092,14 @@ class Plan:
         def fixture_hit(path):
             return any(path == f or path.startswith(f.rstrip("/") + "/") for f in p15_fixtures)
         p15_tests = set(p15_testers)
-        for p, ids in sorted(p15_testers.items()):
-            if len(ids) > 1 and not p.endswith("/main.rs") and "/common/" not in p:
-                err(f"tests 重名：{p} 出现在 {', '.join(sorted(ids))}")
+        for p in sorted(p for p in p15_testers if p not in self.files):
+            if len(p15_testers[p]) > 1 and not p.endswith("/main.rs") and "/common/" not in p:
+                if any(rx.fullmatch(p) for rx, i in self.creates if i.startswith("P15-G")):
+                    uniq = sorted(set(p15_testers[p]))
+                    if len(uniq) == 1:
+                        err(f"tests 重名：{p} 在 {uniq[0]} 这张卡里写了两遍")
+                    else:
+                        err(f"tests 重名：{p} 出现在 {', '.join(uniq)}")
         p15_skeleton_files = [rx for rx, i in self.creates if i.startswith("P15-G")]
         for p in sorted(self.files | self.owners.keys() | self.testers.keys() | p15_owners.keys() | p15_tests):
             own_set = set(self.owners.get(p, [])) | set(p15_owners.get(p, []))
@@ -2358,20 +2382,20 @@ def _creates_match_infos(P, cards, infos):
 def cmd_check(P, a):
     errors = list(P.errors)
     infos = []
-    basic_bad = bool(getattr(P, "p15_basic_errors", []))
-    if P.p15_all and P.errors and not basic_bad:
+    safe = True
+    if P.p15_all and P.errors:
         safe = all(isinstance(c.get("cases"), list)
                    and all(isinstance(x, dict) and isinstance(x.get("name"), str) for x in c["cases"])
                    and all(isinstance(c.get(k), list) and all(isinstance(v, str) for v in c[k])
                            for k in ("owns", "edits", "tests", "after"))
                    and all(isinstance(c.get(k, []), list) and all(isinstance(v, str) for v in c.get(k, []))
-                           for k in ("creates", "fixtures"))
+                           for k in ("by", "creates", "fixtures"))
                    and isinstance(c.get("because", {}), dict)
                    and all(isinstance(v, str) for v in (c.get("because") or {}).values())
                    for c in P.p15_all.values())
         if safe:
             errors += p15_how_errors(P, P.p15_all, P.p15_deps or {})
-    if load_blocks(P.root) is not None and not basic_bad:
+    if load_blocks(P.root) is not None and (not P.errors or safe):
         errors += blocks_errors(P.root, P.p15_all or {}, P.p15_deps or {})
         if P.p15_all:
             errors += blocks_scope_errors(P.root, P.p15_all or {})

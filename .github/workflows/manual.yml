@@ -297,6 +297,18 @@ jobs:
       - name: check_rails.sh --gate g1
         run: sh tools/check_rails.sh --gate g1
 
+  nightly-list:
+    if: ${{ !cancelled() && inputs.batch != '' && inputs.batch != 'none' && (inputs.job == '' || inputs.job == 'none' || inputs.job == 'batch' || inputs.job == 'both') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: { contents: read, actions: read }
+    env: { BATCH: "${{ inputs.batch }}", GH_REPO: "${{ github.repository }}", GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - { name: list nightly runs, run: 'python3 -I tools/gate.py nightly --stage "$BATCH" --commit "$GITHUB_SHA" --out nightly.json' }
+      - { name: upload nightly manifest, if: always(), uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02, with: { name: "gate-${{ inputs.batch }}-step4-nightly", path: nightly.json, if-no-files-found: warn, retention-days: "30" } }
+
   batch-input:
     if: ${{ always() && ((inputs.job == 'batch' && (inputs.batch == '' || inputs.batch == 'none')) || (inputs.batch != '' && inputs.batch != 'none' && inputs.job != '' && inputs.job != 'none' && inputs.job != 'batch' && inputs.job != 'both')) }}
     runs-on: ubuntu-24.04
@@ -370,7 +382,7 @@ jobs:
 
   batch-cheap:
     if: ${{ !cancelled() && inputs.batch != '' && inputs.batch != 'none' && (inputs.job == '' || inputs.job == 'none' || inputs.job == 'batch' || inputs.job == 'both') }}
-    needs: [batch-systems]
+    needs: [batch-systems, nightly-list]
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     permissions:
@@ -402,7 +414,13 @@ jobs:
         with: { pattern: "gate-${{ inputs.batch }}-audit-*", path: "target/audit/${{ inputs.batch }}", merge-multiple: true, if-no-files-found: warn }
       - name: step 2 extension drill
         if: always()
+        env:
+          OA_AUDIT_DIR: ${{ github.workspace }}/target/audit/${{ inputs.batch }}/linux
         run: python3 -I tools/gate.py record --step 2 --name step2 --drill
+      - name: upload step 2 drill audit
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with: { name: "gate-${{ inputs.batch }}-audit-drill", path: "target/audit/${{ inputs.batch }}", if-no-files-found: "warn", retention-days: "30" }
       - name: upload step 2 evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -420,6 +438,9 @@ jobs:
       - name: step 4 audit
         if: always()
         run: python3 -I tools/gate.py record --step 4 --name step4-audit --need evals/audit.py:P15-X01 --need "target/audit/$BATCH:P15-X01" --split -- python3 -I evals/audit.py --sum "target/audit/$BATCH" --json
+      - name: step 4 audit by system
+        if: always()
+        run: python3 -I tools/gate.py record --step 4 --name step4-audit-systems --need evals/audit.py:P15-X01 --need "target/audit/$BATCH:P15-X01" --split -- python3 -I tools/gate.py audit-systems --stage "$BATCH" --dir "target/audit/$BATCH" --commit "$GITHUB_SHA"
       - name: step 4 fault list
         if: always()
         run: python3 -I tools/gate.py record --step 4 --name step4-inject --need tools/inject.py:P15-D03 -- python3 -I tools/inject.py check --stage "$BATCH"

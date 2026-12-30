@@ -252,10 +252,17 @@ class PlanNamesChecks(unittest.TestCase):
         self.assertNotIn('or "123oqwe/openagent"', text)
 
     def test_docs_do_not_keep_private_repo_wording(self):
-        self.assertNotIn("私有时（现在）", (ROOT / "README.md").read_text(encoding="utf-8"))
+        old_words = "私有" + "时（现在）"
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
         install = (ROOT / "install/README.md").read_text(encoding="utf-8")
-        self.assertNotIn("私有时（现在）", install)
-        self.assertNotIn("github.com/123oqwe/openagent", install)
+        self.assertNotIn(old_words, readme)
+        self.assertNotIn(old_words, install)
+        self.assertIn("一条命令装好", readme)
+        self.assertIn("一条命令装好", install)
+        old_repo = "123oqwe/" + "openagent"
+        self.assertNotIn(old_repo, readme)
+        self.assertNotIn(old_repo, install)
+        self.assertIn("github.com/123oqwe/misc-rs", install)
 
     def test_existing_test_file_in_two_cards_is_duplicate(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -267,6 +274,39 @@ class PlanNamesChecks(unittest.TestCase):
             self.assertEqual(rc, 1, out)
             self.assertIn("tests 重名", out)
             self.assertIn("crates/a/tests/old.rs", out)
+
+    def test_empty_id_reports_card_location(self):
+        for bad in ("", " \t "):
+            with self.subTest(bad=bad), tempfile.TemporaryDirectory() as tmp:
+                root = base_root(tmp, {"p15-1-x.json": [mkcard(bad, fixtures=5)]})
+                rc, out = run_check(root)
+                self.assertEqual(rc, 1, out)
+                self.assertNotIn("Traceback", out)
+                self.assertIn("p15-1-x.json 第 1 张: field fixtures has wrong type", out)
+                self.assertNotIn("\n: field fixtures has wrong type", "\n" + out)
+
+    def test_batch0_non_string_id_reports_located_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = base_root(
+                tmp, {"p15-1-x.json": [mkcard("P15-A01")]},
+                extras={"docs/proposals/p15/batch0-cards.json":
+                        json.dumps({"tasks": [{"id": 5, "creates": ["x"]}]})})
+            rc, out = run_check(root)
+            self.assertEqual(rc, 1, out)
+            self.assertNotIn("Traceback", out)
+            self.assertIn("batch0-cards.json 第 1 张: field id has wrong type; expected string", out)
+
+    def test_same_card_repeated_test_file_is_card_duplicate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            card = mkcard("P15-A01", tests=["crates/a/tests/old.rs", "crates/a/tests/old.rs"])
+            root = base_root(tmp, {"p15-1-x.json": [card]},
+                             extras={"crates/a/tests/old.rs": "x\n"})
+            rc, out = run_check(root)
+            self.assertEqual(rc, 1, out)
+            self.assertIn("这张卡里写了两遍", out)
+            self.assertNotIn("P15-A01, P15-A01", out)
+            self.assertIn("crates/a/tests/old.rs", out)
+
 
 
 if __name__ == "__main__":

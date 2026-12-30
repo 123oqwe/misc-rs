@@ -39,6 +39,16 @@ SMALL = {"fmt", "deny", "rails", "docs", "plan", "model", "changes", "cubic-revi
 MAC, WIN = "test macos-15", "test windows-2025"
 SKIP_PARITY = {"task-branch", "cubic-review", "mutants"}
 JOBS_PARITY = BIG | SMALL | {MAC, WIN}
+_AUDIT_MOD = None
+def _audit_mod():
+    global _AUDIT_MOD
+    p = pathlib.Path(__file__).with_name("gate_audit.py")
+    if _AUDIT_MOD is None and p.is_file():
+        try:
+            s = importlib.util.spec_from_file_location("gate_audit", str(p)); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); _AUDIT_MOD = m
+        except Exception:
+            return None
+    return _AUDIT_MOD
 def _toml(path):
     with open(path, "rb") as f:
         return tomllib.load(f)
@@ -246,7 +256,7 @@ def route_table(ci_text, event, os_true, variables, ref=None):
         elif key in ("test-macos", "test-windows"):
             runs = event != "pull_request" or bool(os_true)
         out[name] = {"key": key, "runner": runner, "runs": runs}
-    return out
+    return out | {"cubic-review": out["bot-review"]} if "bot-review" in out and "cubic-review" not in out else out
 def assign_slots(jobs, slots):
     free = [s for s in sorted(slots, key=lambda s: s["name"]) if not s.get("busy")]
     used = set()
@@ -304,15 +314,15 @@ def requeue_after_removal(runs, removed_label):
             actions.append({"action": "rerun", "run": r["id"], "head": head, "expect_label": fallback})
     return actions
 def check_jobs_run(ci_text, event, os_true, sha, results, expected=None, pure_test=False, ref=None):
+    if event == "push" and not ref: return ["推送要写 --ref"]
     errors = []
     table = route_table(ci_text, event, os_true, {}, ref=ref)
-    if results.get("sha") != sha:
-        errors.append("results: 提交号与要核的提交不同")
+    if results.get("sha") != sha: errors.append("results: 提交号与要核的提交不同")
     attempt = results.get("run_attempt", 1)
     got = results.get("jobs", {})
     all_os = ["linux", "macos", "windows"]
     for name, info in sorted(table.items()):
-        entry = got.get(name)
+        entry = got.get(name) or got.get({"cubic-review": "bot-review", "bot-review": "cubic-review"}.get(name, name))
         if entry is None:
             if info["runs"]:
                 errors.append(f"{name}: 缺少这一项")
@@ -734,8 +744,8 @@ def provenance_errors(nightly_text, release_text):
             if not re.match(r"^  [a-z0-9-]+:\s*$", raw):
                 errors.append(f"nightly.yml: 认不出的作业名或写法：{raw.strip()}")
     for label, text in (("nightly.yml", clean_nightly), ("release.yml", clean_release)):
-        if re.search(r"vars\.[A-Z0-9_]*RUNNER\b", text):
-            errors.append(f"{label}: 读了执行机变量")
+        if re.search(r"vars\.[A-Z0-9_]*RUNNER\b", text): errors.append(f"{label}: 读了执行机变量")
+        if label == "nightly.yml" and re.search(r"(?m)^[ \t]*shell:(?![ \t]*bash[ \t]*$)", text): errors.append(f"{label}: shell 必须正好是 bash")
     clean_prefix, clean_blocks = _nightly_jobs(clean_nightly)
     raw_prefix, raw_blocks = _nightly_jobs(nightly_text)
     if _has_secret_usage("\n".join(raw_prefix)):
@@ -750,12 +760,12 @@ def provenance_errors(nightly_text, release_text):
             for si, step in enumerate(steps):
                 if not _run_contains(step, "cargo nextest run --workspace --all-targets"):
                     continue
-                if any(re.match(r"^\s*(?:-\s+)?if:", l) for l in step):
-                    errors.append(f"nightly.yml: {key} 的全套测试步骤带了 if: 只在一个系统上跑")
+                if any(re.match(r"^\s*(?:-\s+)?(?:if|continue-on-error):", l) for l in step) or any(re.match(r"^    continue-on-error:", l) for l in lines):
+                    errors.append(f"nightly.yml: {key} 的全套测试步骤带了 if: 或 continue-on-error: 只在一个系统上跑")
                     continue
                 if any("OA_SUITE_RED=yes" in l for l in step):
-                    guard = next((st for st in steps[si + 1:] if any('[ "${OA_SUITE_RED:-no}" = no ]' in l for l in st)), None)
-                    if guard is None or any(re.match(r"^\s*(?:-\s+)?(?:if:|continue-on-error:\s*true)", l) for l in guard):
+                    guard = next((st for st in steps[si + 1:] if [re.sub(r"\s+#.*$", "", l.strip()) for l in st if l.strip() and not l.strip().startswith("#")] == ['- name: outer.py gate (nightly)', 'run: |', 'if [ "${{ matrix.os }}" = "macos-15" ]; then sys=macos; elif [ "${{ matrix.os }}" = "windows-2025" ]; then sys=windows; else sys=linux; fi', 'python3 -I tools/outer.py gate --on nightly --runner-os "$sys" --results "$RUNNER_TEMP/junit-nightly" --seam-log "$OA_SEAM_LOG"', '[ "${OA_SUITE_RED:-no}" = no ]', 'shell: bash']), None)
+                    if guard is None:
                         errors.append(f"nightly.yml: {key} 的全套失败后没有无条件的判红步骤")
         for platform in required:
             if not any(platform in _job_matrix_oses(v) for _, v in suite_jobs):
@@ -836,14 +846,14 @@ def _parity_inspect(root, source_sha, ref, private):
     jobs = doc.get("jobs", [])
     if len(jobs) != doc.get("total_count") or len(jobs) != len(JOBS_PARITY):
         errors.append("jobs.json: 作业数量不对")
-    names = {j.get("name") for j in jobs}
+    names = {"cubic-review" if j.get("name") == "bot-review" else j.get("name") for j in jobs}
     if names != JOBS_PARITY:
         errors.append("jobs.json: 作业名单不对")
     if len({j.get("id") for j in jobs}) != len(jobs):
         errors.append("jobs.json: 作业编号重复")
     observed = {}
     for job in jobs:
-        name = job.get("name")
+        name = "cubic-review" if job.get("name") == "bot-review" else job.get("name")
         if (job.get("run_id") != run.get("id") or job.get("run_attempt") != run.get("run_attempt") or job.get("head_sha") != ref or job.get("status") != "completed"
                 or type(job.get("id")) is not int):
             errors.append(f"{name}: run 或结果字段不对")
@@ -1173,7 +1183,7 @@ def _step_for_name(name):
         return 2
     if base in ("usability.json", "daily.json") or base.startswith("step3-"):
         return 3
-    if base == "audit.json" or base.startswith("step4-"):
+    if base in ("audit.json", "nightly.json", "verdicts.json") or base.startswith("step4-"):
         return 4
     if base == "coverage.json" or base.startswith("step5-"):
         return 5
@@ -2210,7 +2220,7 @@ def _ev_step1(root, stage_dir, stage, candidate, ctx):
         not_run_entries = []
         scene_pass = True
         if scene_info is not None:
-            real_set = scene_info.get("real_model", {}).get(sysname, set())
+            real_set = scene_info.get("real_model", {}).get(sysname, set()); outer_mod = runpy.run_path(str(pathlib.Path(__file__).resolve().with_name("outer.py")))
             for sid in sorted({sid for sid, _fn in scene_info["due"].get(sysname, [])}):
                 fns = sorted({fn for s, fn in scene_info["due"].get(sysname, []) if s == sid})
                 states = []
@@ -2222,7 +2232,8 @@ def _ev_step1(root, stage_dir, stage, candidate, ctx):
                         pending_gate.append((sid, fn, where))
                         continue
                     state = None
-                    if not where.startswith("batch:"):
+                    if (sid, fn) in real_set and (bs := outer_mod["batch_real_state"](root, stage, candidate, fn)) in ("pass", "fail"): state = bs
+                    if state is None and not where.startswith("batch:"):
                         paths = cm.get("tests") or []
                         py_paths = [p for p in paths if p.endswith(".py")] or None
                         if cm.get("python"):
@@ -2395,69 +2406,61 @@ def _ev_step3(stage, stage_dir, candidate, ctx):
             }, "")
 def _ev_step4(stage_dir, candidate, ctx):
     docs, errors = ctx["docs"], ctx["errors"]
-    # step 4 audit + inject
-    audit_meta_path = stage_dir / "step4-audit.meta.json"
+    audit_meta_path = next(iter(sorted(stage_dir.glob("step4-audit*.meta.json"))), stage_dir / "step4-audit.meta.json")
     inject_meta_path = stage_dir / "step4-inject.meta.json"
-    if audit_meta_path.is_file() or inject_meta_path.is_file():
-        audit_meta = _meta_load(audit_meta_path) if audit_meta_path.is_file() else None
-        inject_meta = _meta_load(inject_meta_path) if inject_meta_path.is_file() else None
-        counts = {}
-        audit_ok = False
-        audit_msg = ""
-        audit_run = ""
-        if audit_meta_path.is_file():
-            if not _meta_common(audit_meta, candidate, 4, "audit", errors):
-                audit_msg = "audit: meta is not readable"
+    if not (audit_meta_path.is_file() or inject_meta_path.is_file()): return
+    audit_meta = _meta_load(audit_meta_path) if audit_meta_path.is_file() else None
+    inject_meta = _meta_load(inject_meta_path) if inject_meta_path.is_file() else None
+    counts = {}; audit_ok = False; audit_msg = ""; audit_run = ""; audit_doc = None
+    if audit_meta_path.is_file():
+        if not _meta_common(audit_meta, candidate, 4, "audit", errors):
+            audit_msg = "audit: meta is not readable"
+        else:
+            audit_run = audit_meta.get("run")
+            raw_text, _ = _meta_json_text(stage_dir, audit_meta, "step4-audit.raw.log")
+            if raw_text is None or not raw_text.strip():
+                errors.append((4, "audit: raw output missing")); audit_msg = "audit: raw output missing"
             else:
-                audit_run = audit_meta.get("run")
-                raw_text, _ = _meta_json_text(stage_dir, audit_meta, "step4-audit.raw.log")
-                if raw_text is None or not raw_text.strip():
-                    errors.append((4, "audit: raw output missing"))
-                    audit_msg = "audit: raw output missing"
-                else:
-                    try:
-                        parsed = json.loads(raw_text)
-                    except ValueError as exc:
-                        parsed = None
-                        audit_msg = f"audit: cannot read raw output: {exc}"
-                    if isinstance(parsed, dict):
-                        if isinstance(parsed.get("counts"), dict):
-                            counts = dict(parsed["counts"])
-                        elif isinstance(parsed.get("rules"), dict):
-                            for key, row in parsed["rules"].items():
-                                if isinstance(row, dict):
-                                    counts[str(key)] = row.get("count")
-                                else:
-                                    counts[str(key)] = row
-                        bad = [k for k, v in counts.items() if not isinstance(v, int) or v != 0]
-                        if not counts:
-                            audit_msg = "audit: raw output has no counts"
-                        elif bad:
-                            audit_msg = "audit: " + ", ".join(f"{k}: {counts[k]}" for k in sorted(bad))
-                        elif audit_meta.get("exit_code") != 0:
-                            audit_msg = f"audit: exited {audit_meta.get('exit_code')}"
-                        elif parsed.get("ok") is False:
-                            audit_msg = "audit: ok is false"
-                        else:
-                            audit_ok = True
-        faults_state = "no result"
-        faults_run = ""
-        if inject_meta_path.is_file():
-            if not _meta_common(inject_meta, candidate, 4, "inject", errors):
-                faults_state = "fail"
-            else:
-                faults_run = inject_meta.get("run")
-                raw_text, _ = _meta_raw_text(stage_dir, inject_meta, "step4-inject.raw.log")
-                if raw_text is None or not raw_text.strip():
-                    errors.append((4, "faults: raw output missing"))
-                    faults_state = "fail"
-                else:
-                    faults_state, _faults_msg = _raw_text_status(raw_text, inject_meta.get("exit_code"), "faults", errors, 4)
-        result = "pass" if audit_ok and faults_state == "pass" else "fail"
-        docs["audit.json"] = ({ "commit": candidate, "run": audit_run, "result": result,
-            "message": audit_msg or ("" if faults_state == "pass" else f"faults: {faults_state}"),
-            "counts": counts, "faults": faults_state,
-        }, "")
+                try: parsed = json.loads(raw_text)
+                except ValueError as exc: parsed = None; audit_msg = f"audit: cannot read raw output: {exc}"
+                ga = _audit_mod()
+                if ga is None and (pathlib.Path(stage_dir).parents[2] / ".github/workflows/manual.yml").is_file() and "nightly-list" in (pathlib.Path(stage_dir).parents[2] / ".github/workflows/manual.yml").read_text(encoding="utf-8", errors="replace"):
+                    errors.append((4, "audit: cannot read tools/gate_audit.py")); audit_msg = "audit: cannot read tools/gate_audit.py"
+                elif isinstance(parsed, dict) and ga and ga.is_new_audit(parsed):
+                    audit_doc = parsed
+                    errs = ga.audit_doc_errors(parsed, stage_dir.name, candidate, stage_dir)
+                    for msg in errs:
+                        if (4, msg) not in errors: errors.append((4, msg))
+                    audit_ok = not errs and audit_meta.get("exit_code") == 0
+                    audit_msg = "" if audit_ok else "audit: " + (errs[0] if errs else "failed")
+                elif isinstance(parsed, dict):
+                    if isinstance(parsed.get("counts"), dict): counts = dict(parsed["counts"])
+                    elif isinstance(parsed.get("rules"), dict):
+                        for key, row in parsed["rules"].items():
+                            counts[str(key)] = row.get("count") if isinstance(row, dict) else row
+                    bad = [k for k, v in counts.items() if not isinstance(v, int) or v != 0]
+                    if not counts: audit_msg = "audit: raw output has no counts"
+                    elif bad: audit_msg = "audit: " + ", ".join(f"{k}: {counts[k]}" for k in sorted(bad))
+                    elif audit_meta.get("exit_code") != 0: audit_msg = f"audit: exited {audit_meta.get('exit_code')}"
+                    elif parsed.get("ok") is False: audit_msg = "audit: ok is false"
+                    else: audit_ok = True
+    faults_state = "no result"; faults_run = ""
+    if inject_meta_path.is_file():
+        if not _meta_common(inject_meta, candidate, 4, "inject", errors):
+            faults_state = "fail"
+        else:
+            faults_run = inject_meta.get("run")
+            raw_text, _ = _meta_raw_text(stage_dir, inject_meta, "step4-inject.raw.log")
+            if raw_text is None or not raw_text.strip():
+                errors.append((4, "faults: raw output missing")); faults_state = "fail"
+            else: faults_state, _faults_msg = _raw_text_status(raw_text, inject_meta.get("exit_code"), "faults", errors, 4)
+    result = "pass" if audit_ok and faults_state == "pass" else "fail"
+    message = audit_msg or ("" if faults_state == "pass" else f"faults: {faults_state}")
+    if audit_doc is not None:
+        audit_doc.update({"commit": candidate, "run": audit_run, "result": result, "message": message, "faults": faults_state})
+        docs["audit.json"] = (audit_doc, "")
+    else:
+        docs["audit.json"] = ({ "commit": candidate, "run": audit_run, "result": result, "message": message, "counts": counts, "faults": faults_state }, "")
 def _ev_step5(stage_dir, candidate, ctx):
     docs, errors = ctx["docs"], ctx["errors"]
     # step 5 coverage
@@ -3521,12 +3524,20 @@ def _stage_result_errors(root, stage):
                     else:
                         add(3, "daily: no asks result")
         elif step == 4:
+            ga = _audit_mod()
+            strict = bool(ga and ga.strict_mode(root, stage_dir, docs[0] if docs else None))
             for doc, name in zip(docs, names):
                 if doc is None:
                     continue
                 label = RESULT_LABELS.get(name, pathlib.Path(name).stem)
+                if strict:
+                    for msg in ga.step4_errors(root, stage_dir, stage, candidate, doc)[0]:
+                        add(4, msg)
                 if "result" not in doc or not _is_pass(doc.get("result")):
                     add(4, str(doc.get("message") or doc.get("result") or f"{label}: result: no result"))
+                if "faults" not in doc or not _is_pass(doc.get("faults")):
+                    add(4, f"faults: {doc.get('faults') if 'faults' in doc else 'no result'}")
+                if strict: continue
                 counts = doc.get("counts")
                 if not isinstance(counts, dict) or not counts:
                     add(4, f"{label}: missing counts")
@@ -3538,8 +3549,6 @@ def _stage_result_errors(root, stage):
                     add(4, f"audit errors: {len(doc['errors'])}")
                 elif isinstance(doc.get("errors"), int) and doc.get("errors") != 0:
                     add(4, f"audit errors: {doc.get('errors')}")
-                if "faults" not in doc or not _is_pass(doc.get("faults")):
-                    add(4, f"faults: {doc.get('faults') if 'faults' in doc else 'no result'}")
         elif step == 5:
             doc = docs[0] if docs else None
             if doc is not None:
@@ -3812,32 +3821,18 @@ def _stage_result_errors(root, stage):
         elif file_ok:
             real_verified.add(rel)
     if repo:
-        nq = "actions/workflows/nightly.yml/runs?per_page=100"
-        data, nerr = _gh_api_result(root, nq)
-        if nerr:
-            add(1, f"nightly: query failed: {nerr}")
+        data, nerr = _gh_api_result(root, "actions/workflows/nightly.yml/runs?per_page=100")
+        if nerr: add(1, f"nightly: query failed: {nerr}")
         elif not isinstance(data, dict) or not isinstance(data.get("workflow_runs"), list) or not data.get("workflow_runs"):
             add(1, "nightly: no result")
         else:
             runs = [r for r in data["workflow_runs"] if isinstance(r, dict)]
-            def completed_of(items):
-                out = []
-                for r in items:
-                    status = str(r.get("status") or "completed").strip().lower()
-                    conclusion = str(r.get("conclusion") or "").strip()
-                    if status == "completed" and conclusion:
-                        out.append(r)
-                out.sort(key=lambda r: str(r.get("updated_at") or r.get("created_at") or ""), reverse=True)
-                return out
+            completed = [r for r in runs if str(r.get("status") or "completed").strip().lower() == "completed" and str(r.get("conclusion") or "").strip()]
             candidate_runs = [r for r in runs if candidate and str(r.get("head_sha") or "") == candidate]
-            cand_completed = completed_of(candidate_runs)
-            if not candidate_runs or not cand_completed:
-                add(1, f"nightly has not run on {candidate[:7] or candidate}")
-            else:
-                latest_c = cand_completed[0]
-                if str(latest_c.get("conclusion") or "").strip().lower() != "success":
-                    sha = str(latest_c.get("head_sha") or candidate)
-                    add(1, f"nightly is red since {sha[:7]}")
+            cand_completed = sorted([r for r in candidate_runs if r in completed], key=lambda r: str(r.get("updated_at") or r.get("created_at") or ""), reverse=True)
+            if not candidate_runs or not cand_completed: add(1, f"nightly has not run on {candidate[:7] or candidate}")
+            elif str(cand_completed[0].get("conclusion") or "").strip().lower() != "success":
+                add(1, f"nightly is red since {str(cand_completed[0].get('head_sha') or candidate)[:7]}")
     reviews = []
     if docs_dir.is_dir():
         for path in sorted(docs_dir.glob(f"{stage}-review-*.md")):
@@ -4001,6 +3996,9 @@ def stage_report(root, stage):
         if parts:
             lines.append(f"step {step}: " + "; ".join(parts))
     lines.append(real_line)
+    ga = _audit_mod()
+    if ga:
+        lines.extend(ga.report_lines(root, stage, stage_dir, candidate, loaded.get("audit.json", (None, ""))[0]))
     for item in not_due_lines:
         lines.append(f"not due: {item}")
     all_ux = set(UX_BY_STAGE.get("B", []))
@@ -4515,9 +4513,9 @@ def record_command(args):
                 print(f"没有 {relfile}，等 {card}")
                 return 0
             tests.append(pathlib.Path(relfile).stem)
-        command = ["cargo", "nextest", "run", "--manifest-path", "tests/consumer/Cargo.toml"]
-        for test in tests:
-            command += ["--test", test]
+        command = [sys.executable, "-I", str(pathlib.Path(__file__).with_name("gate_audit.py")),
+                   "run-drill", "--", "cargo", "nextest", "run", "--manifest-path", "tests/consumer/Cargo.toml"]
+        command += [x for t in tests for x in ("--test", t)]
     if args.last_segment:
         target = commit or "HEAD"
         last_end, err = _last_nightly_segment(".", target)
@@ -4773,6 +4771,9 @@ def outer_eval_lines(root, merged=None):
     return runpy.run_path(str(pathlib.Path(__file__).with_name("outer.py")))["eval_lines"](root, merged)
 def main(argv=None):
     raw = list(sys.argv[1:] if argv is None else argv)
+    if raw and raw[0] in ("nightly", "audit-merge", "audit-systems"):
+        ga = _audit_mod()
+        return ga.cli_command(raw[0], raw[1:]) if ga else 2
     if raw and raw[0] == "--selftest":
         return selftest_command(raw[1:])
     if raw and (raw[0] == "--stage" or raw[0] == "stage"):
