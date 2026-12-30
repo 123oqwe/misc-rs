@@ -40,9 +40,8 @@ def commit_of(doc):
 def is_new_audit(doc):
     if not isinstance(doc, dict):
         return False
-    if isinstance(doc.get("systems"), dict):
-        return True
-    return any(name in doc for name in SYSTEMS)
+    return (isinstance(doc.get("systems"), dict) or isinstance(doc.get("errors"), list)
+            or any(name in doc for name in SYSTEMS))
 
 
 def strict_mode(root, stage_dir, doc):
@@ -372,7 +371,7 @@ def _run_jobs_by_key(run):
 
 
 def _run_is_green(run, stage):
-    if not isinstance(run, dict) or bool(run.get("skip")):
+    if not isinstance(run, dict) or run.get("skip") is not False:
         return False
     by_key = _run_jobs_by_key(run)
     required = ["scenarios", "crash", "faults"]
@@ -397,7 +396,11 @@ def _check_nightly_run(run, verdicts, top_commit, candidate, stage, last_green, 
     sha = str(run.get("commit") or "")
     if not sha:
         errors.append(f"nightly.json: run {rid} has no commit")
-    if bool(run.get("skip")):
+    if not isinstance(run.get("skip"), bool):
+        errors.append(f"nightly.json: run {rid} skip is missing or not a boolean")
+    if not isinstance(run.get("needs_review"), list):
+        errors.append(f"nightly.json: run {rid} needs_review is missing or not a list")
+    if run.get("skip") is True:
         if not sha or sha != last_green:
             errors.append(f"nightly: run {rid} says skip but {sha[:7] or sha} is not the last green commit")
     else:
@@ -407,8 +410,6 @@ def _check_nightly_run(run, verdicts, top_commit, candidate, stage, last_green, 
         elif isinstance(raw_jobs, list) and any(
                 not isinstance(row, dict) or not row.get("name") for row in raw_jobs):
             errors.append(f"nightly.json: run {rid} jobs: bad job row")
-        if not isinstance(run.get("needs_review"), list):
-            errors.append(f"nightly.json: run {rid} needs_review is missing or not a list")
         by_key = _run_jobs_by_key(run)
         need_walk = STAGE_RANK.get(str(stage), 0) >= STAGE_RANK.get("4", 5)
         for job in TRACKED_JOBS:
@@ -456,19 +457,18 @@ def nightly_errors(nightly, verdicts, stage, candidate):
     if top_commit and candidate and top_commit != candidate:
         errors.append(f"{stage}-verdicts.json: verdicts are for another commit")
     computed = _last_green_run(runs, stage)
-    if not isinstance(nightly.get("last_green"), str):
+    declared = nightly.get("last_green")
+    if not isinstance(declared, str):
         errors.append("nightly.json: missing last_green")
-    else:
-        declared = str(nightly.get("last_green") or "")
-        if declared != computed:
-            got = declared[:7] or "(empty)"
-            want = computed[:7] or "(empty)"
-            errors.append(f"nightly.json: last_green {got} does not match runs' last green {want}")
+    elif declared != computed:
+        errors.append(f"nightly.json: last_green {declared[:7]} does not match runs' last green {computed[:7]}")
+    seq_last = ""
     for run in runs:
         if not isinstance(run, dict):
             errors.append("nightly.json: bad run row")
             continue
-        _check_nightly_run(run, verdicts, top_commit, candidate, stage, computed, errors, lines)
+        seq_last = str(run.get("commit") or seq_last) if _run_is_green(run, stage) else seq_last
+        _check_nightly_run(run, verdicts, top_commit, candidate, stage, seq_last, errors, lines)
     return errors, lines
 
 def _nightly_from_disk(stage_dir):
@@ -747,9 +747,10 @@ def _fetch_runs(root, repo):
                 return None, "nightly: query failed: workflow_runs row is not an object"
             if not row.get("id") and not row.get("run_number"):
                 return None, "nightly: query failed: workflow run row has no id"
-            if not str(row.get("head_sha") or "").strip():
+            sha = str(row.get("head_sha") or "").strip()
+            if not re.fullmatch(r"[0-9a-fA-F]{7,40}", sha):
                 rid = row.get("id") or row.get("run_number")
-                return None, f"nightly: run {rid} has no head_sha"
+                return None, f"nightly: run {rid} has bad head_sha"
         runs.extend(data["workflow_runs"])
         if len(data["workflow_runs"]) < 100:
             break

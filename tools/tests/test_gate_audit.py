@@ -722,6 +722,72 @@ class GateAuditChecks(unittest.TestCase):
             self.assertIn("[P15-D03]", err)
             self.assertIn("main", err)
 
+    def test_nightly_skip_compares_previous_green_not_final(self):
+        jobs = {"scenarios": "success", "crash": "success", "faults": "success"}
+        runs = [
+            {"run": 9001, "commit": SHA, "skip": False, "jobs": jobs, "needs_review": []},
+            {"run": 9002, "commit": SHA, "skip": True, "jobs": {}, "needs_review": []},
+            {"run": 9003, "commit": OTHER, "skip": False, "jobs": jobs, "needs_review": []},
+        ]
+        nightly = nightly_doc(commit=OTHER, runs=runs, last_green=OTHER)
+        root, stage_dir = self.build("1", nightly=nightly, candidate=OTHER)
+        errors, _lines = self.errors(root, stage_dir, "1", candidate=OTHER)
+        self.assertEqual(errors, [], errors)
+
+    def test_nightly_skip_type_and_needs_review_checked_for_all_runs(self):
+        green = {"scenarios": "success", "crash": "success", "faults": "success"}
+        good = {"run": 9001, "commit": SHA, "skip": False, "jobs": green, "needs_review": []}
+        bad_skip = {"run": 9002, "commit": SHA, "skip": "false",
+                    "jobs": {"scenarios": "failure", "crash": "failure", "faults": "failure"},
+                    "needs_review": []}
+        root, stage_dir = self.build("1", nightly=nightly_doc(runs=[good, bad_skip]))
+        errors, _lines = self.errors(root, stage_dir, "1")
+        self.assertIn("skip is missing or not a boolean", "\n".join(errors))
+        missing = {"run": 9003, "commit": SHA, "skip": True, "jobs": {}}
+        root, stage_dir = self.build("1", nightly=nightly_doc(runs=[missing], last_green=""))
+        errors, _lines = self.errors(root, stage_dir, "1")
+        self.assertIn("needs_review", "\n".join(errors))
+
+    def test_gate_step4_keeps_top_errors_when_all_systems_failed(self):
+        import runpy
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "repo"
+            (root / "tools").mkdir(parents=True)
+            for name in ("gate.py", "gate_audit.py"):
+                (root / "tools" / name).write_text(
+                    (TOOLS / name).read_text(encoding="utf-8"), encoding="utf-8")
+            stage_dir = root / "target" / "gate" / "1"
+            stage_dir.mkdir(parents=True)
+            meta = {"commit": SHA, "start": "2026-12-28T00:00:00Z",
+                    "end": "2026-12-28T00:01:00Z", "exit_code": 1,
+                    "raw": "step4-audit.raw.log"}
+            (stage_dir / "step4-audit.meta.json").write_text(json.dumps(meta), encoding="utf-8")
+            raw = {"commit": SHA, "errors": [
+                "audit: linux: audit failed to run: boom",
+                "audit: macos: no result (/x)"]}
+            (stage_dir / "step4-audit.raw.log").write_text(json.dumps(raw), encoding="utf-8")
+            mod = runpy.run_path(str(root / "tools" / "gate.py"))
+            docs, errors = {}, []
+            mod["_ev_step4"](stage_dir, SHA, {"docs": docs, "errors": errors})
+            joined = "\n".join(msg for _, msg in errors)
+            self.assertIn("boom", joined)
+            self.assertIn("audit failed to run", joined)
+            self.assertEqual(docs["audit.json"][0]["result"], "fail")
+
+    def test_fetch_runs_rejects_bad_head_sha(self):
+        mod = load_audit_tool()
+        orig = mod._gh_json
+        mod._gh_json = lambda *a, **k: ({"workflow_runs": [
+            {"id": 9001, "head_sha": "not-a-sha", "created_at": "2026-12-28T02:00:00Z",
+             "conclusion": "failure"}]}, "")
+        try:
+            runs, err = mod._fetch_runs(pathlib.Path("."), "o/r")
+        finally:
+            mod._gh_json = orig
+        self.assertIsNone(runs)
+        self.assertIn("9001", err)
+        self.assertIn("bad head_sha", err)
+
 
 if __name__ == "__main__":
     unittest.main()
