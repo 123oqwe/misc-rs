@@ -336,8 +336,9 @@ def registry_body_deps(root, cards, deps):
         by = [b for b in o.get("by") or [] if b in cards]
         if not by or author not in cards or author in by:
             continue
-        last = max(by, key=lambda x: (deep(x), x))
-        if cards[last].get("stage") == o.get("stage"):
+        same = [b for b in by if cards[b].get("stage") == o.get("stage")]
+        if same:
+            last = max(same, key=lambda x: (deep(x), x))
             seen, stack = set(), list(out.get(author, []))
             while stack:
                 cur = stack.pop()

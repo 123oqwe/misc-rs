@@ -670,7 +670,7 @@ jobs:
           sys.exit(0 if want else 1)
           INLINE
               then
-                echo "::notice::this card needs macos, windows: they start when os-matrix is added after linux is green; merging needs both"
+                echo "::notice::this card needs macos, windows: add os-matrix when opening the PR and confirm both jobs start; merging needs both"
               fi
               ;;
           esac
