@@ -71,6 +71,14 @@ new_worktree
 printf '\n%s%s：N-%s\n' 裁 决 35 >> "$wt/docs/05-runbook.md"
 check ruling_ref_fullwidth 1 "violation [no-ruling-refs]"
 
+# blocks.json 是 1.5 卡的原文照抄，里面有规则号要放行；同目录别的文件照旧红。
+new_worktree
+printf '\n{"rule": "N-%s"}\n' 35 >> "$wt/docs/tasks/blocks.json"
+check ruling_in_blocks_copy_ok 0
+new_worktree
+printf '{"rule": "N-%s"}\n' 35 > "$wt/docs/tasks/other-card.json"
+check ruling_in_other_task_file_red 1 "violation [no-ruling-refs]"
+
 # 同一轮要求报出每个命中文件及起始行，不能被同时发生的另一处命中掩盖。
 new_worktree
 printf 'phase N-%s，ASN-%s\n' 1 35 > "$wt/docs/number.md"
