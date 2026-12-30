@@ -2053,8 +2053,8 @@ def _external_mod_issues(before, after):
                 attrs.append(text)
                 j = start - 1
             paths = [n for a in reversed(attrs) for n in (
-                re.sub(r'("(?:\\.|[^"\\])*")|\s+', lambda m: m[1] or "", a),)
-                     if re.search(r'\bpath="', n)]
+                re.sub(r'("(?:\\.|[^"\\])*")|//.*|\s+', lambda m: m[1] or "", a),)
+                     if re.search(r'\bpath=r?#*"', re.sub(r'"(?:\\.|[^"\\])*"', '""', n))]
             name = (m.group(1) or "") + m.group(2)
             out[(mods[n][0], tuple(paths), name)] += 1
         return out
@@ -2350,15 +2350,17 @@ def _should_panic_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
                     out[(mods[s][0], name)].append((tuple(sorted(mods[s][1])), panics))
     issues = []
     for name in sorted({n for _, n in old}):
-        lost, gained, plain, flipped = collections.Counter(), collections.Counter(), 0, False
+        lost, gained, plain, sure = collections.Counter(), collections.Counter(), 0, False
         for place in {p for p in [*old, *new] if p[1] == name}:
             was, now = collections.Counter(old.get(place, [])), collections.Counter(new.get(place, []))
             for c in {c for c, _ in [*was, *now]}:
                 more, more_plain = now[c, True] - was[c, True], now[c, False] - was[c, False]
-                flipped |= more < 0 < more_plain
+                sure |= more_plain > 0 and (more < 0 or place not in old)
                 (gained if more > 0 else lost)[c] += abs(more)
                 plain += max(0, more_plain)
-        if flipped or (plain and lost - gained):
+        gone, came = lost - gained, gained - lost
+        swapped = any(not any(set(g) <= set(c) for g in came) for c in gone)
+        if (+lost and sure) or (plain and gone) or swapped:
             issues.append(f"should_panic removed: {name}")
     return issues
 

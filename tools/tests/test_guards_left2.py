@@ -63,10 +63,10 @@ class GuardsLeft2Checks(unittest.TestCase):
         out = g(old, removed, pythonish=False, path="crates/a/tests/x.rs")
         self.assertTrue(any("should_panic removed: t" in x for x in out), out)
         old_m = mkmod("a", block("unix", True) + block("windows", False)) + keep
-        moved_ok = (mkmod("a", "") + mkmod("q", block("unix", True) +
-                    block("windows", False)) + keep)
-        self.assertEqual(g(old_m, moved_ok, pythonish=False,
-                           path="crates/a/tests/x.rs"), [])
+        moved_mixed = (mkmod("a", "") + mkmod("q", block("unix", True) +
+                       block("windows", False)) + keep)
+        out = g(old_m, moved_mixed, pythonish=False, path="crates/a/tests/x.rs")
+        self.assertTrue(any("should_panic removed: t" in x for x in out), out)
         moved_bad = (mkmod("a", "") + mkmod("q", block("unix", False) +
                      block("windows", False)) + keep)
         out = g(old_m, moved_bad, pythonish=False, path="crates/a/tests/x.rs")
@@ -112,6 +112,61 @@ class GuardsLeft2Checks(unittest.TestCase):
                mkmod("b", "") + keep)
         out = g(old, bad, pythonish=False, path="crates/a/tests/x.rs")
         self.assertTrue(any("should_panic removed: t" in x for x in out), out)
+    def _panic_block(self, cfg, panic):
+        head = "#[test]\n" + (f"#[cfg({cfg})]\n" if cfg else "")
+        return head + ("#[should_panic]\n" if panic else "") + "fn t() {\n    go();\n}\n"
+
+    def _panic_mod(self, name, body):
+        ind = "".join("    " + l + "\n" for l in body.splitlines())
+        return f"mod {name} {{\n{ind}}}\n"
+
+    def test_497_should_panic_lost_move_with_new_copy(self):
+        g = mod("check_paths.py")["growth_issues"]
+        keep = "#[test]\nfn keep() {\n    assert!(ok());\n}\n"
+        old = self._panic_mod("a", self._panic_block(None, True)) + keep
+        new = (self._panic_mod("b", self._panic_block(None, False)) +
+               self._panic_mod("c", self._panic_block(None, True)) + keep)
+        out = g(old, new, pythonish=False, path="crates/a/tests/x.rs")
+        self.assertTrue(any("should_panic removed" in x for x in out), out)
+
+    def test_497_should_panic_move_changes_cfg(self):
+        g = mod("check_paths.py")["growth_issues"]
+        keep = "#[test]\nfn keep() {\n    assert!(ok());\n}\n"
+        old = self._panic_mod("b", self._panic_block("windows", True)) + keep
+        new = self._panic_mod("c", self._panic_block("unix", True)) + keep
+        out = g(old, new, pythonish=False, path="crates/a/tests/x.rs")
+        self.assertTrue(any("should_panic removed" in x for x in out), out)
+
+    def test_497_external_mod_ignores_attr_comment_change(self):
+        g = mod("check_paths.py")["growth_issues"]
+        keep = "#[test]\nfn keep() {\n    assert!(ok());\n}\n"
+        old = '#[path = "a.rs"] // 说明\n// 注\nmod chaos;\n' + keep
+        new = '#[path = "a.rs"] // 新说明\n// 注\nmod chaos;\n' + keep
+        self.assertEqual(g(old, new, pythonish=False, path="crates/a/tests/x.rs"), [])
+
+    def test_497_external_mod_ignores_doc_text_change(self):
+        g = mod("check_paths.py")["growth_issues"]
+        keep = "#[test]\nfn keep() {\n    assert!(ok());\n}\n"
+        old = '#[doc = "old path="]\n// 注\nmod chaos;\n' + keep
+        new = '#[doc = "new path="]\n// 注\nmod chaos;\n' + keep
+        self.assertEqual(g(old, new, pythonish=False, path="crates/a/tests/x.rs"), [])
+
+    def test_497_external_mod_detects_double_slash_in_path(self):
+        g = mod("check_paths.py")["growth_issues"]
+        keep = "#[test]\nfn keep() {\n    assert!(ok());\n}\n"
+        old = '#[path = "a//b.rs"]\nmod chaos;\n' + keep
+        new = '#[path = "a//c.rs"]\nmod chaos;\n' + keep
+        out = g(old, new, pythonish=False, path="crates/a/tests/x.rs")
+        self.assertTrue(any("external mod moved or removed" in x for x in out), out)
+
+    def test_497_external_mod_detects_raw_path_change(self):
+        g = mod("check_paths.py")["growth_issues"]
+        keep = "#[test]\nfn keep() {\n    assert!(ok());\n}\n"
+        old = '#[path = r"a.rs"]\n// 说明\nmod chaos;\n' + keep
+        new = '#[path = r"b.rs"]\n// 说明\nmod chaos;\n' + keep
+        out = g(old, new, pythonish=False, path="crates/a/tests/x.rs")
+        self.assertTrue(any("external mod moved or removed" in x for x in out), out)
+
 
 if __name__ == "__main__":
     unittest.main()
