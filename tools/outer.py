@@ -276,6 +276,44 @@ def due_eval_entries(root, stage):
     return out
 
 
+def batch_real_state(root, stage, candidate, case_name):
+    base = pathlib.Path(root) / "target" / "gate" / str(stage)
+    rows = []
+    for name in ("real.json", "real.jsonl"):
+        p = base / name
+        if not p.is_file():
+            continue
+        try: text = p.read_text(encoding="utf-8")
+        except OSError: continue
+        if name.endswith(".json"):
+            try: whole = json.loads(text)
+            except ValueError: continue
+            if isinstance(whole, dict): rows.append(whole)
+            elif isinstance(whole, list): rows.extend(x for x in whole if isinstance(x, dict))
+        else:
+            for line in text.splitlines():
+                if not line.strip(): continue
+                try: item = json.loads(line)
+                except ValueError: continue
+                if isinstance(item, dict): rows.append(item)
+    states = []
+    for row in rows:
+        c = row.get("commit") or row.get("candidate") or row.get("head")
+        nm = row.get("case") or row.get("name") or row.get("test")
+        if c != candidate or nm != case_name: continue
+        vals = [row[k] for k in ("result", "status") if k in row]
+        for k in ("runs", "results"):
+            for sub in row.get(k) or [] if isinstance(row.get(k), list) else []:
+                vals.append(sub.get("status", sub.get("result")) if isinstance(sub, dict) else sub)
+        norm = []
+        for v in vals:
+            t = str(v or "").strip().lower()
+            if t in ("pass", "passed", "ok", "success"): norm.append("pass")
+            elif t in ("not run", "not_run", "missing", "notrun") or "not run" in t: norm.append("not_run")
+            elif t: norm.append("fail")
+        if not norm: continue
+        states.append("fail" if "fail" in norm else "pass" if "pass" in norm else "not_run")
+    return "fail" if "fail" in states else "pass" if "pass" in states else "not_run" if "not_run" in states else None
 def add_due_eval(root, stage, result, ids, real_model, cases_meta):
     for sid, fn, cid, tests, where in due_eval_entries(root, stage):
         for sn in ("linux", "macos", "windows"):
