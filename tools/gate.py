@@ -3529,13 +3529,15 @@ def _stage_result_errors(root, stage):
             for doc, name in zip(docs, names):
                 if doc is None:
                     continue
+                label = RESULT_LABELS.get(name, pathlib.Path(name).stem)
                 if strict:
                     for msg in ga.step4_errors(root, stage_dir, stage, candidate, doc)[0]:
                         add(4, msg)
-                    continue
-                label = RESULT_LABELS.get(name, pathlib.Path(name).stem)
                 if "result" not in doc or not _is_pass(doc.get("result")):
                     add(4, str(doc.get("message") or doc.get("result") or f"{label}: result: no result"))
+                if "faults" not in doc or not _is_pass(doc.get("faults")):
+                    add(4, f"faults: {doc.get('faults') if 'faults' in doc else 'no result'}")
+                if strict: continue
                 counts = doc.get("counts")
                 if not isinstance(counts, dict) or not counts:
                     add(4, f"{label}: missing counts")
@@ -3547,8 +3549,6 @@ def _stage_result_errors(root, stage):
                     add(4, f"audit errors: {len(doc['errors'])}")
                 elif isinstance(doc.get("errors"), int) and doc.get("errors") != 0:
                     add(4, f"audit errors: {doc.get('errors')}")
-                if "faults" not in doc or not _is_pass(doc.get("faults")):
-                    add(4, f"faults: {doc.get('faults') if 'faults' in doc else 'no result'}")
         elif step == 5:
             doc = docs[0] if docs else None
             if doc is not None:

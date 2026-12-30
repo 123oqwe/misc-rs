@@ -31,7 +31,7 @@ for _name in ("SYSTEMS", "BENIGN", "VIOLATION", "TRACKED_JOBS", "STAGE_RANK", "G
               "CONCLUSIONS", "STATUSES", "JOB_VALUES", "canon", "_commit_id", "_ts", "_pos_int",
               "_nonneg_int", "_conclusion_ok", "_status_ok", "_section", "_find_entry",
               "_entry_commit_ok", "_verdict_word", "_request_line", "_check_review_item",
-              "_job_conclusion", "_job_key", "_is_success", "_review_item_errors",
+              "_job_conclusion", "_job_key", "_is_success", "_merge_job_value", "_review_item_errors",
               "_nightly_review_items", "_nightly_jobs", "_need_walk", "_run_jobs_by_key",
               "_run_is_green", "_last_green_run", "_manifest_jobs_errors", "_check_nightly_run",
               "nightly_errors", "_nightly_from_disk"):
@@ -510,7 +510,7 @@ def _range_set(root, base, candidate):
     allowed.update((base, candidate))
     return allowed
 
-def _fetch_runs(root, repo):
+def _fetch_runs(root, repo, allowed=None):
     runs = []
     in_git = _git_text(root, "rev-parse", "--git-dir") is not None
     for page in range(1, 21):
@@ -534,7 +534,7 @@ def _fetch_runs(root, repo):
             sha = sha.strip()
             if not sha:
                 return None, f"nightly: run {rid} has no head_sha"
-            if not _commit_id(sha) or (in_git and _git_text(root, "cat-file", "-e", f"{sha}^{{commit}}") is None):
+            if not _commit_id(sha):
                 return None, f"nightly: run {rid} has bad head_sha"
             if not _ts(row.get("created_at")):
                 return None, f"nightly: run {rid} has bad created_at"
@@ -547,6 +547,14 @@ def _fetch_runs(root, repo):
         runs.extend(data["workflow_runs"])
         if len(data["workflow_runs"]) < 100:
             break
+    if allowed is not None:
+        runs = [row for row in runs if str(row.get("head_sha") or "").strip() in allowed]
+    if in_git:
+        for row in runs:
+            sha = str(row.get("head_sha") or "").strip()
+            if _git_text(root, "cat-file", "-e", f"{sha}^{{commit}}") is None:
+                raw_id = row.get("id") if row.get("id") is not None else row.get("run_number")
+                return None, f"nightly: run {raw_id} has bad head_sha"
     runs.sort(key=lambda r: str(r.get("created_at") or r.get("updated_at") or ""))
     return runs, ""
 
@@ -570,8 +578,9 @@ def _run_jobs(root, repo, run_id):
         if conclusion is not None and (not isinstance(conclusion, str)
                                        or conclusion.strip().lower() not in CONCLUSIONS):
             return None, f"nightly: run {run_id} job {name}: bad conclusion"
-        value = (status if conclusion is None else conclusion).strip()
-        jobs[_job_key(name)] = value
+        value = _job_conclusion(status if conclusion is None else conclusion)
+        key = _job_key(name)
+        jobs[key] = value if key not in jobs else _merge_job_value(jobs[key], value)
     return jobs, ""
 
 def _collect_artifact_reviews(zdata, artifact_name, filename):
@@ -670,10 +679,10 @@ def build_nightly(root, stage, commit, base, repo):
     allowed = _range_set(root, base, commit)
     if allowed is None:
         return None, f"nightly: cannot list commits from {base} to {commit}"
-    runs_all, err = _fetch_runs(root, repo)
+    runs_all, err = _fetch_runs(root, repo, allowed)
     if err:
         return None, err
-    selected = [raw for raw in runs_all if str(raw.get("head_sha") or "") in allowed]
+    selected = [raw for raw in runs_all if str(raw.get("head_sha") or "").strip() in allowed]
     rows = []
     s20 = _card_commit(root, "P15-S20")
     for raw in selected:

@@ -119,9 +119,15 @@ def _job_conclusion(value):
     return str(value).strip().lower() or "missing"
 
 def _job_key(name):
-    return str(name or "").strip()
+    return re.sub(r"(?:\s+\([^()]*\))+$", "", str(name or "").strip())
 
 def _is_success(conclusion): return conclusion in ("success", "passed", "pass", "ok")
+
+def _merge_job_value(old, value):
+    a, b = _job_conclusion(old), _job_conclusion(value)
+    if _is_success(a) and _is_success(b): return "success"
+    if a in ("skipped", "neutral") and b in ("skipped", "neutral"): return "skipped"
+    return "failure"
 
 def _green_run_id(value):
     if _pos_int(value):
@@ -213,7 +219,11 @@ def _nightly_jobs(run):
                 continue
             name = row.get("name")
             if isinstance(name, str):
-                out.setdefault(name, row.get("conclusion", row.get("status", row.get("result"))))
+                value = row.get("conclusion", row.get("status", row.get("result")))
+                if name not in out:
+                    out[name] = value
+                else:
+                    out[name] = _merge_job_value(out[name], value)
         return out
     return jobs if isinstance(jobs, dict) else {}
 
@@ -221,7 +231,12 @@ def _need_walk(run, stage):
     return (STAGE_RANK.get(str(stage), 0) >= STAGE_RANK.get("4", 5) and run.get("walk_due") is not False)
 
 def _run_jobs_by_key(run):
-    return {_job_key(name): _job_conclusion(value) for name, value in _nightly_jobs(run).items()}
+    out = {}
+    for name, value in _nightly_jobs(run).items():
+        key = _job_key(name)
+        val = _job_conclusion(value)
+        out[key] = val if key not in out else _merge_job_value(out[key], val)
+    return out
 
 def _run_is_green(run, stage):
     if not isinstance(run, dict) or run.get("skip") is not False:

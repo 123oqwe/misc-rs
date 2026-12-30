@@ -273,6 +273,109 @@ class GateAuditFixChecks(unittest.TestCase):
         item = dict(base, request={"method": "POST", "path": "/orders", "at": 1})
         self.assertEqual(mod._review_item_errors(item, "x", True), [])
 
+    def test_gate_step4_strict_checks_result_and_faults(self):
+        import runpy
+        for inject, want in (("good", ""), ("failed", "faults: fail"), ("missing", "faults: no result")):
+            with self.subTest(inject=inject), tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp) / "repo"
+                (root / "tools").mkdir(parents=True)
+                for name in ("gate.py", "gate_audit.py", "gate_nightly.py"):
+                    (root / "tools" / name).write_text((TOOLS / name).read_text(encoding="utf-8"), encoding="utf-8")
+                stage_dir = root / "target" / "gate" / "1"
+                stage_dir.mkdir(parents=True)
+                audit = audit_doc()
+                write_json(stage_dir / "candidate.json", {"commit": SHA})
+                write_json(stage_dir / "audit.json", audit)
+                write_json(stage_dir / "audit" / "linux" / "drill-1.json", {"from": "drill", "rules": {}, "needs_review": []})
+                (stage_dir / "step4-audit.raw.log").write_text(json.dumps(audit), encoding="utf-8")
+                write_json(stage_dir / "step4-audit.meta.json", {"commit": SHA, "start": "2026-12-28T00:00:00Z",
+                    "end": "2026-12-28T00:01:00Z", "exit_code": 0, "raw": "step4-audit.raw.log"})
+                write_json(stage_dir / "nightly.json", {"commit": SHA, "from": OTHER, "last_green": SHA, "runs": [
+                    {"run": 9001, "commit": SHA, "skip": False, "jobs": green_jobs(), "needs_review": []}]})
+                if inject != "missing":
+                    raw = "failed\n" if inject == "failed" else "passed\n"
+                    (stage_dir / "step4-inject.raw.log").write_text(raw, encoding="utf-8")
+                    write_json(stage_dir / "step4-inject.meta.json", {"commit": SHA, "start": "2026-12-28T00:00:00Z",
+                        "end": "2026-12-28T00:01:00Z", "exit_code": 1 if inject == "failed" else 0,
+                        "raw": "step4-inject.raw.log"})
+                mod = runpy.run_path(str(root / "tools" / "gate.py"))
+                errors = mod["_stage_result_errors"](root, "1")[0]
+                step4 = [e for e in errors if e.startswith("step 4:")]
+                if want:
+                    self.assertTrue(any(want in e for e in step4), step4)
+                else:
+                    self.assertFalse(any("faults:" in e or "audit: " in e for e in step4), step4)
+
+    def test_job_names_strip_system_suffix_and_aggregate_all_rows(self):
+        mod = load_audit_tool()
+        self.assertEqual(mod._job_key("scenarios (ubuntu-24.04)"), "scenarios")
+        self.assertEqual(mod._job_key("explore (macos-15)"), "explore")
+        self.assertNotEqual(mod._job_key("failure-in-faults"), "faults")
+        self.assertNotEqual(mod._job_key("walkthrough"), "walk")
+        for jobs, want in (
+            ([{"name": "scenarios (ubuntu-24.04)", "conclusion": "failure"},
+              {"name": "scenarios (macos-15)", "conclusion": "success"}], "failure"),
+            ([{"name": "scenarios (ubuntu-24.04)", "conclusion": "success"},
+              {"name": "scenarios (macos-15)", "conclusion": "failure"}], "failure"),
+            ([{"name": "scenarios (ubuntu-24.04)", "conclusion": "success"},
+              {"name": "scenarios (macos-15)", "conclusion": "success"}], "success"),
+        ):
+            with self.subTest(jobs=jobs):
+                orig = mod._gh_json
+                mod._gh_json = lambda *a, **k: ({"jobs": jobs}, "")
+                try:
+                    got, err = mod._run_jobs(pathlib.Path("."), "o/r", 9001)
+                finally:
+                    mod._gh_json = orig
+                self.assertEqual(err, "", err)
+                self.assertEqual(got["scenarios"], want)
+                run = {"run": 9001, "commit": SHA, "skip": False, "jobs": jobs, "needs_review": []}
+                self.assertEqual(mod._run_jobs_by_key(run)["scenarios"], want)
+        skip = {"run": 9002, "commit": SHA, "skip": True, "jobs": [
+            {"name": "scenarios (ubuntu-24.04)", "conclusion": "failure"},
+            {"name": "scenarios (macos-15)", "conclusion": "skipped"},
+            {"name": "crash", "conclusion": "skipped"}, {"name": "faults", "conclusion": "skipped"}],
+            "needs_review": []}
+        errors, _ = mod.nightly_errors(nightly_doc([skip]), {}, "1", SHA)
+        self.assertTrue(any("9002" in e and "scenarios" in e for e in errors), errors)
+
+    def test_fetch_runs_selects_range_before_local_commit_check(self):
+        mod = load_audit_tool()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "repo"
+            root.mkdir()
+
+            def git(*a):
+                return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t", *a],
+                                      cwd=root, check=True, capture_output=True, text=True).stdout.strip()
+
+            git("init", "-b", "main")
+            git("commit", "--allow-empty", "-m", "base")
+            base = git("rev-parse", "HEAD")
+            git("commit", "--allow-empty", "-m", "candidate")
+            cand = git("rev-parse", "HEAD")
+            missing = "d" * 40
+            rows = {"workflow_runs": [
+                {"id": 9001, "head_sha": missing, "created_at": "2026-12-27T02:00:00Z", "conclusion": "success"},
+                {"id": 9002, "head_sha": cand, "created_at": "2026-12-28T02:00:00Z", "conclusion": "success"}]}
+            orig = mod._gh_json
+            mod._gh_json = lambda *a, **k: (rows, "")
+            try:
+                got, err = mod._fetch_runs(root, "o/r", {base, cand})
+            finally:
+                mod._gh_json = orig
+            self.assertEqual(err, "", err)
+            self.assertEqual([r["id"] for r in got], [9002])
+            bad = copy.deepcopy(rows)
+            bad["workflow_runs"][0]["created_at"] = "yesterday"
+            mod._gh_json = lambda *a, **k: (bad, "")
+            try:
+                got, err = mod._fetch_runs(root, "o/r", {base, cand})
+            finally:
+                mod._gh_json = orig
+            self.assertIsNone(got)
+            self.assertIn("bad created_at", err or "")
+
 
 if __name__ == "__main__":
     unittest.main()
