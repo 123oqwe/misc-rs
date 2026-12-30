@@ -255,7 +255,7 @@
       "kind": "fix",
       "tier": "light",
       "size": "S",
-      "what": "修 #460：`cancel_kills` 的命令改成 `echo start; while [ ${SECONDS:-0} -lt 5 ]; do :; done`，只改这一句命令，断言一个字不动。",
+      "what": "修 #460：`cancel_kills` 的命令改成 `echo start; while [ ${SECONDS:-0} -lt 10 ]; do :; done`，只改这一句命令，断言一个字不动。",
       "owns": [],
       "edits": [
         "crates/agent-std/tests/env_local.rs"
@@ -272,7 +272,7 @@
       "after": [],
       "covers": [],
       "contract": {
-        "accept": "好产品 Windows 3 台各 100 遍、Linux 与 macOS 各 20 遍全绿；`cancelled` 不置真、取消时不处理（`if cancel_now || timeout_now` 改成 `if timeout_now`）两处弄坏都红在原断言上",
+        "accept": "好产品 Windows 3 台各 100 遍、Linux 与 macOS 各 20 遍全绿；`cancelled` 不置真、取消时不处理（`if cancel_now || timeout_now` 改成 `if timeout_now`）、取消时照样置 `cancelled` 但不杀进程等它自己结束（两处 `tree.kill_tree()` 都不调、等领头进程去掉 1 秒限期）三处弄坏都红在原断言上",
         "reject": "滤掉错误输出再比、放宽断言、改期望值、靠反复重跑遮住偶发红",
         "groups": [
           [
@@ -290,9 +290,9 @@
             "06-5"
           ],
           "where": "test:crates/agent-std/tests/env_local.rs",
-          "given": "命令 `echo start; while [ ${SECONDS:-0} -lt 5 ]; do :; done`；另弄坏两处：`local_exec.rs` 里 `cancelled = cancel_now;` 改成不置真、`if cancel_now || timeout_now` 改成 `if timeout_now`",
-          "when": "好产品 Windows 3 台各 100 遍、Linux 与 macOS 各 20 遍；两处弄坏的各跑一遍",
-          "then": "好产品全绿；`cancelled` 不置真红在 `assert!(status.cancelled)`，取消时不处理红在 5 秒那句；断言一个字没动"
+          "given": "命令 `echo start; while [ ${SECONDS:-0} -lt 10 ]; do :; done`；另弄坏三处：`local_exec.rs` 里 `cancelled = cancel_now;` 改成不置真、`if cancel_now || timeout_now` 改成 `if timeout_now`、取消时照样置 `cancelled` 但不杀进程等它自己结束（两处 `tree.kill_tree()` 都不调、等领头进程去掉 1 秒限期）",
+          "when": "好产品 Windows 3 台各 100 遍、Linux 与 macOS 各 20 遍；三处弄坏的各跑一遍，第三处再用 `-lt 5` 跑一遍对照",
+          "then": "好产品全绿；`cancelled` 不置真红在 `assert!(status.cancelled)`，取消时不处理红在 5 秒那句，取消时不杀进程红在 `exec returns within 5 seconds`；断言一个字没动"
         }
       ],
       "red_cmd": "cargo nextest run --locked -p agent-std --features testkit --test env_local -E 'test(=cancel_kills)'",
@@ -304,7 +304,7 @@
           {
             "file": "crates/agent-std/tests/env_local.rs",
             "at": "cancel_kills",
-            "to": "只把命令改为 echo start; while [ ${SECONDS:-0} -lt 5 ]; do :; done，不再另起程序；断言一个字不动（owner 已点头）"
+            "to": "只把命令改为 echo start; while [ ${SECONDS:-0} -lt 10 ]; do :; done，不再另起程序；断言一个字不动（owner 已点头）"
           }
         ],
         "write": [],
@@ -320,9 +320,9 @@
       },
       "evidence": [
         "Windows 3 台各 100 遍、Linux 与 macOS 各 20 遍全绿的运行链接",
-        "两处弄坏（cancelled 不置真、`if cancel_now || timeout_now` 改成 `if timeout_now`）各红在原断言上的运行链接"
+        "三处弄坏（cancelled 不置真、`if cancel_now || timeout_now` 改成 `if timeout_now`、取消时不杀进程等它自己结束）各红在原断言上的运行链接，第三处 `-lt 5` 对照结果"
       ],
-      "notes": "owner 12-30 01:28 交给 Claude 定、12-31 09:20 定稿：只准改 `cancel_kills` 这一句命令，断言一个字不动；命令是 echo start; while [ ${SECONDS:-0} -lt 5 ]; do :; done。没有产品代码要改。第二处弄坏指取消时不判取消（`if cancel_now || timeout_now` 改成 `if timeout_now`）；只删 `tree.kill_tree()` 后面的 kill 和 Drop 会兜住，那样它不会红。"
+      "notes": "owner 12-30 01:28 交给 Claude 定、12-31 11:20 定稿：只准改 `cancel_kills` 这一句命令，断言一个字不动；命令是 echo start; while [ ${SECONDS:-0} -lt 10 ]; do :; done。为什么是 10：bash `SECONDS` 只数整秒，`-lt 5` 实测 4.2–4.7 秒就自己停，赶在测试 5 秒限期前；`-lt 10` 实测 9.8 秒，一定超过限期。没有产品代码要改。第二处弄坏指取消时不判取消（`if cancel_now || timeout_now` 改成 `if timeout_now`）；第三处弄坏是取消时照样置 `cancelled` 但不杀进程、等它自己结束（两处 `tree.kill_tree()` 都不调、等领头进程去掉 1 秒限期）；只删部分 kill 后面的 kill 和 Drop 会兜住，那样不算第三处。"
     }
   ]
 }
