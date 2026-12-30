@@ -2619,13 +2619,17 @@ class X49Round3Checks(unittest.TestCase):
 
     def test_gate_export_is_not_passed_when_gate_rejects(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = outer_repo(tmp, [entry("a", by=["P15-L07"])], outer_cards(), merged=["P15-L07"], branch="task/P15-L07")
-            write_results(root, "target/outer/results-linux.json", results(root, [{"name": "a", "status": "passed", "output": ""}]))
+            es = [entry("a", by=["P15-L07"]), entry("b", block="packs", card="P15-L07", by=["P15-L07"])]
+            root = outer_repo(tmp, es, outer_cards(), merged=["P15-L07"], branch="task/P15-L07")
+            write_results(root, "target/outer/results-linux.json", results(root, [
+                {"name": "a", "status": "passed", "output": ""}, {"name": "b", "status": "passed", "output": ""}]))
             seam_file(root, "a", ["want db.commit.after@run/wait_closed:1"])
             r = run_outer(root, "gate", "--results", str(root / "target/outer/results-linux.json"), "--seam-log", str(root / "target/seam"))
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             data = json.loads((root / "target/outer/outer-results-linux.json").read_text(encoding="utf-8"))
-            self.assertTrue(all(t.get("status") != "passed" for t in data.get("tests") or []), data)
+            got = {t.get("name"): t.get("status") for t in data.get("tests") or []}
+            self.assertEqual(got.get("a"), "failed", data)
+            self.assertEqual(got.get("b"), "passed", data)
 
 if __name__ == "__main__":
     unittest.main()

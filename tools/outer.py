@@ -626,7 +626,11 @@ def _strip_code(text, keep_strings=False, drop_cfg_test=True):
             start = pos + m.start()
             res.append(s[pos:start])
             k = pos + m.end()
+            semi = s.find(";", k)
             brace = s.find("{", k)
+            if semi != -1 and (brace == -1 or semi < brace):
+                pos = semi + 1
+                continue
             if brace < 0:
                 pos = k
                 continue
@@ -695,17 +699,19 @@ def _func_calls_and_marked(root):
                 for item in rest.rsplit("}", 1)[0].split(","):
                     bits = item.strip().split(" as ")
                     if bits[0].strip().isidentifier():
-                        imports[bits[-1].strip()] = mod or bits[0].strip()
+                        tgt = f"{mod}::{bits[0].strip()}" if mod else bits[0].strip()
+                        imports[bits[-1].strip()] = tgt
             else:
                 parts = [x.strip() for x in txt.split("::")]
                 if len(parts) >= 2 and parts[-1].isidentifier() and parts[-1] != "*":
-                    imports[parts[-1]] = parts[-2]
+                    imports[parts[-1]] = "::".join(parts[-2:])
         for mm in re.finditer(r"\buse\s+([\w:]+)::(\w+)\s+as\s+(\w+);", code):
-            imports[mm.group(3)] = mm.group(2)
+            imports[mm.group(3)] = f"{mm.group(1).rsplit('::', 1)[-1]}::{mm.group(2)}"
         for lineno, line in enumerate(code.splitlines(), 1):
             for m in re.finditer(r"\b([a-z_][A-Za-z0-9_]*)\s*\(", line):
                 if m.group(1) in imports and (m.start() == 0 or line[m.start()-1] != ":"):
-                    calls.append((rel, f"{imports[m.group(1)]}::{m.group(1)}", lineno))
+                    tgt = imports[m.group(1)]
+                    calls.append((rel, tgt if "::" in tgt else f"{tgt}::{m.group(1)}", lineno))
             for m in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_]*)::([a-z_][A-Za-z0-9_]*)\s*\(", line):
                 mod, fn = m.group(1), m.group(2)
                 prefix = line[:m.start()]
@@ -975,8 +981,9 @@ def scan_errors(root, reg, cards, merged):
         text = p.read_text(encoding="utf-8", errors="replace")
         code_all = _strip_code(text, keep_strings=True)
         code_expr = _strip_code(text, keep_strings=False)
-        for lineno, line in enumerate(code_all.splitlines(), 1):
-            for m in re.finditer(r'stub!\s*\(\s*"([^"]+)"', line):
+        for m in re.finditer(r'stub!\s*\(\s*"([^"]+)"', code_all):
+            lineno = code_all.count("\n", 0, m.start()) + 1
+            if True:
                 cid = m.group(1)
                 if not ID_RE.fullmatch(cid) or cid not in cards:
                     errors.append(f"{rel}:{lineno}: no such card {cid}")
@@ -1107,7 +1114,12 @@ def run_python_test(root, path, cls, func, system, name=None):
     no_tests = (not out.strip()) or bool(re.search(r"Ran 0 tests|NO TESTS RAN|no tests ran", out, re.I))
     skipped = (bool(SKIP_LINE_RE.search(out)) or bool(re.search(r"skipped=[1-9]\d*", out))
                or bool(re.search(r"\b[1-9]\d*\s+skipped\b", out)))
-    selected_ran = any(func in line and ("... ok" in line or "PASSED" in line) for line in out.splitlines())
+    unittest_mode = bool(cls and re.search(rf"(?m)^class\s+{re.escape(cls)}\s*\([^)]*TestCase", text))
+    if unittest_mode:
+        err = r.stderr or ""
+        selected_ran = bool(re.search(r"(?m)^Ran 1 test in ", err)) and bool(re.search(r"(?m)^OK\s*$", err))
+    else:
+        selected_ran = bool(re.search(r"(?m)^\s*1 passed(?:\s|$)", (r.stdout or "") + "\n"))
     ok = r.returncode == 0 and not no_tests and not skipped and selected_ran
     return {"name": name or func, "status": "passed" if ok else "failed", "output": out}, None
 def _file_has_via_async(root, rel, target):
@@ -1121,7 +1133,9 @@ def _file_has_via_async(root, rel, target):
     return any(mk.get("async") and mk.get("log") == target
                for mk in _collect_markers_from_texts([(rel, text)]))
 LAST_GATE_TESTS = {}
+LAST_GATE_BAD = set()
 def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
+    LAST_GATE_BAD.clear()
     reg = load_registry(root)
     cards = load_cards(root)
     entries = [e for e in reg.get("outer", []) if isinstance(e, dict)]
@@ -1261,16 +1275,21 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
                             or bool(re.search(r"error\[E\d+\]|could not compile|Compilation failed|panicked at", output)))
                 if hard_bad:
                     errors.append(f'"{name}": {cr.get("reason")}')
+                    LAST_GATE_BAD.add(name)
                     continue
             for wrong, line in stub_says(e, stubs, merged, cards):
                 (errors if wrong else infos).append(line)
+                if wrong:
+                    LAST_GATE_BAD.add(name)
             if stubs:
                 continue
+            LAST_GATE_BAD.add(name)
             if bc_gate and bc_gate in by:
                 errors.append(f'{bc_gate} was to turn "{name}" green; it is still red')
             else:
                 errors.append(f'"{name}" is red again in block {e.get("block")} ({pid})')
             continue
+        LAST_GATE_BAD.add(name)
         if res.get("status") in ("ignored", "skipped") or SKIP_LINE_RE.search(res.get("output") or ""):
             errors.append(f'"{name}" did not run (skipped)')
         else:
@@ -1292,9 +1311,11 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
         for wrong, line in stub_says(e, log["stubs"], merged, cards):
             if wrong:
                 errors.append(line)
+                LAST_GATE_BAD.add(name)
         for w in sorted(log["want"]):
             if w not in log["cut"]:
                 errors.append(f'the cut in "{name}" was never reached')
+                LAST_GATE_BAD.add(name)
         card_e = cards.get(e.get("card")) or {}
         case_e = next((c for c in card_e.get("cases") or [] if isinstance(c, dict) and c.get("name") == name), {})
         given_e = str(case_e.get("given") or "")
@@ -1305,6 +1326,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
         bad_fakes = [x for x in bad_fakes if x not in given_e]
         if bad_fakes:
             log["real"] = []
+            LAST_GATE_BAD.add(name)
             for f in bad_fakes:
                 errors.append(f'the crossing in "{name}" replaced {f} with a fake')
         res["_seam"] = log
@@ -1415,9 +1437,9 @@ def cmd_gate(a, root):
         op = root / "target" / "outer" / f"outer-results-{system}.json"
         op.parent.mkdir(parents=True, exist_ok=True)
         exported = []
-        for v in LAST_GATE_TESTS.values():
+        for nm, v in LAST_GATE_TESTS.items():
             row = dict(v)
-            if errors and passed(row):
+            if nm in LAST_GATE_BAD and passed(row):
                 row["status"] = "failed"
                 row["output"] = row.get("output") or "gate rejected"
             exported.append(row)
