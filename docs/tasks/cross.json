@@ -1750,17 +1750,20 @@
       "phase": 1,
       "tier": "strong",
       "size": "L",
-      "owns": [],
+      "owns": ["tools/gate_audit.py", "tools/gate_nightly.py"],
       "tests": [
         "tools/tests/test_checks.py",
         "tools/tests/test_selftest_parallel.py",
         "tools/tests/test_review_bots.py",
+        "tools/tests/test_plan.py",
         "tools/selftest.sh",
         "tools/rails_selftest.sh",
         "tools/card_id.sh",
         "tools/check_required_tests.py",
         "tools/required_tests.txt",
-        ".config/nextest.toml"
+        ".config/nextest.toml",
+        "tools/tests/test_gate_audit.py",
+        "tools/tests/test_gate_audit_fix.py"
       ],
       "read": [
         "docs/04-spec/16-ci-and-gates.md#ci"
