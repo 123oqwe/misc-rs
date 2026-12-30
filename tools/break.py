@@ -844,6 +844,25 @@ class _CmdOutput(str):
         return obj
 
 
+def _baseline_result(rc, out, timed, head):
+    rec = {"status": "ok" if rc == 0 and not timed else "fail", "exit": rc,
+           "commit": head, "command_exit": rc}
+    if rc != 0 or timed:
+        rec["timed"] = bool(timed)
+        rec["output_tail"] = "\n".join(str(out).splitlines()[-40:])
+    return rec
+
+
+def _baseline_failure_lines(label, rec):
+    if rec.get("status") == "ok":
+        return []
+    timed = "是（timeout）" if rec.get("timed") else "否"
+    lines = [f"{label}退出码：{rec.get('exit')}", f"{label}超时：{timed}",
+             f"{label}输出最后 40 行："]
+    lines.extend((rec.get("output_tail") or "").splitlines())
+    return lines
+
+
 def _run_cmd(cwd, cmd, timeout=1200, env=None, strict=False):
     try:
         argv = ["bash", "-euo", "pipefail", "-c", cmd] if strict else ["bash", "-c", cmd]
@@ -1989,8 +2008,7 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
         run_env.setdefault("CARGO_TARGET_DIR", str(pathlib.Path(repo) / "target"))
         try:
             rc, out, timed = _run_cmd(tree, cmd, env=run_env)
-            outcomes["baseline"] = {"status": "ok" if rc == 0 and not timed else "fail", "exit": rc,
-                                     "commit": head_sha, "command_exit": rc}
+            outcomes["baseline"] = _baseline_result(rc, out, timed, head_sha)
             def replay(pid, patch_path, cases, assertion, challenge=False):
                 patch_text = _show(repo, check_sha, patch_path or "")
                 rec = {"id": pid, "commit": head_sha, "command": cmd, "patch_applied": False,
@@ -2112,9 +2130,7 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
                             repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
                             mutation=False, challenges=challenges, exclude=reserved))
             rc_after, out_after, timed_after = _run_cmd(tree, cmd, env=run_env)
-            outcomes["baseline_after"] = {
-                "status": "ok" if rc_after == 0 and not timed_after else "fail",
-                "exit": rc_after, "commit": head_sha, "command_exit": rc_after}
+            outcomes["baseline_after"] = _baseline_result(rc_after, out_after, timed_after, head_sha)
             if is_key_card(card):
                 diff = _git(repo, "diff", f"{merge_base}...{head_sha}").stdout
                 diff_path = pathlib.Path(tmp) / "in.diff"
@@ -2148,8 +2164,10 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
                               outcomes, head_sha, expected)
     if outcomes.get("baseline", {}).get("status") != "ok":
         errors.append("正确基线没有先通过")
+        errors.extend(_baseline_failure_lines("基线", outcomes.get("baseline") or {}))
     if outcomes.get("baseline_after", {}).get("status") != "ok":
         errors.append("还原以后没有变绿")
+        errors.extend(_baseline_failure_lines("还原后基线", outcomes.get("baseline_after") or {}))
     return errors
 
 
