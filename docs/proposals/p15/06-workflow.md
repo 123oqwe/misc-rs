@@ -85,6 +85,17 @@ X49 在 outer.py 内核断言红，接入 test 及 nightly。外环 706 条按�
 
 复核人在独立树先推 check/<卡号>，只放四类材料。至少两个改坏产品不同位置的补丁，另一个按 contract.reject，覆盖每条首绿的补丁，以及该卡无现成 case 的全部 when: pr 挑战检查。每个补丁点名用例与断言，允许一个覆盖多条首绿。已有 case 的挑战照原卡，batch、nightly 分别留在批末和每晚。X42 三项在规划树逐一验字段、身份隐私、历史负例，不伪造产品变异。无产品改动的工具卡针对其交付脚本或规则，不能改测试本身。没有合格材料即阻断。
 X45 仅交一个 tools/break.py，正反样本写在既有测试文件。mutants 在实现轮并行运行，只有核实仍是首轮纯测试才跳过。纯补测卡最终交付也要跑，可在隔离副本改已合上游。未到期外环先核正文预期红，定向破坏须另选已绿的上游行为或独立挑战的可通过对照。不得以既有红抵变异。不能提供对照就阻断。按基线、实现头、复核提交固定输入，读可信卡清单，禁止写手自证。无密钥隔离环境，先证正确基线，再逐补丁用干净副本运行，被点名的每个断言必须真失败，恢复再绿。漏项、坏补丁、编译错、错因、超时、未执行、挑战不全或失败一律红。116 张关键卡另跑 cargo mutants --in-diff 全集，存活即红。无可变异行仍须执行枚举并核同头 diff、完整路径和逐项排除理由及摘要，不能拿空报告抵数。check/ 分支不进 main，留到本批过门再删。X45 前先留同等材料和一期证据，批末前追验。mutants 只在 PR 上跑，main 不重跑，每晚和批末的分段变异照旧。
+开工先判首轮纯测试：只有一提交且改动全是测试文件、且不是 `kind=tests` 或外环的普通卡，直接跳过，不再找复核分支。正例：普通卡首轮只改一个测试文件，判为纯测试首轮，跳过。
+用脚本的挑战要自带一份弄坏的补丁和红时原话：check.json 里写 `bad` 与 `red_says`（也可写 `assertion`，进门先统一成一个字段，后面只认这个字段；`patch` 与 `bad` 同时写且不相同直接红，相同先统一成一个路径），脚本最后一行写 `did <数> <什么>`（数至少 1）。正例：`chk/run.sh` 在好树上退出 0 并打印 `did 20 rows`。
+先在好树上跑脚本必须退出 0 且输出不含 `red_says`，否则输出或状态写成 `red_says is already printed on the good tree`。正例：好树输出只有 `did 20 rows`，没有红时那句话。
+再打 `bad` 必须退出非 0 且输出含 `red_says`，否则报 `challenge <名字> never went red: <原因>`，真正把关的是打 `bad` 那遍必须红。正例：打 `bad` 后脚本退出 1 并打印 `red_says` 原话。
+`bad` 能改哪些文件由 `_is_bad_patch_file(path, card)` 判：测试文件、`check/` 一律不许；假世界、样本，只有卡名下没有要交给用户的文件时才许；`testkit` 卡上 `owns`/`creates`/`edits` 列出的许，否则只有卡名下没有要交给用户的文件时才许。正例：P15-D22/D33 弄坏自己 `tests/world/world.py`，P15-C17 弄坏自己名下的 `testkit`；反例：修改工具、文档或别的卡文件。其余交付产品文件许，卡上列出的也许。不限自己卡列出的文件，弄坏别处也行，只要最终红在原断言上。普通 `patches` 照旧，只拦测试文件。
+脚本里只要出现 `cargo .*\btest\b`、`nextest`、`unittest`、`pytest` 或 `test_*.py`，该挑战必须在 check.json 写 `new_tests`（脚本带来的全新测试文件路径列表）；核每个文件在复核分支（check sha tree）上有、在 PR 的头上没有；没写、空、文件在头上已有都报 `challenge <名字> reruns tests that are already there`。`new_tests` 可以是各包 `tests/` 路径，也可以是复核分支 `check/` 下的测试文件（如 `check/P1-X47/challenges/ch02_cut_threads.rs`，同目录的 `check.json` 这类非测试名仍拒）。运行树是 PR 头的干净副本，脚本必须自己把新测试放进运行树：用 `files` 随附后由脚本拷到测试目标路径并收尾清理；并多了这一遍复核：好树跑过后把 `new_tests` 弄成一跑就红再跑一遍（`.rs` 每个 `#[test]` 函数开头插 `std::process::exit(101);`，没有 `#[test]` 就在最前面加 `compile_error!`；`.py` 在最前面加一行 `raise SystemExit`；其余字不动），这遍退出 0 还绿就报 `<脚本> never runs <文件>`；不再从脚本里猜它跑的是哪条。新测试随 `files` 附上，或由脚本从复核分支复制（弄空时连复核分支对应文件一起换成必红）都可以。`new_tests` 只登记路径，不替你放文件。正例：脚本跑 `cargo test --test new_chal` 前用 `files` 随附 `new_chal.rs` 并拷到 `crates/<包>/tests/new_chal.rs`，`new_tests` 写该只在复核分支存在的测试文件。
+mutation 与非 mutation 用同一份脚本记录，`did`、`red_says`、`new_tests`、`bad` 两边都检查。正例：mutation 脚本挑战同样打印 `did` 并检查 `new_tests`。
+同一补丁内容（含 `bad`）重复使用就红。正例：两个挑战各用一份内容不同的 `bad` 补丁。
+没有复核分支、没有 check.json、读不懂、或 base/head 绑定不对：直接红，不往下走。正例：check 分支根目录有可读的 check.json，且 base/head 对上这次提交。
+`kind=tests` 且带 `runs` 的试验卡（包括还有自动用例的混合卡，如 P15-D01、P15-D27、P15-D36）也先要求 check.json 可读、卡号对上且 base/head 绑定正确，挑战 id 不许重复，再从可信清单查挑战。有脚本的挑战只重放独立破坏复核，PR 正文不要求也不读它的 `RESULT`，写 `RESULT challenge_<名字> fail` 也不算红；没脚本的挑战才要 PR 正文写 `RESULT <名字> ok`：可信清单里 `{"kind","case"}` 点名已有用例的写 `RESULT <用例名> ok`，其余写 `RESULT challenge_<名字> ok`，同一名字出现任何一行不是 `ok` 就红。混合卡逐条按有没有 `script` 这样处理。正例：可信清单的 `{"kind":"pair","case":"trial_case"}` 在正文写 `RESULT trial_case ok` 即通过；混合卡的脚本挑战只重放通过。
+PR 正文只认 `--pr-body` 文件，没给或读不到直接红。正例：CI 把 PR 正文存成文件后用 `--pr-body` 传进来。
 
 ## 6 审查和合并 {#06-6}
 
