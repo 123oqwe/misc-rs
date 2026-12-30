@@ -706,14 +706,14 @@ def _brace_pairs(text):
     return pairs
 def _fn_body_open(text, start):
     paren = bracket = angle = brace = 0
+    skip = False
     for i, ch in enumerate(text[start:], start):
+        if skip: skip = False; continue
         if brace: brace += (ch == "{") - (ch == "}"); continue
-        if ch == "(": paren += 1
-        elif ch == ")": paren = max(0, paren - 1)
-        elif ch == "[": bracket += 1
-        elif ch == "]": bracket = max(0, bracket - 1)
-        elif ch == "<": angle += 1
-        elif ch == ">": angle = max(0, angle - 1)
+        if text[i:i + 2] in ("->", "=>", "<<") or (text[i:i + 2] == ">>" and not angle):
+            skip = True; continue
+        if ch in "([<": paren += ch == "("; bracket += ch == "["; angle += ch == "<"
+        elif ch in ")]>": paren = max(0, paren - (ch == ")")); bracket = max(0, bracket - (ch == "]")); angle = max(0, angle - (ch == ">"))
         elif ch == "{" and not (paren or bracket or angle): return i
         elif ch == "{": brace = 1
         elif ch == ";" and not (paren or bracket or angle): return -1

@@ -226,5 +226,19 @@ class Issue468Checks(unittest.TestCase):
             self.assertIn("test_py_same", out)
 
 
+class Tail475OuterChecks(unittest.TestCase):
+    def test_fn_body_open_skips_arrows_and_shifts(self):
+        fn_open = outer_mod()["_fn_body_open"]
+        cases = [
+            "fn f() -> Buffer<fn() -> (), {4}> {",
+            "fn f(a: [u8; 1 << 4]) {",
+            "fn f<T>() where T: Into<Vec<u8>> {",
+            "fn f(a: [u8; 1 >> 4]) {",
+        ]
+        for text in cases:
+            with self.subTest(text=text):
+                self.assertEqual(fn_open(text, 0), text.rindex("{"), text)
+
+
 if __name__ == "__main__":
     unittest.main()
