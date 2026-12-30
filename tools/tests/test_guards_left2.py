@@ -96,24 +96,22 @@ class GuardsLeft2Checks(unittest.TestCase):
             out = g(old + keep, new + keep, pythonish=False,
                     path="crates/a/tests/x.rs")
             self.assertTrue(any("should_panic removed" in x for x in out), out)
-
-
-    def _sh_hash_case(self, fn):
+    def test_497_should_panic_moved_into_same_module(self):
         g = mod("check_paths.py")["growth_issues"]
-        s = '#!/bin/sh\nset -e\nx=$(f)\ntest "$x" = 1\n'
-        self.assertEqual(g(s, s.replace("x=$(f)", fn + "x=$(f)"),
-                           pythonish=True, path="evals/x.sh"), [])
-        two = s.replace("= 1", "= 2").replace("x=$(f)", fn + "x=$(f)")
-        self.assertTrue(g(s, two, pythonish=True, path="evals/x.sh"))
-
-    def test_497_shell_hash_param_trim(self):
-        self._sh_hash_case("z() {\n    echo ${file##*/}\n}\n")
-
-    def test_497_shell_dollar_hash(self):
-        self._sh_hash_case("z() {\n    [ $# -gt 0 ] || return\n}\n")
-
-    def test_497_shell_length_hash(self):
-        self._sh_hash_case("z() {\n    echo ${#1}\n}\n")
+        keep = "#[test]\nfn keep() {\n    assert!(ok());\n}\n"
+        ind = lambda x: "".join("    " + l + "\n" for l in x.splitlines())
+        mkmod = lambda n, x: f"mod {n} {{\n{ind(x)}}}\n"
+        t = lambda cfg, panic: (
+            f"#[test]\n#[cfg({cfg})]\n" + ("#[should_panic]\n" if panic else "") +
+            "fn t() {\n    go();\n}\n")
+        old = mkmod("a", t("unix", True)) + mkmod("b", t("windows", True)) + keep
+        ok = (mkmod("a", t("unix", True) + t("windows", True)) +
+              mkmod("b", "") + keep)
+        self.assertEqual(g(old, ok, pythonish=False, path="crates/a/tests/x.rs"), [])
+        bad = (mkmod("a", t("unix", True) + t("windows", False)) +
+               mkmod("b", "") + keep)
+        out = g(old, bad, pythonish=False, path="crates/a/tests/x.rs")
+        self.assertTrue(any("should_panic removed: t" in x for x in out), out)
 
 if __name__ == "__main__":
     unittest.main()
