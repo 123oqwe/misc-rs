@@ -2405,7 +2405,9 @@ def _ev_step4(stage_dir, candidate, ctx):
                 try: parsed = json.loads(raw_text)
                 except ValueError as exc: parsed = None; audit_msg = f"audit: cannot read raw output: {exc}"
                 ga = _audit_mod()
-                if isinstance(parsed, dict) and ga and ga.is_new_audit(parsed):
+                if ga is None and (pathlib.Path(stage_dir).parents[2] / ".github/workflows/manual.yml").is_file() and "nightly-list" in (pathlib.Path(stage_dir).parents[2] / ".github/workflows/manual.yml").read_text(encoding="utf-8", errors="replace"):
+                    errors.append((4, "audit: cannot read tools/gate_audit.py")); audit_msg = "audit: cannot read tools/gate_audit.py"
+                elif isinstance(parsed, dict) and ga and ga.is_new_audit(parsed):
                     audit_doc = parsed
                     errs = ga.audit_doc_errors(parsed, stage_dir.name, candidate, stage_dir)
                     for msg in errs:
