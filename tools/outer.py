@@ -502,7 +502,7 @@ def _read_seam_log(seam_dir, name):
     for p in sorted(d.glob("*.log")):
         tail = p.stem.split("__", 1)[1] if "__" in p.stem else p.stem
         last = tail.rsplit(".", 1)[-1]
-        if p.stem == name or tail == name or tail.replace(".", "::") == name or last == name or tail.replace(".", "::").endswith("::" + name):
+        if p.stem == name or tail == name or tail.replace(".", "::") == name:
             files.append(p)
     if not files:
         return None
@@ -626,17 +626,58 @@ def _strip_code(text, keep_strings=False, drop_cfg_test=True):
             start = pos + m.start()
             res.append(s[pos:start])
             k = pos + m.end()
-            semi = s.find(";", k)
-            brace = s.find("{", k)
+            def skip_string(idx):
+                if idx < len(s) and s[idx] == '"':
+                    idx += 1
+                    while idx < len(s):
+                        if s[idx] == "\\":
+                            idx += 2
+                            continue
+                        if s[idx] == '"':
+                            return idx + 1
+                        idx += 1
+                    return idx
+                if idx < len(s) and s[idx] == "r":
+                    h = 0; q = idx + 1
+                    while q < len(s) and s[q] == "#":
+                        h += 1; q += 1
+                    if q < len(s) and s[q] == '"':
+                        close = '"' + "#" * h
+                        e = s.find(close, q + 1)
+                        return len(s) if e < 0 else e + len(close)
+                return idx
+            semi = brace = -1; q = k
+            while q < len(s):
+                if s[q] == '"' or (s[q] == "r" and q + 1 < len(s) and s[q + 1] in '"#'):
+                    nq = skip_string(q)
+                    q = nq if nq > q else q + 1
+                    continue
+                if s[q] == "/" and q + 1 < len(s) and s[q + 1] == "/":
+                    q = s.find("\n", q)
+                    if q < 0:
+                        break
+                    continue
+                if s[q] == ";":
+                    semi = q; break
+                if s[q] == "{":
+                    brace = q; break
+                q += 1
             if semi != -1 and (brace == -1 or semi < brace):
                 pos = semi + 1
                 continue
             if brace < 0:
                 pos = k
                 continue
-            depth = 0
-            j = brace
+            depth = 0; j = brace
             while j < len(s):
+                if s[j] == '"' or (s[j] == "r" and j + 1 < len(s) and s[j + 1] in '"#'):
+                    nq = skip_string(j)
+                    j = nq if nq > j else j + 1
+                    continue
+                if s[j] == "/" and j + 1 < len(s) and s[j + 1] == "/":
+                    nj = s.find("\n", j)
+                    j = len(s) if nj < 0 else nj + 1
+                    continue
                 if s[j] == "{":
                     depth += 1
                 elif s[j] == "}":
@@ -983,8 +1024,7 @@ def scan_errors(root, reg, cards, merged):
         code_expr = _strip_code(text, keep_strings=False)
         for m in re.finditer(r'stub!\s*\(\s*"([^"]+)"', code_all):
             lineno = code_all.count("\n", 0, m.start()) + 1
-            if True:
-                cid = m.group(1)
+            cid = m.group(1)
                 if not ID_RE.fullmatch(cid) or cid not in cards:
                     errors.append(f"{rel}:{lineno}: no such card {cid}")
                     stub_errors += 1
