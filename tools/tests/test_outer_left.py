@@ -154,6 +154,44 @@ class Issue468Checks(unittest.TestCase):
                 calls = mod["_func_calls_and_marked"](root)
                 self.assertEqual("budget::close" in [t for _r, t, _n in calls], want, calls)
 
+    def test_local_fn_shadow_only_same_module_and_method_decl_is_skipped(self):
+        mod = outer_mod()
+        def calls_for(frame, import_line):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                files = {
+                    "crates/agent-runner/src/budget/close.rs": 'pub fn close() { mark!("budget::close"); }\n',
+                    "crates/agent-runner/src/verify/frame.rs": frame.replace("IMPORT", import_line),
+                }
+                for rel, text in files.items():
+                    write(root, rel, text)
+                return mod["_func_calls_and_marked"](root)
+        inner = "fn close() {}\nmod inner {\n    IMPORT\n    pub fn run() { close(); }\n}\n"
+        for imp in ("use crate::budget::close;", "use crate::budget::*;"):
+            got = calls_for(inner, imp)
+            self.assertIn("budget::close", [t for _r, t, _n in got], (imp, got))
+        for imp in ("use crate::budget::close;", "use crate::budget::*;"):
+            got = calls_for("IMPORT\nfn close() {}\nfn f() { close(); }\n", imp)
+            self.assertNotIn("budget::close", [t for _r, t, _n in got], (imp, got))
+        got = calls_for("use crate::budget::*;\nmod inner {\n    fn close() {}\n    pub fn run() { close(); }\n}\n", "")
+        self.assertNotIn("budget::close", [t for _r, t, _n in got], got)
+        got = calls_for("use crate::budget::*;\nimpl Helper {\n    fn close(&self) {}\n}\nfn f() { close(); }\n", "")
+        self.assertEqual([(t, n) for _r, t, n in got if t == "budget::close"], [("budget::close", 5)], got)
+
+    def test_marker_owner_is_innermost_enclosing_function_by_braces(self):
+        mod = outer_mod()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "r"
+            rel = "crates/agent-runner/src/budget/close.rs"
+            init_repo(root, {rel: 'pub fn close() {\n    mark!("budget::close");\n}\n',
+                             "docs/tasks/blocks.json": json.dumps({"outer": []})}, branch="task/X")
+            write(root, rel, 'pub fn close() {\n    fn helper() {}\n    mark!("budget::close");\n}\n')
+            git(root, "add", ".")
+            git(root, "commit", "-m", "add nested helper")
+            self.assertEqual(mod["marker_removed_errors"](root), [])
+            current = mod["_collect_markers_from_texts"]([(rel, (root / rel).read_text())])
+            self.assertEqual(current[0]["fn"], "close")
+
     def test_mine_without_results_uses_entry_owner_card_python_path(self):
         cards = outer_cards()
         for c in cards:

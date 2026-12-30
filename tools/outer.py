@@ -31,9 +31,7 @@ SKIP_LINE_RE = re.compile(r"(?m)^(?:\s*skipped:\s*no\b|test_?\w+\s*\([^)]*\)\s*\
                           r"|\S+::test_\w+\S*\s+(?:SKIPPED|XFAIL|XPASS)\b)")
 def _py_summary(line):
     body = line.strip().strip("=").strip()
-    if not re.search(r"\bin\s+\d+(?:\.\d+)?s\b", body):
-        return set()
-    return {m.group(1) for part in body.split(",") for m in [re.match(r"[1-9]\d*\s+(failed|skipped|xfailed|xpassed)\b", part.strip())] if m}
+    return {m.group(1) for part in body.split(",") for m in [re.match(r"[1-9]\d*\s+(failed|skipped|xfailed|xpassed)\b", part.strip())] if m} if re.search(r"\bin\s+\d+(?:\.\d+)?s\b", body) else set()
 def _skip_line(text):
     return bool(SKIP_LINE_RE.search(text)) or any(_py_summary(line) & {"skipped", "xfailed", "xpassed"} for line in text.splitlines())
 FAKE_OK = re.compile(r"(^|::)(model|provider|world|clock|time|os_service|guard)(::|$)")
@@ -43,11 +41,7 @@ def load_json(path):
     except (OSError, ValueError):
         return None
 def registry_path(root):
-    for rel in ("docs/tasks/blocks.json", "docs/proposals/p15/blocks.json"):
-        p = root / rel
-        if p.is_file():
-            return p
-    return None
+    return next((root / rel for rel in ("docs/tasks/blocks.json", "docs/proposals/p15/blocks.json") if (root / rel).is_file()), None)
 def load_registry(root):
     p = registry_path(root)
     if p is None:
@@ -129,19 +123,11 @@ def history_state(root, main_only=False):
         merged.add(bc)
     return merged, None
 def history_at(root, sha):
-    merged, _ = _history_titles(root, sha)
-    return merged
+    return _history_titles(root, sha)[0]
 def entry_lane(e):
-    if e.get("level") == "eval":
-        return "eval"
+    if e.get("level") == "eval": return "eval"
     on = e.get("on") or []
-    if on == ["hand"] or "hand" in on:
-        return "hand"
-    if on == ["nightly"] or "nightly" in on:
-        return "nightly"
-    if on:
-        return "ci"
-    return "ci"
+    return "hand" if "hand" in on else ("nightly" if "nightly" in on else "ci")
 def entry_systems(e, cards):
     on = e.get("on") or []
     if on:
@@ -162,15 +148,10 @@ def judged_on(root, cards, e):
     return entry_systems(e, cards)
 def run_by(card, name):
     """用例写着 `where: run:…` 的，由那条命令判；外环卡自己的不算。"""
-    for c in (card.get("cases") or []) if card.get("kind") != "outer" else []:
-        if isinstance(c, dict) and c.get("name") == name and str(c.get("where") or "").startswith("run:"):
-            return c["where"][4:]
-    return ""
+    return next((c["where"][4:] for c in ((card.get("cases") or []) if card.get("kind") != "outer" else []) if isinstance(c, dict) and c.get("name") == name and str(c.get("where") or "").startswith("run:")), "")
 def judged_here(root, cards, e, system, runner_os=None):
     on = judged_on(root, cards, e)
-    if system == "nightly" and entry_lane(e) == "ci":
-        return bool(on) and (not runner_os or runner_os in on)
-    return system in on
+    return (bool(on) and (not runner_os or runner_os in on)) if system == "nightly" and entry_lane(e) == "ci" else system in on
 def outer_due(root, cards, e, system, merged, runner_os=None):
     """到期了没有：在这儿判，而且 `by` 里的都合了。"""
     return judged_here(root, cards, e, system, runner_os) and all(x in merged for x in e.get("by") or [])
@@ -717,6 +698,12 @@ def _strip_code(text, keep_strings=False, drop_cfg_test=True):
     return s
 def _blanked_code(text):
     return _strip_code(text, keep_strings=False), _strip_code(text, keep_strings=True)
+def _brace_pairs(text):
+    stack, pairs = [], {}
+    for i, ch in enumerate(text):
+        if ch == "{": stack.append(i)
+        elif ch == "}" and stack: pairs[stack.pop()] = i
+    return pairs
 def area_patterns(reg):
     return reg.get("areas") or {}
 def area_of(path, reg):
@@ -783,15 +770,26 @@ def _func_calls_and_marked(root, markers=None):
     for rel, text in texts:
         code = _strip_code(text, keep_strings=False)
         imports, aliases, wild = _use_tree(code)
+        pairs = _brace_pairs(code)
+        modnames = {m.end() - 1: m.group(1) for m in re.finditer(r"\bmod\s+([A-Za-z_]\w*)\s*\{", code) if m.end() - 1 in pairs}
+        def mkey(pos): return tuple(o for o in modnames if o < pos < pairs[o])
+        decls = {}
+        for d in re.finditer(r"\bfn\s+([A-Za-z_]\w*)\s*[<(]", code):
+            if all(o in modnames for o in pairs if o < d.start() < pairs[o]):
+                decls.setdefault(mkey(d.start()), set()).add(d.group(1))
+        def alive(name, pos, mod): return name not in decls.get(mkey(pos), set()) or mod.split("::")[0] in [modnames[o] for o in mkey(pos)]
+        off = 0
         for lineno, line in enumerate(code.splitlines(), 1):
             for m in re.finditer(r"\b([a-z_][A-Za-z0-9_]*)\s*\(", line):
                 name = m.group(1)
-                if name in imports and (m.start() == 0 or line[m.start()-1] != ":") and not re.search(rf"(?m)^(?:(?:pub(?:\([^)]*\))?|async|unsafe|const|extern(?:\s+\"[^\"]*\")?)\s+)*fn\s+{name}\s*[<(]", code):
+                if re.search(r"\bfn\s+$", line[:m.start()]): continue
+                pos = off + m.start()
+                if name in imports and (m.start() == 0 or line[m.start()-1] != ":") and alive(name, pos, imports[name]):
                     tgt = imports[name]
                     calls.append((rel, tgt if "::" in tgt else f"{tgt}::{name}", lineno))
-                elif wild and (m.start() == 0 or line[m.start()-1] not in ".:") and not re.search(rf"(?m)^(?:(?:pub(?:\([^)]*\))?|async|unsafe|const|extern(?:\s+\"[^\"]*\")?)\s+)*fn\s+{name}\s*[<(]", code):
+                elif wild and (m.start() == 0 or line[m.start()-1] not in ".:"):
                     for wm in wild:
-                        if any(mk["fn"] == name and wm in mk["mods"] for mk in markers):
+                        if any(mk["fn"] == name and wm in mk["mods"] for mk in markers) and alive(name, pos, wm):
                             calls.append((rel, f"{wm}::{name}", lineno))
             for m in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_]*)::([a-z_][A-Za-z0-9_]*)\s*(?:::\s*<[^;()]*>)?\(", line):
                 rawmod, fn = m.group(1), m.group(2); mod = aliases.get(rawmod, rawmod)
@@ -801,15 +799,13 @@ def _func_calls_and_marked(root, markers=None):
                 if rawmod in ("std", "core", "alloc", "tokio", "serde", "serde_json", "self", "super", "crate"):
                     continue
                 calls.append((rel, f"{mod}::{fn}", lineno))
+            off += len(line) + 1
     return calls
 def _caller_short(caller_rel):
     parts = caller_rel.split("/")
     tail = parts[parts.index("src") + 1:] if "src" in parts else parts
-    if tail and tail[0] == "db":
-        return "runner/db"
-    if len(tail) >= 2:
-        return f'{tail[0]}/{tail[-1].rsplit(".", 1)[0]}'
-    return tail[0].rsplit(".", 1)[0] if tail else caller_rel
+    if tail and tail[0] == "db": return "runner/db"
+    return f'{tail[0]}/{tail[-1].rsplit(".", 1)[0]}' if len(tail) >= 2 else (tail[0].rsplit(".", 1)[0] if tail else caller_rel)
 def _seam_decls(texts):
     seams = {}
     for rel, text in texts:
@@ -822,8 +818,12 @@ def _collect_markers_from_texts(texts, seams=None):
     out = []
     for rel, text in texts:
         blank, code = _blanked_code(text)
-        fns = [(m.start(), m.group(1)) for m in re.finditer(r'\bfn\s+([A-Za-z_]\w*)\s*[<(]', blank)]
-        def enclosing(pos): return max(((p, fn) for p, fn in fns if p < pos), default=(0, ""))[1]
+        pairs = _brace_pairs(blank)
+        fns = []
+        for m in re.finditer(r'\bfn\s+([A-Za-z_]\w*)\s*[<(]', blank):
+            j, semi = blank.find("{", m.end()), blank.find(";", m.end())
+            if j > 0 and (semi < 0 or j < semi) and j in pairs: fns.append((m.start(), pairs[j], m.group(1)))
+        def enclosing(pos): return max(((p, fn) for p, end, fn in fns if p < pos < end), default=(0, ""))[1]
         pp = pathlib.PurePosixPath(rel); stem, parent = pp.stem, pp.parent.name
         parts = rel.split("/")
         crate = parts[1] if rel.startswith("crates/") and len(parts) > 1 else ""
@@ -868,11 +868,7 @@ def _uses_target(caller_text, caller_rel, marker):
                 return True
     return False
 def _call_matches_marker(mod, fn, caller_rel, caller_text, marker):
-    if fn != marker.get("fn"):
-        return False
-    if mod not in (marker.get("mods") or set()):
-        return False
-    return _uses_target(caller_text, caller_rel, marker)
+    return fn == marker.get("fn") and mod in (marker.get("mods") or set()) and _uses_target(caller_text, caller_rel, marker)
 def _marker_called(marker, texts, calls, text_by_rel):
     for caller_rel, target, _ln in calls:
         if "::" not in target:
