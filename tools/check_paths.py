@@ -2355,6 +2355,8 @@ def _should_panic_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
                 all_new[name].append(item)
     issues = []
     for place, items in sorted(old.items()):
+        if not any(p for _, p in items):
+            continue
         selected = new.get(place, [])
         if len(selected) < len(items):
             selected = selected + [it for p, lst in new.items()
