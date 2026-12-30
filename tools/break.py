@@ -201,7 +201,10 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
             want_by_catches.setdefault(catches, []).append(c)
     want_counts = collections.Counter({k: len(v) for k, v in want_by_catches.items()})
     got_challenges = manifest.get("challenges")
-    if not isinstance(got_challenges, list) or len(got_challenges) != len(want_challenges):
+    regular_got = ([ch for ch in got_challenges
+                    if not _trial_case_result_entry(card, challenges, ch)]
+                   if isinstance(got_challenges, list) else [])
+    if not isinstance(got_challenges, list) or len(regular_got) != len(want_challenges):
         errors.append("PR 挑战没有交齐或多出")
     else:
         seen_ch = set()
@@ -221,6 +224,8 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
             if cid in seen_ids:
                 errors.append(f"挑战 {cid}: 借用了补丁的 id")
             seen_ch.add(cid)
+            if _trial_case_result_entry(card, challenges, ch):
+                continue
             catches = ch.get("catches")
             if not isinstance(catches, str) or catches not in want_by_catches:
                 errors.append(f"挑战 {cid}: catches 与登记表对不上")
@@ -1047,6 +1052,18 @@ def _trial_entry_matches(c, mc):
 def _trial_case_entry(c):
     return (isinstance(c, dict) and not c.get("id") and bool(c.get("kind"))
             and bool(c.get("case")) and not c.get("catches"))
+
+
+def _trial_case_result_entry(card, challenges, ch):
+    if not isinstance(ch, dict) or not _trial_result_entry(card, ch):
+        return False
+    if isinstance(ch.get("catches"), str):
+        return False
+    for c in challenges or []:
+        if (isinstance(c, dict) and _trial_is_pr_entry(c)
+                and _trial_case_entry(c) and _trial_entry_matches(c, ch)):
+            return True
+    return False
 
 
 def _trial_challenge_names(challenges, manifest_chs):
