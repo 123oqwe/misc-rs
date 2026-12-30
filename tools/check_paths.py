@@ -1076,12 +1076,16 @@ def _assert_generic_end(lines, start):
     m = re.search(r"\b(?:\w+_)?assert(?:_\w+)?\s*::?\s*<", clean)
     if not m:
         return None
-    depth = 0
+    depth, braces = 0, 0
     for j in range(start, len(lines)):
         c = _clean(lines[j])
         seg = c[m.end() - 1:] if j == start else c
         for k, ch in enumerate(seg):
-            if ch == "<":
+            if braces:
+                braces += (ch == "{") - (ch == "}")
+            elif ch == "{":
+                braces = 1
+            elif ch == "<":
                 depth += 1
             elif ch == ">" and not (k > 0 and seg[k - 1] == "-"):
                 depth -= 1
@@ -1498,48 +1502,43 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
                     break
     return issues
 
-SH_FN_HEAD = re.compile(r"^\s*(?:function\s+[A-Za-z_]\w*(?:\s*\(\s*\))?|[A-Za-z_]\w*\s*\(\s*\))\s*\{")
-
-
-def _sh_brace_delta(line):
-    depth, quote, i = 0, None, 0
-    while i < len(line):
-        c = line[i]
-        if quote:
-            if c == "\\" and quote == '"':
+_SH_FN_BODY = re.compile(r"^(\s*)(?:(?:function\s+[A-Za-z_]\w*(?:\s*\(\s*\))?)|"
+                         r"(?:[A-Za-z_]\w*\s*\(\s*\)))\s*([{(])(.*)$")
+_SH_FN_BARE = re.compile(r"^(\s*)(?:(?:function\s+[A-Za-z_]\w*(?:\s*\(\s*\))?)|"
+                         r"(?:[A-Za-z_]\w*\s*\(\s*\)))\s*(?:#.*)?$")
+_SH_FN_OPEN = re.compile(r"^\s*([{(])\s*(?:#.*)?$")
+def _sh_top_level_lines(lines):
+    out, i = [], 0
+    while i < len(lines):
+        line = lines[i]
+        m = _SH_FN_BODY.match(line)
+        mb = _SH_FN_BARE.match(line)
+        mo = _SH_FN_OPEN.match(lines[i + 1]) if mb and i + 1 < len(lines) else None
+        if m:
+            indent, opener, rest = m.group(1), m.group(2), m.group(3)
+            close = "}" if opener == "{" else ")"
+            if close in rest:
+                i += 1
+                continue
+            j = i + 1
+        elif mo:
+            indent, close = mb.group(1), "}" if mo.group(1) == "{" else ")"
+            if close in lines[i + 1][mo.end(1):]:
                 i += 2
                 continue
-            if c == quote:
-                quote = None
-        elif c == "\\":
-            i += 2
-            continue
-        elif c in "'\"":
-            quote = c
-        elif c == "#":
-            break
-        elif c == "{":
-            depth += 1
-        elif c == "}":
-            depth -= 1
-        i += 1
-    return depth
-
-
-def _sh_top_level_lines(lines):
-    out, depth = [], 0
-    for i, line in enumerate(lines):
-        if depth == 0:
+            j = i + 2
+        else:
             out.append((i, line))
-            if SH_FN_HEAD.match(line):
-                depth = max(0, _sh_brace_delta(line))
+            i += 1
             continue
-        depth += _sh_brace_delta(line)
-        if depth <= 0:
-            depth = 0
+        while j < len(lines) and not lines[j].startswith(indent + close):
+            j += 1
+        if j == len(lines):
             out.append((i, line))
+            i += 1
+            continue
+        i = j + 1
     return out
-
 
 def _sh_top_level_missing(bl, al):
     new_top = [line.strip() for _, line in _sh_top_level_lines(al)]
@@ -1597,7 +1596,7 @@ def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pytho
             issues.append(f"line {miss + 1}: test line changed or removed: {bl[miss].strip()}")
         if path.endswith(".sh"):
             top_miss = _sh_top_level_missing(bl, al)
-            if top_miss is not None and top_miss != miss:
+            if top_miss is not None and miss is None:
                 issues.append(f"line {top_miss + 1}: test line changed or removed: {bl[top_miss].strip()}")
         issues.extend(_py_test_function_issues(bl, al))
         sm = difflib.SequenceMatcher(None, [l.strip() for l in bl], [l.strip() for l in al])
@@ -2008,14 +2007,15 @@ def _external_mod_issues(before, after):
                 start, text, _end = spans[j]
                 attrs.append(text)
                 j = start - 1
-            pm = re.search(r'\bpath\s*=\s*("(?:\\.|[^"\\])*")', "\n".join(reversed(attrs)))
+            paths = [n for a in reversed(attrs) for n in (re.sub(r"\s+", "", a),)
+                     if re.match(r"#\[path=", n) or (n.startswith("#[cfg_attr(") and "path=" in n)]
             name = (m.group(1) or "") + m.group(2)
-            out[(mods[n][0], pm.group(1) if pm else "", name)] += 1
+            out[(mods[n][0], tuple(paths), name)] += 1
         return out
     old, new = decls(before), decls(after)
     return [f"external mod moved or removed: mod {name};"
-            for (layers, path, name), cnt in old.items()
-            for _ in range(max(0, cnt - new.get((layers, path, name), 0)))]
+            for (layers, paths, name), cnt in old.items()
+            for _ in range(max(0, cnt - new.get((layers, paths, name), 0)))]
 
 def _macro_norm(t):
     out, i, n = [], 0, len(t)
@@ -2254,7 +2254,6 @@ def _header_attrs(lines, spans, start):
         q = attr_start - 1
     return attrs
 
-
 def _assert_at_place_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
     old_blocks = [(start, start + len(ls), name, tested)
                   for name, segs in ob.items() for start, ls, tested in segs]
@@ -2293,15 +2292,17 @@ def _assert_at_place_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
                 issues.append(f"line {st + 1}: assertion changed or removed: {s}")
     return issues
 
-
 def _should_panic_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
     spans_old, spans_new = _attr_spans(bl), _attr_spans(al)
     has_panic = lambda lines, spans, start: any(
         re.search(r"#\[\s*should_panic\b", a)
         for a in _header_attrs(lines, spans, start))
-    old_all = [(start, name, tested)
-               for name, segs in ob.items() for start, _ls, tested in segs]
-    old_places = {(mods_old[start][0], name) for start, name, _t in old_all}
+    has_test = lambda lines, spans, start: any(
+        re.match(r"#\[\s*(?:tokio::)?test\b", a)
+        for a in _header_attrs(lines, spans, start))
+    old_all = [(start, name)
+               for name, segs in ob.items() for start, _ls, _t in segs]
+    old_places = {(mods_old[start][0], name) for start, name in old_all}
     new_blocks = [(start, name)
                   for name, segs in nb.items() for start, _ls, _t in segs]
     new_by_place, new_by_name = collections.defaultdict(list), collections.defaultdict(list)
@@ -2309,10 +2310,10 @@ def _should_panic_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
         new_by_place[(mods_new[start][0], name)].append(start)
         new_by_name[name].append(start)
     issues = []
-    for start, name, tested in old_all:
-        if not tested or name in allow_funcs:
+    for start, name in old_all:
+        if name in allow_funcs:
             continue
-        if not has_panic(bl, spans_old, start):
+        if not has_test(bl, spans_old, start) or not has_panic(bl, spans_old, start):
             continue
         place = (mods_old[start][0], name)
         if place in new_by_place:
@@ -2323,7 +2324,6 @@ def _should_panic_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
         if dests and any(not has_panic(al, spans_new, s) for s in dests):
             issues.append(f"should_panic removed: {name}")
     return issues
-
 
 def _assert_place_and_panic_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
     issues = _assert_at_place_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs)
