@@ -152,6 +152,39 @@ class Issue468Checks(unittest.TestCase):
             self.assertIsNone(err2)
             self.assertEqual(dyn2[0]["status"], "passed", dyn2)
 
+    def test_local_fn_suppression_only_for_top_level_definition(self):
+        mod = outer_mod()
+        for frame, want in (
+            ("use crate::budget::*;\nimpl Helper { fn close(&self) {} }\nfn f() { close(); }\n", True),
+            ("use crate::budget::*;\nmod m { fn close() {} }\nfn f() { close(); }\n", True),
+            ("use crate::budget::*;\nfn close() {}\nfn f() { close(); }\n", False),
+        ):
+            with self.subTest(frame=frame), tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                files = {
+                    "crates/agent-runner/src/budget/close.rs": 'pub fn close() { mark!("budget::close"); }\n',
+                    "crates/agent-runner/src/verify/frame.rs": frame,
+                }
+                for rel, text in files.items():
+                    write(root, rel, text)
+                calls = mod["_func_calls_and_marked"](root)
+                self.assertEqual("budget::close" in [t for _r, t, _n in calls], want, calls)
+
+    def test_mine_without_results_uses_entry_owner_card_python_path(self):
+        cards = outer_cards()
+        for c in cards:
+            if c["id"] == "P15-X33":
+                c["tests"] = ["tools/tests/test_owner.py"]
+            elif c["id"] == "P15-L07":
+                c["tests"] = ["tools/tests/test_other.py"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = outer_repo(tmp, [entry("py_same", card="P15-X33", by=["P15-L07"])], cards, merged=[], branch="task/P15-L07")
+            write(root, "tools/tests/test_owner.py", "import unittest\nclass T(unittest.TestCase):\n    def test_py_same(self):\n        pass\nif __name__ == '__main__': unittest.main()\n")
+            r = run_outer(root, "mine", "P15-L07")
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 0, out)
+            self.assertIn("test_py_same", out)
+
 
 if __name__ == "__main__":
     unittest.main()

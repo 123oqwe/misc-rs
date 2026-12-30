@@ -787,10 +787,10 @@ def _func_calls_and_marked(root, markers=None):
         for lineno, line in enumerate(code.splitlines(), 1):
             for m in re.finditer(r"\b([a-z_][A-Za-z0-9_]*)\s*\(", line):
                 name = m.group(1)
-                if name in imports and (m.start() == 0 or line[m.start()-1] != ":") and not re.search(rf"\bfn\s+{name}\s*[<(]", code):
+                if name in imports and (m.start() == 0 or line[m.start()-1] != ":") and not re.search(rf"(?m)^(?:(?:pub(?:\([^)]*\))?|async|unsafe|const|extern(?:\s+\"[^\"]*\")?)\s+)*fn\s+{name}\s*[<(]", code):
                     tgt = imports[name]
                     calls.append((rel, tgt if "::" in tgt else f"{tgt}::{name}", lineno))
-                elif wild and (m.start() == 0 or line[m.start()-1] not in ".:") and not re.search(rf"\bfn\s+{name}\s*[<(]", code):
+                elif wild and (m.start() == 0 or line[m.start()-1] not in ".:") and not re.search(rf"(?m)^(?:(?:pub(?:\([^)]*\))?|async|unsafe|const|extern(?:\s+\"[^\"]*\")?)\s+)*fn\s+{name}\s*[<(]", code):
                     for wm in wild:
                         if any(mk["fn"] == name and wm in mk["mods"] for mk in markers):
                             calls.append((rel, f"{wm}::{name}", lineno))
@@ -2110,9 +2110,9 @@ def cmd_mine(a, root):
     rp = a.results or str(root / "target/outer" / f"results-{a.on}.json")
     data, rerr = load_results(rp, root)
     if data is None and not a.results and not rerr:
-        e_names = [e["name"] for e in reg.get("outer", []) if isinstance(e, dict) and isinstance(e.get("name"), str)
-                   and a.card in (e.get("card"), *(e.get("by") or [])) and judged_here(root, cards, e, a.on, a.runner_os)]
-        dyn_tests, run_err = run_tests_now(root, e_names, a.on, a.python_only, {n: case_files(cards.get(a.card), n) for n in e_names})
+        es = [e for e in reg.get("outer", []) if isinstance(e, dict) and isinstance(e.get("name"), str)
+              and a.card in (e.get("card"), *(e.get("by") or [])) and judged_here(root, cards, e, a.on, a.runner_os)]
+        dyn_tests, run_err = run_tests_now(root, [e["name"] for e in es], a.on, a.python_only, {e["name"]: case_files(cards.get(e.get("card")), e["name"]) for e in es})
         if run_err:
             print(run_err)
             return 1
