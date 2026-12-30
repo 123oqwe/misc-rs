@@ -466,12 +466,21 @@ async fn cancel_drains_queued_chunks_into_capture() {
     let (sink, _rx) = OutputSink::channel(1);
     let source = CancelSource::new();
     let token = source.token();
+    let ready = layout.t.join("ready.txt");
     let canceller = tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while !ready.exists() && tokio::time::Instant::now() < deadline {
+            // 等：等命令写出 ready.txt
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         source.cancel();
     });
     let status = env
-        .exec(shell_spec("yes | head -c 20000; sleep 5"), sink, token)
+        .exec(
+            shell_spec("yes | head -c 20000; echo x > ready.txt; sleep 5"),
+            sink,
+            token,
+        )
         .await
         .expect("cancel_drains_queued_chunks_into_capture: exec succeeds");
     canceller.await.expect("join the canceller");

@@ -33,7 +33,7 @@ except ValueError as exc:
     raise SystemExit(f'how-checked.json 读不了：{exc}')
 BEFORE = T.reach(T.deps(CARDS))
 for _c in CARDS: BEFORE[_c['id']] = BEFORE[_c['id']] | {y for x in (_c.get('by') or []) for y in {x} | BEFORE.get(x, set())}   # 外环卡用得上的，是等着变绿的那几张写的
-LOCK = set(re.findall(r'^name = "([^"]+)"', (ROOT/'Cargo.lock').read_text(encoding='utf-8'), re.M)) | set('rten rusqlite landlock axum jiff ignore fs4 reedline similar encoding_rs htmd rmcp monty croner hmac proptest crossterm toml_edit tokio-tungstenite'.split())
+LOCK = set(re.findall(r'^name = "([^"]+)"', (ROOT/'Cargo.lock').read_text(encoding='utf-8'), re.M)) | set('rten rusqlite landlock axum jiff ignore fs4 reedline similar encoding_rs htmd rmcp monty croner hmac proptest crossterm unicode-segmentation unicode-width toml_edit tokio-tungstenite'.split())
 DOC = {f.stem: f.read_text(encoding='utf-8') for f in (HERE / 'design').glob('*.md')}
 for name in ('04-testing', '06-workflow'):
     DOC[name] = (HERE / (name + '.md')).read_text(encoding='utf-8')

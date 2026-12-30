@@ -1883,7 +1883,7 @@
     "change": [],
     "write": [],
     "steps": [
-     {"do": "`common/world.rs` 的 `World`：从 `Choices` 取数造一张 3 到 12 步的图，照 `todo` 起工人、回结果；0 永远是正常做完、不断电。`evolve decide todo` 三个函数当参数传进来。记一份日志：命令、事件、断电处。`sim.rs` 用 `#[path]` 接上它", "green": ["same_seed_same_story"]},
+     {"do": "`common/world.rs` 的 `World`：从 `Choices` 取数造一张 3 到 12 步的图，照 `todo` 起工人、回结果；三个函数的名字定死，P15-F23 要点名改它们：造图 `make_graph`，挑外面下一件事 `next_event`，查规矩 `verify`；0 永远是正常做完、不断电。`evolve decide todo` 三个函数当参数传进来。记一份日志：命令、事件、断电处。`sim.rs` 用 `#[path]` 接上它", "green": ["same_seed_same_story"]},
      {"do": "`world.rs` 的 `verify`：每走一步按 J1 到 J15 的次序查，先破哪条报哪条，J8、J9、J15 收尾时查。原样重发那五种命令单独一个函数。花费自己另记一本账，不读 `spent`", "green": ["sim_300_seeds_hold", "resend_changes_nothing", "every_seed_ends"]},
      {"do": "`world.rs` 加断电：提交前、提交后还没动手、动手后没回音三处，照取到的数断；断后扔掉状态，只从事件重折，照 `todo` 补。报告会重复、迟到、换代以后才到", "green": ["crash_at_three_points", "money_adds_up_with_lost_and_late_reports"]},
      {"do": "`sim.rs` 数覆盖：阶段、命令、失败种类、每条规矩查了几次，不够就调 `world.rs` 里各种事的机会，不降用例里的数", "green": ["the_world_is_not_too_kind"]},

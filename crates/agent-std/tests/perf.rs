@@ -1,6 +1,8 @@
 //! 性能报告（docs/04-spec/16-ci-and-gates.md#perf）：存储各操作、工具读大文件、exec 大输出的耗时随规模怎么变。
 //! 日志直接用 `encode_line` 写文件造（每行一问一答两条，和驱动的批次差不多大），不走真会话。
 //! `OA_PERF` 没设时每个测试立即通过；`quick` 是每个 PR 跑的档，`full` 是手动跑的档。
+//! 比两组大小的（`store.list`）：两组先都写好，再轮流挨着量，量三轮取比值在中间的那轮；别先量完一组再写另一组，
+//! 云端机器忽快忽慢，隔开量会把快慢算进比值。
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -152,7 +154,7 @@ async fn store_list_vs_log_size() {
     if std::env::var_os("OA_PERF").is_none() {
         return;
     }
-    let mut bests = Vec::new();
+    let mut sets = Vec::new();
     for each in [10usize, 2000] {
         let temp = TempDir::new("list");
         let dir = os::real_path(&temp.path).expect("real path");
@@ -165,23 +167,34 @@ async fn store_list_vs_log_size() {
                 1_700_000_000_000 + i,
             );
         }
-        let store = store_at(&dir);
-        let mut best = Duration::MAX;
+        sets.push((each, temp, dir, bytes));
+    }
+    // 两组都写好了再量，轮流挨着量：机器忽快忽慢时两组一起变，不会只抬高一边。
+    let mut rounds = Vec::new();
+    for _ in 0..3 {
+        let mut best = [Duration::MAX; 2];
         for _ in 0..3 {
-            let t = Instant::now();
-            let metas = store.list().await.expect("list");
-            best = best.min(t.elapsed());
-            assert_eq!(metas.len(), 100);
-            for i in 0..100u64 {
-                let id = format!("s{i}");
-                assert!(metas.iter().any(|meta| meta.id.0 == id), "missing {id}");
+            for (least, (_, _, dir, _)) in best.iter_mut().zip(&sets) {
+                let store = store_at(dir);
+                let t = Instant::now();
+                let metas = store.list().await.expect("list");
+                *least = (*least).min(t.elapsed());
+                assert_eq!(metas.len(), 100);
+                for i in 0..100u64 {
+                    let id = format!("s{i}");
+                    assert!(metas.iter().any(|meta| meta.id.0 == id), "missing {id}");
+                }
             }
         }
-        let best_ms = ms(best);
-        bests.push(best_ms);
+        let bests = best.map(ms);
+        rounds.push((bests[1] / bests[0], bests));
+    }
+    rounds.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (_, bests) = rounds[1];
+    for ((each, _, _, bytes), best_ms) in sets.iter().zip(bests) {
         println!(
             "PERF store.list sessions=100 events_each={each} total_mb={:.1} best_ms={best_ms:.1}",
-            bytes as f64 / 1e6,
+            *bytes as f64 / 1e6,
         );
     }
     assert!(
@@ -292,37 +305,50 @@ async fn store_put_blob_vs_count() {
         Tier::Quick => 500,
         Tier::Full => 2000,
     };
-    let temp = TempDir::new("blobs");
-    let dir = os::real_path(&temp.path).expect("real path");
-    let store = JsonlStore::new(dir.clone(), 1_048_576, 1u64 << 40);
-    let id = SessionId("s1".to_string());
-    store.create(&id).await.expect("create");
-    let mut lat = Vec::new();
-    for i in 0..blobs {
-        let data = format!("{i:08}").repeat(128);
-        let meta = BlobMeta {
-            media_type: "text/plain".to_string(),
-        };
-        let t = Instant::now();
-        let blob = store
-            .put_blob(&id, data.as_bytes(), meta)
-            .await
-            .expect("put_blob");
-        lat.push(t.elapsed());
-        assert_eq!(blob.len, data.len() as u64);
+    let mut rounds = Vec::new();
+    for round in 0..3u32 {
+        let temp = TempDir::new("blobs");
+        let dir = os::real_path(&temp.path).expect("real path");
+        let store = JsonlStore::new(dir.clone(), 1_048_576, 1u64 << 40);
+        let id = SessionId(format!("s{}", round + 1));
+        store.create(&id).await.expect("create");
+        let mut lat = Vec::new();
+        for i in 0..blobs {
+            let data = format!("{i:08}").repeat(128);
+            let meta = BlobMeta {
+                media_type: "text/plain".to_string(),
+            };
+            let t = Instant::now();
+            let blob = store
+                .put_blob(&id, data.as_bytes(), meta)
+                .await
+                .expect("put_blob");
+            lat.push(t.elapsed());
+            assert_eq!(blob.len, data.len() as u64);
+        }
+        let stored = std::fs::read_dir(dir.join(format!("s{}.blobs", round + 1)))
+            .expect("blob dir")
+            .count();
+        assert_eq!(stored, blobs as usize);
+        let tail_start = lat.len() - 100;
+        let first = avg_ms(&lat[..100]);
+        let last = avg_ms(&lat[tail_start..]);
+        let med_first = ms(pct(&mut lat[..100], 0.5));
+        let med_last = ms(pct(&mut lat[tail_start..], 0.5));
+        let total_s = lat.iter().sum::<Duration>().as_secs_f64();
+        rounds.push((
+            med_last / med_first,
+            first,
+            last,
+            med_first,
+            med_last,
+            total_s,
+        ));
     }
-    let stored = std::fs::read_dir(dir.join("s1.blobs"))
-        .expect("blob dir")
-        .count();
-    assert_eq!(stored, blobs as usize);
-    let tail_start = lat.len() - 100;
-    let first = avg_ms(&lat[..100]);
-    let last = avg_ms(&lat[tail_start..]);
-    let med_first = ms(pct(&mut lat[..100], 0.5));
-    let med_last = ms(pct(&mut lat[tail_start..], 0.5));
+    rounds.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (_, first, last, med_first, med_last, total_s) = rounds[1];
     println!(
-        "PERF store.put_blob blobs={blobs} avg_first100_ms={first:.3} avg_last100_ms={last:.3} median_first100_ms={med_first:.3} median_last100_ms={med_last:.3} total_s={:.2}",
-        lat.iter().sum::<Duration>().as_secs_f64()
+        "PERF store.put_blob blobs={blobs} avg_first100_ms={first:.3} avg_last100_ms={last:.3} median_first100_ms={med_first:.3} median_last100_ms={med_last:.3} total_s={total_s:.2}",
     );
     assert!(
         med_last / med_first < 2.0,
