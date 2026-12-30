@@ -1571,7 +1571,7 @@ class OuterWhereTheBodyLives(unittest.TestCase):
                   "----------------------------------------------------------------------\nAssertionError: 1 != 2\n\n"
                   "----------------------------------------------------------------------\nRan 5 tests in 0.001s\n")
             got = {k: [x[0] for x in v] for k, v in read(pathlib.Path(tmp)).items()}
-            self.assertEqual(got, {"a": ["passed"], "b": ["passed"], "c": ["passed"], "d": ["failed"]})
+            self.assertEqual(got, {"a": ["passed"], "b": ["passed"], "c": ["passed"], "d": ["failed"], "e": ["skipped"]})
 
     def test_rust_panic_wins_over_a_printed_error_line(self):
         why = outer_mod()["_proof_assertion_reason"]
@@ -3149,6 +3149,66 @@ class X49Round3Checks(unittest.TestCase):
                     self.assertEqual(got.get("status"), want, res.__dict__)
             finally:
                 g["subprocess"].run = real_run
+
+    def test_first_round_log_reads_skipped_forms(self):
+        read = outer_mod()["_python_log_results"]
+        lines = ["SKIPPED tests/test_x.py::test_a", "XFAIL tests/test_x.py::test_b", "XPASS tests/test_x.py::test_c",
+                 "tests/test_x.py::test_d SKIPPED", "test_e (m.T.test_e) ... skipped 'no'",
+                 "test_f (m.T.test_f) ... expected failure", "test_g (m.T.test_g) ... unexpected success"]
+        with tempfile.TemporaryDirectory() as tmp:
+            p = write(tmp, "round.log", "\n".join(lines) + "\n")
+            got = read(p.parent)
+            for n in "abcdefg":
+                self.assertIn(n, got, n)
+                self.assertEqual(got[n][0][0], "skipped", (n, got[n]))
+
+    def test_method_calls_cross_or_are_named_ambiguous(self):
+        mod = outer_mod()
+        def run(files):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = outer_repo(tmp, [], outer_cards(), files=files)
+                return mod["compute_cross"](root, mod["load_registry"](root), mod["load_cards"](root), set())
+        probe = "crates/agent-runner/src/budget/probe.rs"
+        frame = "crates/agent-runner/src/verify/frame.rs"
+        target = 'impl EnvProbe { pub fn refresh(&self) { mark!("EnvProbe::refresh"); } }\n'
+        other = 'impl Other { pub fn refresh(&self) { mark!("Other::refresh"); } }\n'
+        unc, amb = run({probe: target, frame: "fn f(w: EnvProbe) { w.refresh(); }\n"})[:2]
+        self.assertIn("EnvProbe::refresh", [t for _, t in unc])
+        unc, amb = run({probe: target, frame: "fn f(w: &EnvProbe) { EnvProbe::refresh(w); }\n"})[:2]
+        self.assertIn("EnvProbe::refresh", [t for _, t in unc])
+        unc, amb = run({probe: target, frame: "fn f(w: Waits) { w.refresh(); }\n"})[:2]
+        self.assertIn("EnvProbe::refresh", [t for _, t in unc])
+        unc, amb = run({probe: target, "crates/agent-runner/src/budget/other.rs": other,
+                        frame: "fn f(w: EnvProbe) { w.refresh(); }\n"})[:2]
+        self.assertIn("EnvProbe::refresh", [t for _, t in unc])
+        self.assertTrue(any("Other::refresh" in a for a in amb), amb)
+        unc, amb = run({probe: target, "crates/agent-runner/src/budget/other.rs": other,
+                        frame: "fn f(w: Unknown) { w.refresh(); }\n"})[:2]
+        self.assertEqual([t for _, t in unc], [])
+        self.assertEqual(len(amb), 2, amb)
+        own = 'impl EnvProbe { pub fn refresh(&self) { mark!("EnvProbe::refresh"); self.refresh(); } }\n'
+        unc, amb = run({probe: own, "crates/agent-runner/src/budget/other.rs": other})[:2]
+        self.assertNotIn("EnvProbe::refresh", [t for _, t in unc])
+        unc, amb = run({probe: target, "crates/agent-runner/src/budget/call.rs": "fn f(w: EnvProbe) { w.refresh(); }\n"})[:2]
+        self.assertEqual([t for _, t in unc], [])
+        unc, amb = run({probe: target, frame: "fn g(w: EnvProbe) { w.refresh(); }\n",
+                        "crates/agent-runner/src/db/other.rs": "fn f(w: EnvProbe) { w.refresh(); }\n"})[:2]
+        self.assertEqual([t for _, t in unc].count("EnvProbe::refresh"), 2, unc)
+
+    def test_short_mark_reports_full_name(self):
+        h = OuterCrossCases20To30("test_own_tests_do_not_count_as_a_crossing")
+        with tempfile.TemporaryDirectory() as tmp:
+            src = {"crates/agent-runner/src/db/end.rs": "fn x() { budget::close(1); }\n",
+                   "crates/agent-runner/src/budget/mod.rs": 'pub fn close() { mark!("close"); }\n'}
+            cards = outer_cards() + [mkcard("P15-R01", stage="1", owns=["crates/agent-runner/src/db/end.rs"]),
+                                      mkcard("P15-L03", stage="1", owns=["crates/agent-runner/src/budget/mod.rs"])]
+            root = h.scan_repo(tmp, src, entries=[entry("a", card="P15-X07", by=["P15-R01", "P15-L03"])],
+                               cards=cards, merged=["P15-R01", "P15-L03", "P15-X07"])
+            write_results(root, "target/outer/results-linux.json", results(root, [{"name": "a", "status": "passed", "output": ""}]))
+            seam_file(root, "a", ["fn budget::close real crates/agent-runner/src/budget/mod.rs:2"] * 30)
+            r = run_outer(root, "gate", "--results", str(root / "target/outer/results-linux.json"), "--seam-log", str(root / "target/seam"))
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn('记号要写全：mark!("budget::close")', r.stdout + r.stderr)
 
     def test_waiting_check_unrun_results_are_red(self):
         g = _load(OUTER); h = OuterCrossCases20To30("test_own_tests_do_not_count_as_a_crossing")
