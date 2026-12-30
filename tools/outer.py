@@ -511,18 +511,28 @@ def case_files(card, name):
             return [c["where"][5:].split("::")[0]]
     edits = [p for p in card.get("edits") or [] if isinstance(p, str) and re.search(r"(?:^|/)tests/.*\.(?:rs|py)$", p)]
     return sorted({p for p in card.get("tests") or [] if isinstance(p, str)} | set(edits)) or None
-def _read_seam_log(seam_dir, name):
+def _read_seam_log(seam_dir, name, res=None):
     if not seam_dir:
         return None
     d = pathlib.Path(seam_dir)
     if not d.is_dir():
         return None
     files = []
+    want = None
+    if isinstance(res, dict) and res.get("binary"):
+        san = lambda x: str(x).replace("::", ".").replace("/", ".")
+        full = res.get("name") or name
+        want = f"{san(res.get('binary'))}__{san(full)}.log"
     for p in sorted(d.glob("*.log")):
+        if want is not None:
+            if p.name == want:
+                files.append(p)
+            continue
         tail = p.stem.split("__", 1)[1] if "__" in p.stem else p.stem
-        last = tail.rsplit(".", 1)[-1]
         if p.stem == name or tail == name or tail.replace(".", "::") == name:
             files.append(p)
+    if len(files) > 1 and len({p.stem.split("__", 1)[0] for p in files}) > 1:
+        return None
     if not files:
         return None
     out = []
@@ -1246,7 +1256,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
                     errors.append(f'"{name}": change its by in a plan PR')
                 elif judged_here(root, cards, e, system, runner_os):
                     chk = result_now(root, tests, e, system, cards) or {}
-                    said = stub_cards(chk.get("output"), _read_seam_log(seam_dir, name))
+                    said = stub_cards(chk.get("output"), _read_seam_log(seam_dir, name, chk))
                     errors.extend(f"no stub {z} in this run" for z in extra if chk.get("status") != "failed" or z not in said)
         pid = piece_id(e)
         if judged_here(root, cards, e, system, runner_os):
@@ -1291,7 +1301,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
             continue
         if res.get("status") == "failed":
             output = res.get("output") or ""
-            seam_text = _read_seam_log(seam_dir, name) or ""
+            seam_text = _read_seam_log(seam_dir, name, res) or ""
             stubs = stub_cards(output, seam_text)
             if not stubs and cr.get("state") != "red":
                 hard_bad = (res.get("assertion") is False or bool(SKIP_LINE_RE.search(output))
@@ -1327,7 +1337,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
             early.append(f'green before its cards: "{name}" (waits for {", ".join(missing)}). Is the check too loose?')
     for e, res in green_entries:
         name = e.get("name")
-        text = _read_seam_log(seam_dir, name)
+        text = _read_seam_log(seam_dir, name, res)
         if text is None:
             continue
         log = _parse_log(text)
@@ -1361,7 +1371,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
     errors.extend(marker_removed_errors(root))
     green_logs = []
     for e, res in green_entries:
-        log = res.get("_seam") or _parse_log(_read_seam_log(seam_dir, e.get("name")) or "")
+        log = res.get("_seam") or _parse_log(_read_seam_log(seam_dir, e.get("name"), res) or "")
         green_logs.append((e.get("name"), log))
     cur = branch_card(root)
     gate_card = cur is not None and (cards.get(cur) or {}).get("kind") == "gate"
@@ -1864,6 +1874,26 @@ def cmd_proof(a, root):
         first_dir = pathlib.Path(a.first)
         if not first_dir.is_absolute():
             first_dir = root / first_dir
+        expected_first = os.environ.get("first_sha") or os.environ.get("FIRST_SHA") or ""
+        for jp in sorted(first_dir.rglob("*.json")) if first_dir.is_dir() else []:
+            try:
+                jd = json.loads(jp.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(jd, dict):
+                continue
+            cj, tj = jd.get("commit"), jd.get("tree")
+            if not cj or not tj:
+                continue
+            tr = subprocess.run(["git", "rev-parse", f"{cj}^{{tree}}"], cwd=root, capture_output=True, text=True)
+            if tr.returncode != 0 or tr.stdout.strip() != tj:
+                print(f"first-round result {jp.name} metadata does not match its commit")
+                return 1
+            if expected_first:
+                et = subprocess.run(["git", "rev-parse", f"{expected_first}^{{tree}}"], cwd=root, capture_output=True, text=True)
+                if cj != expected_first or (et.returncode == 0 and tj != et.stdout.strip()):
+                    print(f"first-round result {jp.name} is for another commit")
+                    return 1
         fdata, _ = load_results(first_dir, root, validate_meta=False)
         first_tests = (fdata or {}).get("tests") or []
         head = git_head(root) or ""
@@ -1882,6 +1912,14 @@ def cmd_proof(a, root):
             breaks = json.loads(bp.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             breaks = {}
+    if a.breaks and isinstance(breaks, dict):
+        if breaks.get("head") not in (None, git_head(root)):
+            print("breaks are for another head")
+            return 1
+        for rec in breaks.get("results") or []:
+            if isinstance(rec, dict) and rec.get("commit") not in (None, git_head(root)):
+                print("break record is for another commit")
+                return 1
     red_after = set()
     break_cases = {}
     for rec in (breaks.get("results") or []) if isinstance(breaks, dict) else []:
@@ -1944,7 +1982,7 @@ def cmd_proof(a, root):
                     ent = {"status": "passed", "assertion": "", "red_after_break": False}
                 elif found.get("status") == "failed":
                     ass, why = red_reason(root, e, found, a.card, merged, cards,
-                                          _read_seam_log(str(root / "target/outer/seam-mine"), name) or "")
+                                          _read_seam_log(str(root / "target/outer/seam-mine"), name, found) or "")
                     if why:
                         print(f"{a.card} {name}: not an assertion: {why}")
                     ent = {"status": "failed", "assertion": ass, "red_after_break": False}
@@ -2081,7 +2119,7 @@ def cmd_mine(a, root):
         if res.get("status") != "failed":
             errors.append(f'"{name}" did not run')
             continue
-        stubs = stub_cards(res.get("output"), _read_seam_log(str(root / "target/outer/seam-mine"), name))
+        stubs = stub_cards(res.get("output"), _read_seam_log(str(root / "target/outer/seam-mine"), name, res))
         said = stub_says(e, stubs, merged, cards)
         why = classify_result(dict(res, commit=data.get("commit")), name, data.get("commit"), head_sha, root=root, first_sha=git_head(root))
         if any(wrong for wrong, _ in said):
