@@ -661,38 +661,46 @@ def validate_aud11(records):
     for row in records:
         if not isinstance(row, dict):
             return False, "bad record"
-        if row.get("kind") == "sent":
-            ident = row.get("id")
-            if not ident:
-                return False, "missing id"
+        kind = row.get("kind")
+        if kind not in ("sent", "received"):
+            return False, "unknown kind"
+        for key in ("session", "call", "try", "seq", "id"):
+            if key not in row or row[key] is None:
+                return False, "missing %s" % key
+            value = row[key]
+            if key in ("session", "call", "id"):
+                if isinstance(value, str) and not value.strip():
+                    return False, "missing %s" % key
+                if not isinstance(value, str):
+                    return False, "%s is not a string" % key
+            elif not isinstance(value, int) or isinstance(value, bool):
+                return False, "%s is not an integer" % key
+        if kind == "sent":
+            ident = row["id"]
             if ident in sent:
                 return False, "reused id %s" % ident
-            key = (row.get("session"), row.get("call"), row.get("try"))
+            key = (row["session"], row["call"], row["try"])
             if key in seen_try:
                 return False, "duplicate try %r" % (key,)
             seen_try.add(key)
             sent[ident] = row
-        elif row.get("kind") == "received":
-            received.append(row)
         else:
-            return False, "unknown kind"
+            received.append(row)
     got = {}
     for row in received:
-        ident = row.get("id")
-        if not ident:
-            return False, "missing id"
+        ident = row["id"]
         if ident not in sent:
             return False, "unknown id %s" % ident
         if ident in got:
             return False, "duplicate receipt %s" % ident
         origin = sent[ident]
-        if row.get("session") != origin.get("session"):
+        if row["session"] != origin["session"]:
             return False, "wrong session for %s" % ident
-        if row.get("call") != origin.get("call"):
+        if row["call"] != origin["call"]:
             return False, "wrong call for %s" % ident
-        if row.get("try") != origin.get("try"):
+        if row["try"] != origin["try"]:
             return False, "wrong try for %s" % ident
-        if row.get("seq") != origin.get("seq"):
+        if row["seq"] != origin["seq"]:
             return False, "wrong seq for %s" % ident
         got[ident] = row
     if len(got) != len(sent):
