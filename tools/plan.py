@@ -180,7 +180,15 @@ def load_batch0(root, errors=None):
         data = json.loads(p.read_text(encoding="utf-8"))
         if not isinstance(data, dict) or not isinstance(data.get("tasks"), list):
             raise ValueError("top level needs an object with a tasks array")
-        return {t["id"]: dict(t) for t in data.get("tasks", []) if isinstance(t, dict) and "id" in t}
+        out = {}
+        for n, t in enumerate(data.get("tasks", []), 1):
+            if not isinstance(t, dict) or "id" not in t:
+                continue
+            c = dict(t)
+            c["_where"] = f"{p.name} 第 {n} 张"
+            key = t["id"] if isinstance(t["id"], str) else f"__bad_id_{n}__"
+            out[key] = c
+        return out
     except (OSError, ValueError, KeyError, TypeError) as e:
         if errors is not None:
             errors.append(f"batch0-cards.json: cannot read authoritative cards: {e}")
@@ -1828,10 +1836,11 @@ class Plan:
             self.p15_cards, self.p15_all, self.p15_deps = {}, {}, {}
             return
         self.cards = {t["id"]: t for _, t in sorted(cards, key=lambda c: c[1]["id"])}
-        self._p15_ids = {c["id"] for c in self.p15_raw if isinstance(c.get("id"), str)} | set(self.batch0)
+        self._p15_ids = {c["id"] for c in self.p15_raw if isinstance(c.get("id"), str)} | \
+            {c["id"] for c in self.batch0.values() if isinstance(c.get("id"), str)}
         self.p15_all = {c["id"]: c for c in self.p15_raw if isinstance(c.get("id"), str)}
         if self.has_batch0 and self.p15_all:
-            self.p15_all.update(self.batch0)
+            self.p15_all.update({k: v for k, v in self.batch0.items() if isinstance(v.get("id"), str)})
         self.globs = [(glob_re(e["glob"]), e["by"]) for e in self.frozen]
         self.creates = [(glob_re(g), i) for i, t in self.cards.items() for g in t.get("creates", [])]
         self.check_files()
@@ -1856,7 +1865,7 @@ class Plan:
         self.p15_cards = {c["id"]: c for c in self.p15_raw if isinstance(c.get("id"), str)}
         self.p15_all = dict(self.p15_cards)
         if self.has_batch0 and self.p15_all:
-            self.p15_all.update(self.batch0)
+            self.p15_all.update({k: v for k, v in self.batch0.items() if isinstance(v.get("id"), str)})
         self.p15_deps = {}
         self.p15_behind = {}
         if self.p15_raw or self.batch0:

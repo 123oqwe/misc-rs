@@ -285,6 +285,17 @@ class PlanNamesChecks(unittest.TestCase):
                 self.assertIn("p15-1-x.json 第 1 张: field fixtures has wrong type", out)
                 self.assertNotIn("\n: field fixtures has wrong type", "\n" + out)
 
+    def test_batch0_non_string_id_reports_located_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = base_root(
+                tmp, {"p15-1-x.json": [mkcard("P15-A01")]},
+                extras={"docs/proposals/p15/batch0-cards.json":
+                        json.dumps({"tasks": [{"id": 5, "creates": ["x"]}]})})
+            rc, out = run_check(root)
+            self.assertEqual(rc, 1, out)
+            self.assertNotIn("Traceback", out)
+            self.assertIn("batch0-cards.json 第 1 张: field id has wrong type; expected string", out)
+
     def test_same_card_repeated_test_file_is_card_duplicate(self):
         with tempfile.TemporaryDirectory() as tmp:
             card = mkcard("P15-A01", tests=["crates/a/tests/old.rs", "crates/a/tests/old.rs"])
