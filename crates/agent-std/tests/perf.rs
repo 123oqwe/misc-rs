@@ -152,37 +152,47 @@ async fn store_list_vs_log_size() {
     if std::env::var_os("OA_PERF").is_none() {
         return;
     }
-    let mut bests = Vec::new();
-    for each in [10usize, 2000] {
-        let temp = TempDir::new("list");
-        let dir = os::real_path(&temp.path).expect("real path");
-        let mut bytes = 0;
-        for i in 0..100u64 {
-            bytes += write_log(
-                &dir,
-                &SessionId(format!("s{i}")),
-                each,
-                1_700_000_000_000 + i,
-            );
-        }
-        let store = store_at(&dir);
-        let mut best = Duration::MAX;
-        for _ in 0..3 {
-            let t = Instant::now();
-            let metas = store.list().await.expect("list");
-            best = best.min(t.elapsed());
-            assert_eq!(metas.len(), 100);
+    let mut rounds = Vec::new();
+    for _ in 0..3 {
+        let mut bests = Vec::new();
+        let mut lines = Vec::new();
+        for each in [10usize, 2000] {
+            let temp = TempDir::new("list");
+            let dir = os::real_path(&temp.path).expect("real path");
+            let mut bytes = 0;
             for i in 0..100u64 {
-                let id = format!("s{i}");
-                assert!(metas.iter().any(|meta| meta.id.0 == id), "missing {id}");
+                bytes += write_log(
+                    &dir,
+                    &SessionId(format!("s{i}")),
+                    each,
+                    1_700_000_000_000 + i,
+                );
             }
+            let store = store_at(&dir);
+            let mut best = Duration::MAX;
+            for _ in 0..3 {
+                let t = Instant::now();
+                let metas = store.list().await.expect("list");
+                best = best.min(t.elapsed());
+                assert_eq!(metas.len(), 100);
+                for i in 0..100u64 {
+                    let id = format!("s{i}");
+                    assert!(metas.iter().any(|meta| meta.id.0 == id), "missing {id}");
+                }
+            }
+            let best_ms = ms(best);
+            bests.push(best_ms);
+            lines.push(format!(
+                "PERF store.list sessions=100 events_each={each} total_mb={:.1} best_ms={best_ms:.1}",
+                bytes as f64 / 1e6,
+            ));
         }
-        let best_ms = ms(best);
-        bests.push(best_ms);
-        println!(
-            "PERF store.list sessions=100 events_each={each} total_mb={:.1} best_ms={best_ms:.1}",
-            bytes as f64 / 1e6,
-        );
+        rounds.push((bests[1] / bests[0], bests, lines));
+    }
+    rounds.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (_, bests, lines) = &rounds[1];
+    for line in lines {
+        println!("{line}");
     }
     assert!(
         bests[1] / bests[0] < 3.0,
