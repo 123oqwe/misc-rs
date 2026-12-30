@@ -10,7 +10,7 @@ check 分支的根目录放一份 check.json:
                       "bad": "弄坏产品的补丁文件（mutation 与非 mutation 脚本挑战都必填；只许改产品文件；测试文件、check/ 一律不许；假世界、testkit、样本，只有卡名下没有要交给用户的文件时才许）",
                       "assertion": "失败时必现的断言原文（与 red_says 任写一个）",
                       "red_says": "红时输出里必须出现的话（与 assertion 任写一个）",
-                      "new_tests": ["脚本带来的全新测试文件路径列表（脚本里出现 cargo .*\btest\b、nextest、unittest、pytest 或 test_*.py 时必填，复核分支有、PR 头没有；好树跑过后还要把随 files 附上的新测试弄成一跑就红再跑一遍，还绿报 <脚本> never runs <文件>）"],
+                      "new_tests": ["脚本带来的全新测试文件路径列表（脚本里出现 cargo .*\btest\b、nextest、unittest、pytest 或 test_*.py 时必填，复核分支有、PR 头没有；好树跑过后还要把新测试弄成一跑就红再跑一遍——随 files 附上的和被脚本从复核分支复制的都会换成必红，还绿报 <脚本> never runs <文件>）"],
                       "cases": ["..."]（mutation 可二选一，带 cases 时还要 passed=true、exit=0）
                                  或 "script": "独立夹具脚本"（mutation 用；非 mutation 必填）,
                       "files": ["随脚本取自 check 分支、放在脚本旁边的文件（mutation 与非 mutation 脚本都可用）"]}],
@@ -1225,6 +1225,44 @@ def _blank_test(rel, text):
     return b'raise SystemExit("new test blanked out")\n'
 
 
+def _blank_check_ref(repo, check_sha, rel, tmp):
+    """在临时 replace 引用里把复核分支的 rel 换成必红内容，供 git show 读取。"""
+    text = _show_bytes(repo, check_sha, rel)
+    mode = _git_file_mode(repo, check_sha, rel)
+    if text is None or mode not in (0o100644, 0o100755):
+        return "", ""
+    blanked = _blank_test(rel, text)
+    blob = subprocess.run(["git", "-C", repo, "hash-object", "-w", "--stdin"],
+                          input=blanked, capture_output=True)
+    if blob.returncode != 0:
+        return "", ""
+    blob_sha = blob.stdout.decode("ascii", "replace").strip()
+    idx = pathlib.Path(tmp) / f"blank-idx-{os.getpid()}-{hashlib.sha1(rel.encode()).hexdigest()[:8]}"
+    env = dict(os.environ, GIT_INDEX_FILE=str(idx))
+    try:
+        for args in (["read-tree", check_sha],
+                     ["update-index", "--add", "--cacheinfo", f"{mode:o},{blob_sha},{rel}"],
+                     ["write-tree"]):
+            r = subprocess.run(["git", "-C", repo, *args], env=env,
+                               capture_output=True, text=True)
+            if r.returncode != 0:
+                return "", ""
+        tree = r.stdout.strip()
+    finally:
+        idx.unlink(missing_ok=True)
+    genv = dict(os.environ, GIT_AUTHOR_NAME="oa", GIT_AUTHOR_EMAIL="oa@example.invalid",
+                GIT_COMMITTER_NAME="oa", GIT_COMMITTER_EMAIL="oa@example.invalid")
+    r = subprocess.run(["git", "-C", repo, "commit-tree", tree, "-p", check_sha, "-m", "blank"],
+                       env=genv, capture_output=True, text=True)
+    if r.returncode != 0:
+        return "", ""
+    base = f"refs/oa-blank-{os.getpid()}-{os.urandom(4).hex()}/"
+    ref = f"{base}replace/{check_sha}"
+    if _git(repo, "update-ref", ref, r.stdout.strip()).returncode != 0:
+        return "", ""
+    return base, ref
+
+
 def _stage_script_files(repo, check_sha, ch, tree, blank=()):
     script_path, stage_plan, err = _script_stage_paths(ch)
     if err:
@@ -1606,7 +1644,14 @@ def _script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
             if err:
                 rec["status"], rec["message"] = "restore_failed", err
                 return rec
-            rc, out, timed = _run_cmd(tree, f"bash -euo pipefail {shlex.quote(script_path)}", env=run_env)
+            base, ref = _blank_check_ref(repo, check_sha, rel, tmp)
+            blank_env = dict(run_env, GIT_REPLACE_REF_BASE=base) if base else run_env
+            try:
+                rc, out, timed = _run_cmd(tree, f"bash -euo pipefail {shlex.quote(script_path)}",
+                                          env=blank_env)
+            finally:
+                if ref:
+                    _git(repo, "update-ref", "-d", ref)
             if rc == 0 or timed:
                 rec["message"] = out[-1800:]
                 rec["challenge_error"] = f"{script_rel} never runs {rel}"
