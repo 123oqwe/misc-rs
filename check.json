@@ -39,7 +39,7 @@
     {
       "id": "fg1_early_green",
       "file": "tools/outer.py",
-      "line": 1212,
+      "line": 1337,
       "reject": false,
       "cases": [
         "early_green_is_pointed_out"
