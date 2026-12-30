@@ -786,20 +786,12 @@ def _func_calls_and_marked(root):
     return calls
 def _caller_short(caller_rel):
     parts = caller_rel.split("/")
-    if "src" in parts:
-        tail = parts[parts.index("src") + 1:]
-    else:
-        tail = parts
+    tail = parts[parts.index("src") + 1:] if "src" in parts else parts
     if tail and tail[0] == "db":
         return "runner/db"
     if len(tail) >= 2:
-        stem = tail[-1].rsplit(".", 1)[0]
-        if len(tail) == 2:
-            return f"{tail[0]}/{stem}"
-        return f"{tail[0]}/{stem}"
-    if tail:
-        return tail[0].rsplit(".", 1)[0]
-    return caller_rel
+        return f'{tail[0]}/{tail[-1].rsplit(".", 1)[0]}'
+    return tail[0].rsplit(".", 1)[0] if tail else caller_rel
 def _seam_decls(texts):
     seams = {}
     for rel, text in texts:
@@ -841,7 +833,7 @@ def _collect_markers_from_texts(texts, seams=None):
                 fn = log.split("::")[-1]
             if qualify and "::" not in log and modname:
                 log = f"{modname}::{log}"
-            out.append({"log": log, "file": rel, "fn": fn, "mods": set(moddirs), "crate": crate, "async": asyn})
+            out.append({"log": log, "file": rel, "fn": fn, "mods": moddirs | {log.split("::")[0]}, "crate": crate, "async": asyn})
         for m in re.finditer(r'\bmark!\s*\(\s*"([^"]+)"', code):
             rec(m.group(1), enclosing(m.start()), m.start(), qualify=True)
         for m in re.finditer(r'\bhit!\s*\(\s*"([^"]+)"', code):
@@ -952,6 +944,15 @@ def compute_cross(root, reg, cards, merged):
     text_by_rel = dict(texts)
     markers = _collect_markers_from_texts(texts)
     calls = _func_calls_and_marked(root)
+    ambiguous_calls = []
+    codes = {rel: _strip_code(t, keep_strings=False) for rel, t in texts}
+    for mk in [m for m in markers if m["fn"] and m["log"][:1].isupper()]:  # 方法：调的地方只写 `x.refresh(`，看不出是谁的
+        only = sum(len(re.findall(rf"\bfn\s+{re.escape(mk['fn'])}\s*[<(]", c)) for c in codes.values()) == 1
+        for rel in [r for r, c in codes.items() if re.search(rf"\.{re.escape(mk['fn'])}\s*\(", c)]:
+            if only or re.search(rf"\b{re.escape(mk['log'].split('::')[0])}\b", codes[rel]):
+                calls.append((rel, mk["log"], 0))
+            elif rel != mk["file"]:
+                ambiguous_calls.append(f"{_caller_short(rel)} -> .{mk['fn']}( (is it {mk['log']}?)")
     owner = {}
     for cid, c in cards.items():
         for k in ("owns", "creates"):
@@ -990,7 +991,6 @@ def compute_cross(root, reg, cards, merged):
         resolved_cache[rel] = None
         return None
     uncovered = []
-    ambiguous_calls = []
     seen = set()
     for caller_rel, target, _ln in calls:
         if "::" not in target:
@@ -1188,7 +1188,7 @@ def run_python_test(root, path, cls, func, system, name=None):
     else:
         selected_ran = bool(re.search(r"(?m)(?:^|=+\s*)[1-9]\d* passed(?:, \d+ warnings?)?(?: in |\s*$)", (r.stdout or "") + "\n"))
     ok = r.returncode == 0 and not no_tests and not skipped and selected_ran
-    ran = not re.search(r"_FailedTest|(?m:^OK \(skipped=)", out) and re.search(r"(?m)^Ran 1 test in |\b[1-9]\d* (?:passed|failed|xfailed)\b", out)
+    ran = not re.search(r"_FailedTest|(?m:^OK \(skipped=)", out) and re.search(r"(?m)^Ran 1 test in |\b[1-9]\d* failed\b", out)
     return {"name": name or func, "status": "passed" if ok else "failed" if ran else "error", "output": out}, None
 def _file_has_via_async(root, rel, target):
     if not rel:
@@ -1439,17 +1439,15 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
             loc = str(loc)
             if not target_rel or "/tests/" not in loc:
                 return False
-            pp = pathlib.PurePosixPath(target_rel)
-            stem = pp.stem
-            parent = pp.parent.name
-            base = pathlib.PurePosixPath(loc).stem
-            return base in (stem, f"{parent}_{stem}") or base.endswith("_" + stem)
+            pp, base = pathlib.PurePosixPath(target_rel), pathlib.PurePosixPath(loc).stem
+            return base in (pp.stem, f"{pp.parent.name}_{pp.stem}") or base.endswith("_" + pp.stem)
         attempted = any(sym == target and (str(loc).startswith(caller_rel) or loc == "?" or
                                            (target_rel and str(loc).startswith(target_rel)) or
                                            _own_test_loc(loc))
                         for _n, log in green_logs for sym, loc in log.get("real", []))
         if attempted:
-            errors.append(f"no green outer test crosses {disp} with both sides real" + (f"; 在 {caller_rel} 加 mark!" if any((target, "?") in [tuple(x) for x in lg.get("real", [])] for _, lg in green_logs) else ""))
+            plain = re.search(rf'\bmark!\s*\(\s*"{re.escape(target.split("::")[-1])}"', dict(source_texts(root)).get(target_rel, ""))
+            errors.append(f"no green outer test crosses {disp} with both sides real" + (f'; 记号要写全：mark!("{target}")' if plain else "") + (f"; 在 {caller_rel} 加 mark!" if any((target, "?") in [tuple(x) for x in lg.get("real", [])] for _, lg in green_logs) else ""))
             LAST_GATE_BAD.update(n for n, lg in green_logs if any(y == target for y, _ in lg.get("real", [])))
         elif (gate_card or last_all) and system == "linux":
             errors.append(f"not crossed yet: {disp}")
@@ -1694,8 +1692,6 @@ def _proof_assertion_reason(out, root=None, first_sha=None):
             return "", f"{token} at {rel}:{line_no}:{col_no}"
         if token in ("unwrap", "expect", "unwrap_err", "expect_err"):
             return "", f"{token} at {rel}:{line_no}:{col_no}"
-    else:
-        pass
     for pref in ("index out of bounds", "attempt to ", "already borrowed", "already mutably borrowed",
                  "called `Result::unwrap()`", "called `Option::unwrap()`", "called `Result::expect()`", "called `Option::expect()`"):
         if msg.startswith(pref):
@@ -1711,6 +1707,8 @@ def _python_log_results(first_dir):
         add = lambda n, *x: out.setdefault(n, []).append(x)
         for m in re.finditer(rf"(?m)^(?:test_?(\w+)\s*(?:\([^)]*\))?\s+\.\.\.\s+ok\b|PASSED\s+\S+::test_?(\w+){ok}|\S+::test_?(\w+){ok}\s+PASSED\b)", text):
             add(next(g for g in m.groups() if g), "passed", "", "")
+        for m in re.finditer(rf"(?m)^(?:(?:SKIPPED|XFAIL|XPASS)\s+\S+::test_?(\w+){ok}|\S+::test_?(\w+){ok}\s+(?:SKIPPED|XFAIL|XPASS)\b|test_?(\w+)\s*\([^)]*\).*\.\.\. (?:skipped|expected failure|unexpected success)\b)", text):
+            add(next(g for g in m.groups() if g), "skipped", "", "")
         for m in re.finditer(r"(?ms)^test_?(\w+) \([^)\n]*\)(.*?)(?=^test_?\w+ \(|^[=-]{20,}$|\Z)", text):  # 说明文字占第二行的、中间印过东西的
             if re.search(r"\bok\s*\Z", m[2]) and not re.search(r"\.\.\. (?:FAIL|ERROR|skipped)", m[2]) and m[1] not in out:
                 add(m[1], "passed", "", "")
@@ -2068,7 +2066,7 @@ def cmd_proof(a, root):
         if found is None:
             log = _python_log_results(first_dir).get(name) or []
             if log:  # 同名的几种参数，有一种没过就看没过的；没过的里有不算断言红的，先看它
-                st, txt, why = min(log, key=lambda x: (x[0] == "passed", not x[2]))
+                st, txt, why = min(log, key=lambda x: (x[0] != "skipped", x[0] == "passed", not x[2]))
                 found = {"name": name, "status": st, "output": txt, "_why": why}
         if found is None:
             status, assertion = "failed", ""
