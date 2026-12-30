@@ -12367,6 +12367,38 @@ class Fix426Checks(unittest.TestCase):
         self.assertEqual(b["_trial_challenge_errors"](
             manifest, trusted, "RESULT challenge_hidden ok\n", card_id="P1-X77"), [])
 
+    def test_trial_manifest_challenges_must_be_a_list(self):
+        b = break_module()
+        card = {"id": "P1-X77", "kind": "tests", "runs": ["trial@ubuntu-24.04"],
+                "cases": [{"name": "a", "kind": "ok", "run": "trial"}],
+                "owns": ["product.py"], "tests": [], "green_cmd": "true"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "r"
+            root.mkdir()
+            git_repo(str(root), "init", "-b", "main")
+            write(root, "docs/tasks/cards.json", json.dumps({"tasks": [card]}, ensure_ascii=False))
+            write(root, "docs/tasks/_p15-challenges.json", json.dumps(
+                {"challenges": {"P1-X77": [{"kind": "hidden", "when": "pr", "catches": "x"}]}},
+                ensure_ascii=False))
+            write(root, "product.py", 'VALUE = "ok"\n')
+            git_repo(str(root), "add", ".")
+            git_repo(str(root), "commit", "-m", "base")
+            base = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+            write(root, "feature.txt", "new\n")
+            git_repo(str(root), "add", "feature.txt")
+            git_repo(str(root), "commit", "-m", "head")
+            head = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+            write(root, "check.json", json.dumps({
+                "card": "P1-X77", "base": base, "head": head,
+                "patches": [], "challenges": 5}, ensure_ascii=False))
+            git_repo(str(root), "checkout", "-b", "check/P1-X77")
+            git_repo(str(root), "add", ".")
+            git_repo(str(root), "commit", "-m", "check")
+            check = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+            errors = b["run_round"](str(root), "P1-X77", base, head, check,
+                                    str(pathlib.Path(tmp) / "o.json"), "RESULT challenge_hidden ok\n")
+            self.assertIn("challenges 必须是列表", "\n".join(errors), errors)
+
     def test_trial_outcomes_must_carry_check(self):
         b = break_module()
         meta = {"base": "b" * 40, "head": "h" * 40, "check": None}
