@@ -1190,7 +1190,7 @@ def run_python_test(root, path, cls, func, system, name=None):
         err = r.stderr or ""
         selected_ran = bool(re.search(r"(?m)^Ran 1 test in ", err)) and bool(re.search(r"(?m)^OK\s*$", err))
     else:
-        selected_ran = bool(re.search(r"(?m)(?:^|=+\s*)[1-9]\d* passed(?: in |\s*$)", (r.stdout or "") + "\n"))
+        selected_ran = bool(re.search(r"(?m)(?:^|=+\s*)[1-9]\d* passed(?:, \d+ warnings?)?(?: in |\s*$)", (r.stdout or "") + "\n"))
     ok = r.returncode == 0 and not no_tests and not skipped and selected_ran
     return {"name": name or func, "status": "passed" if ok else "failed", "output": out}, None
 def _file_has_via_async(root, rel, target):
@@ -1449,7 +1449,8 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
                                            _own_test_loc(loc))
                         for _n, log in green_logs for sym, loc in log.get("real", []))
         if attempted:
-            errors.append(f"no green outer test crosses {disp} with both sides real; 在 {caller_rel} 加 mark!")
+            errors.append(f"no green outer test crosses {disp} with both sides real" + (f"; 在 {caller_rel} 加 mark!" if any((target, "?") in [tuple(x) for x in lg.get("real", [])] for _, lg in green_logs) else ""))
+            LAST_GATE_BAD.update(n for n, lg in green_logs if any(y == target for y, _ in lg.get("real", [])))
         elif (gate_card or last_all) and system == "linux":
             errors.append(f"not crossed yet: {disp}")
         else:
