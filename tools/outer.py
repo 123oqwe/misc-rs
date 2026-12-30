@@ -585,7 +585,7 @@ def _strip_code(text, keep_strings=False, drop_cfg_test=True):
                 if keep_strings:
                     out.append(text[i:j])
                 else:
-                    out.append("")
+                    out.append(" " * (j - i))
                 i = j
                 continue
         if c == '"':
@@ -600,7 +600,7 @@ def _strip_code(text, keep_strings=False, drop_cfg_test=True):
             if keep_strings:
                 out.append(text[i:j + 1])
             else:
-                out.append('""')
+                out.append(" " * (j + 1 - i))
             i = j + 1
             continue
         if c == "'" and i + 2 < n:
@@ -610,59 +610,26 @@ def _strip_code(text, keep_strings=False, drop_cfg_test=True):
             else:
                 j += 1
             if j < n and text[j] == "'":
-                out.append("''" if not keep_strings else text[i:j + 1])
+                out.append(text[i:j + 1] if keep_strings else " " * (j + 1 - i))
                 i = j + 1
                 continue
         out.append(c)
         i += 1
     s = "".join(out)
     if drop_cfg_test:
+        blank = _strip_code(text, keep_strings=False, drop_cfg_test=False)
         res = []
         pos = 0
         while True:
-            m = re.search(r"#\[cfg\(test\)\]", s[pos:])
+            m = re.search(r"#\[cfg\(test\)\]", blank[pos:])
             if not m:
                 res.append(s[pos:])
                 break
             start = pos + m.start()
             res.append(s[pos:start])
             k = pos + m.end()
-            def skip_string(idx):
-                if idx < len(s) and s[idx] == '"':
-                    idx += 1
-                    while idx < len(s):
-                        if s[idx] == "\\":
-                            idx += 2
-                            continue
-                        if s[idx] == '"':
-                            return idx + 1
-                        idx += 1
-                    return idx
-                if idx < len(s) and s[idx] == "r":
-                    h = 0; q = idx + 1
-                    while q < len(s) and s[q] == "#":
-                        h += 1; q += 1
-                    if q < len(s) and s[q] == '"':
-                        close = '"' + "#" * h
-                        e = s.find(close, q + 1)
-                        return len(s) if e < 0 else e + len(close)
-                return idx
-            semi = brace = -1; q = k
-            while q < len(s):
-                if s[q] == '"' or (s[q] == "r" and q + 1 < len(s) and s[q + 1] in '"#'):
-                    nq = skip_string(q)
-                    q = nq if nq > q else q + 1
-                    continue
-                if s[q] == "/" and q + 1 < len(s) and s[q + 1] == "/":
-                    q = s.find("\n", q)
-                    if q < 0:
-                        break
-                    continue
-                if s[q] == ";":
-                    semi = q; break
-                if s[q] == "{":
-                    brace = q; break
-                q += 1
+            semi = blank.find(";", k)
+            brace = blank.find("{", k)
             if semi != -1 and (brace == -1 or semi < brace):
                 pos = semi + 1
                 continue
@@ -670,18 +637,10 @@ def _strip_code(text, keep_strings=False, drop_cfg_test=True):
                 pos = k
                 continue
             depth = 0; j = brace
-            while j < len(s):
-                if s[j] == '"' or (s[j] == "r" and j + 1 < len(s) and s[j + 1] in '"#'):
-                    nq = skip_string(j)
-                    j = nq if nq > j else j + 1
-                    continue
-                if s[j] == "/" and j + 1 < len(s) and s[j + 1] == "/":
-                    nj = s.find("\n", j)
-                    j = len(s) if nj < 0 else nj + 1
-                    continue
-                if s[j] == "{":
+            while j < len(blank):
+                if blank[j] == "{":
                     depth += 1
-                elif s[j] == "}":
+                elif blank[j] == "}":
                     depth -= 1
                     if depth == 0:
                         j += 1

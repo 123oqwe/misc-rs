@@ -2631,5 +2631,24 @@ class X49Round3Checks(unittest.TestCase):
             self.assertEqual(got.get("a"), "failed", data)
             self.assertEqual(got.get("b"), "passed", data)
 
+
+    def test_cfg_test_strip_handles_strings_and_chars(self):
+        mod = _load(OUTER)
+        cases = [
+            '#[cfg(test)]\nmod t { fn a() { let c = \'{ \'; } }\nfn after() { stub!("P15-R12"); }\n',
+            "#[cfg(test)]\nmod t { fn a() { let c = '\"'; } }\nfn after() { stub!(\"P15-R12\"); }\n",
+            '#[cfg(test)]\nmod t { fn a() { let s = \"}\"; } }\nfn after() {}\n',
+            '#[cfg(test)]\nmod t { fn a() { let s = r#\"{\"#; } }\nfn after() {}\n',
+            '#[cfg(test)]\nmod t { fn a() { let s = br\"{\"; } }\nfn after() {}\n',
+            '#[cfg(test)] use a::b;\nfn after() {}\n',
+            '#[cfg(test)]\n// }\nmod t { }\nfn after() {}\n',
+            '#[cfg(test)] mod t {}\nfn after() {}\n',
+        ]
+        for t in cases:
+            for keep in (True, False):
+                out = mod["_strip_code"](t, keep_strings=keep)
+                self.assertIn("fn after", out, (keep, t, out))
+                self.assertNotIn("mod t", out, (keep, t, out))
+
 if __name__ == "__main__":
     unittest.main()
