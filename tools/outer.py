@@ -704,6 +704,20 @@ def _brace_pairs(text):
         if ch == "{": stack.append(i)
         elif ch == "}" and stack: pairs[stack.pop()] = i
     return pairs
+def _fn_body_open(text, start):
+    depth = 0
+    for i in range(start, len(text)):
+        ch = text[i]
+        if ch in "([":
+            depth += 1
+        elif ch in ")]":
+            depth = max(0, depth - 1)
+        elif depth == 0:
+            if ch == "{":
+                return i
+            if ch == ";":
+                return -1
+    return -1
 def area_patterns(reg):
     return reg.get("areas") or {}
 def area_of(path, reg):
@@ -770,26 +784,16 @@ def _func_calls_and_marked(root, markers=None):
     for rel, text in texts:
         code = _strip_code(text, keep_strings=False)
         imports, aliases, wild = _use_tree(code)
-        pairs = _brace_pairs(code)
-        modnames = {m.end() - 1: m.group(1) for m in re.finditer(r"\bmod\s+([A-Za-z_]\w*)\s*\{", code) if m.end() - 1 in pairs}
-        def mkey(pos): return tuple(o for o in modnames if o < pos < pairs[o])
-        decls = {}
-        for d in re.finditer(r"\bfn\s+([A-Za-z_]\w*)\s*[<(]", code):
-            if all(o in modnames for o in pairs if o < d.start() < pairs[o]):
-                decls.setdefault(mkey(d.start()), set()).add(d.group(1))
-        def alive(name, pos, mod): return name not in decls.get(mkey(pos), set()) or mod.split("::")[0] in [modnames[o] for o in mkey(pos)]
-        off = 0
         for lineno, line in enumerate(code.splitlines(), 1):
             for m in re.finditer(r"\b([a-z_][A-Za-z0-9_]*)\s*\(", line):
                 name = m.group(1)
                 if re.search(r"\bfn\s+$", line[:m.start()]): continue
-                pos = off + m.start()
-                if name in imports and (m.start() == 0 or line[m.start()-1] != ":") and alive(name, pos, imports[name]):
+                if name in imports and (m.start() == 0 or line[m.start()-1] != ":"):
                     tgt = imports[name]
                     calls.append((rel, tgt if "::" in tgt else f"{tgt}::{name}", lineno))
                 elif wild and (m.start() == 0 or line[m.start()-1] not in ".:"):
                     for wm in wild:
-                        if any(mk["fn"] == name and wm in mk["mods"] for mk in markers) and alive(name, pos, wm):
+                        if any(mk["fn"] == name and wm in mk["mods"] for mk in markers):
                             calls.append((rel, f"{wm}::{name}", lineno))
             for m in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_]*)::([a-z_][A-Za-z0-9_]*)\s*(?:::\s*<[^;()]*>)?\(", line):
                 rawmod, fn = m.group(1), m.group(2); mod = aliases.get(rawmod, rawmod)
@@ -799,7 +803,6 @@ def _func_calls_and_marked(root, markers=None):
                 if rawmod in ("std", "core", "alloc", "tokio", "serde", "serde_json", "self", "super", "crate"):
                     continue
                 calls.append((rel, f"{mod}::{fn}", lineno))
-            off += len(line) + 1
     return calls
 def _caller_short(caller_rel):
     parts = caller_rel.split("/")
@@ -821,8 +824,8 @@ def _collect_markers_from_texts(texts, seams=None):
         pairs = _brace_pairs(blank)
         fns = []
         for m in re.finditer(r'\bfn\s+([A-Za-z_]\w*)\s*[<(]', blank):
-            j, semi = blank.find("{", m.end()), blank.find(";", m.end())
-            if j > 0 and (semi < 0 or j < semi) and j in pairs: fns.append((m.start(), pairs[j], m.group(1)))
+            j = _fn_body_open(blank, m.end())
+            if j >= 0 and j in pairs: fns.append((m.start(), pairs[j], m.group(1)))
         def enclosing(pos): return max(((p, fn) for p, end, fn in fns if p < pos < end), default=(0, ""))[1]
         pp = pathlib.PurePosixPath(rel); stem, parent = pp.stem, pp.parent.name
         parts = rel.split("/")

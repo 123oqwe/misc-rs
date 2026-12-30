@@ -136,13 +136,15 @@ class Issue468Checks(unittest.TestCase):
             self.assertIsNone(err2)
             self.assertEqual(dyn2[0]["status"], "passed", dyn2)
 
-    def test_local_fn_suppression_only_for_top_level_definition(self):
+    def test_local_same_name_call_still_counts_but_definition_does_not(self):
         mod = outer_mod()
-        for frame, want in (
+        cases = (
+            ("use crate::budget::*;\nfn close() {}\n", False),
+            ("use crate::budget::*;\nfn close() {}\nfn f() { close(); }\n", True),
+            ("use crate::budget::close;\nfn close() {}\nfn f() { close(); }\n", True),
             ("use crate::budget::*;\nimpl Helper { fn close(&self) {} }\nfn f() { close(); }\n", True),
-            ("use crate::budget::*;\nmod m { fn close() {} }\nfn f() { close(); }\n", True),
-            ("use crate::budget::*;\nfn close() {}\nfn f() { close(); }\n", False),
-        ):
+        )
+        for frame, want in cases:
             with self.subTest(frame=frame), tempfile.TemporaryDirectory() as tmp:
                 root = pathlib.Path(tmp)
                 files = {
@@ -154,29 +156,26 @@ class Issue468Checks(unittest.TestCase):
                 calls = mod["_func_calls_and_marked"](root)
                 self.assertEqual("budget::close" in [t for _r, t, _n in calls], want, calls)
 
-    def test_local_fn_shadow_only_same_module_and_method_decl_is_skipped(self):
+    def test_fn_body_scan_ignores_semicolons_in_array_types(self):
         mod = outer_mod()
-        def calls_for(frame, import_line):
-            with tempfile.TemporaryDirectory() as tmp:
-                root = pathlib.Path(tmp)
-                files = {
-                    "crates/agent-runner/src/budget/close.rs": 'pub fn close() { mark!("budget::close"); }\n',
-                    "crates/agent-runner/src/verify/frame.rs": frame.replace("IMPORT", import_line),
-                }
-                for rel, text in files.items():
-                    write(root, rel, text)
-                return mod["_func_calls_and_marked"](root)
-        inner = "fn close() {}\nmod inner {\n    IMPORT\n    pub fn run() { close(); }\n}\n"
-        for imp in ("use crate::budget::close;", "use crate::budget::*;"):
-            got = calls_for(inner, imp)
-            self.assertIn("budget::close", [t for _r, t, _n in got], (imp, got))
-        for imp in ("use crate::budget::close;", "use crate::budget::*;"):
-            got = calls_for("IMPORT\nfn close() {}\nfn f() { close(); }\n", imp)
-            self.assertNotIn("budget::close", [t for _r, t, _n in got], (imp, got))
-        got = calls_for("use crate::budget::*;\nmod inner {\n    fn close() {}\n    pub fn run() { close(); }\n}\n", "")
-        self.assertNotIn("budget::close", [t for _r, t, _n in got], got)
-        got = calls_for("use crate::budget::*;\nimpl Helper {\n    fn close(&self) {}\n}\nfn f() { close(); }\n", "")
-        self.assertEqual([(t, n) for _r, t, n in got if t == "budget::close"], [("budget::close", 5)], got)
+        rel = "crates/agent-runner/src/budget/close.rs"
+        cases = (
+            ('pub fn close(bytes: [u8; 32]) {\n    mark!("budget::close1");\n}\n', "close"),
+            ('pub fn close() -> [u8; 4] {\n    mark!("budget::close1");\n}\n', "close"),
+            ('trait T {\n    fn close(x: [u8; 4]);\n}\npub fn owner() {\n    mark!("budget::close1");\n}\n', "owner"),
+        )
+        for text, want in cases:
+            with self.subTest(text=text):
+                markers = mod["_collect_markers_from_texts"]([(rel, text)])
+                self.assertEqual(markers[0]["fn"], want, markers)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "r"
+            init_repo(root, {rel: 'pub fn close() { mark!("budget::close1"); }\n',
+                             "docs/tasks/blocks.json": json.dumps({"outer": []})}, branch="task/X")
+            write(root, rel, 'pub fn close(bytes: [u8; 32]) { mark!("budget::close1"); }\n')
+            git(root, "add", ".")
+            git(root, "commit", "-m", "add array param")
+            self.assertEqual(mod["marker_removed_errors"](root), [])
 
     def test_marker_owner_is_innermost_enclosing_function_by_braces(self):
         mod = outer_mod()
