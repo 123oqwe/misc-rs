@@ -222,6 +222,21 @@ class SelftestParallelChecks(unittest.TestCase):
             out = r.stdout + r.stderr
             self.assertEqual(r.returncode, 0, out)
 
+    def test_discovery_count_ignores_atexit_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_repo(tmp)
+            body = (
+                "import atexit, unittest\n"
+                "atexit.register(print, 'TEST_PROCESS_EXIT')\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_ok(self):\n"
+                "        pass\n"
+            )
+            (root / "tools/tests/test_atexit.py").write_text(body, encoding="utf-8")
+            r = run_selftest(root)
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 0, out)
+
     def test_source_encoding_is_respected(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = make_repo(tmp)

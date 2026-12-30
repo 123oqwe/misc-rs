@@ -75,33 +75,30 @@ def limit_seconds():
     return value if value > 0 else 480.0
 
 
-def expected_count(name):
-    script = (
-        "import sys, unittest\n"
-        "suite = unittest.defaultTestLoader.discover('tools/tests', pattern=sys.argv[1])\n"
-        "print(suite.countTestCases())\n"
-    )
+def expected_count(name, work, runner):
+    count = work / f"{name}.expected"
     opts = {"start_new_session": True} if os.name == "posix" else {}
     proc = subprocess.Popen(
-        ["python3", "-I", "-c", script, name],
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        ["python3", "-I", "-u", str(runner), str(count), "count", name],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
         **opts,
     )
     try:
-        out, _err = proc.communicate(timeout=limit_seconds())
+        proc.wait(timeout=limit_seconds())
     except subprocess.TimeoutExpired:
         stop_tree(proc)
         try:
-            proc.communicate(timeout=5)
+            proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             pass
         return None
     if proc.returncode != 0:
         return None
-    lines = out.strip().splitlines()
-    return int(lines[-1]) if lines and lines[-1].isdigit() else None
+    try:
+        return int(count.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None
 
 
 RUNNER_SOURCE = '''import importlib.util
@@ -113,6 +110,10 @@ import unittest
 def main():
     count_path, mode, *rest = sys.argv[1:]
     sys.path.insert(0, "tools/tests")
+    if mode == "count":
+        suite = unittest.defaultTestLoader.discover("tools/tests", pattern=rest[0])
+        pathlib.Path(count_path).write_text(str(suite.countTestCases()), encoding="utf-8")
+        sys.exit(0)
     if mode == "discover":
         suite = unittest.defaultTestLoader.discover("tools/tests", pattern=rest[0])
     else:
@@ -277,7 +278,7 @@ def main():
                 chunks.append((path.name, text))
                 failures.append(path)
                 continue
-            expected = expected_count(path.name)
+            expected = expected_count(path.name, work, runner)
             if expected is None:
                 ok_count = False
                 details.append(f"python {path}: unittest 数不出条数")
