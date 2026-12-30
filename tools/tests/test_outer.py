@@ -2949,6 +2949,13 @@ class X49Round3Checks(unittest.TestCase):
             self.assertEqual(mod["batch_real_state"](root, "2A", c, "x"), "fail")
             rows("real.jsonl", [{"commit": c, "result": "pass"}])
             self.assertIsNone(mod["batch_real_state"](root, "2A", c, "x"))
+            (d / "real.jsonl").unlink()
+            (d / "real.json").write_text('{"commit": "' + c + '", "case": "x", "result": "pass"}\n{"commit": "' + c + '", "case": "x", "result": "fail"', encoding="utf-8")
+            self.assertIsNone(mod["batch_real_state"](root, "2A", c, "x"))
+            (d / "real.json").write_text('{"commit": "' + c + '", "case": "x", "result": "pass"}}\n', encoding="utf-8")
+            self.assertIsNone(mod["batch_real_state"](root, "2A", c, "x"))
+            rows("real.json", [{"commit": c, "case": "x", "result": "pass"}])
+            self.assertEqual(mod["batch_real_state"](root, "2A", c, "x"), "pass")
 
 
     def test_jobs_push_requires_ref_and_release_ref_skips_block_status(self):
