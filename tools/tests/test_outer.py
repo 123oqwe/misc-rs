@@ -2143,6 +2143,7 @@ class X49ReviewFollowupTests(unittest.TestCase):
             return "\n".join(out)
         suite = script("three-system full suite", True)
         gate = script("outer.py gate (nightly)").replace("${{ matrix.os }}", "ubuntu-24.04")
+        guard = script("check full-suite failure")
         self.assertIn("OA_SUITE_RED=yes", suite)
         for s_rc, g_rc, ok in ((1, 0, False), (0, 1, False), (1, 1, False), (0, 0, True)):
             with tempfile.TemporaryDirectory() as tmp:
@@ -2160,6 +2161,8 @@ class X49ReviewFollowupTests(unittest.TestCase):
                     if envf.is_file():
                         env2["OA_SUITE_RED"] = "yes" if "OA_SUITE_RED=yes" in envf.read_text() else "no"
                     r = subprocess.run(["bash", "-eo", "pipefail", "-c", gate], cwd=root, env=env2, capture_output=True, text=True)
+                    if r.returncode == 0:
+                        r = subprocess.run(["bash", "-eo", "pipefail", "-c", guard], cwd=root, env=env2, capture_output=True, text=True)
                 self.assertEqual(r.returncode == 0, ok, (s_rc, g_rc, r.stdout, r.stderr, text))
                 self.assertTrue((root / "gate_ran").exists() if s_rc else True)
                 if s_rc:
