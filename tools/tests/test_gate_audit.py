@@ -404,6 +404,35 @@ class GateAuditChecks(unittest.TestCase):
             self.assertEqual(len(doc.get("runs", [])), 1)
             self.assertEqual(doc["runs"][0].get("run"), 9001)
 
+    def test_gate_step4_red_when_gate_audit_missing_or_broken(self):
+        import runpy
+        for mode in ("missing", "broken"):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp) / "repo"
+                (root / ".github" / "workflows").mkdir(parents=True)
+                (root / ".github" / "workflows" / "manual.yml").write_text(
+                    "jobs:\n  nightly-list:\n    runs-on: ubuntu-24.04\n", encoding="utf-8")
+                (root / "tools").mkdir()
+                src = (TOOLS / "gate.py").read_text(encoding="utf-8")
+                (root / "tools" / "gate.py").write_text(src, encoding="utf-8")
+                if mode == "broken":
+                    (root / "tools" / "gate_audit.py").write_text("def broken(:\n", encoding="utf-8")
+                stage_dir = root / "target" / "gate" / "1"
+                stage_dir.mkdir(parents=True)
+                meta = {"commit": SHA, "start": "2026-12-28T00:00:00Z", "end": "2026-12-28T00:01:00Z",
+                        "exit_code": 0, "raw": "step4-audit.raw.log"}
+                (stage_dir / "step4-audit.meta.json").write_text(json.dumps(meta), encoding="utf-8")
+                legacy = {str(i): 0 for i in range(1, 13)}
+                legacy.update({"bad": 0, "of": 0, "who": [], "ok": True})
+                (stage_dir / "step4-audit.raw.log").write_text(sqlite_dump := json.dumps(legacy), encoding="utf-8")
+                mod = runpy.run_path(str(root / "tools" / "gate.py"))
+                docs, errors = {}, []
+                ctx = {"docs": docs, "errors": errors}
+                mod["_ev_step4"](stage_dir, SHA, ctx)
+                joined = "\n".join(msg for _, msg in errors)
+                self.assertIn("gate_audit.py", joined, (mode, errors))
+                self.assertEqual(docs["audit.json"][0]["result"], "fail", (mode, docs))
+
     def test_manual_and_nightly_workflows_are_wired(self):
         manual = (TOOLS.parent / ".github/workflows/manual.yml").read_text(encoding="utf-8")
         nightly = (TOOLS.parent / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
