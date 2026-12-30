@@ -2651,5 +2651,45 @@ class X49Round3Checks(unittest.TestCase):
                 self.assertIn("fn after", out, (keep, t, out))
                 self.assertNotIn("mod t", out, (keep, t, out))
 
+
+    def test_history_state_main_only_drops_branch_card(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "r"; root.mkdir(); _write(root, "docs/tasks/blocks.json", json.dumps({"outer": []}))
+            _git(root, "init", "-b", "main"); _git(root, "add", "."); _git(root, "commit", "-m", "[P15-K01] main")
+            _git(root, "update-ref", "refs/remotes/origin/main", "main"); _git(root, "checkout", "-b", "task/P15-K07")
+            _git(root, "commit", "--allow-empty", "-m", "[P15-K07] work")
+            mod = _load(OUTER)
+            merged, _ = mod["history_state"](root, main_only=True)
+            self.assertEqual(merged, {"P15-K01"})
+
+    def test_directory_results_reject_stale_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            es = [entry("a", by=["P15-L07"])]
+            root = outer_repo(tmp, es, outer_cards(), merged=["P15-L07"], branch="task/P15-L07")
+            make_red(root, "a", commit="0" * 40, system="linux")
+            mod = _load(OUTER)
+            data, err = mod["load_results"](root / "target/outer", root)
+            self.assertIsNone(data)
+            self.assertIn("results-linux.json", err or "")
+
+    def test_real_registry_orders_same_stage_provider(self):
+        mt = _load(PLAN)
+        cards = {}
+        for rel in (REPO / "docs/tasks").glob("*.json"):
+            try:
+                d = json.loads(rel.read_text(encoding="utf-8"))
+            except ValueError:
+                continue
+            for t in d.get("tasks") or []:
+                if isinstance(t, dict) and t.get("id"):
+                    cards[t["id"]] = t
+        reg = json.loads((REPO / "docs/tasks/blocks.json").read_text(encoding="utf-8"))
+        deps = mt["registry_body_deps"](REPO, cards, mt["p15_deps"](cards, outer_entries=reg.get("outer")))
+        self.assertIn("P15-X43", deps.get("P15-X36", []))
+
+    def test_ci_notice_tells_authors_to_label_at_open(self):
+        ci = (REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertIn("add os-matrix when opening the PR", ci)
+
 if __name__ == "__main__":
     unittest.main()
