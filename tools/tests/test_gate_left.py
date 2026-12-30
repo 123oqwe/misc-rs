@@ -120,22 +120,22 @@ class Issue474Checks(unittest.TestCase):
             self.assertTrue(not_run)
 
     def test_validate_judge_requires_nonempty_stage(self):
-        plan = load_tool_module("gate_plan")
-        base = copy.deepcopy(plan.JUDGE_V1_SAMPLE)
+        g = __import__("runpy").run_path(str(TOOLS / "gate.py"))
+        base = copy.deepcopy(g["JUDGE_V1_SAMPLE"])
         base["commit"] = SHA
         base["stage"] = "1"
-        self.assertEqual(plan._validate_judge(base, "1", SHA, "judge"), [])
+        self.assertEqual(g["_validate_judge"](base, "1", SHA, "judge"), [])
         for bad in (None, "", "  "):
             doc = copy.deepcopy(base)
             if bad is None:
                 doc.pop("stage")
             else:
                 doc["stage"] = bad
-            errs = plan._validate_judge(doc, "1", SHA, "judge")
+            errs = g["_validate_judge"](doc, "1", SHA, "judge")
             self.assertTrue(any("missing stage" in e for e in errs), errs)
         doc = copy.deepcopy(base)
         doc["stage"] = "2"
-        self.assertTrue(any("another batch" in e for e in plan._validate_judge(doc, "1", SHA, "judge")))
+        self.assertTrue(any("another batch" in e for e in g["_validate_judge"](doc, "1", SHA, "judge")))
         with tempfile.TemporaryDirectory() as tmp:
             d = pathlib.Path(tmp)
             doc = copy.deepcopy(base)
@@ -145,7 +145,6 @@ class Issue474Checks(unittest.TestCase):
                     "exit_code": 0, "raw": "step9-judge-all.raw.log"}
             write_json(d / "step9-judge-all.meta.json", meta)
             (d / "step9-judge-all.raw.log").write_text("judge-all.json\n", encoding="utf-8")
-            g = __import__("runpy").run_path(str(TOOLS / "gate.py"))
             errors = []
             judge = g["_step9_judge"](d, "1", SHA, errors)
             errs = g["_validate_judge"](judge, "1", SHA, "judge-all")
