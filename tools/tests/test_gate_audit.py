@@ -83,7 +83,7 @@ WALK_FILES = [
 
 
 class GateAuditChecks(unittest.TestCase):
-    def build(self, stage="1", audit=None, nightly="clean", verdicts=None, candidate=SHA):
+    def build(self, stage="1", audit=None, nightly="clean", verdicts=None, candidate=SHA, drill=True):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = pathlib.Path(tmp.name)
@@ -91,6 +91,8 @@ class GateAuditChecks(unittest.TestCase):
         stage_dir.mkdir(parents=True)
         doc = audit if audit is not None else audit_doc(commit=candidate)
         write_json(stage_dir / "audit.json", doc)
+        if drill:
+            write_json(stage_dir / "audit" / "linux" / "drill-1.json", {"rules": {}, "needs_review": []})
         if nightly == "clean":
             write_json(stage_dir / "nightly.json", nightly_doc(commit=candidate))
         elif nightly is not None:
@@ -432,6 +434,28 @@ class GateAuditChecks(unittest.TestCase):
                 joined = "\n".join(msg for _, msg in errors)
                 self.assertIn("gate_audit.py", joined, (mode, errors))
                 self.assertEqual(docs["audit.json"][0]["result"], "fail", (mode, docs))
+
+    def test_drill_audit_missing_is_red(self):
+        root, stage_dir = self.build("1", drill=False)
+        errors, _lines = self.errors(root, stage_dir, "1")
+        self.assertIn("no audit from the drill", "\n".join(errors), errors)
+
+    def test_drill_audit_needs_review_needs_verdict(self):
+        item = review_item("drill-1.json#1", "POST", "/orders", 450)
+        audit = audit_doc({"linux": sum_doc([item]), "macos": sum_doc(), "windows": sum_doc()})
+        root, stage_dir = self.build("1", audit=audit)
+        errors, _lines = self.errors(root, stage_dir, "1", audit)
+        self.assertIn("linux/drill-1.json#1", "\n".join(errors), errors)
+
+    def test_drill_audit_benign_verdict_passes(self):
+        item = review_item("drill-1.json#1", "POST", "/orders", 450)
+        audit = audit_doc({"linux": sum_doc([item]), "macos": sum_doc(), "windows": sum_doc()})
+        verdicts = verdicts_doc(needs_review={
+            "linux/drill-1.json#1": {"commit": SHA, "item": item, "verdict": "没问题"},
+        })
+        root, stage_dir = self.build("1", audit=audit, verdicts=verdicts)
+        errors, _lines = self.errors(root, stage_dir, "1", audit)
+        self.assertEqual(errors, [], errors)
 
     def test_manual_and_nightly_workflows_are_wired(self):
         manual = (TOOLS.parent / ".github/workflows/manual.yml").read_text(encoding="utf-8")
