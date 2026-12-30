@@ -1517,13 +1517,13 @@ def _sh_top_level_lines(lines):
         if m:
             indent, opener, rest = m.group(1), m.group(2), m.group(3)
             close = "}" if opener == "{" else ")"
-            if close in rest:
+            if re.search(r"(?:^|[\s;&])" + re.escape(close) + r"(?:\s|[;&|<>]|$)", rest):
                 i += 1
                 continue
             j = i + 1
         elif mo:
             indent, close = mb.group(1), "}" if mo.group(1) == "{" else ")"
-            if close in lines[i + 1][mo.end(1):]:
+            if re.search(r"(?:^|[\s;&])" + re.escape(close) + r"(?:\s|[;&|<>]|$)", lines[i + 1][mo.end(1):]):
                 i += 2
                 continue
             j = i + 2
@@ -2298,30 +2298,29 @@ def _should_panic_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
         re.search(r"#\[\s*should_panic\b", a)
         for a in _header_attrs(lines, spans, start))
     has_test = lambda lines, spans, start: any(
-        re.match(r"#\[\s*(?:tokio::)?test\b", a)
+        re.match(r"#\[\s*(?:\w+::)*test\b", a)
         for a in _header_attrs(lines, spans, start))
     old_all = [(start, name)
                for name, segs in ob.items() for start, _ls, _t in segs]
     old_places = {(mods_old[start][0], name) for start, name in old_all}
     new_blocks = [(start, name)
                   for name, segs in nb.items() for start, _ls, _t in segs]
-    new_by_place, new_by_name = collections.defaultdict(list), collections.defaultdict(list)
-    for start, name in new_blocks:
-        new_by_place[(mods_new[start][0], name)].append(start)
-        new_by_name[name].append(start)
+    old_panic = collections.Counter(
+        (mods_old[start][0], name) for start, name in old_all
+        if name not in allow_funcs and has_test(bl, spans_old, start)
+        and has_panic(bl, spans_old, start))
+    new_panic = collections.Counter(
+        (mods_new[start][0], name) for start, name in new_blocks
+        if has_panic(al, spans_new, start))
+    new_places = {(mods_new[s][0], n) for s, n in new_blocks}
     issues = []
-    for start, name in old_all:
-        if name in allow_funcs:
-            continue
-        if not has_test(bl, spans_old, start) or not has_panic(bl, spans_old, start):
-            continue
-        place = (mods_old[start][0], name)
-        if place in new_by_place:
-            dests = new_by_place[place]
+    for place, n in sorted(old_panic.items()):
+        name = place[1]
+        if place in new_places:
+            dests = [place]
         else:
-            dests = [s for s in new_by_name.get(name, [])
-                     if (mods_new[s][0], name) not in old_places]
-        if dests and any(not has_panic(al, spans_new, s) for s in dests):
+            dests = sorted({(mods_new[s][0], nm) for s, nm in new_blocks if nm == name} - old_places)
+        if dests and any(new_panic[p] < n for p in dests):
             issues.append(f"should_panic removed: {name}")
     return issues
 

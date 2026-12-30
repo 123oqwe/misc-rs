@@ -987,6 +987,48 @@ class GuardsLeft3Checks(unittest.TestCase):
         self.assertEqual(g(h + keep, h.replace("// one\n// two\n// three\n", "") + keep,
                            pythonish=False, path="crates/a/tests/x.rs"), [])
 
+    def test_497_shell_one_line_close_must_be_word(self):
+        g = mod("check_paths.py")["growth_issues"]
+        s = '#!/bin/sh\nset -e\nx=$(f)\ntest "$x" = 1\n'
+        path = "evals/x.sh"
+        for fn in ('z() { echo "${x}"\n    test "$x" = 1\n}\n',
+                   'z() ( y=$(f)\n    test "$x" = 1\n)\n'):
+            new = s.replace("= 1", "= 2") + fn
+            self.assertTrue(g(s, new, pythonish=True, path=path), fn)
+        self.assertEqual(g(s, s + 'z() { echo a; } >&2\n', pythonish=True, path=path), [])
+
+    def test_497_should_panic_nested_test_attr(self):
+        g = mod("check_paths.py")["growth_issues"]
+        keep = "#[test]\nfn keep() {\n    assert!(ok());\n}\n"
+        h = ('#[my::sub::test]\n// one\n// two\n// three\n#[should_panic]\n'
+             'fn t() {\n    go();\n}\n')
+        out = g(h + keep, h.replace("#[should_panic]\n", "") + keep,
+                pythonish=False, path="crates/a/tests/x.rs")
+        self.assertTrue(any("should_panic removed: t" in x for x in out), out)
+
+    def test_482_35_should_panic_counts_per_place(self):
+        g = mod("check_paths.py")["growth_issues"]
+        keep = "#[test]\nfn keep() {\n    assert!(ok());\n}\n"
+        block = lambda cfg, panic: (
+            f"#[cfg({cfg})]\n#[test]\n" + ("#[should_panic]\n" if panic else "") +
+            "fn t() {\n    go();\n}\n")
+        ind = lambda x: "".join("    " + l + "\n" for l in x.splitlines())
+        mkmod = lambda n, body: f"mod {n} {{\n{ind(body)}}}\n"
+        old = block("unix", True) + block("windows", False) + keep
+        self.assertEqual(g(old, old, pythonish=False, path="crates/a/tests/x.rs"), [])
+        removed = block("unix", False) + block("windows", False) + keep
+        out = g(old, removed, pythonish=False, path="crates/a/tests/x.rs")
+        self.assertTrue(any("should_panic removed: t" in x for x in out), out)
+        old_m = mkmod("a", block("unix", True) + block("windows", False)) + keep
+        moved_ok = (mkmod("a", "") + mkmod("q", block("unix", True) +
+                    block("windows", False)) + keep)
+        self.assertEqual(g(old_m, moved_ok, pythonish=False,
+                           path="crates/a/tests/x.rs"), [])
+        moved_bad = (mkmod("a", "") + mkmod("q", block("unix", False) +
+                     block("windows", False)) + keep)
+        out = g(old_m, moved_bad, pythonish=False, path="crates/a/tests/x.rs")
+        self.assertTrue(any("should_panic removed: t" in x for x in out), out)
+
 
 if __name__ == "__main__":
     unittest.main()
