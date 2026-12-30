@@ -1,0 +1,12 @@
+diff --git a/crates/agent-std/src/store/jsonl_log.rs b/crates/agent-std/src/store/jsonl_log.rs
+index 7ed5d800..999e8ec0 100644
+--- a/crates/agent-std/src/store/jsonl_log.rs
++++ b/crates/agent-std/src/store/jsonl_log.rs
+@@ -207,5 +207,6 @@ pub(crate) async fn list(store: &JsonlStore) -> Result<Vec<SessionMeta>, StoreEr
+             continue;
+         };
+-        let scanned = scan(&first_line).map_err(|message| StoreError::Corrupt {
++        let whole = tokio::fs::read(&log).await.unwrap_or(first_line);
++        let scanned = scan(&whole).map_err(|message| StoreError::Corrupt {
+             message: format!("session {}: {message}", id.0),
+         })?;
