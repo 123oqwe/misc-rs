@@ -442,7 +442,8 @@
     "docs/proposals/p15/prototype/*",
     "docs/01-product-prd.md",
     "docs/gates/*-log.md",
-    "docs/gates/*-review-*.md", "docs/gates/*-verdicts.json",
+    "docs/gates/*-review-*.md",
+    "docs/gates/*-verdicts.json",
     ".claude/rules/pstack-models.md",
     ".github/workflows/queue.yml",
     ".github/workflows/suite.yml",
@@ -513,7 +514,13 @@
     "tools/trial/mcp/src/main.rs",
     "tools/trial/sqlite/Cargo.lock",
     "tools/trial/sqlite/Cargo.toml",
-    "tools/trial/sqlite/src/main.rs"
+    "tools/trial/sqlite/src/main.rs",
+    "tools/gate_part1.py",
+    "tools/gate_part2.py",
+    "tools/gate_part3.py",
+    "tools/gate_part4.py",
+    "tools/gate_part5.py",
+    "tools/gate_part6.py"
    ],
    "tests": [],
    "read": [

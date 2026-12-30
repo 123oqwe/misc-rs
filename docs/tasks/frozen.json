@@ -827,6 +827,30 @@
   {
    "glob": "tools/trial/sessions.sh",
    "by": "P0-G05"
+  },
+  {
+   "glob": "tools/gate_part1.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/gate_part2.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/gate_part3.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/gate_part4.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/gate_part5.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/gate_part6.py",
+   "by": "P0-G05"
   }
  ]
 }
