@@ -2299,14 +2299,15 @@ class X49LateGateTests(unittest.TestCase):
                 "crates/a/src/comment.rs": '// stub!("P15-R14")\n/* /* */ stub!("P15-R15") */\nfn c() {}\n',
                 "crates/a/src/string.rs": 'fn d() { let _ = "stub!(\"P15-R16\")"; }\n',
                 "crates/a/src/url.rs": 'fn e() { let _ = "http://x"; stub!("P15-R17"); }\n',
+                "crates/a/src/args.rs": 'fn f() { stub!("P15-R18", false); stub!(\n        "P15-R19", Vec::new()\n    ); /* stub!("P15-R20", false) */ let _ = "stub!(\"P15-R21\", false)"; stub!("P15-R22x", false); }\n',
             }
             for rel, text in files.items():
                 (root / rel).parent.mkdir(parents=True, exist_ok=True)
                 (root / rel).write_text(text, encoding="utf-8")
             subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "add", "."], cwd=root, capture_output=True, check=True)
             subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "x"], cwd=root, capture_output=True, check=True)
-            got = cp["_rust_stub_cards"](root, "HEAD", {"P15-R12", "P15-R13", "P15-R14", "P15-R15", "P15-R16", "P15-R17"})
-            self.assertEqual(got, {"P15-R12", "P15-R13", "P15-R17"})
+            got = cp["_rust_stub_cards"](root, "HEAD", {"P15-R12", "P15-R13", "P15-R14", "P15-R15", "P15-R16", "P15-R17", "P15-R18", "P15-R19", "P15-R20", "P15-R21", "P15-R22"})
+            self.assertEqual(got, {"P15-R12", "P15-R13", "P15-R17", "P15-R18", "P15-R19"})
 
 
 
