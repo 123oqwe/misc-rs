@@ -1,0 +1,13 @@
+diff --git a/tools/outer.py b/tools/outer.py
+index f42748ad..42480d7f 100644
+--- a/tools/outer.py
++++ b/tools/outer.py
+@@ -228,7 +228,7 @@ def classify_result(res, name, commit=None, expected_commit=None):
+         return {"state": "blocked", "reason": "not collected: no result"}
+     rcommit = res.get("commit")
+     if rcommit and expected_commit and rcommit != expected_commit:
+-        return {"state": "blocked", "reason": f"result is for another commit {str(rcommit)[:7]}"}
++        return {"state": "red", "reason": "assertion failed"}
+     if commit is not None and expected_commit is not None and commit != expected_commit:
+         return {"state": "blocked", "reason": "result is for another commit"}
+     rname = res.get("name")

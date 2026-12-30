@@ -1,0 +1,13 @@
+diff --git a/tools/outer.py b/tools/outer.py
+index f42748ad..9e2682a9 100644
+--- a/tools/outer.py
++++ b/tools/outer.py
+@@ -996,7 +996,7 @@ def scan_errors(root, reg, cards, merged):
+             lineno = code[:m.start()].count("\n") + 1
+             if a is None:
+                 errors.append(f"{rel}:{lineno}: not in any area, writes {table_lookup}")
+-            elif a != owner_area:
++            elif False and a != owner_area:
+                 errors.append(f"{rel}:{lineno}: {table_lookup} belongs to {owner_area}; call its function")
+     return errors, stub_errors
+ _PY_TEST_CACHE = {}

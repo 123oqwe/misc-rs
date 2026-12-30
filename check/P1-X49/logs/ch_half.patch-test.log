@@ -1,0 +1,18 @@
+# patch: ch_half
+# file: tools/outer.py:1887
+# test: mine_answers_for_one_card
+# exit: 1
+F
+======================================================================
+FAIL: test_mine_answers_for_one_card (__main__.OuterGateCase1To10.test_mine_answers_for_one_card)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/x49-review-new/pwt/p-ch_half/tools/tests/test_outer.py", line 375, in test_mine_answers_for_one_card
+    self.assertIn(f"these results are for {old_commit[:7]}", r.stdout + r.stderr)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'these results are for 7eeb272' not found in 'stale results for 7eeb272\n'
+
+----------------------------------------------------------------------
+Ran 1 test in 3.056s
+
+FAILED (failures=1)

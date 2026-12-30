@@ -1,0 +1,18 @@
+# patch: ch_red_assert
+# file: tools/outer.py:257
+# test: red_requires_assertion
+# exit: 1
+F
+======================================================================
+FAIL: test_red_requires_assertion (__main__.OuterPlanAndWhenCase11To19.test_red_requires_assertion)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/x49-review-new/pwt/p-ch_red_assert/tools/tests/test_outer.py", line 946, in test_red_requires_assertion
+    self.assertNotEqual(got["state"], "red", label)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'red' == 'red' : skipped line
+
+----------------------------------------------------------------------
+Ran 1 test in 0.287s
+
+FAILED (failures=1)

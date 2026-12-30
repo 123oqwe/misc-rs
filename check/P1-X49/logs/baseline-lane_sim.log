@@ -1,0 +1,27 @@
+OK   s3-own-todo（退出码 0/0）
+OK   s3-todo-in-own-test（退出码 0/0）
+OK   s3-other-card-unmerged（退出码 3/3）
+OK   s3-other-card-merged（退出码 3/3）
+OK   s1-main-red（退出码 1/1）
+OK   s1-main-red-retried（退出码 1/1）
+OK   s1-main-green（退出码 0/0）
+OK   s5-own-stub-left（退出码 0/0）
+OK   s5-other-card-stub-on-pass（退出码 3/3）
+OK   s5-clean（退出码 0/0）
+OK   s7-green（退出码 0/0）
+OK   s7-main-red-then-fixed（退出码 0/0）
+OK   s7-main-stays-red（退出码 3/3）
+OK   s9-ok（退出码 0/0）
+OK   s9-main-red-then-green（退出码 0/0）
+OK   s9-main-stays-red（退出码 3/3）
+OK   s9-retry（退出码 0/0）
+OK   s9-conflict（退出码 4/4）
+OK   s9-merged-but-error（退出码 0/0）
+OK   s9-tries-used（退出码 3/3）
+OK   wf04-cubic-old-head（退出码 3/3）
+OK   wf05-cubic-rerun-waits-new-attempt（退出码 0/0）
+OK   wf06-cubic-never-finishes（退出码 3/3）
+OK   wf07-required-check-missing（退出码 3/3）
+全部通过
+没有这个场景：no-such-scenario
+unknown_rc=2

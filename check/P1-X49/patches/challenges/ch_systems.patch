@@ -1,0 +1,13 @@
+diff --git a/tools/outer.py b/tools/outer.py
+index f42748ad..63fa71ca 100644
+--- a/tools/outer.py
++++ b/tools/outer.py
+@@ -149,7 +149,7 @@ def entry_lane(e):
+ def entry_systems(e, cards):
+     on = e.get("on") or []
+     if on:
+-        return [x for x in on if x in ALL_OS]
++        return [x for x in on if x in ALL_OS][:1]
+     card = cards.get(e.get("card"))
+     oses = [x for x in ((card or {}).get("os") or []) if x in ALL_OS]
+     return oses or ["linux"]

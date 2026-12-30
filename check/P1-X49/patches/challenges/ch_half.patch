@@ -1,0 +1,13 @@
+diff --git a/tools/outer.py b/tools/outer.py
+index 7a790b3b..bd4c3bf9 100644
+--- a/tools/outer.py
++++ b/tools/outer.py
+@@ -1899,7 +1899,7 @@ def cmd_mine(a, root):
+         return 1
+     head_sha = git_head(root)
+     if data.get("commit") and head_sha and data.get("commit") != head_sha:
+-        print(f"these results are for {str(data.get('commit'))[:7]}")
++        print(f"stale results for {str(data.get('commit'))[:7]}")
+         return 1
+     if data.get("tree") and data.get("tree") != git_tree(root):
+         print("these results are for another tree")

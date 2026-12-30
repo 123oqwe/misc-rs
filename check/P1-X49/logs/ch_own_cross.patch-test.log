@@ -1,0 +1,20 @@
+# patch: ch_own_cross
+# file: tools/outer.py:1286
+# test: own_tests_do_not_count_as_a_crossing
+# exit: 1
+F
+======================================================================
+FAIL: test_own_tests_do_not_count_as_a_crossing (__main__.OuterCrossCases20To30.test_own_tests_do_not_count_as_a_crossing)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/x49-review-new/pwt/p-ch_own_cross/tools/tests/test_outer.py", line 978, in test_own_tests_do_not_count_as_a_crossing
+    self.assertEqual(r.returncode, 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : not crossed yet: runner/db -> budget::close
+books-1  1 of 1 green
+
+
+----------------------------------------------------------------------
+Ran 1 test in 1.855s
+
+FAILED (failures=1)

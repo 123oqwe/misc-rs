@@ -1,0 +1,18 @@
+# patch: ch_registered
+# file: tools/outer.py:1174
+# test: registered_check_must_exist
+# exit: 1
+F
+======================================================================
+FAIL: test_registered_check_must_exist (__main__.OuterGateCase1To10.test_registered_check_must_exist)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/x49-review-new/pwt/p-ch_registered/tools/tests/test_outer.py", line 310, in test_registered_check_must_exist
+    self.assertIn('no test named "a"', out)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'no test named "a"' not found in 'missing test "a"\n"b" did not run (skipped)\n"c" did not run (skipped)\nbooks-1  0 of 3 green\n'
+
+----------------------------------------------------------------------
+Ran 1 test in 1.177s
+
+FAILED (failures=1)

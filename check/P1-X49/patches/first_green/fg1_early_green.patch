@@ -1,0 +1,13 @@
+diff --git a/tools/outer.py b/tools/outer.py
+index 32d4808b..11616959 100644
+--- a/tools/outer.py
++++ b/tools/outer.py
+@@ -1334,7 +1334,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
+         by = e.get("by") or []
+         missing = [b for b in by if b not in merged]
+         if missing and judged_here(root, cards, e, system, runner_os) and passed(tests.get(name)):
+-            early.append(f'green before its cards: "{name}" (waits for {", ".join(missing)}). Is the check too loose?')
++            early.append(f'green before its cards: "{name}" (waits for {", ".join(missing)}). Is the check too strict?')
+     for e, res in green_entries:
+         name = e.get("name")
+         text = _read_seam_log(seam_dir, name, res)

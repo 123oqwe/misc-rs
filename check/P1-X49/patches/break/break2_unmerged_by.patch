@@ -1,0 +1,13 @@
+diff --git a/tools/outer.py b/tools/outer.py
+index f1c1fdf5..d489c777 100644
+--- a/tools/outer.py
++++ b/tools/outer.py
+@@ -181,7 +181,7 @@ def stub_says(e, stubs, merged, cards):
+         elif stage in STAGE_ORDER and own in STAGE_ORDER and STAGE_ORDER[stage] > STAGE_ORDER[own]:
+             out.append((True, f'"{name}": {z} is in batch {stage}'))
+         else:
+-            out.append((True, f'{name} needs {z} too: add it to its "by" in this PR'))
++            out.append((True, f'{name} needs {z}: add it to its "by" in this PR'))
+     return out
+ def result_now(root, tests, e, system, cards=None):
+     """这条的结果：先看收来的，没有又是 Python 写的就当场跑一遍。"""

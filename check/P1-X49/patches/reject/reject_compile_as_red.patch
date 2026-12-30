@@ -1,0 +1,13 @@
+diff --git a/tools/outer.py b/tools/outer.py
+index 32128bee..4adfa2be 100644
+--- a/tools/outer.py
++++ b/tools/outer.py
+@@ -232,7 +232,7 @@ def classify_result(res, name, commit=None, expected_commit=None, root=None, fir
+         if assertion is True:
+             return {"state": "red", "reason": "assertion failed"}
+         if assertion is False:
+-            return {"state": "blocked", "reason": "compile failure or no assertion failure"}
++            return {"state": "red", "reason": "assertion failed"}
+         if re.search(r"not built yet:\s*P15-", output):
+             return {"state": "red", "reason": "stub"}
+         got, why = _proof_assertion_reason(output, root, first_sha)
