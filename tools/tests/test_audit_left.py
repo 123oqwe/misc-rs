@@ -5,6 +5,7 @@ import io
 import os
 import pathlib
 import runpy
+import sys
 import types
 import unittest
 
@@ -112,9 +113,11 @@ class AuditLeftChecks(unittest.TestCase):
                 def prctl(self, *args):
                     return 0
 
+            orig_argv = sys.argv
             os.uname = lambda: types.SimpleNamespace(machine=arch)
             ctypes.CDLL = lambda *a, **k: Lib()
             os.execvp = lambda *a: None
+            sys.argv = ["seccomp_exec.py", "true"]
             err = io.StringIO()
             try:
                 with contextlib.redirect_stderr(err):
@@ -128,6 +131,7 @@ class AuditLeftChecks(unittest.TestCase):
                     os.uname = orig_uname
                 ctypes.CDLL = orig_cdll
                 os.execvp = orig_execvp
+                sys.argv = orig_argv
             return ns, None, err.getvalue()
 
         ns, rc, _err = run_arch("x86_64")
