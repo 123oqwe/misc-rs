@@ -2785,7 +2785,7 @@ class X49Round3Checks(unittest.TestCase):
             mod = _load(OUTER)
             res, err = mod["run_python_test"](root, p, "T", "test_ghost", "linux")
             self.assertIsNone(err)
-            self.assertEqual(res.get("status"), "failed")
+            self.assertEqual(res.get("status"), "error")
 
     def test_first_round_bad_tree_and_stale_breaks_are_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -3108,6 +3108,48 @@ class X49Round3Checks(unittest.TestCase):
             self.assertNotIn("block/books-1 success", rout)
 
 
+    def test_python_execution_status_table(self):
+        g = _load(OUTER)
+        class R:
+            def __init__(self, rc, out="", err=""):
+                self.returncode, self.stdout, self.stderr = rc, out, err
+        ut_pass = R(0, "", "Ran 1 test in 0.000s\n\nOK\n")
+        ut_fail = R(1, "", "FAIL: test_a\nAssertionError\nRan 1 test in 0.000s\n\nFAILED (failures=1)\n")
+        ut_err = R(1, "", "ERROR: test_a\nValueError\nRan 1 test in 0.000s\n\nFAILED (errors=1)\n")
+        ut_skip = R(0, "test_a ... skipped 'no'\n", "Ran 1 test in 0.000s\n\nOK (skipped=1)\n")
+        ut_loader = R(1, "", "test_a (unittest.loader._FailedTest.test_a) ... ERROR\nRan 1 test in 0.000s\n\nFAILED (errors=1)\n")
+        ut_zero = R(1, "", "ImportError: no module\nRan 0 tests in 0.000s\n\nFAILED (errors=1)\n")
+        ut_syntax = R(1, "", "SyntaxError: invalid syntax\n")
+        ut_ghost = R(0, "test_ghost ... ok\n", "")
+        py_pass = R(0, "1 passed in 0.01s\n", "")
+        py_param = R(0, "2 passed in 0.02s\n", "")
+        py_warn = R(0, "1 passed, 1 warning in 0.01s\n", "")
+        py_fail = R(1, "FAILED tests/a.py::test_a\n1 failed in 0.04s\n", "")
+        py_skip = R(4, "1 skipped in 0.01s\n", "")
+        py_xfail = R(0, "1 xfailed in 0.02s\n", "")
+        py_xpass = R(0, "1 xpassed in 0.02s\n", "")
+        py_err = R(2, "ERROR collecting tests/a.py\n1 error in 0.03s\n", "")
+        py_none = R(5, "no tests ran in 0.01s\n", "")
+        cases = [(ut_pass, "T", "passed"), (ut_fail, "T", "failed"), (ut_err, "T", "failed"),
+                 (ut_skip, "T", "error"), (ut_loader, "T", "error"), (ut_zero, "T", "error"),
+                 (ut_syntax, "T", "error"), (ut_ghost, "T", "error"), (py_pass, None, "passed"),
+                 (py_param, None, "passed"), (py_warn, None, "passed"), (py_fail, None, "failed"),
+                 (py_skip, None, "error"), (py_xfail, None, "failed"), (py_xpass, None, "error"),
+                 (py_err, None, "error"), (py_none, None, "error")]
+        real_run = g["subprocess"].run
+        with tempfile.TemporaryDirectory() as tmp:
+            tp, pp = pathlib.Path(tmp) / "t.py", pathlib.Path(tmp) / "p.py"
+            tp.write_text("import unittest\nclass T(unittest.TestCase):\n    def test_a(self): pass\n", encoding="utf-8")
+            pp.write_text("def test_a():\n    pass\n", encoding="utf-8")
+            try:
+                for res, cls, want in cases:
+                    g["subprocess"].run = lambda *a, res=res, **k: res
+                    got, err = g["run_python_test"](pathlib.Path(tmp), tp if cls else pp, cls, "test_a", "linux")
+                    self.assertIsNone(err)
+                    self.assertEqual(got.get("status"), want, res.__dict__)
+            finally:
+                g["subprocess"].run = real_run
+
     def test_waiting_check_unrun_results_are_red(self):
         g = _load(OUTER); h = OuterCrossCases20To30("test_own_tests_do_not_count_as_a_crossing")
         def go(rows, want, body=False, py=None):
@@ -3139,6 +3181,7 @@ class X49Round3Checks(unittest.TestCase):
         go([{"name": "b", "status": "passed", "output": ""}], True, py=red_py)
         skip_py = 'import unittest\nclass T(unittest.TestCase):\n    @unittest.skip("no")\n    def test_a(self): self.assertEqual(1, 1)\nif __name__ == "__main__": unittest.main()\n'
         go([{"name": "b", "status": "passed", "output": ""}], False, py=skip_py)
+        go([{"name": "b", "status": "passed", "output": ""}], False, py='import missing_module\n')
 
 if __name__ == "__main__":
     unittest.main()

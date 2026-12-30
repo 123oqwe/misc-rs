@@ -1188,7 +1188,8 @@ def run_python_test(root, path, cls, func, system, name=None):
     else:
         selected_ran = bool(re.search(r"(?m)(?:^|=+\s*)[1-9]\d* passed(?:, \d+ warnings?)?(?: in |\s*$)", (r.stdout or "") + "\n"))
     ok = r.returncode == 0 and not no_tests and not skipped and selected_ran
-    return {"name": name or func, "status": "passed" if ok else "failed", "output": out}, None
+    ran = not re.search(r"_FailedTest|(?m:^OK \(skipped=)", out) and re.search(r"(?m)^Ran 1 test in |\b[1-9]\d* (?:passed|failed|xfailed)\b", out)
+    return {"name": name or func, "status": "passed" if ok else "failed" if ran else "error", "output": out}, None
 def _file_has_via_async(root, rel, target):
     if not rel:
         return False
@@ -1322,7 +1323,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
             continue
         if missing:
             got = result_now(root, tests, e, system, cards) or ({} if tests and _body_present(root, name) else None)
-            if got is not None and (got.get("status") not in ("passed", "failed") or SKIP_LINE_RE.search(got.get("output") or "") or re.search(r"(?m)^OK \(.*skipped=\d|^=+ .*\d skipped\b.* in [\d.]+s", got.get("output") or "")):
+            if got is not None and (got.get("status") not in ("passed", "failed") or SKIP_LINE_RE.search(got.get("output") or "")):
                 errors.append(f'"{name}" did not run')
             waiting_by_piece.setdefault(pid, []).append((name, missing))
             continue
