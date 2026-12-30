@@ -829,27 +829,27 @@
    "by": "P0-G05"
   },
   {
-   "glob": "tools/gate_part1.py",
+   "glob": "tools/gate_ci.py",
    "by": "P0-G05"
   },
   {
-   "glob": "tools/gate_part2.py",
+   "glob": "tools/gate_plan.py",
    "by": "P0-G05"
   },
   {
-   "glob": "tools/gate_part3.py",
+   "glob": "tools/gate_steps1.py",
    "by": "P0-G05"
   },
   {
-   "glob": "tools/gate_part4.py",
+   "glob": "tools/gate_steps2.py",
    "by": "P0-G05"
   },
   {
-   "glob": "tools/gate_part5.py",
+   "glob": "tools/gate_result.py",
    "by": "P0-G05"
   },
   {
-   "glob": "tools/gate_part6.py",
+   "glob": "tools/gate_cli.py",
    "by": "P0-G05"
   }
  ]

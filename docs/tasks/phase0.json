@@ -515,12 +515,12 @@
     "tools/trial/sqlite/Cargo.lock",
     "tools/trial/sqlite/Cargo.toml",
     "tools/trial/sqlite/src/main.rs",
-    "tools/gate_part1.py",
-    "tools/gate_part2.py",
-    "tools/gate_part3.py",
-    "tools/gate_part4.py",
-    "tools/gate_part5.py",
-    "tools/gate_part6.py"
+    "tools/gate_ci.py",
+    "tools/gate_plan.py",
+    "tools/gate_steps1.py",
+    "tools/gate_steps2.py",
+    "tools/gate_result.py",
+    "tools/gate_cli.py"
    ],
    "tests": [],
    "read": [

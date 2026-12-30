@@ -9,7 +9,7 @@ import zipfile
 
 def _load_parts():
     base = pathlib.Path(__file__).resolve().parent
-    for name in ('gate_part1.py', 'gate_part2.py', 'gate_part3.py', 'gate_part4.py', 'gate_part5.py', 'gate_part6.py'):
+    for name in ('gate_ci.py', 'gate_plan.py', 'gate_steps1.py', 'gate_steps2.py', 'gate_result.py', 'gate_cli.py'):
         src = (base / name).read_text(encoding="utf-8")
         exec(compile(src, str(base / name), "exec"), globals())
 
