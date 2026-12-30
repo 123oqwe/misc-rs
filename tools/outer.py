@@ -1105,7 +1105,8 @@ def run_python_test(root, path, cls, func, system, name=None):
     no_tests = (not out.strip()) or bool(re.search(r"Ran 0 tests|NO TESTS RAN|no tests ran", out, re.I))
     skipped = (bool(SKIP_LINE_RE.search(out)) or bool(re.search(r"skipped=[1-9]\d*", out))
                or bool(re.search(r"\b[1-9]\d*\s+skipped\b", out)))
-    ok = r.returncode == 0 and not no_tests and not skipped
+    selected_ran = any(func in line and ("... ok" in line or "PASSED" in line) for line in out.splitlines())
+    ok = r.returncode == 0 and not no_tests and not skipped and selected_ran
     return {"name": name or func, "status": "passed" if ok else "failed", "output": out}, None
 def _file_has_via_async(root, rel, target):
     if not rel:
@@ -1411,8 +1412,15 @@ def cmd_gate(a, root):
     try:
         op = root / "target" / "outer" / f"outer-results-{system}.json"
         op.parent.mkdir(parents=True, exist_ok=True)
+        exported = []
+        for v in LAST_GATE_TESTS.values():
+            row = dict(v)
+            if errors and passed(row):
+                row["status"] = "failed"
+                row["output"] = row.get("output") or "gate rejected"
+            exported.append(row)
         op.write_text(json.dumps({"system": system, "commit": git_head(root), "tree": git_tree(root),
-                                  "tests": list(LAST_GATE_TESTS.values())},
+                                  "tests": exported},
                                  ensure_ascii=False,
                                  default=lambda o: sorted(o) if isinstance(o, (set, frozenset)) else str(o)),
                       encoding="utf-8")
@@ -1523,6 +1531,27 @@ def _git_show_text(root, sha, rel):
     r = subprocess.run(["git", "show", f"{sha}:{rel}"], cwd=root,
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
     return r.stdout if r.returncode == 0 else None
+def blocks_copy_errors(prop, task, real_cards):
+    errs = []
+    if set(prop) != set(task):
+        errs.append("blocks.json keys differ")
+    for k in prop:
+        if k != "outer" and prop.get(k) != task.get(k):
+            errs.append(f"blocks.json {k} differs")
+    if len(prop.get("outer") or []) != len(task.get("outer") or []):
+        errs.append("blocks.json outer count differs")
+    for a, b in zip(prop.get("outer") or [], task.get("outer") or []):
+        if {k: v for k, v in a.items() if k != "by"} != {k: v for k, v in b.items() if k != "by"}:
+            errs.append(f"blocks.json entry differs: {a.get('name')}")
+        ab, bb = list(a.get("by") or []), list(b.get("by") or [])
+        if len(bb) < len(ab):
+            errs.append(f"blocks.json by shorter: {a.get('name')}")
+        if ab != [x for x in bb if x in set(ab)]:
+            errs.append(f"blocks.json by order differs: {a.get('name')}")
+        for x in bb:
+            if x not in ab and x not in real_cards:
+                errs.append(f"blocks.json unknown by card: {a.get('name')} {x}")
+    return errs
 def _proof_assertion_reason(out, root=None, first_sha=None):
     if not out or not out.strip():
         return "", "no test output"
@@ -1576,7 +1605,7 @@ def _proof_assertion_reason(out, root=None, first_sha=None):
                  "called `Result::unwrap()`", "called `Option::unwrap()`", "called `Result::expect()`", "called `Option::expect()`"):
         if msg.startswith(pref):
             return "", f"{pref.strip()} at {rel}:{line_no}:{col_no}"
-    if "assertion" in msg.lower() or "assertion" in out.lower():
+    if "assertion" in msg.lower():
         return (msg or f"panicked at {rel}:{line_no}:{col_no}")[:2000], ""
     return "", f"panic is not an assertion: {msg[:120]}"
 def _python_log_results(first_dir):
@@ -1772,10 +1801,11 @@ def _proof_lookup(first_tests, name, paths, root):
         if not filt:
             return None, False
         rank = {"passed": 1, "skipped": 2, "failed": 3}
-        return max(filt, key=lambda t: rank.get(t.get("status"), 1)), False
+        return max(filt, key=lambda t: rank.get(t.get("status"), 4)), False
     if len({(t.get("binary"), t.get("name")) for t in cands}) > 1:
         return None, True
-    return cands[0], False
+    rank = {"passed": 1, "skipped": 2, "failed": 3}
+    return max(cands, key=lambda t: rank.get(t.get("status"), 4)), False
 def cmd_proof(a, root):
     cards = load_cards(root)
     card = cards.get(a.card)

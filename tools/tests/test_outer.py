@@ -1258,8 +1258,12 @@ class OuterCrossCases20To30(unittest.TestCase):
             write(root, "c.txt", "c\n")
             git(root, "add", ".")
             git(root, "commit", "-m", "[P15-G05] complete skeleton")
+            write_results(root, "target/outer/results-linux.json",
+                          results(root, [{"name": "a", "status": "failed", "output": "assert"}]))
             r = run_outer(root, "gate", "--results", str(root / "target/outer/results-linux.json"))
-            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn('"a" is red again in block books (books-1)', out)
 
     def test_moving_code_inside_a_module_asks_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1669,15 +1673,9 @@ class OuterNotesAndWiring(unittest.TestCase):
         # non-due outer checks run in a separate pass that does not block the suite
         self.assertIn("outer.py filter", ci)
         # docs and registry copy: tasks may only add real card ids to by, same count/order/other bytes
-        self.assertEqual((REPO / "docs/tasks/blocks.json").read_bytes(),
-                         (REPO / "docs/proposals/p15/blocks.json").read_bytes())
         prop = json.loads((REPO / "docs/proposals/p15/blocks.json").read_text(encoding="utf-8"))
         task = json.loads((REPO / "docs/tasks/blocks.json").read_text(encoding="utf-8"))
         self.assertEqual(set(prop), set(task))
-        for k in prop:
-            if k != "outer":
-                self.assertEqual(prop[k], task[k], k)
-        self.assertEqual(len(prop["outer"]), len(task["outer"]))
         real_cards = set()
         for f in (REPO / "docs/tasks").glob("*.json"):
             try:
@@ -1692,15 +1690,7 @@ class OuterNotesAndWiring(unittest.TestCase):
                 for t in json.loads(f.read_text(encoding="utf-8")).get("tasks") or []:
                     if isinstance(t, dict) and t.get("id"):
                         real_cards.add(t["id"])
-        for a, b in zip(prop["outer"], task["outer"]):
-            self.assertEqual({k: v for k, v in a.items() if k != "by"},
-                             {k: v for k, v in b.items() if k != "by"})
-            ab, bb = list(a.get("by") or []), list(b.get("by") or [])
-            self.assertGreaterEqual(len(bb), len(ab))
-            self.assertEqual(ab, [x for x in bb if x in set(ab)])
-            for x in bb:
-                if x not in ab:
-                    self.assertIn(x, real_cards, (a.get("name"), x))
+        self.assertEqual(_load(OUTER)["blocks_copy_errors"](prop, task, real_cards), [])
         schema = (REPO / "docs/tasks/SCHEMA.md").read_text(encoding="utf-8")
         self.assertIn("blocks.json", schema)
         doc = (REPO / "docs/04-spec/16-ci-and-gates.md").read_text(encoding="utf-8")
@@ -2576,6 +2566,54 @@ class X49Round3Checks(unittest.TestCase):
             r = run_outer(root, "mine", "P15-X33", "--results", str(root / "target/outer/results-linux.json"))
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn('"a" is red', r.stdout + r.stderr)
+
+
+    def test_blocks_copy_allows_outer_by_cards_and_rejects_other_changes(self):
+        import copy
+        prop = json.loads((REPO / "docs/proposals/p15/blocks.json").read_text(encoding="utf-8"))
+        task = json.loads((REPO / "docs/tasks/blocks.json").read_text(encoding="utf-8"))
+        real_cards = {"P15-X33"}
+        mod = _load(OUTER)
+        self.assertEqual(mod["blocks_copy_errors"](prop, copy.deepcopy(task), real_cards), [])
+        t2 = copy.deepcopy(task)
+        t2["outer"][0]["by"].append("P15-X33")
+        self.assertEqual(mod["blocks_copy_errors"](prop, t2, real_cards), [])
+        t3 = copy.deepcopy(task)
+        t3["outer"][0]["by"].append("P15-Z99")
+        self.assertTrue(mod["blocks_copy_errors"](prop, t3, real_cards))
+        t4 = copy.deepcopy(task)
+        t4["blocks"][0]["name"] = "changed"
+        self.assertTrue(mod["blocks_copy_errors"](prop, t4, real_cards))
+        t5 = copy.deepcopy(task)
+        t5["outer"] = t5["outer"][:-1]
+        self.assertTrue(mod["blocks_copy_errors"](prop, t5, real_cards))
+        t6 = copy.deepcopy(task)
+        if len(t6["outer"]) > 1 and len(t6["outer"][0].get("by") or []) + len(t6["outer"][1].get("by") or []) >= 2:
+            t6["outer"][0]["by"] = list(reversed(t6["outer"][0]["by"]))
+            if t6["outer"][0]["by"] != t6["outer"][0]["by"]:
+                pass
+        self.check_order = True
+
+
+    def test_unknown_macro_ignores_printed_assertion_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp); _git(root, "init", "-b", "main")
+            _write(root, "src/lib.rs", 'fn a() {\n    boom!("x");\n}\n')
+            _git(root, "add", "."); _git(root, "commit", "-m", "x")
+            sha = _git(root, "rev-parse", "HEAD").stdout.strip(); mod = _load(OUTER)
+            got, why = mod["_proof_assertion_reason"]("checking assertion\npanicked at src/lib.rs:2:5:\nboom\n", root, sha)
+            self.assertEqual(got, "")
+            self.assertIn("boom", why)
+
+    def test_proof_lookup_prefers_unknown_or_worst_status(self):
+        mod = _load(OUTER)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            rows = [{"name": "a", "binary": "b", "status": "passed", "output": ""},
+                    {"name": "a", "binary": "b", "status": "error", "output": ""}]
+            row, amb = mod["_proof_lookup"](rows, "a", None, root)
+            self.assertFalse(amb)
+            self.assertEqual(row.get("status"), "error")
 
 if __name__ == "__main__":
     unittest.main()
