@@ -318,6 +318,8 @@ def load_results(path, root):
                     if miss:
                         return None, f"results file {cp.name} has no {miss}"
             d, err = load_results(cp, root)
+            if err:
+                return None, err
             if d:
                 merged.extend(d.get("tests") or [])
         return ({"tests": merged}, None) if merged else (None, None)
