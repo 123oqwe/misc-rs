@@ -68,11 +68,11 @@ def expand(text: str, name: str, owned: set, errors: list, kept: list) -> str:
         # 紧跟着的旧代码块：先找出它的范围
         start = i
         if i < len(lines) and lines[i].startswith("```"):
-            fence = lines[i][: len(lines[i]) - len(lines[i].lstrip("`"))]
+            fence_len = len(lines[i]) - len(lines[i].lstrip("`"))
             i += 1
             while i < len(lines):
-                if lines[i].startswith(fence) and not (
-                        i + 1 < len(lines) and lines[i + 1].startswith(fence)):
+                stripped = lines[i].strip()
+                if stripped and set(stripped) == {"`"} and len(stripped) >= fence_len:
                     break
                 i += 1
             i += 1

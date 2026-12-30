@@ -158,20 +158,28 @@ class SpecIncludeFenceChecks(unittest.TestCase):
                 self.assertEqual(
                     (root / "docs" / "04-spec" / "doc.md").read_text(encoding="utf-8"), doc)
 
-    def test_rewrites_old_short_fence_without_leftover_closing_line(self):
+    def test_rewrites_keeps_adjacent_code_block_after_closing_fence(self):
         with tempfile.TemporaryDirectory() as tmp:
             old_doc = (
+                "# t\n"
                 "<!-- include: note.md -->\n"
-                "````markdown\n"
-                "````\n"
-                "````\n")
-            root = make_spec_repo(tmp, "````\n", existing_doc=old_doc)
+                "```\n"
+                "old\n"
+                "```\n"
+                "```rust\n"
+                "fn a() {}\n"
+                "```\n"
+                "尾\n")
+            root = make_spec_repo(tmp, "new\n", existing_doc=old_doc)
             script = root / "tools" / "spec_include.py"
             r = subprocess.run([sys.executable, "-I", str(script)], cwd=root,
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             doc = (root / "docs" / "04-spec" / "doc.md").read_text(encoding="utf-8")
-            self.assertEqual(doc, "<!-- include: note.md -->\n`````markdown\n````\n`````\n")
+            self.assertEqual(
+                doc,
+                "# t\n<!-- include: note.md -->\n```markdown\nnew\n```\n"
+                "```rust\nfn a() {}\n```\n尾\n")
             r = subprocess.run([sys.executable, "-I", str(script), "--check"], cwd=root,
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
