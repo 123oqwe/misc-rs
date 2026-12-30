@@ -272,7 +272,7 @@
       "after": [],
       "covers": [],
       "contract": {
-        "accept": "好产品 Windows 3 台各 100 遍、Linux 与 macOS 各 20 遍全绿；`cancelled` 不置真、取消了不杀两处弄坏都红在原断言上",
+        "accept": "好产品 Windows 3 台各 100 遍、Linux 与 macOS 各 20 遍全绿；`cancelled` 不置真、取消时不处理（`if cancel_now || timeout_now` 改成 `if timeout_now`）两处弄坏都红在原断言上",
         "reject": "滤掉错误输出再比、放宽断言、改期望值、靠反复重跑遮住偶发红",
         "groups": [
           [
@@ -290,9 +290,9 @@
             "06-5"
           ],
           "where": "test:crates/agent-std/tests/env_local.rs",
-          "given": "命令 `echo start; while [ ${SECONDS:-0} -lt 5 ]; do :; done`；另弄坏两处：`local_exec.rs` 里 `cancelled = cancel_now;` 改成不置真、取消了不杀",
+          "given": "命令 `echo start; while [ ${SECONDS:-0} -lt 5 ]; do :; done`；另弄坏两处：`local_exec.rs` 里 `cancelled = cancel_now;` 改成不置真、`if cancel_now || timeout_now` 改成 `if timeout_now`",
           "when": "好产品 Windows 3 台各 100 遍、Linux 与 macOS 各 20 遍；两处弄坏的各跑一遍",
-          "then": "好产品全绿；`cancelled` 不置真红在 `assert!(status.cancelled)`，取消了不杀红在 5 秒那句；断言一个字没动"
+          "then": "好产品全绿；`cancelled` 不置真红在 `assert!(status.cancelled)`，取消时不处理红在 5 秒那句；断言一个字没动"
         }
       ],
       "red_cmd": "cargo nextest run --locked -p agent-std --features testkit --test env_local -E 'test(=cancel_kills)'",
@@ -320,9 +320,9 @@
       },
       "evidence": [
         "Windows 3 台各 100 遍、Linux 与 macOS 各 20 遍全绿的运行链接",
-        "两处弄坏（cancelled 不置真、取消了不杀）各红在原断言上的运行链接"
+        "两处弄坏（cancelled 不置真、`if cancel_now || timeout_now` 改成 `if timeout_now`）各红在原断言上的运行链接"
       ],
-      "notes": "owner 12-30 01:28 交给 Claude 定、12-31 09:20 定稿：只准改 `cancel_kills` 这一句命令，断言一个字不动；命令是 echo start; while [ ${SECONDS:-0} -lt 5 ]; do :; done。没有产品代码要改。"
+      "notes": "owner 12-30 01:28 交给 Claude 定、12-31 09:20 定稿：只准改 `cancel_kills` 这一句命令，断言一个字不动；命令是 echo start; while [ ${SECONDS:-0} -lt 5 ]; do :; done。没有产品代码要改。第二处弄坏指取消时不判取消（`if cancel_now || timeout_now` 改成 `if timeout_now`）；只删 `tree.kill_tree()` 后面的 kill 和 Drop 会兜住，那样它不会红。"
     }
   ]
 }
