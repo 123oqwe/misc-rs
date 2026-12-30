@@ -1011,6 +1011,21 @@ jobs:
               text = re.sub(r"<[^>]+>", "", m.group(1))
               return html.unescape(text).strip() or "Outside diff"
 
+          def marker_result(body, marker):
+              next_marker = re.compile(r"cr-comment:v1:[0-9a-f]{24}")
+              start = 0
+              while True:
+                  idx = body.find(marker, start)
+                  if idx == -1:
+                      return False
+                  after = idx + len(marker)
+                  nxt = next_marker.search(body, after)
+                  segment = body[after:nxt.start() if nxt else len(body)]
+                  cleaned = segment.strip().strip("`\"'*_~").strip()
+                  if cleaned and any(ch.isalnum() for ch in cleaned):
+                      return True
+                  start = after
+
           def code_outside(comments, inline):
               inline_marks = set()
               for c in inline:
@@ -1021,10 +1036,13 @@ jobs:
                   if not code_user(r.get("user")):
                       continue
                   body = r.get("body") or ""
+                  on_head = r.get("commit_id") == head
                   for m in re.finditer(r"cr-comment:v1:([0-9a-f]{24})", body):
                       cid = m.group(1)
                       if cid not in inline_marks:
-                          outside.setdefault(cid, cr_title(body, m.start()))
+                          title = cr_title(body, m.start())
+                          old_title, old_head = outside.get(cid, (title, False))
+                          outside[cid] = (old_title, old_head or on_head)
               missing = []
               for cid in sorted(outside):
                   marker = f"cr-comment:v1:{cid}"
@@ -1032,20 +1050,12 @@ jobs:
                   for c in comments:
                       if not code_not_bot(c):
                           continue
-                      body = c.get("body") or ""
-                      start = 0
-                      while True:
-                          idx = body.find(marker, start)
-                          if idx == -1:
-                              break
-                          if body[idx + len(marker):].strip():
-                              done = True
-                              break
-                          start = idx + len(marker)
-                      if done:
+                      if marker_result(c.get("body") or "", marker):
+                          done = True
                           break
                   if not done:
-                      missing.append((cid, outside[cid]))
+                      title, on_head = outside[cid]
+                      missing.append((cid, title, on_head))
               return missing
 
           def code_verdict():
@@ -1067,10 +1077,15 @@ jobs:
                   reasons.append("CodeRabbit 行内意见没有别人回复：" + names)
               missing_outside = code_outside(comments, inline)
               if missing_outside:
-                  names = ", ".join(f"cr-comment:v1:{cid}（{title}）" for cid, title in missing_outside)
+                  names = ", ".join(
+                      f"cr-comment:v1:{cid}（{title}）" for cid, title, _head in missing_outside
+                  )
                   reasons.append("CodeRabbit 只在正文的意见没有留言处理：" + names)
               reviewed = not check_err and not summary_err
-              outstanding = reviewed and (bool(bad_inline) or bool(missing_outside))
+              head_bad_inline = [r for r in bad_inline
+                                 if r.get("original_commit_id") == head or r.get("commit_id") == head]
+              head_outside = [(cid, title) for cid, title, on_head in missing_outside if on_head]
+              outstanding = bool(head_bad_inline) or bool(head_outside)
               return {"ok": not reasons, "reviewed": reviewed, "outstanding": outstanding, "reasons": reasons}
 
           def cubic_verdict():

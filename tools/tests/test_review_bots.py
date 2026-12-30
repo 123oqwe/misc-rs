@@ -295,6 +295,80 @@ class ReviewBotsChecks(unittest.TestCase):
         )
         self.assertTrue(ok, messages)
 
+    def test_outside_marker_result_is_bounded_and_not_backtick(self):
+        first = "40e7b1714f0c4b63d300ac1d"
+        second = "8976bee78a07b99dc077e05a"
+        title1 = "Allow the supported task-only by additions."
+        title2 = "Refresh the results after committing the completed skeleton."
+        review = cb_review([(first, title1), (second, title2)])
+        backtick_only = {
+            "id": 120,
+            "user": {"login": "123oqwe", "type": "User"},
+            "body": f"`cr-comment:v1:{first}`",
+        }
+        ok, messages = evaluate(
+            check_runs=[cb_check()],
+            issue_comments=[cb_summary(), backtick_only],
+            reviews=[review],
+        )
+        self.assertFalse(ok)
+        self.assertTrue(any(first in m for m in messages), messages)
+        only_second = {
+            "id": 121,
+            "user": {"login": "123oqwe", "type": "User"},
+            "body": f"cr-comment:v1:{first}\ncr-comment:v1:{second} fixed",
+        }
+        ok, messages = evaluate(
+            check_runs=[cb_check()],
+            issue_comments=[cb_summary(), only_second],
+            reviews=[review],
+        )
+        self.assertFalse(ok)
+        self.assertTrue(any(first in m for m in messages), messages)
+        self.assertFalse(any(second in m for m in messages), messages)
+        both = {
+            "id": 122,
+            "user": {"login": "123oqwe", "type": "User"},
+            "body": f"`cr-comment:v1:{first}` fixed\ncr-comment:v1:{second} fixed",
+        }
+        ok, messages = evaluate(
+            check_runs=[cb_check()],
+            issue_comments=[cb_summary(), both],
+            reviews=[review],
+        )
+        self.assertTrue(ok, messages)
+
+    def test_failed_coderabbit_check_does_not_erase_head_findings(self):
+        cubic = cubic_review("**No issues found** across 1 file")
+        root = cb_inline(530, 12, path="tools/outer.py", line=99)
+        failed = [cb_check(title="Failed", conclusion="failure")]
+        ok, messages = evaluate(
+            check_runs=failed,
+            issue_comments=[cb_summary()],
+            reviews=[cubic],
+            inline=[root],
+        )
+        self.assertFalse(ok)
+        self.assertTrue(any("tools/outer.py:99" in m for m in messages), messages)
+        ok, messages = evaluate(
+            check_runs=failed,
+            issue_comments=[cb_summary()],
+            reviews=[cubic],
+        )
+        self.assertTrue(ok, messages)
+
+    def test_failed_coderabbit_check_keeps_head_outside_finding(self):
+        marker = "40e7b1714f0c4b63d300ac1d"
+        title = "Allow the supported task-only by additions."
+        cubic = cubic_review("**No issues found** across 1 file")
+        ok, messages = evaluate(
+            check_runs=[cb_check(title="Failed", conclusion="failure")],
+            issue_comments=[cb_summary()],
+            reviews=[cubic, cb_review([(marker, title)])],
+        )
+        self.assertFalse(ok)
+        self.assertTrue(any(marker in m and title in m for m in messages), messages)
+
     def test_old_version_inline_comment_still_needs_reply(self):
         root = cb_inline(510, 9, commit=OLD, path="tools/outer.py", line=77)
         ok, messages = evaluate(
