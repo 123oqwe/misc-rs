@@ -1,0 +1,379 @@
+"""Nightly manifest, per-run verdict and review-item checks (#399)."""
+import json
+import pathlib
+import re
+
+SYSTEMS = ("linux", "macos", "windows")
+BENIGN = {"ok", "pass", "passed", "fine", "good", "no problem", "not a violation",
+          "no violation", "没问题", "好的", "正常", "可以", "合规", "不是违规"}
+VIOLATION = {"violation", "bad", "fail", "failed", "违规", "不合规", "是违规"}
+TRACKED_JOBS = ("scenarios", "crash", "faults", "walk")
+STAGE_RANK = {"0": 0, "1": 1, "2A": 2, "2B": 3, "3": 4, "4": 5, "A": 6, "B": 8}
+GIT_ID = re.compile(r"^[0-9a-fA-F]{7,40}$")
+TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$")
+CONCLUSIONS = {"success", "failure", "cancelled", "skipped", "neutral", "timed_out",
+               "action_required", "stale", "startup_failure"}
+STATUSES = {"queued", "in_progress", "completed", "waiting", "requested", "pending"}
+JOB_VALUES = CONCLUSIONS | STATUSES
+
+
+def _commit_id(value):
+    return isinstance(value, str) and GIT_ID.fullmatch(value) is not None
+
+
+def _ts(value):
+    return isinstance(value, str) and TS_RE.fullmatch(value) is not None
+
+
+def _pos_int(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def _nonneg_int(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _conclusion_ok(value):
+    return value is None or (isinstance(value, str)
+                             and (not value.strip() or value.strip().lower() in CONCLUSIONS))
+
+
+def _status_ok(value):
+    return isinstance(value, str) and value.strip().lower() in STATUSES
+
+
+def canon(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def _section(verdicts, name):
+    if not isinstance(verdicts, dict):
+        return {}
+    value = verdicts.get(name)
+    return value if isinstance(value, (dict, list)) else {}
+
+def _find_entry(section, keys):
+    keys = [str(k) for k in keys if k]
+    if isinstance(section, dict):
+        for key in keys:
+            if key in section:
+                return section[key]
+        return None
+    if isinstance(section, list):
+        for item in section:
+            if not isinstance(item, dict):
+                continue
+            for field in ("key", "id", "run", "run_id"):
+                value = str(item.get(field) or "")
+                if value and value in keys:
+                    return item
+    return None
+
+def _entry_commit_ok(entry, top_commit, candidate):
+    if not isinstance(entry, dict) or not top_commit:
+        return False
+    if candidate and top_commit != candidate:
+        return False
+    entry_commit = str(entry.get("commit") or "").strip()
+    if entry_commit and candidate and entry_commit != candidate:
+        return False
+    return True
+
+def _verdict_word(entry):
+    for key in ("verdict", "conclusion", "result"):
+        value = entry.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+def _request_line(item):
+    item = item if isinstance(item, dict) else {}
+    request = item.get("request") if isinstance(item.get("request"), dict) else item
+    method = str(request.get("method") or "?")
+    path = str(request.get("what") or request.get("path") or request.get("url") or "?")
+    at = request.get("at_ms", request.get("at", request.get("time", "?")))
+    return f"{method} {path} at {at}"
+
+def _check_review_item(key, item, verdicts, top_commit, candidate):
+    section = _section(verdicts, "needs_review")
+    entry = _find_entry(section, [key])
+    prefix = f"step 4: 1 request needs a verdict: {_request_line(item)}"
+    if not isinstance(entry, dict) or not _entry_commit_ok(entry, top_commit, candidate):
+        return [prefix, f"step 4: {key}: needs a verdict"], None
+    original = {k: v for k, v in item.items() if k != "system"} if isinstance(item, dict) else item
+    if "item" not in entry or canon(entry.get("item")) not in (canon(item), canon(original)):
+        return [prefix, f"step 4: {key}: needs a verdict"], None
+    word = _verdict_word(entry)
+    norm = word.strip().lower()
+    if norm in VIOLATION:
+        return [f"step 4: {key}: verdict is {word}"], None
+    if norm not in BENIGN:
+        return [f"step 4: {key}: bad verdict {word or '(missing)'}"], None
+    return [], f"step 4: needs_review {key}: {word}"
+
+def _job_conclusion(value):
+    if isinstance(value, dict):
+        value = value.get("conclusion", value.get("status", value.get("result")))
+    if value is None:
+        return "missing"
+    return str(value).strip().lower() or "missing"
+
+def _job_key(name):
+    return str(name or "").strip()
+
+def _is_success(conclusion): return conclusion in ("success", "passed", "pass", "ok")
+
+def _green_run_id(value):
+    if _pos_int(value):
+        return value
+    if isinstance(value, str) and value.strip().isdigit():
+        number = int(value.strip())
+        return number if number > 0 else None
+    return None
+
+def _first_field(entry, keys):
+    for key in keys:
+        if key in entry:
+            return entry.get(key)
+    return None
+
+def _nightly_verdict_ok(entry, top_commit, candidate, later_green=None):
+    if not isinstance(entry, dict) or not _entry_commit_ok(entry, top_commit, candidate):
+        return None
+    word = _verdict_word(entry)
+    if word.strip().lower() in VIOLATION:
+        return None
+    fix = _first_field(entry, ("fixed_by", "fix_commit", "fix", "resolved_by", "fixed_commit"))
+    fix_text = fix.strip() if isinstance(fix, str) and _commit_id(fix.strip()) else ""
+    reason = _first_field(entry, ("reason", "why", "scaffold", "test_scaffold",
+                                  "scaffold_reason", "架子"))
+    reason_text = reason.strip() if isinstance(reason, str) and reason.strip() else ""
+    green = _first_field(entry, ("green_run", "later_green_run", "green", "green_run_id",
+                                 "later_green", "green_run_number"))
+    green_id = _green_run_id(green)
+    if green_id is None:
+        return None
+    if later_green is not None and green_id not in later_green:
+        return None
+    if not fix_text and not reason_text:
+        return None
+    return f"{fix_text or reason_text} green_run={green_id}"
+
+def _review_item_errors(item, where, need_system):
+    if not isinstance(item, dict):
+        return [f"{where} is not an object"]
+    errs = []
+    if not isinstance(item.get("id"), str) or not item["id"].strip():
+        errs.append(f"{where}: bad id")
+    system = item.get("system")
+    if ("system" in item or need_system) and (not isinstance(system, str) or system not in SYSTEMS):
+        errs.append(f"{where}: bad system")
+    req = item.get("request")
+    if "request" in item and not isinstance(req, dict):
+        errs.append(f"{where}: request is not an object")
+    elif isinstance(req, dict):
+        if "method" not in req:
+            errs.append(f"{where}: missing request method")
+        elif not isinstance(req.get("method"), str) or not req["method"].strip():
+            errs.append(f"{where}: bad request method")
+        for key in ("what", "path", "url"):
+            if key in req and (not isinstance(req[key], str) or not req[key].strip()):
+                errs.append(f"{where}: bad request {key}")
+        if not any(isinstance(req.get(k), str) and req[k].strip() for k in ("what", "path", "url")):
+            errs.append(f"{where}: missing request what/path/url")
+        if "at_ms" in req and not _nonneg_int(req["at_ms"]):
+            errs.append(f"{where}: bad request at_ms")
+        for key in ("at", "time"):
+            if key in req and not (_nonneg_int(req[key]) or (isinstance(req[key], str) and req[key].strip())):
+                errs.append(f"{where}: bad request {key}")
+        if not any((_nonneg_int(req.get(k)) or (isinstance(req.get(k), str) and req[k].strip()))
+                   for k in ("at_ms", "at", "time")):
+            errs.append(f"{where}: missing request time")
+    return errs
+
+def _nightly_review_items(run):
+    items = run.get("needs_review") if isinstance(run.get("needs_review"), list) else []
+    out = []
+    for index, item in enumerate(items, 1):
+        if not isinstance(item, dict):
+            out.append((f"invalid#{index}", "linux", item))
+            continue
+        system = str(item.get("system") or "linux")
+        ident = str(item.get("id") or f"night#{index}")
+        out.append((ident, system, item))
+    return out
+
+def _nightly_jobs(run):
+    jobs = run.get("jobs") if isinstance(run, dict) else None
+    if isinstance(jobs, list):
+        out = {}
+        for row in jobs:
+            if not isinstance(row, dict):
+                continue
+            name = row.get("name")
+            if isinstance(name, str):
+                out.setdefault(name, row.get("conclusion", row.get("status", row.get("result"))))
+        return out
+    return jobs if isinstance(jobs, dict) else {}
+
+def _need_walk(run, stage):
+    return (STAGE_RANK.get(str(stage), 0) >= STAGE_RANK.get("4", 5) and run.get("walk_due") is not False)
+
+def _run_jobs_by_key(run):
+    return {_job_key(name): _job_conclusion(value) for name, value in _nightly_jobs(run).items()}
+
+def _run_is_green(run, stage):
+    if not isinstance(run, dict) or run.get("skip") is not False:
+        return False
+    by_key = _run_jobs_by_key(run)
+    required = ["scenarios", "crash", "faults"]
+    if _need_walk(run, stage):
+        required.append("walk")
+    return all(job in by_key and _is_success(by_key[job]) for job in required)
+
+def _last_green_run(runs, stage):
+    last = ""
+    for run in runs or []:
+        if _run_is_green(run, stage):
+            last = str(run.get("commit") or last)
+    return last
+
+def _manifest_jobs_errors(raw_jobs, rid):
+    if not isinstance(raw_jobs, (dict, list)):
+        return [f"nightly.json: run {rid} jobs is missing or not an object"]
+    rows = raw_jobs if isinstance(raw_jobs, list) else [{"name": k, "conclusion": v} for k, v in raw_jobs.items()]
+    errs = []
+    seen = set()
+    for j, row in enumerate(rows, 1):
+        name = row.get("name") if isinstance(row, dict) else None
+        if not isinstance(name, str) or not name.strip():
+            errs.append(f"nightly.json: run {rid} jobs: bad job row {j}")
+            continue
+        key = name.strip()
+        if key in seen:
+            errs.append(f"nightly.json: run {rid} job {name}: duplicate")
+        seen.add(key)
+        val = row.get("conclusion", row.get("status", row.get("result")))
+        if not isinstance(val, str) or val.strip().lower() not in JOB_VALUES:
+            errs.append(f"nightly.json: run {rid} job {name}: bad conclusion")
+    return errs
+
+def _check_nightly_run(run, idx, verdicts, top_commit, candidate, stage, last_green, errors, lines,
+                       later_green=None):
+    raw_rid = run.get("run") if run.get("run") is not None else run.get("id")
+    if not _pos_int(raw_rid):
+        what = "no id" if raw_rid in (None, "") else "bad id"
+        errors.append(f"nightly.json: run row {idx} has {what}")
+        return
+    rid = str(raw_rid)
+    commit = run.get("commit")
+    if not _commit_id(commit):
+        errors.append(f"nightly.json: run {rid} commit is missing or not a commit id")
+    if not isinstance(run.get("skip"), bool):
+        errors.append(f"nightly.json: run {rid} skip is missing or not a boolean")
+    reviews = run.get("needs_review")
+    if not isinstance(reviews, list):
+        errors.append(f"nightly.json: run {rid} needs_review is missing or not a list")
+    else:
+        for i, item in enumerate(reviews, 1):
+            where = f"nightly.json: run {rid} needs_review item {i}"
+            errors.extend(_review_item_errors(item, where, True))
+    errors.extend(_manifest_jobs_errors(run.get("jobs"), rid))
+    if "walk_due" in run and not isinstance(run.get("walk_due"), bool):
+        errors.append(f"nightly.json: run {rid} walk_due is not a boolean")
+    if "created_at" in run and not _ts(run.get("created_at")):
+        errors.append(f"nightly.json: run {rid} created_at is not a timestamp")
+    concl = run.get("conclusion")
+    if "conclusion" in run and (not isinstance(concl, str) or not _conclusion_ok(concl)):
+        errors.append(f"nightly.json: run {rid} conclusion is not a run conclusion")
+    if run.get("skip") is True and (not commit or commit != last_green):
+        shown = commit[:7] if isinstance(commit, str) else str(commit)
+        errors.append(f"nightly: run {rid} says skip but {shown} is not the last green commit")
+    by_key = _run_jobs_by_key(run)
+    required = ["scenarios", "crash", "faults"]
+    if _need_walk(run, stage):
+        required.append("walk")
+    if run.get("skip") is True:
+        for job in required:
+            conclusion = by_key.get(job)
+            if conclusion is None:
+                errors.append(f"nightly: run {rid} {job}: missing on skipped run")
+            elif conclusion not in ("skipped", "neutral"):
+                errors.append(f"nightly: run {rid} {job}: {conclusion} on skipped run")
+    elif run.get("skip") is not True:
+        for job in required:
+            conclusion = by_key.get(job, "missing")
+            if _is_success(conclusion):
+                continue
+            section = _section(verdicts, "nightly")
+            entry = _find_entry(section, [f"{rid}/{job}", rid])
+            ok = _nightly_verdict_ok(entry, top_commit, candidate, later_green)
+            if not ok:
+                errors.append(f"nightly: run {rid} {job}: {conclusion} has no verdict")
+                continue
+            lines.append(f"step 4: nightly {rid}/{job}: {conclusion} {ok}")
+    for ident, system, item in _nightly_review_items(run):
+        key = f"{rid}/{system}/{ident}"
+        errs, line = _check_review_item(key, item, verdicts, top_commit, candidate)
+        errors.extend(errs)
+        if line:
+            lines.append(line)
+
+def _later_green_ids(runs, start, stage):
+    ids = set()
+    for row in runs[start:]:
+        if not isinstance(row, dict) or not _run_is_green(row, stage):
+            continue
+        raw_id = row.get("run") if row.get("run") is not None else row.get("id")
+        if _pos_int(raw_id):
+            ids.add(raw_id)
+    return ids
+
+
+def nightly_errors(nightly, verdicts, stage, candidate):
+    errors = []
+    lines = []
+    if not isinstance(nightly, dict):
+        return ["nightly.json: no result: nobody collected the nightly runs"], []
+    commit = nightly.get("commit")
+    if not _commit_id(commit):
+        errors.append("nightly.json: commit is missing or not a commit id")
+    elif candidate and commit != candidate:
+        errors.append("nightly.json: result is for another commit")
+    if not _commit_id(nightly.get("from")):
+        errors.append("nightly.json: from is missing or not a commit id")
+    runs = nightly.get("runs")
+    if not isinstance(runs, list):
+        return errors + ["nightly.json: runs is missing or not a list"], lines
+    if not runs:
+        return errors + ["nightly.json: runs is empty"], lines
+    top_commit = str(verdicts.get("commit") or "") if isinstance(verdicts, dict) else ""
+    if isinstance(verdicts, dict) and verdicts and not top_commit:
+        errors.append(f"{stage}-verdicts.json: missing commit")
+    if top_commit and candidate and top_commit != candidate:
+        errors.append(f"{stage}-verdicts.json: verdicts are for another commit")
+    computed = _last_green_run(runs, stage)
+    declared = nightly.get("last_green")
+    if not isinstance(declared, str) or (declared and not _commit_id(declared)):
+        errors.append("nightly.json: last_green is missing or not a commit id")
+    elif declared != computed:
+        errors.append(f"nightly.json: last_green {declared[:7]} does not match runs' last green {computed[:7]}")
+    seq_last = ""
+    for idx, run in enumerate(runs, 1):
+        if not isinstance(run, dict):
+            errors.append(f"nightly.json: run row {idx} is not an object")
+            continue
+        seq_last = str(run.get("commit") or seq_last) if _run_is_green(run, stage) else seq_last
+        later_green = _later_green_ids(runs, idx, stage)
+        _check_nightly_run(run, idx, verdicts, top_commit, candidate, stage, seq_last, errors,
+                           lines, later_green)
+    return errors, lines
+
+def _nightly_from_disk(stage_dir):
+    path = pathlib.Path(stage_dir) / "nightly.json"
+    if not path.is_file():
+        return None, ""
+    try:
+        return json.loads(path.read_text(encoding="utf-8")), ""
+    except (OSError, ValueError) as exc:
+        return None, f"nightly.json: cannot read: {exc}"

@@ -4513,9 +4513,9 @@ def record_command(args):
                 print(f"没有 {relfile}，等 {card}")
                 return 0
             tests.append(pathlib.Path(relfile).stem)
-        command = ["cargo", "nextest", "run", "--manifest-path", "tests/consumer/Cargo.toml"]
-        for test in tests:
-            command += ["--test", test]
+        command = [sys.executable, "-I", str(pathlib.Path(__file__).with_name("gate_audit.py")),
+                   "run-drill", "--", "cargo", "nextest", "run", "--manifest-path", "tests/consumer/Cargo.toml"]
+        command += [x for t in tests for x in ("--test", t)]
     if args.last_segment:
         target = commit or "HEAD"
         last_end, err = _last_nightly_segment(".", target)

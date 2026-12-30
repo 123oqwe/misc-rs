@@ -83,6 +83,9 @@ WALK_FILES = [
     for browser in ("chromium", "webkit", "firefox")
     for size in ("1280x800", "390x844")
 ]
+GREEN_JOBS = {"scenarios": "success", "crash": "success", "faults": "success"}
+SKIP_JOBS = {"scenarios": "skipped", "crash": "skipped", "faults": "skipped"}
+DRILL_DOC = {"from": "drill", "rules": {}, "needs_review": []}
 
 
 class GateAuditChecks(unittest.TestCase):
@@ -95,7 +98,7 @@ class GateAuditChecks(unittest.TestCase):
         doc = audit if audit is not None else audit_doc(commit=candidate)
         write_json(stage_dir / "audit.json", doc)
         if drill:
-            write_json(stage_dir / "audit" / "linux" / "drill-1.json", {"rules": {}, "needs_review": []})
+            write_json(stage_dir / "audit" / "linux" / "drill-1.json", DRILL_DOC)
         if nightly == "clean":
             write_json(stage_dir / "nightly.json", nightly_doc(commit=candidate))
         elif nightly is not None:
@@ -108,7 +111,6 @@ class GateAuditChecks(unittest.TestCase):
         mod = load_audit_tool()
         doc = audit if audit is not None else json.loads((stage_dir / "audit.json").read_text(encoding="utf-8"))
         return mod.step4_errors(root, stage_dir, stage, candidate, doc)
-
     def test_missing_verdict_names_the_request(self):
         item = review_item()
         audit = audit_doc({"linux": sum_doc([item]), "macos": sum_doc(), "windows": sum_doc()})
@@ -116,7 +118,6 @@ class GateAuditChecks(unittest.TestCase):
         errors, _lines = self.errors(root, stage_dir, "1", audit)
         joined = "\n".join(errors)
         self.assertIn("step 4: 1 request needs a verdict: POST /orders at 450", joined)
-
     def test_violation_verdict_is_red(self):
         item = review_item()
         audit = audit_doc({"linux": sum_doc([item]), "macos": sum_doc(), "windows": sum_doc()})
@@ -126,7 +127,6 @@ class GateAuditChecks(unittest.TestCase):
         root, stage_dir = self.build("1", audit=audit, verdicts=verdicts)
         errors, _lines = self.errors(root, stage_dir, "1", audit)
         self.assertTrue(any("违规" in e or "violation" in e for e in errors), errors)
-
     def test_benign_verdict_passes_and_is_reported(self):
         item = review_item()
         audit = audit_doc({"linux": sum_doc([item]), "macos": sum_doc(), "windows": sum_doc()})
@@ -137,7 +137,6 @@ class GateAuditChecks(unittest.TestCase):
         errors, lines = self.errors(root, stage_dir, "1", audit)
         self.assertEqual(errors, [])
         self.assertTrue(any("linux/s1#1" in line and "没问题" in line for line in lines), lines)
-
     def test_wrong_commit_or_stale_item_is_not_a_verdict(self):
         item = review_item()
         audit = audit_doc({"linux": sum_doc([item]), "macos": sum_doc(), "windows": sum_doc()})
@@ -154,7 +153,6 @@ class GateAuditChecks(unittest.TestCase):
         root, stage_dir = self.build("1", audit=audit, verdicts=verdicts)
         errors, _lines = self.errors(root, stage_dir, "1", audit, candidate=SHA)
         self.assertTrue(any("needs a verdict" in e for e in errors), errors)
-
     def test_nightly_red_needs_fix_or_reason_plus_green_run(self):
         run = {
             "run": 9001,
@@ -163,7 +161,8 @@ class GateAuditChecks(unittest.TestCase):
             "jobs": {"scenarios": "failure", "crash": "success", "faults": "success"},
             "needs_review": [],
         }
-        nightly = nightly_doc(runs=[run], last_green="")
+        green = dict(run, run=9002, jobs=GREEN_JOBS)
+        nightly = nightly_doc(runs=[run, green], last_green=SHA)
         root, stage_dir = self.build("1", nightly=nightly)
         errors, _lines = self.errors(root, stage_dir, "1")
         self.assertTrue(any("9001" in e and "scenarios" in e for e in errors), errors)
@@ -182,7 +181,6 @@ class GateAuditChecks(unittest.TestCase):
         errors, lines = self.errors(root, stage_dir, "1")
         self.assertEqual(errors, [])
         self.assertTrue(any("9001" in line and "9002" in line for line in lines), lines)
-
     def test_nightly_cancelled_skipped_incomplete_all_need_verdicts(self):
         for conclusion in ("cancelled", "skipped", "timed_out", "in_progress", None):
             with self.subTest(conclusion=conclusion):
@@ -249,7 +247,7 @@ class GateAuditChecks(unittest.TestCase):
             {"run": 9001, "commit": SHA, "skip": False,
              "jobs": {"scenarios": "success", "crash": "success", "faults": "success"},
              "needs_review": []},
-            {"run": 9000, "commit": SHA, "skip": True, "jobs": {}, "needs_review": []},
+            {"run": 9000, "commit": SHA, "skip": True, "jobs": SKIP_JOBS, "needs_review": []},
         ]
         root, stage_dir = self.build("1", nightly=nightly_doc(runs=runs, last_green=SHA))
         errors, _lines = self.errors(root, stage_dir, "1")
@@ -304,7 +302,8 @@ class GateAuditChecks(unittest.TestCase):
         errors, _lines = self.errors(root, stage_dir, "4", audit)
         self.assertTrue(any("walk" in e for e in errors), errors)
         verdicts = verdicts_doc(nightly={"9001": {"commit": SHA, "fixed_by": FIX, "green_run": 9002}})
-        nightly = nightly_doc(runs=[red], last_green="")
+        green = dict(red, run=9002, jobs=dict(red["jobs"], walk="success"))
+        nightly = nightly_doc(runs=[red, green], last_green=SHA)
         root, stage_dir = self.build("4", audit=audit, nightly=nightly, verdicts=verdicts)
         errors, _lines = self.errors(root, stage_dir, "4", audit)
         self.assertEqual(errors, [])
@@ -511,8 +510,9 @@ class GateAuditChecks(unittest.TestCase):
             for name in ("linux", "macos", "windows"):
                 (base / name).mkdir(parents=True)
                 (base / name / "a.json").write_text("{}\n", encoding="utf-8")
-            for name in WALK_FILES + ["drill-1.json"]:
+            for name in WALK_FILES:
                 (base / "linux" / name).write_text("{}\n", encoding="utf-8")
+            (base / "linux" / "drill-1.json").write_text('{"from": "drill"}\n', encoding="utf-8")
             doc, errors = mod.sum_systems(root, "4", SHA, base)
             self.assertEqual(errors, [], errors)
             self.assertIn("drill-1.json", doc["linux"].get("files", []))
@@ -727,7 +727,7 @@ class GateAuditChecks(unittest.TestCase):
         jobs = {"scenarios": "success", "crash": "success", "faults": "success"}
         runs = [
             {"run": 9001, "commit": SHA, "skip": False, "jobs": jobs, "needs_review": []},
-            {"run": 9002, "commit": SHA, "skip": True, "jobs": {}, "needs_review": []},
+            {"run": 9002, "commit": SHA, "skip": True, "jobs": SKIP_JOBS, "needs_review": []},
             {"run": 9003, "commit": OTHER, "skip": False, "jobs": jobs, "needs_review": []},
         ]
         nightly = nightly_doc(commit=OTHER, runs=runs, last_green=OTHER)
@@ -744,7 +744,7 @@ class GateAuditChecks(unittest.TestCase):
         root, stage_dir = self.build("1", nightly=nightly_doc(runs=[good, bad_skip]))
         errors, _lines = self.errors(root, stage_dir, "1")
         self.assertIn("skip is missing or not a boolean", "\n".join(errors))
-        missing = {"run": 9003, "commit": SHA, "skip": True, "jobs": {}}
+        missing = {"run": 9003, "commit": SHA, "skip": True, "jobs": SKIP_JOBS}
         root, stage_dir = self.build("1", nightly=nightly_doc(runs=[missing], last_green=""))
         errors, _lines = self.errors(root, stage_dir, "1")
         self.assertIn("needs_review", "\n".join(errors))
@@ -754,7 +754,7 @@ class GateAuditChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp) / "repo"
             (root / "tools").mkdir(parents=True)
-            for name in ("gate.py", "gate_audit.py"):
+            for name in ("gate.py", "gate_audit.py", "gate_nightly.py"):
                 (root / "tools" / name).write_text(
                     (TOOLS / name).read_text(encoding="utf-8"), encoding="utf-8")
             stage_dir = root / "target" / "gate" / "1"
@@ -968,12 +968,12 @@ class GateAuditChecks(unittest.TestCase):
             with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
                 root = pathlib.Path(tmp) / "repo"
                 (root / "tools").mkdir(parents=True)
-                for name in ("gate.py", "gate_audit.py"):
+                for name in ("gate.py", "gate_audit.py", "gate_nightly.py"):
                     (root / "tools" / name).write_text((TOOLS / name).read_text(encoding="utf-8"), encoding="utf-8")
                 stage_dir = root / "target" / "gate" / "1"
                 stage_dir.mkdir(parents=True)
                 write_json(stage_dir / "candidate.json", {"commit": SHA})
-                write_json(stage_dir / "audit" / "linux" / "drill-1.json", {"rules": {}, "needs_review": []})
+                write_json(stage_dir / "audit" / "linux" / "drill-1.json", DRILL_DOC)
                 raw = audit_doc()
                 write_json(stage_dir / "audit.json", raw)
                 meta = {"commit": SHA, "start": "2026-12-28T00:00:00Z", "end": "2026-12-28T00:01:00Z", "exit_code": 0,
