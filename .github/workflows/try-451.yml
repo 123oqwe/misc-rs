@@ -14,13 +14,13 @@ defaults:
     shell: bash
 
 jobs:
-  good:
+  compare:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        machine: [1, 2, 3]
+        mutation: [read, parse]
     env:
       OA_PERF: quick
     steps:
@@ -48,48 +48,10 @@ jobs:
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-nextest@0.9.152
-      - name: good product 20 rounds
+      - name: old way and new way on the same broken product
         run: |
-          set -o pipefail
-          cargo nextest run --release --locked -p agent-std --features testkit --test perf --no-capture --no-tests=fail -E 'test(=store_list_vs_log_size)' --stress-count 20 2>&1 | tee out.txt
-          n=$(grep -c 'PERF store.list' out.txt)
-          echo "PERF lines: $n"
-          test "$n" -eq 40
-
-  broken:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    env:
-      OA_PERF: quick
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: toolchain
-        run: |
-          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
-          if [ -z "$channel" ]; then
-            echo "::error::no channel found in rust-toolchain.toml"
-            exit 1
-          fi
-          rustup toolchain install "$channel" --profile minimal
-          rustup run "$channel" rustc --version
-      - name: python
-        run: python3 --version || python --version
-      - name: free disk space
-        if: runner.os == 'Linux'
-        run: |
-          df -h /
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet
-          df -h /
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
-        with:
-          tool: cargo-nextest@0.9.152
-      - name: break the product
-        run: git apply .github/try-451-mut.patch && git diff --stat
-      - name: must be red on its own assertion
-        run: |
-          if cargo nextest run --release --locked -p agent-std --features testkit --test perf --no-capture --no-tests=fail -E 'test(=store_list_vs_log_size)' > out.txt 2>&1; then cat out.txt; echo "::error::still green"; exit 1; fi
-          grep 'PERF store.list' out.txt
-          grep 'should stay under 3x 10-event list' out.txt
+          git fetch -q --depth=1 origin main
+          git apply .github/try-451-${{ matrix.mutation }}.patch
+          for i in 1 2 3; do echo "NEW $i"; cargo nextest run --release --locked -p agent-std --features testkit --test perf --no-capture --no-tests=fail -E 'test(=store_list_vs_log_size)' 2>&1 | grep 'PERF store\|should stay\|Summary' || true; done
+          git show FETCH_HEAD:crates/agent-std/tests/perf.rs > crates/agent-std/tests/perf.rs
+          for i in 1 2 3; do echo "OLD $i"; cargo nextest run --release --locked -p agent-std --features testkit --test perf --no-capture --no-tests=fail -E 'test(=store_list_vs_log_size)' 2>&1 | grep 'PERF store\|should stay\|Summary' || true; done
