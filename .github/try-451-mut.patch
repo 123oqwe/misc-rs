@@ -1,0 +1,12 @@
+diff --git a/crates/agent-std/src/store/jsonl_log.rs b/crates/agent-std/src/store/jsonl_log.rs
+index 7ed5d800..0fdefe84 100644
+--- a/crates/agent-std/src/store/jsonl_log.rs
++++ b/crates/agent-std/src/store/jsonl_log.rs
+@@ -269,6 +269,7 @@ async fn read_first_line(log: &Path, id: &SessionId) -> Result<Option<Vec<u8>>,
+                 });
+             }
+             line.extend_from_slice(&chunk[..=pos]);
++            while file.read(&mut chunk).await.is_ok_and(|read| read > 0) {}
+             return Ok(Some(line));
+         }
+         if line.len() + read > FIRST_LINE_MAX_BYTES {
