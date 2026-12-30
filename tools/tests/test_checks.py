@@ -8024,6 +8024,14 @@ class BreakScriptChallengeChecks(unittest.TestCase):
 
         def fake(cwd, cmd, timeout=1200, env=None):
             cwd = pathlib.Path(cwd)
+            for p in cwd.rglob("*"):
+                if ".git" in p.parts or not p.is_file():
+                    continue
+                try:
+                    if b"new test blanked out" in p.read_bytes():
+                        return 1, (red_out if red_out is not None else red_says + "\n"), False
+                except OSError:
+                    continue
             p1 = cwd / "product.py"
             p2 = cwd / "product2.py"
             t1 = p1.read_text(encoding="utf-8") if p1.exists() else ""
@@ -8083,6 +8091,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                 extra = {"chk/ch_real.sh": text}
                 if new_tests:
                     challenge["new_tests"] = new_tests
+                    challenge["files"] = list(new_tests)
                     for rel in new_tests:
                         extra[rel] = "# new test\n"
                 root, base, head, check = self._script_repo(
@@ -9168,35 +9177,6 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                                     "RESULT challenge_c ok\n")
             self.assertIn("挑战 c: 重复", "\n".join(errors), errors)
 
-    def test_new_tests_script_must_name_declared_file(self):
-        b = break_module()
-        with tempfile.TemporaryDirectory() as tmp:
-            root, base, head, check = self._script_repo(
-                tmp,
-                [{"kind": "reference", "when": "pr", "catches": "x"}],
-                [{"id": "ch_unused", "when": "pr", "catches": "x", "cases": ["x"],
-                  "script": "chk/ch.sh", "bad": "chk/bad.patch",
-                  "red_says": "challenge went red",
-                  "new_tests": ["crates/x/tests/new_chal.rs"]}],
-                check_extra={"crates/x/tests/new_chal.rs": "# new\n",
-                             "chk/ch.sh": "cargo test --test old\necho 'did 1 rows'\n",
-                             "chk/bad.patch": "--- a/product.py\n+++ b/product.py\n@@ -1 +1 @@\n-VALUE = \"ok\"\n+VALUE = \"bad2\"\n"})
-            errors = self._run_script_round(b, tmp, root, base, head, check)
-            self.assertIn("chk/ch.sh never uses crates/x/tests/new_chal.rs", "\n".join(errors), errors)
-        with tempfile.TemporaryDirectory() as tmp:
-            root, base, head, check = self._script_repo(
-                tmp,
-                [{"kind": "reference", "when": "pr", "catches": "x"}],
-                [{"id": "ch_used", "when": "pr", "catches": "x", "cases": ["x"],
-                  "script": "chk/ch.sh", "bad": "chk/bad.patch",
-                  "red_says": "challenge went red",
-                  "new_tests": ["crates/x/tests/new_chal.rs"]}],
-                check_extra={"crates/x/tests/new_chal.rs": "# new\n",
-                             "chk/ch.sh": "cargo test --test new_chal.rs\necho 'did 1 rows'\n",
-                             "chk/bad.patch": "--- a/product.py\n+++ b/product.py\n@@ -1 +1 @@\n-VALUE = \"ok\"\n+VALUE = \"bad2\"\n"})
-            errors = self._run_script_round(b, tmp, root, base, head, check,
-                                            good_out="did 1 rows", red_out="challenge went red\n")
-            self.assertEqual(errors, [], errors)
 
     def test_new_tests_accepts_real_check_branch_test_path(self):
         b = break_module()
@@ -12289,63 +12269,6 @@ class Fix426Checks(unittest.TestCase):
         ok = b["_script_new_tests_ok"]("echo hi\n", [], {}, ".", "c", "h")
         self.assertTrue(ok)
 
-    def test_filename_checks_command_aware_and_printf_redirection(self):
-        b = break_module()
-        fn = b["_script_new_tests_ok"]
-        orig = fn.__globals__["_show_bytes"]
-        orig_mode = fn.__globals__["_git_file_mode"]
-        def fake(repo, sha, rel):
-            if sha == "c" and rel == "crates/x/tests/new_chal.rs":
-                return b"test"
-            return None
-        def fake_mode(repo, sha, rel):
-            return 0o100644 if sha == "c" and rel == "crates/x/tests/new_chal.rs" else None
-        fn.__globals__["_show_bytes"] = fake
-        fn.__globals__["_git_file_mode"] = fake_mode
-        try:
-            echo = "true; echo new_chal.rs\ncargo test --test old\n"
-            self.assertFalse(fn(echo, [], {"new_tests": ["crates/x/tests/new_chal.rs"]}, ".", "c", "h"))
-            gen = "printf 'x' > crates/x/tests/new_chal.rs\ncargo test --test new_chal\n"
-            self.assertTrue(fn(gen, [], {"new_tests": ["crates/x/tests/new_chal.rs"]}, ".", "c", "h"))
-        finally:
-            fn.__globals__["_show_bytes"] = orig
-            fn.__globals__["_git_file_mode"] = orig_mode
-
-    def test_filename_checks_shlex_forms(self):
-        b = break_module()
-        fn = b["_script_new_tests_ok"]
-        orig = fn.__globals__["_show_bytes"]
-        orig_mode = fn.__globals__["_git_file_mode"]
-        def fake(repo, sha, rel):
-            if sha == "c" and rel == "crates/x/tests/new_chal.rs":
-                return b"test"
-            return None
-        def fake_mode(repo, sha, rel):
-            return 0o100644 if sha == "c" and rel == "crates/x/tests/new_chal.rs" else None
-        fn.__globals__["_show_bytes"] = fake
-        fn.__globals__["_git_file_mode"] = fake_mode
-        try:
-            bad = [
-                "if true; then echo new_chal; fi\ncargo test --test old\n",
-                "( echo new_chal )\ncargo test --test old\n",
-                "X=1 echo new_chal\ncargo test --test old\n",
-                "cargo test a # new_chal\n",
-                ": new_chal\ncargo test --test old\n",
-                'echo "a; new_chal"\ncargo test --test old\n',
-            ]
-            for script in bad:
-                self.assertFalse(fn(script, [], {"new_tests": ["crates/x/tests/new_chal.rs"]}, ".", "c", "h"), script)
-            good = [
-                "cargo nextest run -E \"test(new_chal)\"\n",
-                "echo hi && cargo test new_chal\n",
-                "printf 'x' > crates/x/tests/new_chal.rs\n",
-                "cat <<EOF > crates/x/tests/new_chal.rs\nEOF\n",
-            ]
-            for script in good:
-                self.assertTrue(fn(script, [], {"new_tests": ["crates/x/tests/new_chal.rs"]}, ".", "c", "h"), script)
-        finally:
-            fn.__globals__["_show_bytes"] = orig
-            fn.__globals__["_git_file_mode"] = orig_mode
 
     def test_fixture_bad_patch_requires_no_shipped_product(self):
         b = break_module()
@@ -12527,91 +12450,14 @@ class Fix426Checks(unittest.TestCase):
                               [], ch, ".", "c", "h"))
             self.assertTrue(fn("printf 'x' &> crates/x/tests/new_chal.rs\ncargo test --test old\n",
                               [], ch, ".", "c", "h"))
-            self.assertFalse(fn("cat old_new_chal.rs\ncargo test --test old\n",
-                               [], ch, ".", "c", "h"))
         finally:
             fn.__globals__["_show_bytes"] = orig
             fn.__globals__["_git_file_mode"] = orig_mode
 
 
-    def test_script_shell_mentions_do_not_count_as_new_tests(self):
-        b = break_module()
-        fn = b["_script_new_tests_ok"]
-        globs = fn.__globals__
-        orig_show, orig_mode = globs["_show_bytes"], globs["_git_file_mode"]
-
-        def fake_show(repo, sha, rel):
-            return b"test" if sha == "c" and rel == "crates/x/tests/new_chal.rs" else None
-
-        def fake_mode(repo, sha, rel):
-            return 0o100644 if sha == "c" and rel == "crates/x/tests/new_chal.rs" else None
-
-        globs["_show_bytes"], globs["_git_file_mode"] = fake_show, fake_mode
-        try:
-            ch = {"new_tests": ["crates/x/tests/new_chal.rs"]}
-            bad = [
-                "if echo new_chal.rs; then :; fi\ncargo test --test old\n",
-                "echo hi \\\n  new_chal.rs\ncargo test --test old\n",
-                "env echo new_chal.rs\ncargo test --test old\n",
-                "command echo new_chal.rs\ncargo test --test old\n",
-                "bash -c 'echo new_chal.rs'\ncargo test --test old\n",
-                "for x in new_chal.rs; do :; done\ncargo test --test old\n",
-                "while echo new_chal.rs; do :; done\ncargo test --test old\n",
-                "cat <<'EOF' >/dev/null\nnew_chal.rs\nEOF\ncargo test --test old\n",
-            ]
-            for script in bad:
-                self.assertFalse(fn(script, [], ch, ".", "c", "h"), script)
-            good = [
-                "cargo nextest run -E \"test(new_chal)\"\n",
-                "echo hi && cargo test new_chal\n",
-                "printf 'x' > crates/x/tests/new_chal.rs\n",
-                "cat <<EOF > crates/x/tests/new_chal.rs\nEOF\n",
-                "bash -c 'cargo test new_chal'\n",
-            ]
-            for script in good:
-                self.assertTrue(fn(script, [], ch, ".", "c", "h"), script)
-        finally:
-            globs["_show_bytes"], globs["_git_file_mode"] = orig_show, orig_mode
-        with tempfile.TemporaryDirectory() as tmp:
-            challenge = {"id": "ch_shell", "when": "pr", "catches": "x", "cases": ["x"],
-                         "script": "chk/ch.sh", "bad": "chk/bad.patch",
-                         "red_says": "challenge went red",
-                         "new_tests": ["crates/x/tests/new_chal.rs"]}
-            root, base, head, check = BreakScriptChallengeChecks._script_repo(
-                None, tmp,
-                [{"kind": "reference", "when": "pr", "catches": "x",
-                  "how": "另造 20 行", "red": "不对"}],
-                [challenge],
-                check_extra={"chk/ch.sh": ("if echo new_chal.rs; then :; fi\n"
-                                           "cargo test --test old\necho 'did 20 rows'\n"),
-                             "crates/x/tests/new_chal.rs": "# new\n"})
-            errors = BreakScriptChallengeChecks._run_script_round(
-                None, b, tmp, root, base, head, check)
-            self.assertTrue(any("ch_shell" in e for e in errors), errors)
-            data = json.loads((pathlib.Path(tmp) / "o.json").read_text(encoding="utf-8"))
-            rec = next(r for r in data["results"] if r["id"] == "ch_shell")
-            self.assertNotEqual(rec["status"], "ok", rec)
 
     def test_script_new_tests_rejects_other_extensions_and_directories(self):
         b = break_module()
-        fn = b["_script_new_tests_ok"]
-        globs = fn.__globals__
-        orig_show, orig_mode = globs["_show_bytes"], globs["_git_file_mode"]
-
-        def fake_show(repo, sha, rel):
-            return b"test" if sha == "c" and rel == "crates/x/tests/new_chal.rs" else None
-
-        def fake_mode(repo, sha, rel):
-            return 0o100644 if sha == "c" and rel == "crates/x/tests/new_chal.rs" else None
-
-        globs["_show_bytes"], globs["_git_file_mode"] = fake_show, fake_mode
-        try:
-            ch = {"new_tests": ["crates/x/tests/new_chal.rs"]}
-            for script in ("cargo test --test old new_chal.txt\n",
-                           "cargo test --test old new_chal.rs.bak\n"):
-                self.assertFalse(fn(script, [], ch, ".", "c", "h"), script)
-        finally:
-            globs["_show_bytes"], globs["_git_file_mode"] = orig_show, orig_mode
         for rel, extra, script in (
                 ("crates/x/tests/newdir/", {"crates/x/tests/newdir/helper.txt": "x\n"},
                  "cargo test --test old newdir\necho 'did 1 check'\n"),
@@ -12791,153 +12637,112 @@ class Fix426Checks(unittest.TestCase):
                 self.assertTrue(any("id" in e and "字符串" in e for e in errors), errors)
 
 
-    def test_script_absolute_wrappers_conditions_and_functions(self):
+
+    def test_new_tests_blank_pass_matrix(self):
         b = break_module()
-        fn = b["_script_new_tests_ok"]
-        globs = fn.__globals__
-        orig_show, orig_mode = globs["_show_bytes"], globs["_git_file_mode"]
-
-        def fake_show(repo, sha, rel):
-            return b"test" if sha == "c" and rel == "crates/x/tests/new_chal.rs" else None
-
-        def fake_mode(repo, sha, rel):
-            return 0o100644 if sha == "c" and rel == "crates/x/tests/new_chal.rs" else None
-
-        globs["_show_bytes"], globs["_git_file_mode"] = fake_show, fake_mode
-        try:
-            ch = {"new_tests": ["crates/x/tests/new_chal.rs"]}
-            bad = [
-                "/bin/echo new_chal.rs\ncargo test --test old\n",
-                "/usr/bin/printf '%s' new_chal.rs\ncargo test --test old\n",
-                "bash -euo pipefail -c 'echo new_chal.rs'\ncargo test --test old\n",
-                "bash -o pipefail -c 'echo new_chal.rs'\ncargo test --test old\n",
-                "env -S 'echo new_chal.rs'\ncargo test --test old\n",
-                "env --split-string 'echo new_chal.rs'\ncargo test --test old\n",
-                "exec -a fake echo new_chal.rs\ncargo test --test old\n",
-                "if [ -f new_chal.rs ]; then :; fi\ncargo test --test old\n",
-                "while test -e new_chal.rs; do :; done\ncargo test --test old\n",
-                "bash -c 'if [ -f new_chal.rs ]; then :; fi'\ncargo test --test old\n",
-                "f() { echo new_chal.rs; }\nf\ncargo test --test old\n",
-                "echo $(echo new_chal.rs)\ncargo test --test old\n",
-            ]
-            for script in bad:
-                self.assertFalse(fn(script, [], ch, ".", "c", "h"), script)
-            good = [
-                "printf 'x' > crates/x/tests/new_chal.rs\ncargo test --test old\n",
-                "bash -euo pipefail -c 'cargo test new_chal'\n",
-                "env -S 'cargo test new_chal'\n",
-                "if [ -f new_chal.rs ]; then cargo test new_chal; fi\n",
-                "f() { cargo test new_chal; }\nf\n",
-                "/usr/bin/cargo test new_chal\n",
-            ]
-            for script in good:
-                self.assertTrue(fn(script, [], ch, ".", "c", "h"), script)
-        finally:
-            globs["_show_bytes"], globs["_git_file_mode"] = orig_show, orig_mode
-        for label, script in (
-                ("abs echo", "/bin/echo new_chal.rs\ncargo test --test old\necho 'did 20 rows'\n"),
-                ("bash options", "bash -euo pipefail -c 'echo new_chal.rs'\n"
-                                 "cargo test --test old\necho 'did 20 rows'\n")):
-            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
-                challenge = {"id": "ch_wrap", "when": "pr", "catches": "x", "cases": ["x"],
-                             "script": "chk/ch.sh", "bad": "chk/bad.patch",
-                             "red_says": "challenge went red",
-                             "new_tests": ["crates/x/tests/new_chal.rs"]}
-                root, base, head, check = BreakScriptChallengeChecks._script_repo(
-                    None, tmp,
-                    [{"kind": "reference", "when": "pr", "catches": "x",
-                      "how": "另造 20 行", "red": "不对"}],
-                    [challenge],
-                    check_extra={"chk/ch.sh": script,
-                                 "crates/x/tests/new_chal.rs": "# new\n"})
-                errors = BreakScriptChallengeChecks._run_script_round(
-                    None, b, tmp, root, base, head, check)
-                self.assertTrue(any("ch_wrap" in e for e in errors), (label, errors))
-                data = json.loads((pathlib.Path(tmp) / "o.json").read_text(encoding="utf-8"))
-                rec = next(r for r in data["results"] if r["id"] == "ch_wrap")
-                self.assertNotEqual(rec["status"], "ok", (label, rec))
-
-
-    def test_script_wrapper_table_rows(self):
-        b = break_module()
-        fn = b["_script_new_tests_ok"]
-        globs = fn.__globals__
-        orig_show, orig_mode = globs["_show_bytes"], globs["_git_file_mode"]
-
-        def fake_show(repo, sha, rel):
-            return b"test" if sha == "c" and rel == "crates/x/tests/new_chal.rs" else None
-
-        def fake_mode(repo, sha, rel):
-            return 0o100644 if sha == "c" and rel == "crates/x/tests/new_chal.rs" else None
-
-        globs["_show_bytes"], globs["_git_file_mode"] = fake_show, fake_mode
+        card = {"id": "P1-X77", "kind": "tests", "runs": ["trial@ubuntu-24.04"],
+                "cases": [{"name": "x", "kind": "ok", "run": "trial"}],
+                "owns": ["product.py"], "tests": [], "green_cmd": "true"}
+        trusted = [{"kind": "hidden", "when": "pr", "catches": "x"}]
+        test_text = ("import unittest, product\n"
+                     "class T(unittest.TestCase):\n"
+                     "    def test_a(self):\n"
+                     "        self.assertEqual(product.VALUE, \"ok\", \"challenge went red\")\n")
+        old = "python3 -m unittest test_old\n"
+        new = "python3 -m unittest test_new\n"
         rows = [
-            ("direct", "/bin/echo new_chal.rs\ncargo test --test old\n",
-             "printf 'x' > crates/x/tests/new_chal.rs\ncargo test --test old\n"),
-            ("env -S tail", "env -S 'echo' new_chal.rs\ncargo test --test old\n",
-             "env -S 'cargo test' new_chal.rs\n"),
-            ("env split-string", "env --split-string 'echo' new_chal.rs\ncargo test --test old\n",
-             "env --split-string 'cargo test' new_chal.rs\n"),
-            ("command", "command echo new_chal.rs\ncargo test --test old\n",
-             "command cargo test new_chal\n"),
-            ("exec -a", "exec -a fake echo new_chal.rs\ncargo test --test old\n",
-             "exec -a fake cargo test new_chal\n"),
-            ("eval", "eval 'echo new_chal.rs'\ncargo test --test old\n",
-             "eval cargo test new_chal\n"),
-            ("time", "time -p echo new_chal.rs\ncargo test --test old\n",
-             "time -p cargo test new_chal\n"),
-            ("nohup", "nohup echo new_chal.rs\ncargo test --test old\n",
-             "nohup cargo test new_chal\n"),
-            ("builtin", "builtin echo new_chal.rs\ncargo test --test old\n",
-             "builtin cargo test new_chal\n"),
-            ("nice", "nice -n 5 echo new_chal.rs\ncargo test --test old\n",
-             "nice -n 5 cargo test new_chal\n"),
-            ("timeout", "timeout -s KILL 5 echo new_chal.rs\ncargo test --test old\n",
-             "timeout -s KILL 5 cargo test new_chal\n"),
-            ("bash options -c", "bash -euo pipefail -c 'echo new_chal.rs'\ncargo test --test old\n",
-             "bash -euo pipefail -c 'cargo test $0' new_chal.rs\n"),
-            ("bash -c tail arg bad", "bash -c 'echo $0' new_chal.rs\ncargo test --test old\n",
-             "bash -c 'cargo test $1' old.rs new_chal.rs\n"),
-            ("sh -c tail arg", "sh -c 'echo $0' new_chal.rs\ncargo test --test old\n",
-             "sh -c 'cargo test $0' new_chal.rs\n"),
-            ("condition", "if [ -f new_chal.rs ]; then :; fi\ncargo test --test old\n",
-             "if [ -f new_chal.rs ]; then cargo test new_chal; fi\n"),
-            ("case pattern", "case x in\n  new_chal.rs) :;;\nesac\ncargo test --test old\n",
-             "case x in\n  foo) cargo test new_chal ;;\nesac\n"),
-            ("case multi pattern", "case x in\n  a|new_chal.rs) :;;\nesac\ncargo test --test old\n",
-             "case x in\n  a|b) cargo test new_chal ;;\nesac\n"),
+            ("honest", new, True),
+            ("bash -c trailing", "bash -c 'python3 -m unittest $0' test_new\n", True),
+            ("copy elsewhere", "mkdir -p z; cp test_new.py z/test_z.py; cd z; "
+                               "PYTHONPATH=.. python3 -m unittest test_z\n", True),
+            ("name in variable", "n=test_new; python3 -m unittest $n\n", True),
+            ("echo only", "echo test_new.py\n" + old, False),
+            ("env -S echo", "env -S 'echo' test_new.py\n" + old, False),
+            ("condition only", "[ -f test_new.py ]\n" + old, False),
+            ("cat only", "cat test_new.py\n" + old, False),
+            ("case pattern", "case x in\n test_new.py) :;;\nesac\n" + old, False),
+            ("if false", "if false; then " + new.strip() + "; fi\n" + old, False),
+            ("swallow failure", new.strip() + " || true\n" + old, False),
+            ("defined but not called", "f() { " + new.strip() + "; }\n" + old, False),
         ]
-        try:
-            ch = {"new_tests": ["crates/x/tests/new_chal.rs"]}
-            for name, bad, good in rows:
-                with self.subTest(row=name, kind="bad"):
-                    self.assertFalse(fn(bad, [], ch, ".", "c", "h"), (name, bad))
-                with self.subTest(row=name, kind="good"):
-                    self.assertTrue(fn(good, [], ch, ".", "c", "h"), (name, good))
-        finally:
-            globs["_show_bytes"], globs["_git_file_mode"] = orig_show, orig_mode
-        for label, script in (
-                ("env tail", "env -S 'echo' new_chal.rs\ncargo test --test old\necho 'did 20 rows'\n"),
-                ("case pattern", "case x in\n  new_chal.rs) :;;\nesac\n"
-                                 "cargo test --test old\necho 'did 20 rows'\n")):
-            with self.subTest(run_round=label), tempfile.TemporaryDirectory() as tmp:
-                challenge = {"id": "ch_wrap", "when": "pr", "catches": "x", "cases": ["x"],
-                             "script": "chk/ch.sh", "bad": "chk/bad.patch",
-                             "red_says": "challenge went red",
-                             "new_tests": ["crates/x/tests/new_chal.rs"]}
+        for label, body, want_ok in rows:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                challenge = {"id": "ch_new", "when": "pr", "catches": "x",
+                             "script": "ch.sh", "files": ["test_new.py"],
+                             "new_tests": ["test_new.py"], "bad": "chk/bad.patch",
+                             "red_says": "challenge went red"}
                 root, base, head, check = BreakScriptChallengeChecks._script_repo(
-                    None, tmp,
-                    [{"kind": "reference", "when": "pr", "catches": "x",
-                      "how": "另造 20 行", "red": "不对"}],
-                    [challenge],
-                    check_extra={"chk/ch.sh": script,
-                                 "crates/x/tests/new_chal.rs": "# new\n"})
-                errors = BreakScriptChallengeChecks._run_script_round(
-                    None, b, tmp, root, base, head, check)
-                self.assertTrue(any("ch_wrap" in e for e in errors), (label, errors))
-                data = json.loads((pathlib.Path(tmp) / "o.json").read_text(encoding="utf-8"))
-                rec = next(r for r in data["results"] if r["id"] == "ch_wrap")
-                self.assertNotEqual(rec["status"], "ok", (label, rec))
+                    None, tmp, trusted, [challenge], card=card,
+                    head_extra={"test_old.py": test_text},
+                    check_extra={"ch.sh": body + "echo did 3 rows\n",
+                                 "test_new.py": test_text})
+                outcomes = pathlib.Path(tmp) / "o.json"
+                errors = b["run_round"](root, "P1-X77", base, head, check,
+                                        str(outcomes), "trial log\n")
+                data = json.loads(outcomes.read_text(encoding="utf-8"))
+                rec = next(r for r in data["results"] if r["id"] == "ch_new")
+                if want_ok:
+                    self.assertEqual(errors, [], (label, errors))
+                    self.assertEqual(rec["status"], "ok", (label, rec))
+                else:
+                    self.assertTrue(errors, (label, errors))
+                    self.assertNotEqual(rec["status"], "ok", (label, rec))
+
+    def test_new_tests_blank_rust_cargo(self):
+        import os
+        import shutil
+        b = break_module()
+        if not shutil.which("cargo"):
+            self.skipTest("cargo not installed")
+        if not os.environ.get("GITHUB_ACTIONS"):
+            self.skipTest("本地不跑 cargo；云端必须真跑到")
+        card = {"id": "P1-X77", "kind": "tests", "runs": ["trial@ubuntu-24.04"],
+                "cases": [{"name": "x", "kind": "ok", "run": "trial"}],
+                "owns": ["product.py", "crates/x/src/lib.rs"],
+                "tests": [], "green_cmd": "true"}
+        trusted = [{"kind": "hidden", "when": "pr", "catches": "x"}]
+        base_extra = {
+            "Cargo.toml": '[workspace]\nmembers = ["crates/x"]\nresolver = "2"\n',
+            "crates/x/Cargo.toml": ('[package]\nname = "x"\nversion = "0.1.0"\n'
+                                    'edition = "2021"\n'),
+            "crates/x/src/lib.rs": "pub fn value() -> i32 {\n    42\n}\n",
+        }
+        old_test = ("use x::value;\n#[test]\nfn old_ok() {\n"
+                    "    assert_eq!(value(), 42, \"challenge went red\");\n}\n")
+        new_test = ("use x::value;\n#[test]\nfn new_ok() {\n"
+                    "    assert_eq!(value(), 42, \"challenge went red\");\n}\n")
+        bad_patch = ("--- a/crates/x/src/lib.rs\n+++ b/crates/x/src/lib.rs\n"
+                     "@@ -1,3 +1,3 @@\n pub fn value() -> i32 {\n-    42\n+    41\n }\n")
+        script_ok = ("mkdir -p crates/x/tests\n"
+                     "cp new_chal.rs crates/x/tests/new_chal.rs\n"
+                     "trap 'rm -f crates/x/tests/new_chal.rs' EXIT\n"
+                     "cargo test --quiet --offline -p x --test new_chal\n")
+        script_old = "cargo test --quiet --offline -p x --test old\n"
+        for label, script, want_ok in (("runs new", script_ok, True),
+                                       ("runs old only", script_old, False)):
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                challenge = {"id": "ch_rust", "when": "pr", "catches": "x",
+                             "script": "ch.sh", "files": ["crates/x/tests/new_chal.rs"],
+                             "new_tests": ["crates/x/tests/new_chal.rs"],
+                             "bad": "chk/bad.patch", "red_says": "challenge went red"}
+                root, base, head, check = BreakScriptChallengeChecks._script_repo(
+                    None, tmp, trusted, [challenge], card=card,
+                    base_extra=base_extra,
+                    head_extra={"crates/x/tests/old.rs": old_test},
+                    check_extra={"ch.sh": script + "echo did 3 rows\n",
+                                 "crates/x/tests/new_chal.rs": new_test,
+                                 "chk/bad.patch": bad_patch})
+                outcomes = pathlib.Path(tmp) / "o.json"
+                errors = b["run_round"](root, "P1-X77", base, head, check,
+                                        str(outcomes), "trial log\n")
+                data = json.loads(outcomes.read_text(encoding="utf-8"))
+                rec = next(r for r in data["results"] if r["id"] == "ch_rust")
+                if want_ok:
+                    self.assertEqual(errors, [], (label, errors))
+                    self.assertEqual(rec["status"], "ok", (label, rec))
+                else:
+                    self.assertTrue(errors, (label, errors))
+                    self.assertNotEqual(rec["status"], "ok", (label, rec))
 
 
 class AuditTailChecks(unittest.TestCase):

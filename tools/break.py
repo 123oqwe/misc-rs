@@ -10,7 +10,7 @@ check 分支的根目录放一份 check.json:
                       "bad": "弄坏产品的补丁文件（mutation 与非 mutation 脚本挑战都必填；只许改产品文件；测试文件、check/ 一律不许；假世界、testkit、样本，只有卡名下没有要交给用户的文件时才许）",
                       "assertion": "失败时必现的断言原文（与 red_says 任写一个）",
                       "red_says": "红时输出里必须出现的话（与 assertion 任写一个）",
-                      "new_tests": ["脚本带来的全新测试文件路径列表（脚本里出现 cargo .*\btest\b、nextest、unittest、pytest 或 test_*.py 时必填，复核分支有、PR 头没有；脚本里要出现每个文件的文件名，否则报 <脚本> never uses <文件>）"],
+                      "new_tests": ["脚本带来的全新测试文件路径列表（脚本里出现 cargo .*\btest\b、nextest、unittest、pytest 或 test_*.py 时必填，复核分支有、PR 头没有；好树跑过后还要把随 files 附上的新测试弄成一跑就红再跑一遍，还绿报 <脚本> never runs <文件>）"],
                       "cases": ["..."]（mutation 可二选一，带 cases 时还要 passed=true、exit=0）
                                  或 "script": "独立夹具脚本"（mutation 用；非 mutation 必填）,
                       "files": ["随脚本取自 check 分支、放在脚本旁边的文件（mutation 与非 mutation 脚本都可用）"]}],
@@ -951,331 +951,6 @@ def _is_new_test_path(rel):
     return base.startswith("test_") and base.endswith(".py") or base.endswith("_test.py")
 
 
-def _script_cmd_name(tok):
-    return tok.rsplit("/", 1)[-1] if "/" in tok else tok
-
-
-def _shell_script_arg(rest):
-    i = 0
-    while i < len(rest):
-        tok = rest[i]
-        if tok == "--":
-            i += 1
-            break
-        if tok.startswith("--"):
-            if tok in ("--rcfile", "--init-file") and i + 1 < len(rest):
-                i += 2
-            else:
-                i += 1
-            continue
-        if tok.startswith(("-", "+")) and tok not in ("-", "+"):
-            opt = tok[1:]
-            consumes = opt.endswith(("o", "O"))
-            if "c" in opt:
-                i += 2 if consumes else 1
-                if i < len(rest):
-                    return rest[i], rest[i + 1:], True
-                return None, [], True
-            i += 2 if consumes else 1
-            continue
-        break
-    return None, [], False
-
-
-def _env_command_rest(rest, out, depth):
-    i, split_parts = 0, []
-    while i < len(rest):
-        tok = rest[i]
-        if tok == "--":
-            i += 1
-            break
-        if tok.startswith("--split-string="):
-            split_parts.append(tok.split("=", 1)[1])
-            i += 1
-            continue
-        if tok == "--split-string" and i + 1 < len(rest):
-            split_parts.append(rest[i + 1])
-            i += 2
-            continue
-        if tok.startswith("--"):
-            if tok in ("--unset", "--chdir", "--argv0", "--block-signal",
-                       "--default-signal", "--ignore-signal") and i + 1 < len(rest):
-                i += 2
-            else:
-                i += 1
-            continue
-        if tok.startswith("-") and tok != "-":
-            if tok == "-S" and i + 1 < len(rest):
-                split_parts.append(rest[i + 1])
-                i += 2
-                continue
-            if tok.startswith("-S") and len(tok) > 2:
-                split_parts.append(tok[2:])
-                i += 1
-                continue
-            if tok in ("-u", "-C") and i + 1 < len(rest):
-                i += 2
-            else:
-                i += 1
-            continue
-        if re.match(r"^[A-Za-z_]\w*=", tok):
-            i += 1
-            continue
-        break
-    if split_parts:
-        if depth < 4:
-            _script_parse_text(" ".join(split_parts + rest[i:]), out, depth + 1)
-        return
-    _script_segment_bytes(rest[i:], out, depth)
-
-
-def _exec_rest(rest):
-    i = 0
-    while i < len(rest):
-        tok = rest[i]
-        if tok == "--":
-            return rest[i + 1:]
-        if tok.startswith("-") and tok != "-":
-            if (tok == "-a" or tok.startswith("--argv0")) and i + 1 < len(rest):
-                i += 2
-            elif not tok.startswith("--") and tok.endswith("a") and len(tok) > 2 and i + 1 < len(rest):
-                i += 2
-            else:
-                i += 1
-            continue
-        if tok.startswith("+"):
-            i += 1
-            continue
-        break
-    return rest[i:]
-
-
-def _script_segment_bytes(seg, out, depth):
-    while seg:
-        first = seg[0]
-        if first in ("if", "elif", "while", "until"):
-            seg = seg[1:]
-            continue
-        if first in ("then", "do", "else", "fi", "done", "esac", "{", "}", "!", "()"):
-            seg = seg[1:]
-            continue
-        if first in ("for", "select", "case"):
-            return
-        if re.match(r"^[A-Za-z_]\w*=", first):
-            seg = seg[1:]
-            continue
-        break
-    if not seg:
-        return
-    while seg:
-        name = _script_cmd_name(seg[0])
-        if name == "env":
-            _env_command_rest(seg[1:], out, depth)
-            return
-        if name == "command":
-            rest = seg[1:]
-            if any("v" in x or "V" in x for x in rest[:3] if x.startswith("-") and not x.startswith("--")):
-                return
-            i = 0
-            while i < len(rest) and rest[i] != "--" and rest[i].startswith("-"):
-                i += 1
-            if i < len(rest) and rest[i] == "--":
-                i += 1
-            _script_segment_bytes(rest[i:], out, depth)
-            return
-        if name == "exec":
-            _script_segment_bytes(_exec_rest(seg[1:]), out, depth)
-            return
-        if name == "eval":
-            if depth < 4 and len(seg) > 1:
-                _script_parse_text(" ".join(seg[1:]), out, depth + 1)
-            return
-        if name == "time":
-            rest = seg[1:]
-            i = 0
-            while i < len(rest):
-                tok = rest[i]
-                if tok in ("-f", "--format", "-o", "--output") and i + 1 < len(rest):
-                    i += 2
-                elif tok.startswith("-"):
-                    i += 1
-                else:
-                    break
-            _script_segment_bytes(rest[i:], out, depth)
-            return
-        if name in ("nohup", "builtin"):
-            rest = seg[1:]
-            i = 0
-            while i < len(rest) and rest[i].startswith("-"):
-                i += 1
-            _script_segment_bytes(rest[i:], out, depth)
-            return
-        if name == "nice":
-            rest = seg[1:]
-            i = 0
-            while i < len(rest):
-                tok = rest[i]
-                if tok == "-n" and i + 1 < len(rest):
-                    i += 2
-                elif tok.startswith("--adjustment="):
-                    i += 1
-                elif tok.startswith("-"):
-                    i += 1
-                else:
-                    break
-            _script_segment_bytes(rest[i:], out, depth)
-            return
-        if name == "timeout":
-            rest = seg[1:]
-            i = 0
-            while i < len(rest) and rest[i].startswith("-"):
-                opt = rest[i]
-                i += 1
-                if opt in ("-s", "--signal", "-k", "--kill-after") and i < len(rest):
-                    i += 1
-            if i < len(rest):
-                i += 1
-            _script_segment_bytes(rest[i:], out, depth)
-            return
-        if name in ("bash", "sh", "zsh", "dash", "ksh"):
-            arg, tail, has_c = _shell_script_arg(seg[1:])
-            if has_c:
-                if arg is not None and depth < 4:
-                    _script_parse_text(" ".join([arg] + tail), out, depth + 1)
-                return
-            break
-        break
-    if not seg:
-        return
-    name = _script_cmd_name(seg[0])
-    if name in ("echo", "printf", ":", "true"):
-        for i, tok in enumerate(seg):
-            if tok in (">", ">>", ">|", "&>", "&>>", "<>") and i + 1 < len(seg):
-                out.append(seg[i + 1])
-            elif tok.startswith(">") and len(tok) > 1:
-                out.append(tok.lstrip(">"))
-        return
-    if name in ("[", "[[", "test"):
-        return
-    out.extend(seg)
-
-
-def _script_parse_text(text, out, depth=0):
-    lines = text.splitlines()
-    pending = []
-    case_state = None
-    i = 0
-    while i < len(lines):
-        line = lines[i]
-        i += 1
-        if pending:
-            delim, strip_tabs = pending[0]
-            candidate = line.lstrip("\t") if strip_tabs else line
-            if candidate == delim:
-                pending.pop(0)
-            continue
-        if line.strip().startswith("#"):
-            continue
-        try:
-            lex = shlex.shlex(line, posix=True, punctuation_chars=True)
-            lex.whitespace_split = True
-            lex.commenters = "#"
-            toks = list(lex)
-        except ValueError:
-            out.append(line)
-            continue
-        cleaned = []
-        j = 0
-        while j < len(toks):
-            tok = toks[j]
-            if tok in ("<<", "<<-"):
-                if j + 1 < len(toks):
-                    delim = toks[j + 1]
-                    strip_tabs = tok == "<<-"
-                    if tok == "<<" and delim.startswith("-") and "<<-" in line:
-                        strip_tabs = True
-                        delim = delim[1:]
-                    pending.append((delim, strip_tabs))
-                    j += 2
-                    continue
-                j += 1
-                continue
-            cleaned.append(tok)
-            j += 1
-        filtered = []
-        k = 0
-        while k < len(cleaned):
-            tok = cleaned[k]
-            if case_state is None:
-                if tok == "case" and (not filtered or filtered[-1] in
-                                      (";", "&&", "||", "|", "then", "do", "else", "{", "(", "()")):
-                    case_state = "pattern"
-                    k += 1
-                    continue
-                filtered.append(tok)
-                k += 1
-                continue
-            if tok == "esac":
-                case_state = None
-                k += 1
-                continue
-            if case_state == "pattern":
-                if tok == ")":
-                    case_state = "body"
-                k += 1
-                continue
-            if tok in (";;", ";&", ";;&"):
-                case_state = "pattern"
-                k += 1
-                continue
-            filtered.append(tok)
-            k += 1
-        cleaned = filtered
-        segs, cur = [], []
-        for tok in cleaned:
-            if tok in (";", "&&", "||", "|", "(", ")", "()", "&", "{", "}"):
-                if cur:
-                    segs.append(cur)
-                    cur = []
-            else:
-                cur.append(tok)
-        if cur:
-            segs.append(cur)
-        for seg in segs:
-            _script_segment_bytes(seg, out, depth)
-
-
-def _script_code_bytes(script_text):
-    text = (script_text.decode("utf-8", "replace") if isinstance(script_text, bytes)
-            else str(script_text or ""))
-    text = re.sub(r"\\\r?\n", " ", text)
-    out = []
-    _script_parse_text(text, out)
-    return "\n".join(out).encode("utf-8")
-
-
-def _script_uses_file(code_bytes, rel):
-    name = pathlib.PurePosixPath(rel).name
-    stem = pathlib.PurePosixPath(name).stem
-    if re.search(rb"(?<![A-Za-z0-9_.-])" + re.escape(name.encode())
-                 + rb"(?![A-Za-z0-9_.-])", code_bytes):
-        return True
-    return bool(re.search(rb"(?<![A-Za-z0-9_])" + re.escape(stem.encode())
-                          + rb"(?![A-Za-z0-9_.-])", code_bytes))
-
-
-def _script_unused_new_tests(script_text, ch, attached=()):
-    text = _script_text_bytes(script_text)
-    if not _TEST_RUNNER_BYTES_RE.search(text):
-        return []
-    new_tests = ch.get("new_tests") if isinstance(ch, dict) else None
-    if not isinstance(new_tests, list):
-        return []
-    script_bytes = _script_code_bytes(script_text)
-    return [rel for rel in new_tests
-            if isinstance(rel, str) and not _script_uses_file(script_bytes, rel)]
-
-
 def _script_new_tests_ok(script_text, attached_texts, ch, repo, check_sha, head_sha, exclude=()):
     text = _script_text_bytes(script_text)
     if not _TEST_RUNNER_BYTES_RE.search(text):
@@ -1287,13 +962,10 @@ def _script_new_tests_ok(script_text, attached_texts, ch, repo, check_sha, head_
                if str(ch.get(key) or "").strip()}
     blocked.update(str(x).strip() for x in exclude if isinstance(x, str) and x.strip())
     blocked.add("check.json")
-    script_bytes = _script_code_bytes(script_text)
     for rel in new_tests:
         if not _safe_rel(rel) or rel.strip() in blocked:
             return False
         if not _is_new_test_path(rel):
-            return False
-        if not _script_uses_file(script_bytes, rel):
             return False
         if _git_file_mode(repo, check_sha, rel) not in (0o100644, 0o100755):
             return False
@@ -1545,7 +1217,15 @@ def _script_dest_paths(ch):
     return {script_path} | {dest for _, dest in plan}
 
 
-def _stage_script_files(repo, check_sha, ch, tree):
+def _blank_test(rel, text):
+    """把新测试改成一跑就红。真跑到它的脚本一定红；只提名字、只读文件、把失败吞掉的，照样绿。"""
+    if rel.endswith(".rs"):
+        out, n = re.subn(rb"(#\[(?:\w+::)*test(?:\([^\]]*\))?\][^{;]*\{)", rb'\1 panic!("new test blanked out");', text)
+        return out if n else b'compile_error!("new test blanked out");\n'
+    return b'raise SystemExit("new test blanked out")\n'
+
+
+def _stage_script_files(repo, check_sha, ch, tree, blank=()):
     script_path, stage_plan, err = _script_stage_paths(ch)
     if err:
         return None, set(), err
@@ -1571,7 +1251,7 @@ def _stage_script_files(repo, check_sha, ch, tree):
         if mode is not None and mode not in (0o100644, 0o100755):
             return None, set(), f"随附文件不是普通文件: {rel}"
         staged.add(dest_rel)
-        plan.append((dest_rel, text, mode))
+        plan.append((dest_rel, _blank_test(rel, text) if rel in blank else text, mode))
     try:
         sp = dest_root / script_path
         sp.parent.mkdir(parents=True, exist_ok=True)
@@ -1836,12 +1516,6 @@ def _script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
             data = _show_bytes(repo, check_sha, rel)
             if data is not None:
                 attached.append(data)
-    unused = _script_unused_new_tests(script_text, ch, attached)
-    if unused:
-        msg = f"{script_rel} never uses {unused[0]}"
-        rec["message"] = msg
-        rec["challenge_error"] = msg
-        return rec
     if not _script_new_tests_ok(script_text, attached, ch, repo, check_sha, head_sha,
                                 exclude=exclude):
         rec["message"] = "script reruns existing tests"
@@ -1865,8 +1539,8 @@ def _script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
         r = _git(repo, "worktree", "add", "--detach", tree, head_sha)
         return None if r.returncode == 0 else f"建不了干净副本: {r.stderr.strip()}"
 
-    def stage_tree():
-        script_path, _, err = _stage_script_files(repo, check_sha, ch, tree)
+    def stage_tree(blank=()):
+        script_path, _, err = _stage_script_files(repo, check_sha, ch, tree, blank)
         if err:
             return None, err
         return script_path, None
@@ -1926,6 +1600,17 @@ def _script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
             rec["message"] = out1[-1800:]
             rec["challenge_error"] = f"did {got} < 1"
             return rec
+        for rel in (ch.get("new_tests") or []) if _TEST_RUNNER_BYTES_RE.search(_script_text_bytes(script_text)) else []:
+            err = add_tree()
+            script_path, err = (None, err) if err else stage_tree({rel})
+            if err:
+                rec["status"], rec["message"] = "restore_failed", err
+                return rec
+            rc, out, timed = _run_cmd(tree, f"bash -euo pipefail {shlex.quote(script_path)}", env=run_env)
+            if rc == 0 or timed:
+                rec["message"] = out[-1800:]
+                rec["challenge_error"] = f"{script_rel} never runs {rel}"
+                return rec
         err = add_tree()
         if err:
             rec["status"] = "restore_failed"
