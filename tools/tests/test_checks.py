@@ -9385,7 +9385,8 @@ class BreakScriptChallengeChecks(unittest.TestCase):
             manifest = {"card": "P1-X78", "base": head, "head": head,
                         "patches": [],
                         "challenges": [{"id": "ch1", "when": "pr", "catches": "x"}]}
-            outcomes = {"skip": "trial challenges ok", "base": head, "head": head}
+            outcomes = {"skip": "trial challenges ok", "base": head, "head": head,
+                        "check": "c" * 40}
             mpath = root / "manifest.json"
             opath = root / "outcomes.json"
             mpath.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
@@ -9607,7 +9608,8 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                 self.assertNotEqual(rc, 0, label)
                 self.assertTrue(buf.getvalue().strip(), label)
             ok_path = pathlib.Path(tmp) / "o-ok.json"
-            ok_path.write_text(json.dumps({"skip": "trial challenges ok", "base": base, "head": head}), encoding="utf-8")
+            ok_path.write_text(json.dumps({"skip": "trial challenges ok", "base": base, "head": head,
+                                            "check": "c" * 40}), encoding="utf-8")
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 rc = b["main"](["verify", "--manifest", str(mpath),
@@ -9647,7 +9649,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                 opath = root / "outcomes.json"
                 mpath.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
                 opath.write_text(json.dumps({"skip": "trial challenges ok",
-                                             "base": base, "head": head},
+                                             "base": base, "head": head, "check": "c" * 40},
                                             ensure_ascii=False), encoding="utf-8")
                 buf = io.StringIO()
                 with contextlib.redirect_stdout(buf):
@@ -12353,6 +12355,80 @@ class Fix426Checks(unittest.TestCase):
         new = "#[test]\nfn t() {\n}\n"
         issues = g(old, new, path="crates/x/tests/a.rs")
         self.assertTrue(any("assertion changed or removed" in i for i in issues), issues)
+
+    def test_trial_result_only_challenge_without_id_is_red(self):
+        b = break_module()
+        trusted = [{"kind": "hidden", "when": "pr", "catches": "x"}]
+        manifest = {"card": "P1-X77", "challenges": [{"when": "pr", "catches": "x"}]}
+        errors = b["_trial_challenge_errors"](
+            manifest, trusted, "RESULT challenge_hidden ok\n", card_id="P1-X77")
+        self.assertTrue(any("没有 id" in e for e in errors), errors)
+        manifest["challenges"][0]["id"] = "hidden"
+        self.assertEqual(b["_trial_challenge_errors"](
+            manifest, trusted, "RESULT challenge_hidden ok\n", card_id="P1-X77"), [])
+
+    def test_trial_outcomes_must_carry_check(self):
+        b = break_module()
+        meta = {"base": "b" * 40, "head": "h" * 40, "check": None}
+        out = {"skip": "trial challenges ok", "base": meta["base"], "head": meta["head"]}
+        errs = b["_trial_outcomes_errors"](meta, out, meta["head"])
+        self.assertTrue(any("outcomes.check" in e for e in errs), errs)
+        out["check"] = "c" * 40
+        self.assertEqual(b["_trial_outcomes_errors"](meta, out, meta["head"]), [])
+
+    def test_trial_script_challenge_bound_by_trusted_id_needs_no_result(self):
+        b = break_module()
+        trusted = [{"id": "t_script", "kind": "hidden", "when": "pr", "catches": "x"}]
+        manifest = {"card": "P1-X77", "challenges": [
+            {"id": "t_script", "when": "pr", "catches": "x",
+             "script": "chk/ch.sh", "bad": "chk/bad.patch", "red_says": "red"}]}
+        self.assertEqual(b["_trial_challenge_errors"](
+            manifest, trusted, "trial log\n", card_id="P1-X77"), [])
+
+    def test_non_mutation_script_files_must_be_a_path_list(self):
+        b = break_module()
+        card = {"id": "P1-X77", "owns": ["product.py"], "tests": [],
+                "cases": [{"name": "x", "kind": "err"}], "green_cmd": "true"}
+        trusted = [{"kind": "hidden", "when": "pr", "catches": "x"}]
+        manifest = {
+            "card": "P1-X77", "base": "b" * 40, "head": "h" * 40,
+            "patches": [
+                {"id": "p1", "file": "product.py", "line": 1, "cases": ["x"], "assertion": "a", "patch": "p1.patch"},
+                {"id": "p2", "file": "product.py", "line": 2, "cases": ["x"], "assertion": "a", "patch": "p2.patch"},
+                {"id": "rej", "file": "product.py", "line": 3, "reject": True,
+                 "cases": ["x"], "assertion": "a", "patch": "rej.patch"}],
+            "challenges": [{"id": "ch", "when": "pr", "catches": "x", "cases": ["x"],
+                            "script": "chk/x.sh", "bad": "chk/bad.patch", "red_says": "r",
+                            "files": 5}]}
+        errors = b["verify_materials"](card, trusted, manifest)
+        self.assertTrue(any("files 必须是路径列表" in e for e in errors), errors)
+
+    def test_new_tests_cannot_name_scripts_or_patches(self):
+        b = break_module()
+        fn = b["_script_new_tests_ok"]
+        orig = fn.__globals__["_show_bytes"]
+        def fake(repo, sha, rel):
+            if sha == "c" and rel in ("check/P1/chal/harness.rs", "crates/x/tests/bad.patch",
+                                        "crates/x/tests/new_chal.rs"):
+                return b"test"
+            return None
+        fn.__globals__["_show_bytes"] = fake
+        try:
+            ch = {"script": "check/P1/chal/harness.rs",
+                  "new_tests": ["check/P1/chal/harness.rs"]}
+            self.assertFalse(fn("cargo test --test old harness.rs\n", [], ch, ".", "c", "h"))
+            ch = {"script": "chk/ch.sh", "patch": "crates/x/tests/bad.patch",
+                  "new_tests": ["crates/x/tests/bad.patch"]}
+            self.assertFalse(fn("cargo test --test old bad.patch\n", [], ch, ".", "c", "h"))
+            ch = {"script": "chk/ch.sh", "new_tests": ["crates/x/tests/new_chal.rs"]}
+            self.assertTrue(fn("printf 'x' >| crates/x/tests/new_chal.rs\ncargo test --test old\n",
+                              [], ch, ".", "c", "h"))
+            self.assertTrue(fn("printf 'x' &> crates/x/tests/new_chal.rs\ncargo test --test old\n",
+                              [], ch, ".", "c", "h"))
+            self.assertFalse(fn("cat old_new_chal.rs\ncargo test --test old\n",
+                               [], ch, ".", "c", "h"))
+        finally:
+            fn.__globals__["_show_bytes"] = orig
 
 
 if __name__ == "__main__":
