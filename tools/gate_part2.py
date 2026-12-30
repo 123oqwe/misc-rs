@@ -532,33 +532,9 @@ def _progressive_due(stage, root=None):
             for group in groups.split():
                 wanted.append((selector, path, sysname, group))
     return wanted
-def _validate_jobs(jobs_doc, stage, candidate, root=None):
-    errors = []
-    due_lines = []
-    pending_lines = []
-    expected_pkg = ""
-    expected_crit = ""
-    jobs = []
-    if not isinstance(jobs_doc, dict):
-        return ["jobs: no result"], due_lines, pending_lines, "", ""
-    jc = _commit_of(jobs_doc)
-    if candidate and jc != candidate:
-        errors.append("jobs: result is for another commit")
-    if jobs_doc.get("result") is not None and not _is_pass(jobs_doc.get("result")):
-        errors.append(f"jobs: {jobs_doc.get('message') or jobs_doc.get('result')}")
-    expected_pkg = str(jobs_doc.get("package") or "")
-    expected_crit = str(jobs_doc.get("criteria") or "")
-    if not expected_pkg:
-        errors.append("jobs: missing package")
-    if not expected_crit:
-        errors.append("jobs: missing criteria")
-    raw_jobs = jobs_doc.get("jobs")
-    if not isinstance(raw_jobs, list):
-        errors.append("jobs: no rows")
-        return errors, due_lines, pending_lines, expected_pkg, expected_crit
-    if len(raw_jobs) == 0:
-        errors.append("jobs: 0 rows")
-        return errors, due_lines, pending_lines, expected_pkg, expected_crit
+def _validate_jobs_rows(raw_jobs, candidate, expected_pkg, expected_crit, stage, root):
+    errors, due_lines, pending_lines = [], [], []
+    jobs, packages, criteria, seen, ids = [], set(), set(), {}, set()
     packages = set()
     criteria = set()
     seen = {}
@@ -625,6 +601,38 @@ def _validate_jobs(jobs_doc, stage, candidate, root=None):
             packages.add(str(row.get("package")))
         if row.get("criteria"):
             criteria.add(str(row.get("criteria")))
+    return errors, due_lines, pending_lines, expected_pkg, expected_crit, jobs, packages, criteria, seen
+
+
+def _validate_jobs(jobs_doc, stage, candidate, root=None):
+    errors = []
+    due_lines = []
+    pending_lines = []
+    expected_pkg = ""
+    expected_crit = ""
+    jobs = []
+    if not isinstance(jobs_doc, dict):
+        return ["jobs: no result"], due_lines, pending_lines, "", ""
+    jc = _commit_of(jobs_doc)
+    if candidate and jc != candidate:
+        errors.append("jobs: result is for another commit")
+    if jobs_doc.get("result") is not None and not _is_pass(jobs_doc.get("result")):
+        errors.append(f"jobs: {jobs_doc.get('message') or jobs_doc.get('result')}")
+    expected_pkg = str(jobs_doc.get("package") or "")
+    expected_crit = str(jobs_doc.get("criteria") or "")
+    if not expected_pkg:
+        errors.append("jobs: missing package")
+    if not expected_crit:
+        errors.append("jobs: missing criteria")
+    raw_jobs = jobs_doc.get("jobs")
+    if not isinstance(raw_jobs, list):
+        errors.append("jobs: no rows")
+        return errors, due_lines, pending_lines, expected_pkg, expected_crit
+    if len(raw_jobs) == 0:
+        errors.append("jobs: 0 rows")
+        return errors, due_lines, pending_lines, expected_pkg, expected_crit
+    errors, _due, _pending, expected_pkg, expected_crit, jobs, packages, criteria, seen = _validate_jobs_rows(raw_jobs, candidate, expected_pkg, expected_crit, stage, root)
+    due_lines.extend(_due); pending_lines.extend(_pending)
     if len(packages) > 1:
         errors.append("same commit with another package")
     if len(criteria) > 1:
