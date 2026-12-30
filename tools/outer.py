@@ -626,7 +626,11 @@ def _strip_code(text, keep_strings=False, drop_cfg_test=True):
             start = pos + m.start()
             res.append(s[pos:start])
             k = pos + m.end()
+            semi = s.find(";", k)
             brace = s.find("{", k)
+            if semi != -1 and (brace == -1 or semi < brace):
+                pos = semi + 1
+                continue
             if brace < 0:
                 pos = k
                 continue
