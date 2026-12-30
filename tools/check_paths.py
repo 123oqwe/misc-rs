@@ -447,26 +447,40 @@ def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回�
                 return cur
             cur = parents.get(cur)
         return None
-    roots = ("pytest", "unittest", "sys", "os", "builtins", "exit", "quit")
+    skip_names = ("pytest.skip", "pytest.exit", "pytest.importorskip", "pytest.mark.skip",
+                  "unittest.skip", "unittest.skipIf", "unittest.skipUnless", "unittest.SkipTest",
+                  "unittest.case.SkipTest", "unittest.expectedFailure")
+    roots = ("pytest", "unittest", "sys", "os", "builtins", "exit", "quit", "SystemExit")
+    alias_values = set(roots) | set(skip_names) | {"sys.exit", "os._exit",
+                        "builtins.exit", "builtins.quit", "pytest.mark", "unittest.case"}
     alias = {r: {r} for r in roots}
     def add_alias(name, vals):
+        vals = {v for v in vals if v in alias_values}
         before = set(alias.get(name, set()))
+        if not vals:
+            return False
         alias.setdefault(name, set()).update(vals)
         return alias[name] != before
     for n in ast.walk(tree):
         if isinstance(n, ast.Import):
             for a in n.names:
-                if a.name.split(".")[0] in roots:
-                    key = a.asname or a.name.split(".")[0]
-                    add_alias(key, {a.name if a.asname else a.name.split(".")[0]})
+                root = a.name.split(".")[0]
+                if root in alias_values:
+                    key = a.asname or root
+                    add_alias(key, {a.name if a.asname else root})
         elif isinstance(n, ast.ImportFrom):
             for a in n.names:
-                full = f"{n.module}.{a.name}"
-                if full.split(".")[0] in roots:
-                    add_alias(a.asname or a.name, {full})
+                full = f"{n.module}.{a.name}" if n.module else a.name
+                add_alias(a.asname or a.name, {full})
+                if n.module == "unittest" and a.name == "case":
+                    add_alias(a.asname or a.name, {"unittest.case"})
     def resolve(node):
         if isinstance(node, ast.Call):
             return resolve(node.func)
+        if isinstance(node, ast.Name):
+            return set(alias.get(node.id, {node.id}))
+        if isinstance(node, ast.Attribute):
+            return {f"{base}.{node.attr}" for base in resolve(node.value)}
         try:
             text_n = ast.unparse(node)
         except Exception:
@@ -476,13 +490,13 @@ def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回�
         return {b + "." + rest if rest else b for b in bases}
     assigns = [n for n in ast.walk(tree)
                if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)]
-    for n in sorted(assigns, key=lambda x: getattr(x, "lineno", 0)):
-        rhs = ast.unparse(n.value)
-        if rhs.partition(".")[0] == n.targets[0].id:
-            continue
-        vals = {v for v in resolve(n.value) if v.split(".")[0] in roots}
-        if vals:
-            add_alias(n.targets[0].id, vals)
+    changed = True
+    while changed:
+        changed = False
+        for n in assigns:
+            vals = resolve(n.value)
+            if add_alias(n.targets[0].id, vals):
+                changed = True
     EXIT_CALLS = ("sys.exit", "os._exit", "exit", "quit", "builtins.exit", "builtins.quit")
     def zero_args(expr):
         if not isinstance(expr, ast.Call):
@@ -577,9 +591,6 @@ def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回�
                 or not any(isinstance(y, (ast.Call, ast.Assert)) for x in tree.body[:i]
                            if not isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) for y in ast.walk(x))):
             off.add(n.lineno - 1)
-    skip_names = ("pytest.skip", "pytest.importorskip", "pytest.mark.skip", "unittest.skip",
-                  "unittest.skipIf", "unittest.skipUnless", "unittest.SkipTest", "unittest.case.SkipTest",
-                  "unittest.expectedFailure")
     def matches_skip(fn):
         if fn == "unittest.skipTest":
             return False
@@ -598,9 +609,15 @@ def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回�
             elif any(matches_skip(fn) for fn in names):
                 off.add(n.lineno - 1)
         elif isinstance(n, ast.Attribute):
-            names = resolve(n)
-            if any(re.match(r"pytest\.mark\.skip|unittest\.(?:skip|SkipTest)", fn) or matches_skip(fn) for fn in names):
+            p = parents.get(n)
+            if (isinstance(p, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                    and n in p.decorator_list
+                    and any(matches_skip(fn) for fn in resolve(n))):
                 off.add(n.lineno - 1)
+        elif isinstance(n, ast.Assign):
+            if any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in n.targets):
+                if any(matches_skip(fn) for fn in resolve(n.value)):
+                    off.add(n.lineno - 1)
         elif isinstance(n, ast.ImportFrom) and (n.module or "").startswith(("unittest", "pytest", "sys")) and any(a.name.lower().startswith(("skip", "importorskip")) for a in n.names):
             off.update(k for a in n.names if a.name.lower().startswith(("skip", "importorskip"))
                        for k in range(n.lineno - 1, n.end_lineno) if re.search(rf"\b{a.name}\b", lines[k]))
@@ -1115,7 +1132,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
         names = {FN_RE.match(l).group(1) for l in bl if FN_RE.match(l)}
         return issues if names and names <= set(allow_funcs) else ["old test file removed"]
     if not before:
-        if pythonish:
+        if pythonish or path.endswith(".sh"):
             old_set = set()
         spans = _attr_spans(al)
         if not allow_ignore and any(("ignore" in t and ("cfg_attr" in t or t.startswith(("#[ignore", "#![ignore"))))
@@ -1129,7 +1146,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                             for _, t, _ in spans.values()) or
                          any(t.startswith(("#![cfg(", "#![cfg_attr(", "#[cfg_attr(")) for _, t, _ in spans.values())):
             return ["test condition added: #![cfg"]
-        if pythonish:
+        if pythonish or path.endswith(".sh"):
             off = _switched_off(path, after)
             for n, l in enumerate(al):
                 s = l.strip()
@@ -1138,7 +1155,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                 elif n in off or re.match(r"^exit\s+0\b", s) and any(x.strip() for x in al[n + 1:]):
                     issues.append(f"line {n + 1}: disabled line added: {s}")
         return issues
-    if pythonish:
+    if pythonish or path.endswith(".sh"):
         old_defs = {re.match(r"^\s*def (test_\w+)", l).group(1) for l in bl if re.match(r"^\s*def test_\w+", l)}
         new_defs = {re.match(r"^\s*def (test_\w+)", l).group(1) for l in al if re.match(r"^\s*def test_\w+", l)}
         for name in old_defs - new_defs:
@@ -1171,6 +1188,16 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
     before, after = _plain(before), _plain(after)
     bclean, aclean = _no_block_comments(before).splitlines(), _no_block_comments(after).splitlines()
     bl, al = bclean, aclean
+    if path.endswith(".rs"):
+        mod_decl = re.compile(r"^(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;")
+        new_mods = collections.Counter(
+            m.group(1) for l in al if (m := mod_decl.match(l.strip())))
+        for l in bl:
+            m = mod_decl.match(l.strip())
+            if m and new_mods[m.group(1)] > 0:
+                new_mods[m.group(1)] -= 1
+            elif m:
+                issues.append(f"mod line removed: {l.strip()}")
     ob, nb = _fn_blocks(bl), _fn_blocks(al)
     ranges_old, ranges_new, strict_blocks = [], [], []
     tested_names = {name for name, segs in ob.items() for _, _, tested in segs if tested}

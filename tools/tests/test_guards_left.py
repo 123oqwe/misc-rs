@@ -444,6 +444,48 @@ class GuardsLeftChecks(unittest.TestCase):
             rc, out = run_check(root)
             self.assertNotIn("tests 重名", out)
 
+    def test_485_review_followup_mods_aliases_framework_targets(self):
+        g = mod("check_paths.py")["growth_issues"]
+        sw = mod("check_paths.py")["_switched_off"]
+        M = mod("check_tdd.py")
+        old_rs = "mod chaos;\nmod keep;\n#[test]\nfn t() { assert_eq!(f(), 1); }\n"
+        out = g(old_rs, old_rs.replace("mod chaos;\n", ""), path="crates/a/tests/main.rs")
+        self.assertTrue(any("mod line removed" in x and "chaos" in x for x in out), out)
+        out = g(old_rs, old_rs.replace("mod chaos;", "mod other;"), path="crates/a/tests/main.rs")
+        self.assertTrue(any("mod line removed" in x and "chaos" in x for x in out), out)
+        self.assertEqual(g(old_rs, old_rs.replace("mod chaos;", "mod chaos;\nmod new;"),
+                          path="crates/a/tests/main.rs"), [])
+        inner = "mod a {\n    #[test]\n    fn t() { assert_eq!(f(), 1); }\n}\n"
+        self.assertEqual(g(inner, inner.replace("mod a", "mod m"),
+                           path="crates/a/tests/x.rs"), [])
+        late = ("import sys\ndef finish():\n    end = stop\n    end(0)\n"
+                "stop = sys.exit\nfinish()\ndef test_a():\n    assert True\n")
+        self.assertTrue(sw("tools/tests/test_x.py", late))
+        self.assertFalse(sw("tools/tests/test_x.py",
+                            "import pytest as pt\ndef test_skip_api():\n"
+                            "    assert callable(pt.skip)\n"))
+        self.assertTrue(sw("tools/tests/test_x.py",
+                           "import pytest as pt\nsk = pt.skip\ndef test_b():\n    sk('x')\n"))
+        t0 = time.monotonic()
+        self.assertFalse(sw("tools/tests/test_x.py",
+                            "import unittest.mock as mock\nmock = mock.Mock()\n"
+                            "def test_a():\n    assert True\n"))
+        self.assertLess(time.monotonic() - t0, 2.0)
+        base = ("import unittest\nfrom unittest import mock\nimport pytest\n"
+                "class T(unittest.TestCase):\n    def test_a(self):\n"
+                "        self.assertEqual(1, 1)\n")
+        for add in (
+            "\ndef test_new(x=setattr(unittest.TestCase, '__unittest_skip__', True)):\n    pass\n",
+            "\ndef test_new(self):\n    mock.patch.object(unittest, 'main').start()\n",
+            "\ndef test_new(self):\n    mock.patch.object(pytest, 'main').start()\n",
+            "\ndef test_new(self):\n    mock.patch.multiple(TestCase, __test__=False)\n",
+        ):
+            self.assertTrue(M["_late_py"](base, base + add, set(), False, True), add)
+        ok = (base + "    def test_new(self):\n"
+              "        with mock.patch('os.getcwd'):\n"
+              "            self.assertEqual(1, 1)\n")
+        self.assertEqual(M["_late_py"](base, ok, set(), False, True), [])
+
 
 if __name__ == "__main__":
     unittest.main()

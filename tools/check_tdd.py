@@ -134,6 +134,8 @@ def _bad_py_calls(src, old_test_classes=None):
         return set()
     old_test_classes = _old_test_classes(src) if old_test_classes is None else set(old_test_classes)
     class_names = {n.name for n in ast.walk(tree) if isinstance(n, ast.ClassDef)} | old_test_classes
+    framework_targets = {"unittest", "TestCase", "pytest"}
+    dunder = re.compile(r"^__[A-Za-z0-9_]+__$")
     def is_hook(name):
         return name.startswith("test_") or bool(HOOK.match(name))
     def dangerous(node):
@@ -146,6 +148,23 @@ def _bad_py_calls(src, old_test_classes=None):
             if "patch" in parts and parts[-1] in ("patch", "object", "multiple", "dict"):
                 return True
         return False
+    def dangerous_targets(x):
+        parts = _py_call_name(x.func).split(".")
+        last = parts[-1]
+        if last in ("setattr", "delattr"):
+            values = x.args[:1] + [kw.value for kw in x.keywords if kw.arg in ("object", "obj", "target")]
+        elif "patch" in parts and last in ("patch", "object", "multiple", "dict"):
+            values = x.args[:1] + [kw.value for kw in x.keywords if kw.arg in ("target", "object", "obj")]
+        else:
+            values = []
+        return values
+    def framework_target(expr):
+        if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+            parts = expr.value.split(".")
+        else:
+            name = _py_call_name(expr)
+            parts = name.split(".") if name else []
+        return any(part in framework_targets for part in parts)
     def suspicious(node):
         for x in ast.walk(node):
             if isinstance(x, ast.Name):
@@ -165,16 +184,20 @@ def _bad_py_calls(src, old_test_classes=None):
                 val = x.value
                 if is_hook(val) or is_hook(val.rsplit(".", 1)[-1]):
                     return True
+                if dunder.match(val) or dunder.match(val.rsplit(".", 1)[-1]):
+                    return True
                 if any(part in class_names for part in val.split(".")):
                     return True
             elif isinstance(x, ast.keyword) and x.arg:
-                if is_hook(x.arg) or x.arg.rsplit(".", 1)[-1] in class_names:
+                if is_hook(x.arg) or dunder.match(x.arg) or x.arg.rsplit(".", 1)[-1] in class_names:
                     return True
             elif isinstance(x, ast.Call):
                 full = _py_call_name(x.func)
                 if full.split(".")[-1] in ("type", "globals", "vars"):
                     return True
                 if full == "sys.modules":
+                    return True
+                if any(framework_target(t) for t in dangerous_targets(x)):
                     return True
         return False
     def bad_node(node):
