@@ -276,6 +276,19 @@ class ReviewBotsChecks(unittest.TestCase):
             "user": {"login": "123oqwe", "type": "User"},
             "body": f"cr-comment:v1:{first} 不改：测试要守着这条",
         }
+        two_done = {
+            "id": 113,
+            "user": {"login": "123oqwe", "type": "User"},
+            "body": f"cr-comment:v1:{second} fixed",
+        }
+        ok, messages = evaluate(
+            check_runs=[cb_check()],
+            issue_comments=[cb_summary(), bot_note, two_done],
+            reviews=[review],
+        )
+        self.assertFalse(ok)
+        self.assertTrue(any(first in m for m in messages), messages)
+        self.assertFalse(any(second in m for m in messages), messages)
         ok, messages = evaluate(
             check_runs=[cb_check()],
             issue_comments=[cb_summary(), no_result, bot_note, one_done],
@@ -283,11 +296,6 @@ class ReviewBotsChecks(unittest.TestCase):
         )
         self.assertFalse(ok)
         self.assertTrue(any(second in m for m in messages), messages)
-        two_done = {
-            "id": 113,
-            "user": {"login": "123oqwe", "type": "User"},
-            "body": f"cr-comment:v1:{second} fixed",
-        }
         ok, messages = evaluate(
             check_runs=[cb_check()],
             issue_comments=[cb_summary(), one_done, two_done],
@@ -337,6 +345,20 @@ class ReviewBotsChecks(unittest.TestCase):
             reviews=[review],
         )
         self.assertTrue(ok, messages)
+
+    def test_cubic_head_root_without_review_blocks_coderabbit_pass(self):
+        root = cubic_inline(710, path="tools/outer.py", line=12)
+        for reviews in ([], [cubic_review("Review started; 3 issues found later")]):
+            with self.subTest(reviews=reviews):
+                ok, messages = evaluate(
+                    check_runs=[cb_check()],
+                    issue_comments=[cb_summary()],
+                    reviews=reviews,
+                    inline=[root],
+                )
+                self.assertFalse(ok)
+                self.assertTrue(any("Cubic" in m and "tools/outer.py:12" in m for m in messages),
+                                messages)
 
     def test_failed_coderabbit_check_does_not_erase_head_findings(self):
         cubic = cubic_review("**No issues found** across 1 file")
