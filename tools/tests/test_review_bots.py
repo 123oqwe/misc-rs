@@ -745,5 +745,21 @@ class CodexReviewChecks(unittest.TestCase):
         self.assertTrue(ok, messages)
 
 
+class ReviewDocsChecks(unittest.TestCase):
+    def test_runbook_setup_installs_coderabbit_and_codex(self):
+        text = (ROOT / "docs/05-runbook.md").read_text(encoding="utf-8")
+        row = next(line for line in text.splitlines() if line.startswith("| 11 |"))
+        self.assertIn("CodeRabbit", row)
+        self.assertIn("Codex", row)
+        self.assertNotIn("cubic-dev-ai", row)
+        self.assertNotIn("@cubic", row)
+
+    def test_runbook_ask_prereqs_and_rerun_codex_review(self):
+        text = (ROOT / "docs/05-runbook.md").read_text(encoding="utf-8")
+        self.assertIn("12 项非 review checks 和 `bot-review` 都绿", text)
+        self.assertIn("重跑 `codex-review` 作业", text)
+        self.assertNotIn("检查全绿、CodeRabbit 审完这一版、它的意见都处理完，才跑", text)
+
+
 if __name__ == "__main__":
     unittest.main()
