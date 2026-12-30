@@ -1,7 +1,7 @@
 # 16 CI 和门槛
 
 结论：
-- CI 只有一个工作流 `.github/workflows/ci.yml`，在 `pull_request` 和 `push` 到 `main` 时跑 16 个作业，其中 14 个是原有必过检查的名字（{#ci}）。另一个 `changes` 作业不是必过检查，它判断这个 PR 要不要跑 macOS、Windows；新增的 `mutants` 作业只在 PR 上跑，核独立复核材料与改动行变异。
+- CI 只有一个工作流 `.github/workflows/ci.yml`，在 `pull_request` 和 `push` 到 `main` 时跑 15 个作业，其中 13 个是原有必过检查的名字（{#ci}）。另一个 `changes` 作业不是必过检查，它判断这个 PR 要不要跑 macOS、Windows；新增的 `mutants` 作业只在 PR 上跑，核独立复核材料与改动行变异。
 - 另有只手动手触发的工作流 `.github/workflows/manual.yml`（`workflow_dispatch`，不是必过检查）：`provider-live` 跑门槛 G1 的真机对照（用运行者自己的 `ANTHROPIC_API_KEY`、`DEEPSEEK_API_KEY`），`rails-g1` 跑 `sh tools/check_rails.sh --gate g1`，`compat-gen` 用 v0.1.0 发布包里的程序生成五个兼容样本（artifact `compat-v0.1.0`），`perf-full` 跑 full 档性能报告（{#perf}），`evals-scenarios` 用真模型跑一遍 12 道 `scenarios` 题，成绩表写进该次运行的 Summary，结果 JSONL 和失败时留下的 openagent 目录作为 artifact 上传；见 {#ci-nightly} 后的手动工作流说明。
 - 只要跑一次的检查（格式、clippy、cargo-deny、栏杆、文档、任务卡、参考模型、断网）只在 Linux 上跑；全套测试在 `push` 到 `main` 时 Linux、macOS、Windows 三个系统都跑，PR 上默认只跑 Linux，`changes` 作业说 `os=true`（改到它列出的跨平台路径，或者 PR 带 `os-matrix` 标签）时才跑 macOS、Windows。
 - `ci.yml` 在 P0-G01 定下原有 13 项与 `changes`，P1-X45 只换执行机的 `runs-on` 并新增 `mutants`。要用到后面的骨架 PR 才有的文件的步骤，用“那个文件存在才跑”挡住（{#ci-start}）。
@@ -11,7 +11,7 @@
 ## 1 CI 的作业 {#ci}
 
 - 触发：`pull_request`（每个 PR 每次推送）和 `push` 到 `main`（每次合并之后）。没有定时，不用 merge queue。跑道乐观合并（`docs/05-runbook.md` 第 5 节）：PR 的 CI 全绿就合，不在最新的 main 上再跑一遍；`push` 到 `main` 的那遍是兜底，红了跑道停下等它修好（第 1 步不开工，第 7、9 步等）。`push` 的那遍三个系统照样全跑（只指 `push` 到 `main`；PR 上默认只跑 Linux，见下表 `changes` 一行）；`concurrency` 让 main 上同一时刻最多一遍在跑、一遍在等，连着合几个只测最新的那个。
-- 必过检查：下表“什么时候跑”一栏写“每个 PR 都跑”的全部作业名，逐字抄进仓库设置（`docs/05-runbook.md` 1.1 第 4 项）。一共 14 个：`fmt`、`clippy`、`deny`、`rails`、`docs`、`plan`、`task-branch`、`model`、`offline`、`test ubuntu-24.04`、`test macos-15`、`test windows-2025`、`bot-review`、`codex-review`。每晚和定时跑的（{#ci-nightly}）不算。`changes` 不是必过检查（下表的“什么时候跑”不写“每个 PR 都跑”），必过检查仍是 14 项。Cubic 自己的检查项 `cubic · AI code reviewer` 不设必过；必过的是 `bot-review`（作业键仍是 `cubic-review` 不改，避免分支保护、gate.py 和老测试按旧键认）。`bot-review` 的审查机器人放一张表，一家一行：显示名、登录名、应用名、怎么算审过这一版；CodeRabbit 判法：`commits/<head>/check-runs` 里 `app.slug == "coderabbitai"` 最大编号的 `completed`/`success`/`output.title == "Finished"`，且 `issues/<PR>/comments` 里 `coderabbitai[bot]` 总结的 `final_review_risk_coverage` 里 `coveredCommitId == head`、`kind == "reviewed"`，review 正文 `cr-comment:v1:<24 位>` 只要不在行内评论里就要有非机器人 PR 留言写着编号和结果。表里登记两家：CodeRabbit（`required` 为真，必须审过这一版）、Cursor Bugbot（应用 `cursor`、名字正好 `Cursor Bugbot` 的检查 `completed`、结论 `success` 或 `neutral`、标题正好 `Bugbot Review`；`Error` 或别的名字不算；可有可无，审了不算数、没审不拦）。Cubic 已关掉，不再算审过；它和 Codex 以前提的行内意见仍按“所有机器人行内意见都要回”处理。Cursor Bugbot 检查结论 `neutral` 时，整个 PR 上至少要有它一条写在代码旁边的根评论，否则红（话里写“它说有意见，还没看到”；只看有没有，不数条数）。表外机器人不算审过；它写审查正文或 PR 留言时打印“某某还没登记，它写在总评里的意见要人看”，不拦。CodeRabbit 必须审过这一版，且这个 PR 上所有机器人（`user.type == "Bot"`，不管在不在表里）写在代码旁边的根评论都要有非机器人线内回复，才过；失败话第一行按实际写 `CodeRabbit 审过` 或 `CodeRabbit 没审`，再写哪几条没处理；CodeRabbit 说额度用完了单独写“CodeRabbit 额度用完了，要 owner 定”。CodeRabbit 自己的检查标题不是 Finished 时它那条路不算过，但同一版上已经提出、还没回复的意见仍算该版未处理意见。`codex-review` 单独查 Codex：它留言里 `codex-review-state:v1` 标记的 `code_review.commit_sha == head` 且 `status == completed`（只认 `chatgpt-codex-connector[bot]` 且 `type == "Bot"`），它在这个 PR 代码旁边提的每一条（不只这一版）都有非机器人回复，才过；它说有意见却整个 PR 一条它的行内根评论都没有也要红；失败话写清没请、在跑、没跑成、额度用完（要 owner 定）或哪几条没回；`check/` 分支不许合和 97 个路径免审同 `bot-review`。触发：Cubic 关掉；CodeRabbit 推上去自动审，Codex 等别的检查全绿后由 `oa.py ask` 叫（见 runbook 1.1.2）；完成后只重跑对应 job。分支保护不勾“合并前分支必须是最新的”，不开 merge queue（乐观合并，`docs/05-runbook.md` 1.1 第 5、7、9 项）。私有的 Free 套餐没有分支保护，必过检查拦不住合并，不支持。
+- 必过检查：下表“什么时候跑”一栏写“每个 PR 都跑”的全部作业名，逐字抄进仓库设置（`docs/05-runbook.md` 1.1 第 4 项）。一共 13 个：`fmt`、`clippy`、`deny`、`rails`、`docs`、`plan`、`task-branch`、`model`、`offline`、`test ubuntu-24.04`、`test macos-15`、`test windows-2025`、`bot-review`。每晚和定时跑的（{#ci-nightly}）不算。`changes` 不是必过检查（下表的“什么时候跑”不写“每个 PR 都跑”），必过检查仍是 13 项。Cubic 自己的检查项 `cubic · AI code reviewer` 不设必过；必过的是 `bot-review`（作业键仍是 `cubic-review` 不改，避免分支保护、gate.py 和老测试按旧键认）。`bot-review` 的审查机器人放一张表，一家一行：显示名、登录名、应用名、怎么算审过这一版；CodeRabbit 判法：`commits/<head>/check-runs` 里 `app.slug == "coderabbitai"` 最大编号的 `completed`/`success`/`output.title == "Finished"`，且 `issues/<PR>/comments` 里 `coderabbitai[bot]` 总结的 `final_review_risk_coverage` 里 `coveredCommitId == head`、`kind == "reviewed"`，review 正文 `cr-comment:v1:<24 位>` 只要不在行内评论里就要有非机器人 PR 留言写着编号和结果。表里登记三家：CodeRabbit、Codex 都必须审过这一版，Cursor Bugbot 可有可无（应用 `cursor`、名字正好 `Cursor Bugbot` 的检查 `completed`、结论 `success` 或 `neutral`、标题正好 `Bugbot Review`；`Error` 或别的名字不算；审了不算数、没审不拦）。Cubic 已关掉，不再算审过；它以前提的行内意见仍按“所有机器人行内意见都要回”处理。Codex 判法：`issues/<PR>/comments` 里 `chatgpt-codex-connector[bot]` 且 `type == "Bot"` 留言里的 `codex-review-state:v1` 标记，`code_review.commit_sha == head` 且 `status == completed`；先看这一版状态，`completed` 就不管以前的额度留言；没审完这一版且 Codex 最新留言是额度用完才报“Codex 额度用完了，要 owner 定”；审的是旧版、在跑、没跑成都算没审。Codex 说 `has_any_findings=true` 或 Cursor Bugbot 检查结论 `neutral` 时，整个 PR 上至少要有它一条写在代码旁边的根评论，否则红（话里写“它说有意见，还没看到”；只看有没有，不数条数）。表外机器人不算审过；它写审查正文或 PR 留言时打印“某某还没登记，它写在总评里的意见要人看”，不拦。CodeRabbit 和 Codex 都审过这一版，且这个 PR 上所有机器人（`user.type == "Bot"`，不管在不在表里）写在代码旁边的根评论都要有非机器人线内回复，才过；失败话第一行按实际写 `CodeRabbit 审过；Codex 没请`（或 Codex 审过、在跑、没跑成、没审等），再写哪几条没处理；哪家说额度用完了单独写“某某额度用完了，要 owner 定”。CodeRabbit 自己的检查标题不是 Finished 时它那条路不算过，但同一版上已经提出、还没回复的意见仍算该版未处理意见。触发：Cubic 关掉；CodeRabbit 推上去自动审，Codex 等 12 项非 review checks 全绿、CodeRabbit 审完且意见处理完由 `oa.py ask` 叫（见 runbook 1.1.2），完成后只重跑本 job。分支保护不勾“合并前分支必须是最新的”，不开 merge queue（乐观合并，`docs/05-runbook.md` 1.1 第 5、7、9 项）。私有的 Free 套餐没有分支保护，必过检查拦不住合并，不支持。
 - 跳过的作业、跳过的步骤，GitHub 都算通过：作业整个跳过时状态记成 Success，不挡合并（GitHub 文档 “Using conditions to control job execution”，2026-12-10 查的）。
 - 每个作业的步骤都用 bash（Windows 上是 Git Bash），部署冒烟里 Windows 专用的步骤用 `pwsh`。
 - 工具链：每个跑 cargo 的作业（fmt、clippy、deny、rails、offline 和三个系统的 test；docs、plan、task-branch、model 不用 Rust 工具链）先读 `rust-toolchain.toml` 的 `channel`，`rustup toolchain install "$channel" --profile minimal`（fmt 加 `--component rustfmt`，clippy 加 `--component clippy`）。只在这一个版本上编：根 `Cargo.toml` 的 `rust-version` 是 `1.100`，只承诺仓库钉的 1.100.1，CI 不另在更老的版本上编。理由：原来的 1.95 来由只是本机原来的 rustc 是 1.95，没有任何使用方要它；没人要的兼容承诺会一直卡住内核和运行时能用的写法，还多一个执行模型要过的作业。
@@ -33,11 +33,10 @@
 | `test ubuntu-24.04` | 每个 PR 都跑 | `ubuntu-24.04` | 见下面“`test` 作业的步骤” | 见下面 |
 | `test macos-15` | `push` 到 `main` 时跑；PR 上改到 `changes` 列出的路径、或者带 `os-matrix` 标签时跑，否则跳过（跳过算通过）。花费见 {#ci-cost} | `macos-15` | 见下面“`test` 作业的步骤” | 见下面 |
 | `test windows-2025` | `push` 到 `main` 时跑；PR 上改到 `changes` 列出的路径、或者带 `os-matrix` 标签时跑，否则跳过（跳过算通过） | `windows-2025` | 见下面“`test` 作业的步骤” | 见下面 |
-| `bot-review`（键 `cubic-review`） | 每个 PR 都跑（`push` 到 `main` 时整个作业跳过，算通过）；PR push 后短暂等待，CodeRabbit 自动审（runbook 1.1.2），完成后只重跑本作业 | `ubuntu-24.04` | 内联脚本：BOTS 表两行（CodeRabbit 必须、Cursor Bugbot 可有可无）：CodeRabbit 路找 `commits/<head>/check-runs` 里 `app.slug == "coderabbitai"` 最大编号的 `completed`/`success`/`output.title == "Finished"`，以及 `issues/<PR>/comments` 里 `coderabbitai[bot]` 总结的 `final_review_risk_coverage`（`coveredCommitId == head`、`kind == "reviewed"`），这个 PR 每条 CodeRabbit 行内根评论要有非机器人线内回复，review 正文 `cr-comment:v1:<24 位>` 中不在行内评论里的每条要有非机器人 PR 留言写着编号和结果；Cursor Bugbot 认应用 `cursor`、名字正好 `Cursor Bugbot` 的检查 `completed`、结论 `success`/`neutral`、标题正好 `Bugbot Review`；Cursor Bugbot 结论 `neutral` 时整个 PR 上一条它的行内根评论都没有也要红（只看有没有，不数条数）；Cubic 已关掉、不算审过，它和 Codex 以前的行内根评论仍要非机器人回复；表外机器人不算审过，它写审查正文/PR 留言只打印“还没登记”不拦；CodeRabbit 必须审过这一版，这个 PR 上所有机器人（`user.type == "Bot"`，不管在不在表里）的行内根评论都要有非机器人线内回复；无审查最多等 45 秒；失败时头一行写 `CodeRabbit 审过` 或 `CodeRabbit 没审` 再写没处理和原因，CodeRabbit 额度用完写“CodeRabbit 额度用完了，要 owner 定” | CodeRabbit 没审这一版、或任一家还有未处理的行内/正文意见；CodeRabbit 没审、头不对、kind 不是 reviewed、检查标题不是 Finished、正文外意见没留言、表外机器人行内意见没人回也要红。合并被这一项拦住；12 项非 review checks 全绿后叫 Codex（`oa.py ask`），对最后 head 重跑本作业 |
-| `codex-review` | 每个 PR 都跑（`push` 到 `main` 时整个作业跳过，算通过）；PR push 后立跑，等 Codex 审完重跑本作业 | `ubuntu-24.04` | 内联脚本：只读，不执行 PR 代码；`check/` 分支不许合、97 个路径免审同 `bot-review`；查 `issues/<PR>/comments` 里 `chatgpt-codex-connector[bot]` 且 `type == "Bot"` 的 `codex-review-state:v1` 标记，`code_review.commit_sha == head` 且 `status == completed`；这个 PR 上 Codex 的每条行内根评论（不只这一版）都要有不是机器人的人回；它说 `has_any_findings=true` 却整个 PR 没有它的行内根评论也要红；失败话写清没请、在跑、没跑成、额度用完（要 owner 定）或哪几条没回 | Codex 没审这一版（没请/在跑/没跑成/额度用完/审的是旧版/别人冒充）、Codex 行内意见没回（只有机器人回不算）、有意见却看不到；合并被这一项拦住；12 项非 review checks 全绿后叫 Codex（`oa.py ask`），对最后 head 重跑本作业 |
+| `bot-review`（键 `cubic-review`） | 每个 PR 都跑（`push` 到 `main` 时整个作业跳过，算通过）；PR push 后短暂等待，CodeRabbit 自动审（runbook 1.1.2），完成后只重跑本作业 | `ubuntu-24.04` | 内联脚本：BOTS 表三行（CodeRabbit、Codex 必须、Cursor Bugbot 可有可无）：CodeRabbit 路找 `commits/<head>/check-runs` 里 `app.slug == "coderabbitai"` 最大编号的 `completed`/`success`/`output.title == "Finished"`，以及 `issues/<PR>/comments` 里 `coderabbitai[bot]` 总结的 `final_review_risk_coverage`（`coveredCommitId == head`、`kind == "reviewed"`），这个 PR 每条 CodeRabbit 行内根评论要有非机器人线内回复，review 正文 `cr-comment:v1:<24 位>` 中不在行内评论里的每条要有非机器人 PR 留言写着编号和结果；Codex 路查 `issues/<PR>/comments` 里 `chatgpt-codex-connector[bot]` 且 `type == "Bot"` 的 `codex-review-state:v1` 标记（`code_review.commit_sha == head` 且 `status == completed`；这一版 completed 就不管旧额度留言，没审完且最新留言是额度用完才报；旧版/在跑/没跑成算没审）；Cursor Bugbot 认应用 `cursor`、名字正好 `Cursor Bugbot` 的检查 `completed`、结论 `success`/`neutral`、标题正好 `Bugbot Review`；Codex 说 `has_any_findings=true` 或 Cursor Bugbot 结论 `neutral` 时整个 PR 上一条它的行内根评论都没有也要红（只看有没有，不数条数）；Cubic 已关掉、不算审过，它以前的根评论仍要非机器人回复；表外机器人不算审过，它写审查正文/PR 留言只打印“还没登记”不拦；CodeRabbit 和 Codex 都审过这一版，这个 PR 上所有机器人（`user.type == "Bot"`，不管在不在表里）的行内根评论都要有非机器人线内回复；无审查最多等 45 秒；失败时头一行写 `CodeRabbit 审过；Codex 没请`（或实际状态）再写没处理和原因，哪家额度用完写“某某额度用完了，要 owner 定” | CodeRabbit 或 Codex 没审这一版、或任一家还有未处理的行内/正文意见；CodeRabbit 没审、头不对、kind 不是 reviewed、检查标题不是 Finished、正文外意见没留言、表外机器人行内意见没人回也要红。合并被这一项拦住；12 项非 review checks 全绿、CodeRabbit 意见处理完后叫 Codex（`oa.py ask`），对最后 head 重跑本作业 |
 | `mutants` | 每个带卡的 PR 都跑（`push` 到 `main` 时跳过）；纯测试首轮跳过，纯补测卡照跑，换头重跑 | `mutants` 执行机，未设变量用 `ubuntu-24.04`；自建只接 `oa-linux-mutants` 的 big3、big4 | 跑 `python3 -I tools/break.py run`：从固定 `check/<卡号>` 读 `check.json`，核两处以上不同产品补丁、单独 reject、首绿保护用例、PR 挑战与关键卡全量差异变异，隔离回放并核原始断言与退出码；关键卡的 `unviable` 名单与编译错误原因、`zero_enumeration` 记录都按包分开写全 | 复核材料缺项、旧头、补丁打不上、点名断言没红、还原不绿、存活变异或管道掩盖退出码 |
 
-执行机：`fmt`、`deny`、`rails`、`docs`、`plan`、`task-branch`、`model`、`changes`、`bot-review`（键 `cubic-review`）、`codex-review` 用 `LINUX_SMALL_RUNNER`；`test ubuntu-24.04`、`offline`、`clippy` 用 `LINUX_RUNNER`；`mutants` 用 `MUTANTS_RUNNER`；`test macos-15` 用 `MAC_RUNNER`；`test windows-2025` 固定 `windows-2025`。变量为空时回退到原来的托管标签，自建忙时不切托管。自建位每 120 秒查在线标签，连续 600 秒无在线才删对应变量；查询失败不推断掉线。变量被删后，旧标签上还在排队的运行取消一次并在同头用回退标签重跑一次，核新运行归属。
+执行机：`fmt`、`deny`、`rails`、`docs`、`plan`、`task-branch`、`model`、`changes`、`bot-review`（键 `cubic-review`）用 `LINUX_SMALL_RUNNER`；`test ubuntu-24.04`、`offline`、`clippy` 用 `LINUX_RUNNER`；`mutants` 用 `MUTANTS_RUNNER`；`test macos-15` 用 `MAC_RUNNER`；`test windows-2025` 固定 `windows-2025`。变量为空时回退到原来的托管标签，自建忙时不切托管。自建位每 120 秒查在线标签，连续 600 秒无在线才删对应变量；查询失败不推断掉线。变量被删后，旧标签上还在排队的运行取消一次并在同头用回退标签重跑一次，核新运行归属。
 
 `test` 作业的步骤（三个系统共用 `ci.yml` 里的 YAML 锚点 `test_steps`，按顺序；`cargo nextest` 按系统分成两步，`check_required_tests.py` 只在 Linux 上跑）：
 
@@ -291,8 +290,8 @@ P0-G01 合并后，四个包只有占位（`lib.rs` 是一行 `//! 占位：真�
 # 没有在 CI 上实跑过。
 #
 # 作业名就是必过检查的名字：fmt、clippy、deny、rails、docs、plan、task-branch、model、offline、
-# test ubuntu-24.04、test macos-15、test windows-2025、cubic-review、codex-review。改名要同时改 16-ci-and-gates.md#ci 的表、
-# docs/05-runbook.md 1.1 第 4 项和仓库设置里的必过检查。changes 不是必过检查，必过检查仍是上面 14 项。
+# test ubuntu-24.04、test macos-15、test windows-2025、cubic-review。改名要同时改 16-ci-and-gates.md#ci 的表、
+# docs/05-runbook.md 1.1 第 4 项和仓库设置里的必过检查。changes 不是必过检查，必过检查仍是上面 13 项。
 #
 # 规矩：
 #   - 不许设 RUSTFLAGS 环境变量：它会盖掉 .cargo/config.toml（Windows 的静态 C 运行库在那里）。
@@ -1117,7 +1116,7 @@ jobs:
   # 作业键保留 cubic-review 不改：分支保护、tools/gate.py 和老测试按这个键认；PR 上显示名是 bot-review。
   cubic-review:
     name: bot-review
-    # 除规划第 3 份（下面核它的 97 个路径）外，CodeRabbit 必须审过这一版（Codex 移到单独的 codex-review 作业；Cursor Bugbot 可有可无；Cubic 已关掉，它以前提的行内意见仍要有人回）；
+    # 除规划第 3 份（下面核它的 97 个路径）外，CodeRabbit 和 Codex 两家都必须审过这一版（Cursor Bugbot 可有可无；Cubic 已关掉，它以前提的行内意见仍要有人回）；
     # 表里没有的机器人不算审过，它写审查正文/PR 留言只打印“还没登记”不拦；
     # 这个 PR 上所有机器人（user.type == Bot，不管在不在表里）的行内意见都要有非机器人回复，
     # CodeRabbit 只在正文的 cr-comment 也要有非机器人 PR 留言处理结果。加一家见 docs/05-runbook.md。
@@ -1224,6 +1223,7 @@ jobs:
 
           BOTS = [
               {"name": "CodeRabbit", "login": "coderabbitai[bot]", "app": "coderabbitai", "mode": "coderabbit", "required": True},
+              {"name": "Codex", "login": "chatgpt-codex-connector[bot]", "app": "", "mode": "codex", "required": True},
               {"name": "Cursor Bugbot", "login": "cursor[bot]", "app": "cursor", "mode": "cursor", "required": False},
           ]
 
@@ -1324,6 +1324,28 @@ jobs:
               return any(is_bot(c.get("user"), row) and c.get("in_reply_to_id") is None
                          for c in inline)
 
+          def codex_state(row, comments):
+              state, old, last_quota = None, False, False
+              for c in comments:
+                  if not is_bot(c.get("user"), row):
+                      continue
+                  body = c.get("body") or ""
+                  last_quota = "codex usage limit" in body.lower()
+                  if last_quota:
+                      continue
+                  for m in re.finditer(r"<!--\s*codex-review-state:v1\s+(\{.*?\})\s*-->", body, re.S):
+                      try:
+                          data = json.loads(m.group(1))
+                      except ValueError:
+                          continue
+                      review = data.get("code_review") or {}
+                      sha = review.get("commit_sha")
+                      if sha == head:
+                          state = review
+                      elif sha:
+                          old = True
+              return state, last_quota, old
+
           def code_quota(row):
               cbs = check_runs_for(row)
               if not cbs:
@@ -1376,6 +1398,7 @@ jobs:
               inline = api(f"pulls/{pr}/comments?per_page=100")
               comments = api(f"issues/{pr}/comments?per_page=100")
               reviewed = {}
+              labels = {}
               details = []
               errors = []
               quota = []
@@ -1385,23 +1408,51 @@ jobs:
                       check_err = code_check_error(row)
                       summary_err = code_summary_error(row, comments)
                       reviewed[row["name"]] = not check_err and not summary_err
+                      labels[row["name"]] = "审过" if reviewed[row["name"]] else "没审"
                       if check_err:
                           details.append(check_err)
                       if summary_err:
                           details.append(summary_err)
                       if code_quota(row):
                           quota.append(f"{row.get('name')} 额度用完了，要 owner 定")
+                  elif mode == "codex":
+                      cx, last_quota, old = codex_state(row, comments)
+                      cx_status = (cx or {}).get("status")
+                      if cx is not None and cx_status == "completed":
+                          reviewed[row["name"]] = True
+                          labels[row["name"]] = "审过"
+                          if cx.get("has_any_findings") is True and not has_bot_inline(row, inline):
+                              errors.append(f"{row['name']} 它说有意见，还没看到（整个 PR 上一条它写在代码旁边的意见都没有）")
+                      else:
+                          reviewed[row["name"]] = False
+                          if last_quota:
+                              labels[row["name"]] = "没审"
+                              quota.append(f"{row.get('name')} 额度用完了，要 owner 定")
+                          elif cx is not None and cx_status in ("running", "in_progress"):
+                              labels[row["name"]] = "在跑"
+                              details.append(f"{row.get('name')} 还在跑这一版")
+                          elif cx is not None:
+                              labels[row["name"]] = "没跑成"
+                              details.append(f"{row.get('name')} 没跑成")
+                          elif old:
+                              labels[row["name"]] = "没请"
+                              details.append(f"{row.get('name')} 没请这一版（它审的是旧版）")
+                          else:
+                              labels[row["name"]] = "没请"
+                              details.append(f"{row.get('name')} 没请")
                   elif mode == "cursor":
                       cur_ok, latest = cursor_review(row)
                       reviewed[row["name"]] = cur_ok
+                      labels[row["name"]] = "审过" if cur_ok else "没审"
                       if not cur_ok:
                           details.append(f"{row.get('name')} 没有这一版 completed、标题 Bugbot Review 的成功/neutral 检查")
                       elif latest.get("conclusion") == "neutral" and not has_bot_inline(row, inline):
                           errors.append(f"{row.get('name')} 它说有意见，还没看到（整个 PR 上一条它写在代码旁边的意见都没有）")
                   else:
+                      labels[row["name"]] = "没审"
                       details.append(f"{row.get('name')} 判法未登记")
               for label, locs in sorted(untriaged_bot_inline(rows).items()):
-                  errors.append(f"{label} 行内意见没有别人回复：" + ", ".join(locs))
+                  errors.append(f"{label} 行内意见没有别人回复（没回）：" + ", ".join(locs))
               for row in rows:
                   if (row.get("mode") or "default") == "coderabbit":
                       missing_outside = code_outside(comments, inline, row)
@@ -1412,7 +1463,7 @@ jobs:
                           errors.append(f"{row['name']} 只在正文的意见没有留言处理：" + names)
               notices = unknown_notices(rows, comments)
               required = [row for row in rows if row.get("required")]
-              status = "；".join(f"{row['name']} {'审过' if reviewed[row['name']] else '没审'}" for row in required)
+              status = "；".join(f"{row['name']} {labels.get(row['name'], '没审')}" for row in required)
               if not all(reviewed[row["name"]] for row in required) or errors:
                   return False, [status] + errors + quota + details + notices
               return True, notices
@@ -1432,163 +1483,6 @@ jobs:
                   print("::error::" + message)
           else:
               print(f"::error::这一版（{head}）还没有可通过的审查。")
-          sys.exit(1)
-          PY
-
-
-  codex-review:
-    # 键和显示名都叫 codex-review：Codex 审完这一版，且它在这个 PR 的每条行内意见都有不是机器人的人回，才过。
-    # check/ 分支不许合；规划第 3 份的 97 个路径免审，和 bot-review 一样。
-    if: github.event_name == 'pull_request'
-    runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-      issues: read
-    steps:
-      # 只读完整历史，不执行 PR 代码。
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        id: history
-        continue-on-error: true
-        timeout-minutes: 2
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: require Codex review and triaged findings
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          DIFF_READY: ${{ steps.history.outcome }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
-          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
-        run: |
-          python3 -I - <<'PY'
-          import hashlib, json, os, re, subprocess, sys
-
-          repo, pr, head = os.environ["REPO"], os.environ["PR"], os.environ["HEAD_SHA"]
-
-          if os.environ.get("HEAD_BRANCH", "").startswith("check/"):
-              sys.exit("check/ 只存复核材料，不可合入。")
-
-          def additions_only():
-              # 只免规划第 3 份：全部差异正好是登记的那 97 个路径，都是新增的普通文件。合过一次就再也用不上。
-              base = os.environ["BASE_SHA"]
-              count = int(os.environ["CHANGED_FILES"])
-              if os.environ["DIFF_READY"] != "success" or count != 97:
-                  return False
-              if not all(re.fullmatch("[a-f0-9]{40}", s) for s in (base, head)):
-                  return False
-              def git(*args):
-                  return subprocess.check_output(["git", *args], timeout=20)
-              if git("rev-parse", "--is-shallow-repository").strip() != b"false":
-                  return False
-              common = git("merge-base", "--all", base, head).splitlines()
-              if len(common) != 1:
-                  return False
-              raw = git("diff", "--raw", "-z", "--no-ext-diff", "--no-textconv",
-                        "-C100%", "--find-copies-harder", common[0].decode("ascii"), head, "--")
-              fields = raw.split(b"\0")
-              if fields.pop() or len(fields) != 2 * count or len(set(fields[1::2])) != count:
-                  return False
-              if not all(meta.startswith(b":000000 100644 ") and meta.endswith(b" A") for meta in fields[::2]):
-                  return False
-              names = b"\n".join(sorted(fields[1::2]))
-              return hashlib.sha256(names).hexdigest() == "758418521ad9b40f96163b336c7ce6227474e17d6c5adeba679b832d702cc4ee"
-
-          try:
-              if additions_only():
-                  print("全部差异正好是规划第 3 份登记的 97 个新文件，免审。")
-                  sys.exit(0)
-          except (KeyError, ValueError, OSError, subprocess.SubprocessError):
-              print("无法完整验证新增文件，继续要求审查。")
-
-          def api(path):
-              r = subprocess.run(["gh", "api", "--paginate", "--slurp", f"repos/{repo}/{path}"], capture_output=True, text=True)
-              if r.returncode != 0:
-                  print(r.stderr, file=sys.stderr)
-                  sys.exit(1)
-              pages = json.loads(r.stdout) if r.stdout.strip() else []
-              out = []
-              for page in pages:
-                  out.extend(page if isinstance(page, list) else [page])
-              return out
-
-          CODEX = "chatgpt-codex-connector[bot]"
-
-          def is_codex(user):
-              u = user or {}
-              return u.get("login") == CODEX and u.get("type") == "Bot"
-
-          def not_bot(comment):
-              u = comment.get("user") or {}
-              return u.get("type") != "Bot" and u.get("login") not in (CODEX, "chatgpt-codex-connector")
-
-          def codex_state(comments):
-              state, old, last_quota = None, False, False
-              for c in comments:
-                  if not is_codex(c.get("user")):
-                      continue
-                  body = c.get("body") or ""
-                  last_quota = "codex usage limit" in body.lower()
-                  if last_quota:
-                      continue
-                  for m in re.finditer(r"<!--\s*codex-review-state:v1\s+(\{.*?\})\s*-->", body, re.S):
-                      try:
-                          data = json.loads(m.group(1))
-                      except ValueError:
-                          continue
-                      review = data.get("code_review") or {}
-                      sha = review.get("commit_sha")
-                      if sha == head:
-                          state = review
-                      elif sha:
-                          old = True
-              return state, last_quota, old
-
-          def evaluate():
-              comments = api(f"issues/{pr}/comments?per_page=100")
-              inline = api(f"pulls/{pr}/comments?per_page=100")
-              state, last_quota, old = codex_state(comments)
-              status = (state or {}).get("status")
-              if state is not None and status == "completed":
-                  first = "Codex 审过"
-                  reviewed = True
-              elif last_quota:
-                  return False, ["Codex 额度用完了，要 owner 定"]
-              elif state is not None and status in ("running", "in_progress"):
-                  first = "Codex 还在跑"
-                  reviewed = False
-              elif state is not None:
-                  first = "Codex 没跑成"
-                  reviewed = False
-              else:
-                  first = "Codex 没请这一版（它审的是旧版）" if old else "Codex 没请"
-                  reviewed = False
-              roots = [c for c in inline if is_codex(c.get("user")) and c.get("in_reply_to_id") is None]
-              pending = []
-              for root in roots:
-                  replies = [c for c in inline if c.get("in_reply_to_id") == root.get("id")]
-                  if not any(not_bot(r) for r in replies):
-                      pending.append(f"{root.get('path')}:{(root.get('original_line') or root.get('line') or '?')}")
-              errors = []
-              if reviewed and (state or {}).get("has_any_findings") is True and not roots:
-                  errors.append("Codex 它说有意见，还没看到（整个 PR 上一条它写在代码旁边的意见都没有）")
-              if pending:
-                  errors.append("Codex 行内意见没回：" + ", ".join(pending))
-              if reviewed and not errors:
-                  return True, []
-              return False, [first] + errors
-
-          ok, messages = evaluate()
-          if ok:
-              print("审查通过：Codex 已审这一版且意见都处理完。")
-              sys.exit(0)
-          for message in messages:
-              print("::error::" + message)
           sys.exit(1)
           PY
 

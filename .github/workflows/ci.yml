@@ -3,8 +3,8 @@
 # 没有在 CI 上实跑过。
 #
 # 作业名就是必过检查的名字：fmt、clippy、deny、rails、docs、plan、task-branch、model、offline、
-# test ubuntu-24.04、test macos-15、test windows-2025、cubic-review、codex-review。改名要同时改 16-ci-and-gates.md#ci 的表、
-# docs/05-runbook.md 1.1 第 4 项和仓库设置里的必过检查。changes 不是必过检查，必过检查仍是上面 14 项。
+# test ubuntu-24.04、test macos-15、test windows-2025、cubic-review。改名要同时改 16-ci-and-gates.md#ci 的表、
+# docs/05-runbook.md 1.1 第 4 项和仓库设置里的必过检查。changes 不是必过检查，必过检查仍是上面 13 项。
 #
 # 规矩：
 #   - 不许设 RUSTFLAGS 环境变量：它会盖掉 .cargo/config.toml（Windows 的静态 C 运行库在那里）。
@@ -829,7 +829,7 @@ jobs:
   # 作业键保留 cubic-review 不改：分支保护、tools/gate.py 和老测试按这个键认；PR 上显示名是 bot-review。
   cubic-review:
     name: bot-review
-    # 除规划第 3 份（下面核它的 97 个路径）外，CodeRabbit 必须审过这一版（Codex 移到单独的 codex-review 作业；Cursor Bugbot 可有可无；Cubic 已关掉，它以前提的行内意见仍要有人回）；
+    # 除规划第 3 份（下面核它的 97 个路径）外，CodeRabbit 和 Codex 两家都必须审过这一版（Cursor Bugbot 可有可无；Cubic 已关掉，它以前提的行内意见仍要有人回）；
     # 表里没有的机器人不算审过，它写审查正文/PR 留言只打印“还没登记”不拦；
     # 这个 PR 上所有机器人（user.type == Bot，不管在不在表里）的行内意见都要有非机器人回复，
     # CodeRabbit 只在正文的 cr-comment 也要有非机器人 PR 留言处理结果。加一家见 docs/05-runbook.md。
@@ -936,6 +936,7 @@ jobs:
 
           BOTS = [
               {"name": "CodeRabbit", "login": "coderabbitai[bot]", "app": "coderabbitai", "mode": "coderabbit", "required": True},
+              {"name": "Codex", "login": "chatgpt-codex-connector[bot]", "app": "", "mode": "codex", "required": True},
               {"name": "Cursor Bugbot", "login": "cursor[bot]", "app": "cursor", "mode": "cursor", "required": False},
           ]
 
@@ -1036,6 +1037,28 @@ jobs:
               return any(is_bot(c.get("user"), row) and c.get("in_reply_to_id") is None
                          for c in inline)
 
+          def codex_state(row, comments):
+              state, old, last_quota = None, False, False
+              for c in comments:
+                  if not is_bot(c.get("user"), row):
+                      continue
+                  body = c.get("body") or ""
+                  last_quota = "codex usage limit" in body.lower()
+                  if last_quota:
+                      continue
+                  for m in re.finditer(r"<!--\s*codex-review-state:v1\s+(\{.*?\})\s*-->", body, re.S):
+                      try:
+                          data = json.loads(m.group(1))
+                      except ValueError:
+                          continue
+                      review = data.get("code_review") or {}
+                      sha = review.get("commit_sha")
+                      if sha == head:
+                          state = review
+                      elif sha:
+                          old = True
+              return state, last_quota, old
+
           def code_quota(row):
               cbs = check_runs_for(row)
               if not cbs:
@@ -1088,6 +1111,7 @@ jobs:
               inline = api(f"pulls/{pr}/comments?per_page=100")
               comments = api(f"issues/{pr}/comments?per_page=100")
               reviewed = {}
+              labels = {}
               details = []
               errors = []
               quota = []
@@ -1097,23 +1121,51 @@ jobs:
                       check_err = code_check_error(row)
                       summary_err = code_summary_error(row, comments)
                       reviewed[row["name"]] = not check_err and not summary_err
+                      labels[row["name"]] = "审过" if reviewed[row["name"]] else "没审"
                       if check_err:
                           details.append(check_err)
                       if summary_err:
                           details.append(summary_err)
                       if code_quota(row):
                           quota.append(f"{row.get('name')} 额度用完了，要 owner 定")
+                  elif mode == "codex":
+                      cx, last_quota, old = codex_state(row, comments)
+                      cx_status = (cx or {}).get("status")
+                      if cx is not None and cx_status == "completed":
+                          reviewed[row["name"]] = True
+                          labels[row["name"]] = "审过"
+                          if cx.get("has_any_findings") is True and not has_bot_inline(row, inline):
+                              errors.append(f"{row['name']} 它说有意见，还没看到（整个 PR 上一条它写在代码旁边的意见都没有）")
+                      else:
+                          reviewed[row["name"]] = False
+                          if last_quota:
+                              labels[row["name"]] = "没审"
+                              quota.append(f"{row.get('name')} 额度用完了，要 owner 定")
+                          elif cx is not None and cx_status in ("running", "in_progress"):
+                              labels[row["name"]] = "在跑"
+                              details.append(f"{row.get('name')} 还在跑这一版")
+                          elif cx is not None:
+                              labels[row["name"]] = "没跑成"
+                              details.append(f"{row.get('name')} 没跑成")
+                          elif old:
+                              labels[row["name"]] = "没请"
+                              details.append(f"{row.get('name')} 没请这一版（它审的是旧版）")
+                          else:
+                              labels[row["name"]] = "没请"
+                              details.append(f"{row.get('name')} 没请")
                   elif mode == "cursor":
                       cur_ok, latest = cursor_review(row)
                       reviewed[row["name"]] = cur_ok
+                      labels[row["name"]] = "审过" if cur_ok else "没审"
                       if not cur_ok:
                           details.append(f"{row.get('name')} 没有这一版 completed、标题 Bugbot Review 的成功/neutral 检查")
                       elif latest.get("conclusion") == "neutral" and not has_bot_inline(row, inline):
                           errors.append(f"{row.get('name')} 它说有意见，还没看到（整个 PR 上一条它写在代码旁边的意见都没有）")
                   else:
+                      labels[row["name"]] = "没审"
                       details.append(f"{row.get('name')} 判法未登记")
               for label, locs in sorted(untriaged_bot_inline(rows).items()):
-                  errors.append(f"{label} 行内意见没有别人回复：" + ", ".join(locs))
+                  errors.append(f"{label} 行内意见没有别人回复（没回）：" + ", ".join(locs))
               for row in rows:
                   if (row.get("mode") or "default") == "coderabbit":
                       missing_outside = code_outside(comments, inline, row)
@@ -1124,7 +1176,7 @@ jobs:
                           errors.append(f"{row['name']} 只在正文的意见没有留言处理：" + names)
               notices = unknown_notices(rows, comments)
               required = [row for row in rows if row.get("required")]
-              status = "；".join(f"{row['name']} {'审过' if reviewed[row['name']] else '没审'}" for row in required)
+              status = "；".join(f"{row['name']} {labels.get(row['name'], '没审')}" for row in required)
               if not all(reviewed[row["name"]] for row in required) or errors:
                   return False, [status] + errors + quota + details + notices
               return True, notices
@@ -1144,163 +1196,6 @@ jobs:
                   print("::error::" + message)
           else:
               print(f"::error::这一版（{head}）还没有可通过的审查。")
-          sys.exit(1)
-          PY
-
-
-  codex-review:
-    # 键和显示名都叫 codex-review：Codex 审完这一版，且它在这个 PR 的每条行内意见都有不是机器人的人回，才过。
-    # check/ 分支不许合；规划第 3 份的 97 个路径免审，和 bot-review 一样。
-    if: github.event_name == 'pull_request'
-    runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-      issues: read
-    steps:
-      # 只读完整历史，不执行 PR 代码。
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        id: history
-        continue-on-error: true
-        timeout-minutes: 2
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: require Codex review and triaged findings
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          DIFF_READY: ${{ steps.history.outcome }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
-          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
-        run: |
-          python3 -I - <<'PY'
-          import hashlib, json, os, re, subprocess, sys
-
-          repo, pr, head = os.environ["REPO"], os.environ["PR"], os.environ["HEAD_SHA"]
-
-          if os.environ.get("HEAD_BRANCH", "").startswith("check/"):
-              sys.exit("check/ 只存复核材料，不可合入。")
-
-          def additions_only():
-              # 只免规划第 3 份：全部差异正好是登记的那 97 个路径，都是新增的普通文件。合过一次就再也用不上。
-              base = os.environ["BASE_SHA"]
-              count = int(os.environ["CHANGED_FILES"])
-              if os.environ["DIFF_READY"] != "success" or count != 97:
-                  return False
-              if not all(re.fullmatch("[a-f0-9]{40}", s) for s in (base, head)):
-                  return False
-              def git(*args):
-                  return subprocess.check_output(["git", *args], timeout=20)
-              if git("rev-parse", "--is-shallow-repository").strip() != b"false":
-                  return False
-              common = git("merge-base", "--all", base, head).splitlines()
-              if len(common) != 1:
-                  return False
-              raw = git("diff", "--raw", "-z", "--no-ext-diff", "--no-textconv",
-                        "-C100%", "--find-copies-harder", common[0].decode("ascii"), head, "--")
-              fields = raw.split(b"\0")
-              if fields.pop() or len(fields) != 2 * count or len(set(fields[1::2])) != count:
-                  return False
-              if not all(meta.startswith(b":000000 100644 ") and meta.endswith(b" A") for meta in fields[::2]):
-                  return False
-              names = b"\n".join(sorted(fields[1::2]))
-              return hashlib.sha256(names).hexdigest() == "758418521ad9b40f96163b336c7ce6227474e17d6c5adeba679b832d702cc4ee"
-
-          try:
-              if additions_only():
-                  print("全部差异正好是规划第 3 份登记的 97 个新文件，免审。")
-                  sys.exit(0)
-          except (KeyError, ValueError, OSError, subprocess.SubprocessError):
-              print("无法完整验证新增文件，继续要求审查。")
-
-          def api(path):
-              r = subprocess.run(["gh", "api", "--paginate", "--slurp", f"repos/{repo}/{path}"], capture_output=True, text=True)
-              if r.returncode != 0:
-                  print(r.stderr, file=sys.stderr)
-                  sys.exit(1)
-              pages = json.loads(r.stdout) if r.stdout.strip() else []
-              out = []
-              for page in pages:
-                  out.extend(page if isinstance(page, list) else [page])
-              return out
-
-          CODEX = "chatgpt-codex-connector[bot]"
-
-          def is_codex(user):
-              u = user or {}
-              return u.get("login") == CODEX and u.get("type") == "Bot"
-
-          def not_bot(comment):
-              u = comment.get("user") or {}
-              return u.get("type") != "Bot" and u.get("login") not in (CODEX, "chatgpt-codex-connector")
-
-          def codex_state(comments):
-              state, old, last_quota = None, False, False
-              for c in comments:
-                  if not is_codex(c.get("user")):
-                      continue
-                  body = c.get("body") or ""
-                  last_quota = "codex usage limit" in body.lower()
-                  if last_quota:
-                      continue
-                  for m in re.finditer(r"<!--\s*codex-review-state:v1\s+(\{.*?\})\s*-->", body, re.S):
-                      try:
-                          data = json.loads(m.group(1))
-                      except ValueError:
-                          continue
-                      review = data.get("code_review") or {}
-                      sha = review.get("commit_sha")
-                      if sha == head:
-                          state = review
-                      elif sha:
-                          old = True
-              return state, last_quota, old
-
-          def evaluate():
-              comments = api(f"issues/{pr}/comments?per_page=100")
-              inline = api(f"pulls/{pr}/comments?per_page=100")
-              state, last_quota, old = codex_state(comments)
-              status = (state or {}).get("status")
-              if state is not None and status == "completed":
-                  first = "Codex 审过"
-                  reviewed = True
-              elif last_quota:
-                  return False, ["Codex 额度用完了，要 owner 定"]
-              elif state is not None and status in ("running", "in_progress"):
-                  first = "Codex 还在跑"
-                  reviewed = False
-              elif state is not None:
-                  first = "Codex 没跑成"
-                  reviewed = False
-              else:
-                  first = "Codex 没请这一版（它审的是旧版）" if old else "Codex 没请"
-                  reviewed = False
-              roots = [c for c in inline if is_codex(c.get("user")) and c.get("in_reply_to_id") is None]
-              pending = []
-              for root in roots:
-                  replies = [c for c in inline if c.get("in_reply_to_id") == root.get("id")]
-                  if not any(not_bot(r) for r in replies):
-                      pending.append(f"{root.get('path')}:{(root.get('original_line') or root.get('line') or '?')}")
-              errors = []
-              if reviewed and (state or {}).get("has_any_findings") is True and not roots:
-                  errors.append("Codex 它说有意见，还没看到（整个 PR 上一条它写在代码旁边的意见都没有）")
-              if pending:
-                  errors.append("Codex 行内意见没回：" + ", ".join(pending))
-              if reviewed and not errors:
-                  return True, []
-              return False, [first] + errors
-
-          ok, messages = evaluate()
-          if ok:
-              print("审查通过：Codex 已审这一版且意见都处理完。")
-              sys.exit(0)
-          for message in messages:
-              print("::error::" + message)
           sys.exit(1)
           PY
 

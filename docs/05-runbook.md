@@ -34,7 +34,7 @@
 | 1 | 仓库放哪 | GitHub。私有的 Free 套餐没有分支保护，不支持（上表） | owner 建仓库（`docs/02-architecture.md` 文末给 owner 的问题 1） |
 | 2 | 合并方式 | 只留 squash；squash 提交的标题用 PR 标题；合并后自动删分支 | `gh api -X PATCH 'repos/{owner}/{repo}' -F allow_squash_merge=true -F allow_merge_commit=false -F allow_rebase_merge=false -F delete_branch_on_merge=true -f squash_merge_commit_title=PR_TITLE -f squash_merge_commit_message=COMMIT_MESSAGES` |
 | 3 | `main` 的分支保护（规则集或分支保护规则都行） | 必须走 PR；禁止直接推送、强推、删除 | 仓库 Settings → Rules（或 Branches） |
-| 4 | 必过的检查 | `docs/04-spec/16-ci-and-gates.md#ci` 表里“每个 PR 都跑”的全部 job 名（一共 14 个，清单在那一节开头），逐字抄。每晚跑的不算。Cubic 自己的检查项 `cubic · AI code reviewer` 不设必过；`cubic-review`（显示名 `bot-review`）必过，它要求 CodeRabbit 审过这一版（Cursor Bugbot 可有可无，见 1.1.1）；`codex-review` 必过，要求 Codex 审过这一版；两者都要求所有机器人在代码旁边的根评论有非机器人线内回复（修或不修的理由） | 仓库 Settings → Rules（或 Branches）里的 Require status checks to pass |
+| 4 | 必过的检查 | `docs/04-spec/16-ci-and-gates.md#ci` 表里“每个 PR 都跑”的全部 job 名（一共 13 个，清单在那一节开头），逐字抄。每晚跑的不算。Cubic 自己的检查项 `cubic · AI code reviewer` 不设必过；`cubic-review`（显示名 `bot-review`）必过，它要求 CodeRabbit 和 Codex 都审过这一版（Cursor Bugbot 可有可无，见 1.1.1）、所有机器人在代码旁边的根评论都有非机器人线内回复（修或不修的理由） | 仓库 Settings → Rules（或 Branches）里的 Require status checks to pass |
 | 5 | “合并前分支必须是最新的” | 不勾。勾上它每合一个别的 PR 都得重跑一遍 CI，又回到一个一个合；靠合并之后 main 上的那遍 CI 兜底（第 9 项、第 5 节） | 仓库 Settings → Rules（或 Branches） |
 | 6 | 人工批准 | 要求的批准数 = 0；勾“需要 Code Owners 批准”（只对改了第 8 项路径的 PR 生效） | 仓库 Settings → Rules（或 Branches）里的 Require a pull request before merging |
 | 7 | merge queue | 不开（乐观合并用不上；个人名下的仓库也没有这一项） | — |
@@ -51,7 +51,7 @@
 
 必过检查 `bot-review` 的脚本里有一张 `BOTS` 表（显示名、登录名、应用名、判法）。加一家：
 
-1. 在 `bot-review` 的 `BOTS` 表里加一行（写 `required`；只有 CodeRabbit 为真，Cursor Bugbot 和以后加的是可有可无），并在脚本里写它这一版怎么算审过；已登记的两家各按自己的标记，全部对上头的完整 sha（Codex 由单独的 `codex-review` 作业查，不在这张表里）。
+1. 在 `bot-review` 的 `BOTS` 表里加一行（写 `required`；只有 CodeRabbit、Codex 为真，Cursor Bugbot 和以后加的是可有可无），并在脚本里写它这一版怎么算审过；已登记的三家各按自己的标记，全部对上头的完整 sha。
 2. 在 `tools/tests/test_review_bots.py` 配三份真样本：没意见、有意见、额度用完或没跑成；三份都判对才许加。样本只留用得到的字段，不抄别人仓库的名字和内容。
 
 ### 1.1.2 什么时候叫审查机器人、怎么叫 {#call-review-bots}
@@ -60,8 +60,8 @@ Cubic 不用了。**两家按顺序审：CodeRabbit 先，Codex 做最后一审�
 
 1. 推上去：检查和 CodeRabbit 同时开始。CodeRabbit 一两分钟还没开始（`paused`、`skipped`、`rate limited`），就留言 `@coderabbitai review`；`@coderabbitai ignore` 作废，PR 正文里有就删掉。
 2. 等检查和 CodeRabbit 都出来，每条意见真跑一遍判真假，真的一起改完，只推一次；推了就回到第 1 步。
-3. 等 12 项非 review checks 和 `bot-review` 都绿（`bot-review` 绿 = CodeRabbit 审完这一版、它的意见都处理完），才跑 `oa.py ask <PR 号>` 叫 Codex 做最后一审。顺序不到命令不会叫它；别自己手动留言 `@codex review`。
-4. Codex 审完后重跑 `codex-review` 作业（它只在 PR push 时跑，不随评论重跑）。Codex 提的照样逐条真跑判真假：有真的就改、推、回到第 1 步两家按顺序重审；都不是真的就逐条回清楚，进第 5 步。
+3. 等 12 项非 review checks 全绿、CodeRabbit 审完这一版且它的意见都处理完，才跑 `oa.py ask <PR 号>` 叫 Codex 做最后一审（`bot-review` 这时还红是等 Codex；`oa.py ask` 不会因为 `bot-review` 红就拒绝）。顺序不到命令不会叫它；别自己手动留言 `@codex review`。
+4. Codex 审完后重跑 `bot-review` 作业（它只在 PR push 时跑，不随评论重跑）。Codex 提的照样逐条真跑判真假：有真的就改、推、回到第 1 步两家按顺序重审；都不是真的就逐条回清楚，进第 5 步。
 5. 一条真的都没有了，再决定这个 PR 怎么办：合（`oa.py merge`）；不该要了就关掉并写清为什么；走不下去就另开分支，在老 PR 里写上新的在哪。
 6. 意见在两个地方都要看：代码旁边的行内评论；只写在审查正文里的（“Outside diff”，带 `cr-comment:v1:<24 位编号>`）。真的不分大小都改，每条配一个“没改时红、改完绿”的用例，在那条下面回提交号；假的回 `不改：不是问题，<跑了什么、看到什么>`。只在正文里的在 PR 里留言回，整个标记都要写，后面跟处理结果。不许只读代码就判；两家提同一件事两条都要回。
 7. 合的时候命令会查：检查全绿；最后那一版 CodeRabbit 和 Codex 都审完；每条都回了。老的 PR 没用上新检查的，关掉再打开一次（只做一次，别人做过的别再做）。
@@ -936,4 +936,4 @@ gh pr create --base main --head task/P2-G01 --title "[P2-G01] <标题>" --body-f
 | 执行机的规模 | 估计，没实测 | 无 | 先开 2 条跑道看内存和磁盘 |
 | `tools/plan.py slice`（8.1） | 只在本机用假目录自测过：一个根 `Cargo.toml`、两个包、一个任务文件、三张骨架卡；三次切完和假目录逐字节相同，三种报错都退出码 1。六个 PR 的真切法也在本机模拟过（2026-12-13）：空目录里依次切六张卡，切完和交付目录 `diff -r` 没有差异；前五棵中间树各编过（只编译），都是 0 个错误、0 条警告（`docs/06-topology.md` 4.1）。中间树上没运行过测试；CI 上没跑过 | 本机 | 开 P0-G01 之前再跑一遍 8.1“准备”的第 3 步：空目录里切六张卡，和交付目录 `diff -rq`，应当没有输出 |
 | `tools/plan.py` 在 Python 3.9 上能不能跑 | 只按 Python 3.9 的语法解析过，没在 3.9 上跑过（本机是 3.15）。1.3 要求的是 3.9 以上 | 本机 | 执行机上用它装的 python3 跑一遍 `plan.py check` 和 8.1“准备”的第 3 步 |
-| CI 的 job 名、clippy 和 fmt 的确切写法 | 以 `docs/04-spec/16-ci-and-gates.md#ci` 为准。已对过：1.1 第 4 项的 14 个作业名、`LANE_FMT_CMD`、`LANE_CLIPPY_CMD` 和它一致；一期的 PR 都在真的 CI 上跑过 | `16-ci-and-gates.md#ci`、`#ci-fmt-clippy` | 改 CI 的作业名或命令时再对一遍 |
+| CI 的 job 名、clippy 和 fmt 的确切写法 | 以 `docs/04-spec/16-ci-and-gates.md#ci` 为准。已对过：1.1 第 4 项的 13 个作业名、`LANE_FMT_CMD`、`LANE_CLIPPY_CMD` 和它一致；一期的 PR 都在真的 CI 上跑过 | `16-ci-and-gates.md#ci`、`#ci-fmt-clippy` | 改 CI 的作业名或命令时再对一遍 |

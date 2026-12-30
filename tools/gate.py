@@ -33,9 +33,9 @@ import tomllib
 import zipfile
 PACKAGES = ("agent-cli", "agent-std", "agent-runtime")
 BIG = {"offline", "clippy", "mutants", "test ubuntu-24.04"}
-SMALL = {"fmt", "deny", "rails", "docs", "plan", "model", "changes", "cubic-review", "codex-review", "task-branch"}
+SMALL = {"fmt", "deny", "rails", "docs", "plan", "model", "changes", "cubic-review", "task-branch"}
 MAC, WIN = "test macos-15", "test windows-2025"
-SKIP_PARITY = {"task-branch", "cubic-review", "codex-review", "mutants"}
+SKIP_PARITY = {"task-branch", "cubic-review", "mutants"}
 JOBS_PARITY = BIG | SMALL | {MAC, WIN}
 def _toml(path):
     with open(path, "rb") as f:
@@ -197,7 +197,7 @@ def unchanged_errors(ci_text, original_digest):
     got = hashlib.sha256(normalize_ci(ci_text).encode()).hexdigest()
     if got != original_digest:
         errors.append("ci.yml: 去掉 mutants 和 runs-on 后与已合首片原文不同")
-    required = {"fmt", "clippy", "deny", "rails", "docs", "plan", "task-branch", "model", "offline", "changes", "test", "test-macos", "test-windows", "cubic-review", "codex-review"}
+    required = {"fmt", "clippy", "deny", "rails", "docs", "plan", "task-branch", "model", "offline", "changes", "test", "test-macos", "test-windows", "cubic-review"}
     missing = sorted(required - set(ci_jobs(ci_text)))
     if missing:
         errors.append("ci.yml: 少了作业 " + ", ".join(missing))
@@ -235,7 +235,7 @@ def route_table(ci_text, event, os_true, variables):
                 runner = _eval_runner(m.group(1), variables)
                 break
         runs = True
-        if key in ("task-branch", "cubic-review", "codex-review"):
+        if key in ("task-branch", "cubic-review"):
             runs = event == "pull_request"
         elif key == "mutants":
             runs = event == "pull_request"

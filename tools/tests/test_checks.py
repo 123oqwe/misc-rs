@@ -8723,7 +8723,7 @@ def break_module():
     return runpy.run_path(str(TOOLS / "break.py"))
 
 
-ORIGINAL_CI_NORMALIZED_SHA = "46fb69f50e72bc7918874697a92fd5eef127150e663df54fea74614c5176617b"
+ORIGINAL_CI_NORMALIZED_SHA = "907dbc11f6c6fd89d2f8a3813dc41ef4e98c04c7158f673b3c72f404fd149bc2"
 
 
 class GateAndBreakChecks(unittest.TestCase):
@@ -8806,7 +8806,7 @@ class GateAndBreakChecks(unittest.TestCase):
         self.assertEqual(g["unchanged_errors"](ci, ORIGINAL_CI_NORMALIZED_SHA), [])
         jobs = set(g["ci_jobs"](ci))
         original = {"fmt", "clippy", "deny", "rails", "docs", "plan", "task-branch", "model", "offline",
-                    "changes", "test", "test-macos", "test-windows", "cubic-review", "codex-review"}
+                    "changes", "test", "test-macos", "test-windows", "cubic-review"}
         self.assertTrue(original <= jobs, sorted(original - jobs))
         self.assertIn("mutants", jobs)
         def drop_job(text, name):
@@ -8829,7 +8829,7 @@ class GateAndBreakChecks(unittest.TestCase):
         ci = (TOOLS.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         empty = g["route_table"](ci, "pull_request", False, {})
         big = ["test ubuntu-24.04", "offline", "clippy", "mutants"]
-        small = ["fmt", "deny", "rails", "docs", "plan", "task-branch", "model", "changes", "cubic-review", "codex-review"]
+        small = ["fmt", "deny", "rails", "docs", "plan", "task-branch", "model", "changes", "cubic-review"]
         for name in big + small:
             self.assertIn(name, empty, name)
             self.assertEqual(empty.get(name, {}).get("runner"), "ubuntu-24.04", name)
@@ -8874,7 +8874,6 @@ class GateAndBreakChecks(unittest.TestCase):
         self.assertTrue(pushed["test windows-2025"]["runs"])
         self.assertFalse(pushed["task-branch"]["runs"])
         self.assertFalse(pushed["cubic-review"]["runs"])
-        self.assertFalse(pushed["codex-review"]["runs"])
         self.assertFalse(pushed["mutants"]["runs"])
         cross = g["route_table"](ci, "pull_request", True, {})
         self.assertTrue(cross["test macos-15"]["runs"])
@@ -9041,8 +9040,8 @@ class GateAndBreakChecks(unittest.TestCase):
                    "head_branch": "oa-parity" if private else "main",
                    "status": "completed", "conclusion": "success", "run_attempt": 1}
             names = ["fmt", "clippy", "deny", "rails", "docs", "plan", "task-branch", "model", "offline", "changes",
-                     "test ubuntu-24.04", "test macos-15", "test windows-2025", "cubic-review", "codex-review", "mutants"]
-            skip = {"task-branch", "cubic-review", "codex-review", "mutants"}
+                     "test ubuntu-24.04", "test macos-15", "test windows-2025", "cubic-review", "mutants"]
+            skip = {"task-branch", "cubic-review", "mutants"}
             jobs = []
             ids = {}
             job_id = 100
