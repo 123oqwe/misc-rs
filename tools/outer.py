@@ -705,18 +705,18 @@ def _brace_pairs(text):
         elif ch == "}" and stack: pairs[stack.pop()] = i
     return pairs
 def _fn_body_open(text, start):
-    depth = 0
-    for i in range(start, len(text)):
-        ch = text[i]
-        if ch in "([":
-            depth += 1
-        elif ch in ")]":
-            depth = max(0, depth - 1)
-        elif depth == 0:
-            if ch == "{":
-                return i
-            if ch == ";":
-                return -1
+    paren = bracket = angle = brace = 0
+    for i, ch in enumerate(text[start:], start):
+        if brace: brace += (ch == "{") - (ch == "}"); continue
+        if ch == "(": paren += 1
+        elif ch == ")": paren = max(0, paren - 1)
+        elif ch == "[": bracket += 1
+        elif ch == "]": bracket = max(0, bracket - 1)
+        elif ch == "<": angle += 1
+        elif ch == ">": angle = max(0, angle - 1)
+        elif ch == "{" and not (paren or bracket or angle): return i
+        elif ch == "{": brace = 1
+        elif ch == ";" and not (paren or bracket or angle): return -1
     return -1
 def area_patterns(reg):
     return reg.get("areas") or {}
@@ -805,8 +805,7 @@ def _func_calls_and_marked(root, markers=None):
                 calls.append((rel, f"{mod}::{fn}", lineno))
     return calls
 def _caller_short(caller_rel):
-    parts = caller_rel.split("/")
-    tail = parts[parts.index("src") + 1:] if "src" in parts else parts
+    parts = caller_rel.split("/"); tail = parts[parts.index("src") + 1:] if "src" in parts else parts
     if tail and tail[0] == "db": return "runner/db"
     return f'{tail[0]}/{tail[-1].rsplit(".", 1)[0]}' if len(tail) >= 2 else (tail[0].rsplit(".", 1)[0] if tail else caller_rel)
 def _seam_decls(texts):
@@ -824,9 +823,11 @@ def _collect_markers_from_texts(texts, seams=None):
         pairs = _brace_pairs(blank)
         fns = []
         for m in re.finditer(r'\bfn\s+([A-Za-z_]\w*)\s*[<(]', blank):
-            j = _fn_body_open(blank, m.end())
+            j = _fn_body_open(blank, m.end() - 1)
             if j >= 0 and j in pairs: fns.append((m.start(), pairs[j], m.group(1)))
-        def enclosing(pos): return max(((p, fn) for p, end, fn in fns if p < pos < end), default=(0, ""))[1]
+        def enclosing(pos):
+            hit = max(((p, fn) for p, end, fn in fns if p < pos < end), default=(0, ""))[1]
+            return hit or max(((m.start(), m.group(1)) for m in re.finditer(r'\bfn\s+([A-Za-z_]\w*)\s*[<(]', blank) if m.start() < pos), default=(0, ""))[1]
         pp = pathlib.PurePosixPath(rel); stem, parent = pp.stem, pp.parent.name
         parts = rel.split("/")
         crate = parts[1] if rel.startswith("crates/") and len(parts) > 1 else ""

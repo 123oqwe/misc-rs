@@ -177,6 +177,25 @@ class Issue468Checks(unittest.TestCase):
             git(root, "commit", "-m", "add array param")
             self.assertEqual(mod["marker_removed_errors"](root), [])
 
+    def test_const_generic_signature_markers_still_cross(self):
+        mod = outer_mod()
+        budget = "crates/agent-runner/src/budget/close.rs"
+        frame = "crates/agent-runner/src/verify/frame.rs"
+        def cross(text):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = outer_repo(tmp, [], outer_cards(), files={
+                    budget: text,
+                    frame: "use crate::budget::*;\nfn f() { close(); }\n",
+                })
+                return mod["compute_cross"](root, mod["load_registry"](root),
+                                            mod["load_cards"](root), set())[0]
+        two = 'pub fn close(x: Buffer<{32}>) { mark!("budget::close1"); mark!("budget::close2"); }\n'
+        unc = cross(two)
+        self.assertIn("budget::close", [t for _r, t in unc], unc)
+        one = 'pub fn close(x: Buffer<{32}>) { mark!("budget::close1"); }\n'
+        unc = cross(one)
+        self.assertIn("budget::close1", [t for _r, t in unc], unc)
+
     def test_marker_owner_is_innermost_enclosing_function_by_braces(self):
         mod = outer_mod()
         with tempfile.TemporaryDirectory() as tmp:
