@@ -12290,11 +12290,15 @@ class Fix426Checks(unittest.TestCase):
         b = break_module()
         fn = b["_script_new_tests_ok"]
         orig = fn.__globals__["_show_bytes"]
+        orig_mode = fn.__globals__["_git_file_mode"]
         def fake(repo, sha, rel):
             if sha == "c" and rel == "crates/x/tests/new_chal.rs":
                 return b"test"
             return None
+        def fake_mode(repo, sha, rel):
+            return 0o100644 if sha == "c" and rel == "crates/x/tests/new_chal.rs" else None
         fn.__globals__["_show_bytes"] = fake
+        fn.__globals__["_git_file_mode"] = fake_mode
         try:
             echo = "true; echo new_chal.rs\ncargo test --test old\n"
             self.assertFalse(fn(echo, [], {"new_tests": ["crates/x/tests/new_chal.rs"]}, ".", "c", "h"))
@@ -12302,16 +12306,21 @@ class Fix426Checks(unittest.TestCase):
             self.assertTrue(fn(gen, [], {"new_tests": ["crates/x/tests/new_chal.rs"]}, ".", "c", "h"))
         finally:
             fn.__globals__["_show_bytes"] = orig
+            fn.__globals__["_git_file_mode"] = orig_mode
 
     def test_filename_checks_shlex_forms(self):
         b = break_module()
         fn = b["_script_new_tests_ok"]
         orig = fn.__globals__["_show_bytes"]
+        orig_mode = fn.__globals__["_git_file_mode"]
         def fake(repo, sha, rel):
             if sha == "c" and rel == "crates/x/tests/new_chal.rs":
                 return b"test"
             return None
+        def fake_mode(repo, sha, rel):
+            return 0o100644 if sha == "c" and rel == "crates/x/tests/new_chal.rs" else None
         fn.__globals__["_show_bytes"] = fake
+        fn.__globals__["_git_file_mode"] = fake_mode
         try:
             bad = [
                 "if true; then echo new_chal; fi\ncargo test --test old\n",
@@ -12333,6 +12342,7 @@ class Fix426Checks(unittest.TestCase):
                 self.assertTrue(fn(script, [], {"new_tests": ["crates/x/tests/new_chal.rs"]}, ".", "c", "h"), script)
         finally:
             fn.__globals__["_show_bytes"] = orig
+            fn.__globals__["_git_file_mode"] = orig_mode
 
     def test_fixture_bad_patch_requires_no_shipped_product(self):
         b = break_module()
@@ -12489,12 +12499,19 @@ class Fix426Checks(unittest.TestCase):
         b = break_module()
         fn = b["_script_new_tests_ok"]
         orig = fn.__globals__["_show_bytes"]
+        orig_mode = fn.__globals__["_git_file_mode"]
         def fake(repo, sha, rel):
             if sha == "c" and rel in ("check/P1/chal/harness.rs", "crates/x/tests/bad.patch",
                                         "crates/x/tests/new_chal.rs"):
                 return b"test"
             return None
+        def fake_mode(repo, sha, rel):
+            if sha == "c" and rel in ("check/P1/chal/harness.rs", "crates/x/tests/bad.patch",
+                                      "crates/x/tests/new_chal.rs"):
+                return 0o100644
+            return None
         fn.__globals__["_show_bytes"] = fake
+        fn.__globals__["_git_file_mode"] = fake_mode
         try:
             ch = {"script": "check/P1/chal/harness.rs",
                   "new_tests": ["check/P1/chal/harness.rs"]}
@@ -12511,6 +12528,264 @@ class Fix426Checks(unittest.TestCase):
                                [], ch, ".", "c", "h"))
         finally:
             fn.__globals__["_show_bytes"] = orig
+            fn.__globals__["_git_file_mode"] = orig_mode
+
+
+    def test_script_shell_mentions_do_not_count_as_new_tests(self):
+        b = break_module()
+        fn = b["_script_new_tests_ok"]
+        globs = fn.__globals__
+        orig_show, orig_mode = globs["_show_bytes"], globs["_git_file_mode"]
+
+        def fake_show(repo, sha, rel):
+            return b"test" if sha == "c" and rel == "crates/x/tests/new_chal.rs" else None
+
+        def fake_mode(repo, sha, rel):
+            return 0o100644 if sha == "c" and rel == "crates/x/tests/new_chal.rs" else None
+
+        globs["_show_bytes"], globs["_git_file_mode"] = fake_show, fake_mode
+        try:
+            ch = {"new_tests": ["crates/x/tests/new_chal.rs"]}
+            bad = [
+                "if echo new_chal.rs; then :; fi\ncargo test --test old\n",
+                "echo hi \\\n  new_chal.rs\ncargo test --test old\n",
+                "env echo new_chal.rs\ncargo test --test old\n",
+                "command echo new_chal.rs\ncargo test --test old\n",
+                "bash -c 'echo new_chal.rs'\ncargo test --test old\n",
+                "for x in new_chal.rs; do :; done\ncargo test --test old\n",
+                "while echo new_chal.rs; do :; done\ncargo test --test old\n",
+                "cat <<'EOF' >/dev/null\nnew_chal.rs\nEOF\ncargo test --test old\n",
+            ]
+            for script in bad:
+                self.assertFalse(fn(script, [], ch, ".", "c", "h"), script)
+            good = [
+                "cargo nextest run -E \"test(new_chal)\"\n",
+                "echo hi && cargo test new_chal\n",
+                "printf 'x' > crates/x/tests/new_chal.rs\n",
+                "cat <<EOF > crates/x/tests/new_chal.rs\nEOF\n",
+                "bash -c 'cargo test new_chal'\n",
+            ]
+            for script in good:
+                self.assertTrue(fn(script, [], ch, ".", "c", "h"), script)
+        finally:
+            globs["_show_bytes"], globs["_git_file_mode"] = orig_show, orig_mode
+        with tempfile.TemporaryDirectory() as tmp:
+            challenge = {"id": "ch_shell", "when": "pr", "catches": "x", "cases": ["x"],
+                         "script": "chk/ch.sh", "bad": "chk/bad.patch",
+                         "red_says": "challenge went red",
+                         "new_tests": ["crates/x/tests/new_chal.rs"]}
+            root, base, head, check = BreakScriptChallengeChecks._script_repo(
+                None, tmp,
+                [{"kind": "reference", "when": "pr", "catches": "x",
+                  "how": "另造 20 行", "red": "不对"}],
+                [challenge],
+                check_extra={"chk/ch.sh": ("if echo new_chal.rs; then :; fi\n"
+                                           "cargo test --test old\necho 'did 20 rows'\n"),
+                             "crates/x/tests/new_chal.rs": "# new\n"})
+            errors = BreakScriptChallengeChecks._run_script_round(
+                None, b, tmp, root, base, head, check)
+            self.assertTrue(any("ch_shell" in e for e in errors), errors)
+            data = json.loads((pathlib.Path(tmp) / "o.json").read_text(encoding="utf-8"))
+            rec = next(r for r in data["results"] if r["id"] == "ch_shell")
+            self.assertNotEqual(rec["status"], "ok", rec)
+
+    def test_script_new_tests_rejects_other_extensions_and_directories(self):
+        b = break_module()
+        fn = b["_script_new_tests_ok"]
+        globs = fn.__globals__
+        orig_show, orig_mode = globs["_show_bytes"], globs["_git_file_mode"]
+
+        def fake_show(repo, sha, rel):
+            return b"test" if sha == "c" and rel == "crates/x/tests/new_chal.rs" else None
+
+        def fake_mode(repo, sha, rel):
+            return 0o100644 if sha == "c" and rel == "crates/x/tests/new_chal.rs" else None
+
+        globs["_show_bytes"], globs["_git_file_mode"] = fake_show, fake_mode
+        try:
+            ch = {"new_tests": ["crates/x/tests/new_chal.rs"]}
+            for script in ("cargo test --test old new_chal.txt\n",
+                           "cargo test --test old new_chal.rs.bak\n"):
+                self.assertFalse(fn(script, [], ch, ".", "c", "h"), script)
+        finally:
+            globs["_show_bytes"], globs["_git_file_mode"] = orig_show, orig_mode
+        for rel, extra, script in (
+                ("crates/x/tests/newdir/", {"crates/x/tests/newdir/helper.txt": "x\n"},
+                 "cargo test --test old newdir\necho 'did 1 check'\n"),
+                ("crates/x/tests/helper.txt", {"crates/x/tests/helper.txt": "x\n"},
+                 "cargo test --test old helper.txt\necho 'did 1 check'\n")):
+            with self.subTest(rel=rel), tempfile.TemporaryDirectory() as tmp:
+                challenge = {"id": "ch_path", "when": "pr", "catches": "x", "cases": ["x"],
+                             "script": "chk/ch.sh", "bad": "chk/bad.patch",
+                             "red_says": "challenge went red", "new_tests": [rel]}
+                check_extra = dict(extra, **{"chk/ch.sh": script})
+                root, base, head, check = BreakScriptChallengeChecks._script_repo(
+                    None, tmp,
+                    [{"kind": "reference", "when": "pr", "catches": "x",
+                      "how": "另造 20 行", "red": "不对"}],
+                    [challenge], check_extra=check_extra)
+                errors = BreakScriptChallengeChecks._run_script_round(
+                    None, b, tmp, root, base, head, check)
+                self.assertTrue(any("ch_path" in e for e in errors), (rel, errors))
+                data = json.loads((pathlib.Path(tmp) / "o.json").read_text(encoding="utf-8"))
+                rec = next(r for r in data["results"] if r["id"] == "ch_path")
+                self.assertNotEqual(rec["status"], "ok", (rel, rec))
+
+    def test_script_failure_messages_are_never_went_red(self):
+        b = break_module()
+        globs = b["run_round"].__globals__
+        original = globs["_run_cmd"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head, check = BreakScriptChallengeChecks._script_repo(
+                None, tmp,
+                [{"kind": "reference", "when": "pr", "catches": "x",
+                  "how": "另造 20 行", "red": "不对"}],
+                [{"id": "ch_goodfail", "when": "pr", "catches": "x", "cases": ["x"],
+                  "script": "chk/ch.sh", "bad": "chk/bad.patch",
+                  "red_says": "challenge went red"}],
+                check_extra={"chk/ch.sh": "echo hi\n"})
+
+            def fake(cwd, cmd, timeout=1200, env=None):
+                if cmd == "true":
+                    cwd = pathlib.Path(cwd)
+                    t1 = (cwd / "product.py").read_text(encoding="utf-8") if (cwd / "product.py").exists() else ""
+                    t2 = (cwd / "product2.py").read_text(encoding="utf-8") if (cwd / "product2.py").exists() else ""
+                    if 'VALUE = "bad"' in t1 or 'VALUE = "worse"' in t1:
+                        return 1, ("test x ... FAILED\n---- x stdout ----\n"
+                                   "thread 'x' panicked at a.rs:1:1:\nproduct must say ok\n"), False
+                    if "OK = False" in t2:
+                        return 1, ("test x ... FAILED\n---- x stdout ----\n"
+                                   "thread 'x' panicked at a.rs:1:1:\nproduct2 must say ok\n"), False
+                    return 0, "", False
+                return 1, "challenge went red\n", False
+
+            globs["_run_cmd"] = fake
+            try:
+                errors = b["run_round"](root, "P1-X77", base, head, check,
+                                        str(pathlib.Path(tmp) / "o.json"))
+            finally:
+                globs["_run_cmd"] = original
+            joined = "\n".join(errors)
+            self.assertIn("challenge ch_goodfail never went red: "
+                          "red_says is already printed on the good tree", joined, errors)
+            data = json.loads((pathlib.Path(tmp) / "o.json").read_text(encoding="utf-8"))
+            rec = next(r for r in data["results"] if r["id"] == "ch_goodfail")
+            self.assertEqual(rec["status"], "before_failed", rec)
+            self.assertIn("red_says is already printed on the good tree", rec["message"])
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head, check = BreakScriptChallengeChecks._script_repo(
+                None, tmp,
+                [{"kind": "reference", "when": "pr", "catches": "x",
+                  "how": "另造 20 行", "red": "不对"}],
+                [{"id": "ch_timeout", "when": "pr", "catches": "x", "cases": ["x"],
+                  "script": "chk/ch.sh", "bad": "chk/bad.patch",
+                  "red_says": "challenge went red"}],
+                check_extra={"chk/ch.sh": "echo hi\n"})
+
+            def fake_timeout(cwd, cmd, timeout=1200, env=None):
+                if cmd == "true":
+                    cwd = pathlib.Path(cwd)
+                    t1 = (cwd / "product.py").read_text(encoding="utf-8") if (cwd / "product.py").exists() else ""
+                    t2 = (cwd / "product2.py").read_text(encoding="utf-8") if (cwd / "product2.py").exists() else ""
+                    if 'VALUE = "bad"' in t1 or 'VALUE = "worse"' in t1:
+                        return 1, ("test x ... FAILED\n---- x stdout ----\n"
+                                   "thread 'x' panicked at a.rs:1:1:\nproduct must say ok\n"), False
+                    if "OK = False" in t2:
+                        return 1, ("test x ... FAILED\n---- x stdout ----\n"
+                                   "thread 'x' panicked at a.rs:1:1:\nproduct2 must say ok\n"), False
+                    return 0, "", False
+                p = pathlib.Path(cwd) / "product.py"
+                text = p.read_text(encoding="utf-8") if p.exists() else ""
+                if 'VALUE = "bad2"' in text:
+                    return 124, "", True
+                return 0, "did 20 rows\n", False
+
+            globs["_run_cmd"] = fake_timeout
+            try:
+                errors = b["run_round"](root, "P1-X77", base, head, check,
+                                        str(pathlib.Path(tmp) / "o.json"))
+            finally:
+                globs["_run_cmd"] = original
+            joined = "\n".join(errors)
+            self.assertIn("challenge ch_timeout never went red", joined, errors)
+            self.assertNotIn("挑战没过", joined, errors)
+            self.assertNotIn("红的不是点名的用例", joined, errors)
+            self.assertNotIn("红的不是点名的断言", joined, errors)
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head, check = BreakScriptChallengeChecks._script_repo(
+                None, tmp,
+                [{"kind": "reference", "when": "pr", "catches": "x",
+                  "how": "另造 20 行", "red": "不对"}],
+                [{"id": "ch_restore", "when": "pr", "catches": "x", "cases": ["x"],
+                  "script": "chk/ch.sh", "bad": "chk/bad.patch",
+                  "red_says": "challenge went red"}],
+                check_extra={"chk/ch.sh": "echo hi\n"})
+            state = {"runs": 0}
+
+            def fake_restore(cwd, cmd, timeout=1200, env=None):
+                if cmd == "true":
+                    cwd = pathlib.Path(cwd)
+                    t1 = (cwd / "product.py").read_text(encoding="utf-8") if (cwd / "product.py").exists() else ""
+                    t2 = (cwd / "product2.py").read_text(encoding="utf-8") if (cwd / "product2.py").exists() else ""
+                    if 'VALUE = "bad"' in t1 or 'VALUE = "worse"' in t1:
+                        return 1, ("test x ... FAILED\n---- x stdout ----\n"
+                                   "thread 'x' panicked at a.rs:1:1:\nproduct must say ok\n"), False
+                    if "OK = False" in t2:
+                        return 1, ("test x ... FAILED\n---- x stdout ----\n"
+                                   "thread 'x' panicked at a.rs:1:1:\nproduct2 must say ok\n"), False
+                    return 0, "", False
+                state["runs"] += 1
+                if state["runs"] == 1:
+                    return 0, "did 20 rows\n", False
+                if state["runs"] == 2:
+                    return 1, "challenge went red\n", False
+                return 1, "restored failed\n", False
+
+            globs["_run_cmd"] = fake_restore
+            try:
+                errors = b["run_round"](root, "P1-X77", base, head, check,
+                                        str(pathlib.Path(tmp) / "o.json"))
+            finally:
+                globs["_run_cmd"] = original
+            joined = "\n".join(errors)
+            self.assertIn("challenge ch_restore never went red", joined, errors)
+            self.assertNotIn("还原后没有变绿", joined, errors)
+
+    def test_malformed_manifest_patches_and_ids_are_red(self):
+        b = break_module()
+        card = {"id": "P1-X77", "kind": "tests", "runs": ["trial@ubuntu-24.04"],
+                "cases": [{"name": "x", "kind": "ok", "run": "trial"}],
+                "owns": ["product.py", "product2.py"], "tests": [], "green_cmd": "true"}
+        trusted = [{"kind": "hidden", "when": "pr", "catches": "x"}]
+        challenge = {"id": "ch_script", "when": "pr", "catches": "x",
+                     "script": "chk/ch.sh", "bad": "chk/bad.patch",
+                     "red_says": "challenge went red"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head, check = BreakScriptChallengeChecks._script_repo(
+                None, tmp, trusted, [challenge], card=card,
+                check_extra={"chk/ch.sh": "echo hi\necho 'did 20 rows'\n"})
+            manifest = json.loads((pathlib.Path(root) / "check.json").read_text(encoding="utf-8"))
+            manifest["patches"] = None
+            (pathlib.Path(root) / "check.json").write_text(
+                json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+            git_repo(root, "add", ".")
+            git_repo(root, "commit", "-m", "null patches")
+            check = git_repo(root, "rev-parse", "HEAD").stdout.strip()
+            errors = b["run_round"](root, "P1-X77", base, head, check,
+                                    str(pathlib.Path(tmp) / "o.json"), "trial log\n")
+            self.assertIn("patches 必须是列表", "\n".join(errors), errors)
+        for body, message in (
+                ("trial log\n", "id"),
+                ("RESULT challenge_hidden ok\n", "id")):
+            with self.subTest(body=body):
+                manifest = {"card": "P1-X77", "challenges": [
+                    {"id": [1], "when": "pr", "catches": "x", "script": "chk/ch.sh",
+                     "bad": "chk/bad.patch", "red_says": "red"}]}
+                if message == "id" and body.startswith("RESULT"):
+                    manifest["challenges"] = [{"id": [1], "when": "pr", "catches": "x"}]
+                errors = b["_trial_challenge_errors"](manifest, trusted, body,
+                                                       card_id="P1-X77")
+                self.assertTrue(any("id" in e and "字符串" in e for e in errors), errors)
 
 
 if __name__ == "__main__":
