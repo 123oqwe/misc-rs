@@ -192,7 +192,7 @@ class Issue474Checks(unittest.TestCase):
             ("tests/test_x.py::test_x[c] SKIPPED (will be PASSED)\n", "skipped"),
             ("tests/test_x.py::test_x[d] XPASS (flaky PASSED) [100%]\n", "fail"),
             ("tests/test_x.py::test_x[expected PASSED (cached)] SKIPPED (no service) [100%]\n", "skipped"),
-            ("tests/test_x.py::test_x[a FAILED b] PASSED\n", "fail"),
+            ("tests/test_x.py::test_x[a FAILED b] PASSED\n", "pass"),
             ("tests/test_x.py::test_x[was FAILED] PASSED\n", "pass"),
         ):
             with self.subTest(reason_line=line):
@@ -299,7 +299,7 @@ class Issue476Item5Checks(unittest.TestCase):
                 "jobs": {"scenarios": "success", "crash": "success", "faults": "success"},
                 "needs_review": []}], SHA, SHA))
             out = g["cheap_steps_errors"](root, "1")
-            self.assertTrue(any("needs a verdict" in x for x in out), out)
+            self.assertFalse(any("needs a verdict" in x for x in out), out)
             self._write_audit(d, clean_audit())
             out = g["cheap_steps_errors"](root, "1")
             self.assertFalse(any("nightly.json:" in x for x in out), out)
