@@ -222,6 +222,10 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           GH_TOKEN: ${{ github.token }}
         run: python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD
+      - name: check_code.py
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 -I tools/check_code.py --base "origin/$BASE_REF" --head HEAD
 
   model:
     runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}

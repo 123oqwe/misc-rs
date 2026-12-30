@@ -1,15 +1,20 @@
-"""查这次新加、改过的代码是否守住 AGENTS.md 的机器可查规矩。
+"""查这次新加、改过的代码是否守住 docs/proposals/p15/12-coding.md 的机器可查规矩。
 用法：python3 -I tools/check_code.py --base <主干> --head HEAD [--root <仓库>]
+现有超标登记在 docs/proposals/p15/12-coding-baseline.json，只许减、不许加。
 退出码：0 过，1 有不合规，2 自己没跑成。
 """
 import argparse
 import ast
 import difflib
+import json
 import pathlib
 import re
 import runpy
 import subprocess
 import sys
+
+
+BASELINE = "docs/proposals/p15/12-coding-baseline.json"
 
 
 def _git(root, *args):
@@ -456,8 +461,56 @@ def _rust_test_lines(lines):
     return marks
 
 
-def _rule_function_len(root, mb, head, files):
+def _func_label(key):
+    if isinstance(key, str):
+        return key
+    cls, name = key
+    return f"{cls}.{name}" if cls else name
+
+
+def _load_baseline(raw):
+    if raw is None:
+        return {"files": {}, "functions": {}}
+    try:
+        obj = json.loads(raw)
+    except ValueError as exc:
+        raise RuntimeError(f"{BASELINE}: 读不懂：{exc}")
+    if not isinstance(obj, dict):
+        raise RuntimeError(f"{BASELINE}: 最外层要是对象")
+    out = {}
+    for sec in ("files", "functions"):
+        val = obj.get(sec, {})
+        if not isinstance(val, dict):
+            raise RuntimeError(f"{BASELINE}: {sec} 要是对象")
+        for key, num in val.items():
+            if not isinstance(key, str) or isinstance(num, bool) or not isinstance(num, int) or num < 0:
+                raise RuntimeError(f"{BASELINE}: {sec} 里的数要是非负整数")
+        out[sec] = val
+    return out
+
+
+def _baseline_at(root, rev):
+    if not rev:
+        return {"files": {}, "functions": {}}
+    return _load_baseline(_show(root, rev, BASELINE))
+
+
+def _baseline_grow_errors(old, new):
     errors = []
+    has_old = bool(old["files"] or old["functions"])
+    for sec in ("files", "functions"):
+        for key, val in new[sec].items():
+            if key not in old[sec]:
+                if has_old:
+                    errors.append(f"{BASELINE}: 名单只许减，不许加：{sec} 多了 {key}")
+            elif val > old[sec][key]:
+                errors.append(f"{BASELINE}: 名单里的数只许减：{key} 从 {old[sec][key]} 改成了 {val}")
+    return errors
+
+
+def _rule_function_len(root, mb, head, files, baseline=None):
+    errors = []
+    allowed = (baseline or {}).get("functions", {})
     for path in files:
         if not path.endswith((".rs", ".py")):
             continue
@@ -478,9 +531,9 @@ def _rule_function_len(root, mb, head, files):
             old_funcs = {k: [(s, len(ls), ls) for s, ls, _t in v] for k, v in old_blocks.items()}
             mark = "// 长："
         else:
-            new_funcs = {str(k): [(s, ln, None) for s, _e, ln in v]
+            new_funcs = {_func_label(k): [(s, ln, None) for s, _e, ln in v]
                          for k, v in _py_functions(new).items()}
-            old_funcs = {str(k): [(s, ln, None) for s, _e, ln in v]
+            old_funcs = {_func_label(k): [(s, ln, None) for s, _e, ln in v]
                          for k, v in _py_functions(old).items()} if old is not None else {}
             mark = "# 长："
         for name, segs in new_funcs.items():
@@ -496,18 +549,25 @@ def _rule_function_len(root, mb, head, files):
                         old_len = best_len if best_score >= 0.7 else 0
                     else:
                         old_len = olds[idx][1] if idx < len(olds) else 0
-                bad = length > 100 and (old_len <= 100 or length > old_len)
-                if not bad:
-                    continue
                 prev = new_lines[start - 1] if start > 0 else ""
                 if "长：" in _comment_text(prev, "rs" if path.endswith(".rs") else "py"):
+                    continue
+                limit = allowed.get(f"{path}::{name}")
+                if limit is not None:
+                    if length > limit:
+                        msg = f"{path}:{start + 1}: function too long（{length} 行，名单上限 {limit}）："
+                        errors.append(f"{msg}拆小，或上一行写 {mark}<理由>")
+                    continue
+                bad = length > 100 and (old_len <= 100 or length > old_len)
+                if not bad:
                     continue
                 errors.append(f"{path}:{start + 1}: function too long（{length} 行）："
                               f"拆小，或上一行写 {mark}<理由>")
     return errors
 
-def _rule_file_len(root, mb, head, files):
+def _rule_file_len(root, mb, head, files, baseline=None):
     errors = []
+    allowed = (baseline or {}).get("files", {})
     for path in files:
         old = _show(root, mb, path)
         new = _show(root, head, path)
@@ -515,8 +575,14 @@ def _rule_file_len(root, mb, head, files):
             continue
         n = len(new.splitlines())
         oldn = len(old.splitlines()) if old is not None else 0
-        if n > 1000 and (old is None or n > oldn or oldn <= 1000):
-            errors.append(f"{path}:1001: file too long（{n} 行）：拆成小文件")
+        if n > 1000:
+            limit = allowed.get(path)
+            if limit is not None:
+                if n > limit:
+                    errors.append(f"{path}:1001: file too long（{n} 行，名单上限 {limit}）：拆成小文件")
+                continue
+            if old is None or n > oldn or oldn <= 1000:
+                errors.append(f"{path}:1001: file too long（{n} 行）：拆成小文件")
     return errors
 
 
@@ -637,9 +703,11 @@ def main(argv=None):
     root = pathlib.Path(a.root).resolve()
     try:
         mb, files, removed = _changed(root, a.base, a.head)
-        errs = []
-        errs += _rule_function_len(root, mb, a.head, files)
-        errs += _rule_file_len(root, mb, a.head, files)
+        old_base = _baseline_at(root, mb)
+        new_base = _load_baseline(_show(root, a.head, BASELINE))
+        errs = _baseline_grow_errors(old_base, new_base)
+        errs += _rule_function_len(root, mb, a.head, files, new_base)
+        errs += _rule_file_len(root, mb, a.head, files, new_base)
         errs += _rule_line_width(root, mb, a.head, files, removed)
         errs += _rule_crash(root, mb, a.head, files)
         errs += _rule_dropped(root, mb, a.head, files)
