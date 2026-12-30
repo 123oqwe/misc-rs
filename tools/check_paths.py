@@ -1739,6 +1739,27 @@ def _rust_strip_comments(text):
         out.append(c); i += 1
     return "".join(out)
 
+def _external_mod_issues(before, after):
+    def decls(text):
+        lines = _no_block_comments(text).splitlines()
+        mods = _module_paths(lines)
+        out = collections.Counter()
+        for n, line in enumerate(lines):
+            m = re.match(r"\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(r#)?(\w+)\s*;", line)
+            if not m:
+                continue
+            attrs, j = [], n - 1
+            while j >= 0 and lines[j].strip().startswith("#["):
+                attrs.append(lines[j]); j -= 1
+            pm = re.search(r'\bpath\s*=\s*("(?:\\.|[^"\\])*")', "\n".join(reversed(attrs)))
+            name = (m.group(1) or "") + m.group(2)
+            out[(mods[n][0], pm.group(1) if pm else "", name)] += 1
+        return out
+    old, new = decls(before), decls(after)
+    return [f"external mod moved or removed: mod {name};"
+            for (layers, path, name), cnt in old.items()
+            for _ in range(max(0, cnt - new.get((layers, path, name), 0)))]
+
 # 长：顶层/模块里宏调用少一句或换参数
 def _macro_call_issues(before, after):
     def norm_macro(t):
@@ -2018,6 +2039,7 @@ def _growth_issues_more(before, after, allow_funcs=(), pythonish=False,
         issues += _moved_assertion_extra(bl, al, ob, nb, mods_old, mods_new, allow_funcs)
         if path.endswith(".rs"):
             issues += _macro_call_issues(before2, after2)
+            issues += _external_mod_issues(before2, after2)
     return issues
 
 def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False,

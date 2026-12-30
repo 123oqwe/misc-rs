@@ -705,6 +705,38 @@ class GuardsLeft3Checks(unittest.TestCase):
             self.assertEqual(g(src, src.replace("42", "43"),
                                path="crates/a/tests/x.rs"), [])
 
+    def test_482_21_external_mod_move_or_remove(self):
+        g = mod("check_paths.py")["growth_issues"]
+        keep = "#[test]\nfn t() {\n    assert_eq!(f(), 1);\n}\n"
+        msg = "external mod moved or removed: mod chaos;"
+        moved = keep + "mod z {\n    mod chaos;\n}\n"
+        outer = keep + "mod a {\n    mod chaos;\n}\n"
+        for old, new in (
+            (keep + "mod chaos;\n", moved),
+            (outer, keep + "mod chaos;\n"),
+            (outer, keep + "mod b {\n    mod chaos;\n}\n"),
+            (keep + '#[path = "a.rs"]\nmod chaos;\n',
+             keep + '#[path = "b.rs"]\nmod chaos;\n'),
+            (keep + "mod chaos;\n", keep),
+            (keep + "mod chaos;\n",
+             keep + '#[path = "a.rs"]\nmod chaos;\n'),
+            (keep + "mod chaos;\nmod chaos;\n", keep + "mod chaos;\n"),
+        ):
+            out = g(old, new, path="crates/a/tests/x.rs")
+            self.assertTrue(any(msg in x for x in out), out)
+        old = keep + "mod chaos;\nmod other;\n"
+        for new in (
+            old,
+            keep + "pub mod chaos;\nmod other;\n",
+            keep + "mod other;\nmod chaos;\n",
+            keep + "mod chaos;\nmod other;\nmod newone;\n",
+            keep + "mod chaos;\nmod chaos;\nmod other;\n",
+        ):
+            out = g(old, new, path="crates/a/tests/x.rs")
+            self.assertFalse(any("external mod moved or removed:" in x for x in out), out)
+        out = g(outer, outer.replace("mod chaos;", "pub mod chaos;"), path="crates/a/tests/x.rs")
+        self.assertFalse(any("external mod moved or removed:" in x for x in out), out)
+
 
 if __name__ == "__main__":
     unittest.main()
