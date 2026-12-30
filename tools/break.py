@@ -939,15 +939,46 @@ def _script_code_bytes(script_text):
     for line in text.splitlines():
         if line.strip().startswith("#"):
             continue
-        for part in re.split(r"\|\||&&|[;|]", line):
-            part = part.strip()
-            if not part or part.startswith("#"):
-                continue
-            if re.match(r"^(?:echo|printf)\b", part):
-                out.extend(re.findall(r">>?\s*([^\s;&|]+)", part))
+        try:
+            lex = shlex.shlex(line, posix=True, punctuation_chars=True)
+            lex.whitespace_split = True
+            lex.commenters = "#"
+            toks = list(lex)
+        except ValueError:
+            out.append(line)
+            continue
+        segs, cur = [], []
+        for tok in toks:
+            if tok in (";", "&&", "||", "|", "(", ")"):
+                if cur:
+                    segs.append(cur); cur = []
             else:
-                out.append(part)
+                cur.append(tok)
+        if cur:
+            segs.append(cur)
+        for seg in segs:
+            while seg and (seg[0] in ("then", "do", "else", "{", "!", "fi", "done")
+                           or re.match(r"^[A-Za-z_]\w*=", seg[0])):
+                seg = seg[1:]
+            if not seg:
+                continue
+            if seg[0] in ("echo", "printf", ":", "true"):
+                for i, tok in enumerate(seg):
+                    if tok in (">", ">>") and i + 1 < len(seg):
+                        out.append(seg[i + 1])
+                    elif tok.startswith(">") and len(tok) > 1:
+                        out.append(tok.lstrip(">"))
+            else:
+                out.extend(seg)
     return "\n".join(out).encode("utf-8")
+
+
+def _script_uses_file(code_bytes, rel):
+    name = pathlib.PurePosixPath(rel).name
+    stem = pathlib.PurePosixPath(name).stem
+    if name.encode() in code_bytes:
+        return True
+    return bool(re.search(rb"(?<![A-Za-z0-9_])" + re.escape(stem.encode()) + rb"(?![A-Za-z0-9_])", code_bytes))
 
 
 def _script_unused_new_tests(script_text, ch, attached=()):
@@ -959,7 +990,7 @@ def _script_unused_new_tests(script_text, ch, attached=()):
         return []
     script_bytes = _script_code_bytes(script_text)
     return [rel for rel in new_tests
-            if isinstance(rel, str) and pathlib.PurePosixPath(rel).name.encode() not in script_bytes]
+            if isinstance(rel, str) and not _script_uses_file(script_bytes, rel)]
 
 
 def _script_new_tests_ok(script_text, attached_texts, ch, repo, check_sha, head_sha):
@@ -975,7 +1006,7 @@ def _script_new_tests_ok(script_text, attached_texts, ch, repo, check_sha, head_
             return False
         if not _is_new_test_path(rel):
             return False
-        if pathlib.PurePosixPath(rel).name.encode() not in script_bytes:
+        if not _script_uses_file(script_bytes, rel):
             return False
         if _show_bytes(repo, check_sha, rel) is None:
             return False
