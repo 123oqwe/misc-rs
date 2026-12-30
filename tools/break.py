@@ -973,11 +973,13 @@ def _shell_script_arg(rest):
             consumes = opt.endswith(("o", "O"))
             if "c" in opt:
                 i += 2 if consumes else 1
-                return (rest[i], True) if i < len(rest) else (None, True)
+                if i < len(rest):
+                    return rest[i], rest[i + 1:], True
+                return None, [], True
             i += 2 if consumes else 1
             continue
         break
-    return None, False
+    return None, [], False
 
 
 def _env_command_rest(rest, out, depth):
@@ -1020,8 +1022,10 @@ def _env_command_rest(rest, out, depth):
             i += 1
             continue
         break
-    if split_parts and depth < 4:
-        _script_parse_text(" ".join(split_parts), out, depth + 1)
+    if split_parts:
+        if depth < 4:
+            _script_parse_text(" ".join(split_parts + rest[i:]), out, depth + 1)
+        return
     _script_segment_bytes(rest[i:], out, depth)
 
 
@@ -1134,10 +1138,10 @@ def _script_segment_bytes(seg, out, depth):
             _script_segment_bytes(rest[i:], out, depth)
             return
         if name in ("bash", "sh", "zsh", "dash", "ksh"):
-            arg, has_c = _shell_script_arg(seg[1:])
+            arg, tail, has_c = _shell_script_arg(seg[1:])
             if has_c:
                 if arg is not None and depth < 4:
-                    _script_parse_text(arg, out, depth + 1)
+                    _script_parse_text(" ".join([arg] + tail), out, depth + 1)
                 return
             break
         break
@@ -1159,6 +1163,7 @@ def _script_segment_bytes(seg, out, depth):
 def _script_parse_text(text, out, depth=0):
     lines = text.splitlines()
     pending = []
+    case_state = None
     i = 0
     while i < len(lines):
         line = lines[i]
@@ -1197,6 +1202,35 @@ def _script_parse_text(text, out, depth=0):
                 continue
             cleaned.append(tok)
             j += 1
+        filtered = []
+        k = 0
+        while k < len(cleaned):
+            tok = cleaned[k]
+            if case_state is None:
+                if tok == "case" and (not filtered or filtered[-1] in
+                                      (";", "&&", "||", "|", "then", "do", "else", "{", "(", "()")):
+                    case_state = "pattern"
+                    k += 1
+                    continue
+                filtered.append(tok)
+                k += 1
+                continue
+            if tok == "esac":
+                case_state = None
+                k += 1
+                continue
+            if case_state == "pattern":
+                if tok == ")":
+                    case_state = "body"
+                k += 1
+                continue
+            if tok in (";;", ";&", ";;&"):
+                case_state = "pattern"
+                k += 1
+                continue
+            filtered.append(tok)
+            k += 1
+        cleaned = filtered
         segs, cur = [], []
         for tok in cleaned:
             if tok in (";", "&&", "||", "|", "(", ")", "()", "&", "{", "}"):
