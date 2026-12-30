@@ -2847,5 +2847,20 @@ class X49Round3Checks(unittest.TestCase):
         bad = mod["provenance_errors"](nightly.replace(real, fake, 1), release)
         self.assertGreater(len(bad), len(orig))
 
+
+    def test_nightly_guard_must_be_last_and_no_set_e(self):
+        mod = _load(GATE)
+        nightly = NIGHTLY.read_text(encoding="utf-8")
+        release = (REPO / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        real = '          [ "${OA_SUITE_RED:-no}" = no ]'
+        self.assertIn(real, nightly)
+        orig = mod["provenance_errors"](nightly, release)
+        trailing = nightly.replace(real, real + '\n          echo after', 1)
+        self.assertGreater(len(mod["provenance_errors"](trailing, release)), len(orig))
+        set_e = nightly.replace(real, '          set +e\n' + real, 1)
+        self.assertGreater(len(mod["provenance_errors"](set_e, release)), len(orig))
+        commented = nightly.replace(real, real + ' # propagate full suite failure', 1)
+        self.assertEqual(len(mod["provenance_errors"](commented, release)), len(orig))
+
 if __name__ == "__main__":
     unittest.main()
