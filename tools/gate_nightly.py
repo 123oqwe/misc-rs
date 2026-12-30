@@ -2,6 +2,7 @@
 import json
 import pathlib
 import re
+import subprocess
 
 SYSTEMS = ("linux", "macos", "windows")
 BENIGN = {"ok", "pass", "passed", "fine", "good", "no problem", "not a violation",
@@ -143,7 +144,44 @@ def _first_field(entry, keys):
             return entry.get(key)
     return None
 
-def _nightly_verdict_ok(entry, top_commit, candidate, later_green=None):
+def _git_out(root, *args):
+    try:
+        proc = subprocess.run(["git", *args], cwd=str(root), capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return proc.stdout.strip() if proc.returncode == 0 else None
+
+def _fix_in_green(root, fix, green):
+    if not fix or not green:
+        return False
+    if fix.lower() == green.lower():
+        return True
+    if _git_out(root, "rev-parse", "--git-dir") is None:
+        return None
+    if _git_out(root, "cat-file", "-e", f"{fix}^{{commit}}") is None:
+        return False
+    if _git_out(root, "cat-file", "-e", f"{green}^{{commit}}") is None:
+        return False
+    if _git_out(root, "merge-base", "--is-ancestor", fix, green) is not None:
+        return True
+    mb = _git_out(root, "merge-base", fix, green)
+    if not mb:
+        return False
+    names = _git_out(root, "-c", "core.quotepath=false", "diff", "--name-only", "-z", mb, fix)
+    if names is None:
+        return False
+    files = [x for x in names.split("\0") if x]
+    if not files:
+        return False
+    try:
+        proc = subprocess.run(["git", "diff", "--quiet", fix, green, "--", *files],
+                              cwd=str(root), capture_output=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return proc.returncode == 0
+
+def _nightly_verdict_ok(entry, top_commit, candidate, later_green=None,
+                       red_commit="", green_commits=None, root=None):
     if not isinstance(entry, dict) or not _entry_commit_ok(entry, top_commit, candidate):
         return None
     word = _verdict_word(entry)
@@ -163,6 +201,12 @@ def _nightly_verdict_ok(entry, top_commit, candidate, later_green=None):
         return None
     if not fix_text and not reason_text:
         return None
+    if fix_text and red_commit and fix_text.strip().lower() == str(red_commit).strip().lower():
+        return None
+    if fix_text and root is not None and green_commits:
+        green_commit = str(green_commits.get(green_id) or "")
+        if _fix_in_green(root, fix_text, green_commit) is False:
+            return None
     return f"{fix_text or reason_text} green_run={green_id}"
 
 def _review_item_errors(item, where, need_system):
@@ -275,7 +319,7 @@ def _manifest_jobs_errors(raw_jobs, rid):
     return errs
 
 def _check_nightly_run(run, idx, verdicts, top_commit, candidate, stage, last_green, errors, lines,
-                       later_green=None):
+                       later_green=None, root=None, green_commits=None):
     raw_rid = run.get("run") if run.get("run") is not None else run.get("id")
     if not _pos_int(raw_rid):
         what = "no id" if raw_rid in (None, "") else "bad id"
@@ -323,7 +367,8 @@ def _check_nightly_run(run, idx, verdicts, top_commit, candidate, stage, last_gr
                 continue
             section = _section(verdicts, "nightly")
             entry = _find_entry(section, [f"{rid}/{job}", rid])
-            ok = _nightly_verdict_ok(entry, top_commit, candidate, later_green)
+            ok = _nightly_verdict_ok(entry, top_commit, candidate, later_green,
+                                     str(run.get("commit") or ""), green_commits, root)
             if not ok:
                 errors.append(f"nightly: run {rid} {job}: {conclusion} has no verdict")
                 continue
@@ -346,7 +391,7 @@ def _later_green_ids(runs, start, stage):
     return ids
 
 
-def nightly_errors(nightly, verdicts, stage, candidate):
+def nightly_errors(nightly, verdicts, stage, candidate, root=None):
     errors = []
     lines = []
     if not isinstance(nightly, dict):
@@ -375,6 +420,12 @@ def nightly_errors(nightly, verdicts, stage, candidate):
     elif declared != computed:
         errors.append(f"nightly.json: last_green {declared[:7]} does not match runs' last green {computed[:7]}")
     seq_last = ""
+    green_commits = {}
+    for row in runs:
+        if isinstance(row, dict):
+            rid = row.get("run") if row.get("run") is not None else row.get("id")
+            if _pos_int(rid):
+                green_commits[rid] = str(row.get("commit") or "")
     for idx, run in enumerate(runs, 1):
         if not isinstance(run, dict):
             errors.append(f"nightly.json: run row {idx} is not an object")
@@ -382,7 +433,7 @@ def nightly_errors(nightly, verdicts, stage, candidate):
         seq_last = str(run.get("commit") or seq_last) if _run_is_green(run, stage) else seq_last
         later_green = _later_green_ids(runs, idx, stage)
         _check_nightly_run(run, idx, verdicts, top_commit, candidate, stage, seq_last, errors,
-                           lines, later_green)
+                           lines, later_green, root, green_commits)
     return errors, lines
 
 def _nightly_from_disk(stage_dir):

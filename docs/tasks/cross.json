@@ -1756,6 +1756,7 @@
         "tools/tests/test_selftest_parallel.py",
         "tools/tests/test_review_bots.py",
         "tools/tests/test_plan.py",
+        "tools/tests/test_break_left.py",
         "tools/selftest.sh",
         "tools/rails_selftest.sh",
         "tools/card_id.sh",
@@ -1763,7 +1764,8 @@
         "tools/required_tests.txt",
         ".config/nextest.toml",
         "tools/tests/test_gate_audit.py",
-        "tools/tests/test_gate_audit_fix.py"
+        "tools/tests/test_gate_audit_fix.py",
+        "tools/tests/test_nightly_left.py"
       ],
       "read": [
         "docs/04-spec/16-ci-and-gates.md#ci"
