@@ -81,9 +81,16 @@ def _is_struct_brace(words, k):
     if before in ("if", "while", "for", "in", "impl", "trait", "mod", "struct",
                   "enum", "union", "fn", "match"):
         return False
-    j = k - 2
+    j, depth = k - 2, 0
     while j >= 0 and words[j] not in (";", "{", "}", "=>"):
-        if words[j] in ("if", "while", "for", "match", "else", "loop"):
+        w = words[j]
+        if w in "([":
+            if depth == 0:
+                return True
+            depth -= 1
+        elif w in ")]":
+            depth += 1
+        elif depth == 0 and w in ("if", "while", "for", "match", "else", "loop"):
             return False
         j -= 1
     return True
@@ -348,40 +355,79 @@ def _never_built(lines):  # os_*.rs：哪个系统都不编的测试；一个测
 SKIPS = r"(?:unittest\.skip|unittest\.SkipTest|pytest\.mark\.skip|self\.skipTest\b|expectedFailure)"
 def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回行号（从 0 数）
     lines = text.splitlines()
+    exit0 = lambda s: re.match(r"exit(?:\s+0\b|\s*(?:$|[;#&|]|\d?[<>]))", s) is not None
     if path.endswith(".sh"):  # 头一句真的命令就是 exit 0
         for n, l in enumerate(lines):
-            for s in ([] if l.strip().startswith("#") else re.split(r";|&&|\|\|", l)):
-                s = s.strip()
-                if s and not re.match(r"set\s+[-+]", s):
-                    return {n} if re.match(r"exit(?:\s+0\b|\s*(?:$|[;#&|]|\d?[<>]))", s) else set()
+            s = l.strip()
+            if not s or s.startswith("#"):
+                continue
+            m = re.match(r"^if\s+(true|:)\s*;\s*then\b(.*)$", s)
+            if m:
+                if any(exit0(x.strip()) for x in re.split(r";|&&|\|\|", m.group(2))):
+                    return {n}
+                for k in range(n + 1, len(lines)):
+                    t = lines[k].strip()
+                    if not t or t.startswith("#"):
+                        continue
+                    if re.match(r"^(?:fi\b|else\b|elif\b)", t):
+                        break
+                    cmd = next((x.strip() for x in re.split(r";|&&|\|\|", t)
+                                if x.strip() and not re.match(r"set\s+[-+]", x.strip())), "")
+                    if cmd and exit0(cmd):
+                        return {n, k}
+                    if cmd:
+                        break
+                continue
+            for seg in ([] if s.startswith("#") else re.split(r";|&&|\|\|", l)):
+                seg = seg.strip()
+                if seg and not re.match(r"set\s+[-+]", seg):
+                    return {n} if exit0(seg) else set()
         return set()
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
         return set()
-    off, real = set(), {"pytest": "pytest", "unittest": "unittest", "sys": "sys", "os": "os", "builtins": "builtins"}  # 名字 -> 它真正是谁
-    roots = ("pytest", "unittest", "sys", "os", "builtins")
-    for n in ast.walk(tree):
-        for a in n.names if isinstance(n, (ast.Import, ast.ImportFrom)) else []:
-            full = a.name if isinstance(n, ast.Import) else f"{n.module}.{a.name}"
-            if full.split(".")[0] in roots:
-                real[a.asname or a.name] = full
-    def full_name(n):
-        root, _, rest = ast.unparse(n).partition(".")
-        base = real.get(root, root)
-        return f"{base}.{rest}" if rest else base
-    for n in ast.walk(tree):
-        if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
-            try:
-                v = full_name(n.value.func if isinstance(n.value, ast.Call) else n.value)
-            except Exception:
-                v = ""
-            if v.split(".")[0] in roots or v in ("exit", "quit"):
-                real[n.targets[0].id] = v
+    off = set()
     parents = {}
     for p in ast.walk(tree):
         for c in ast.iter_child_nodes(p):
             parents[c] = p
+    def owner_fn(node):
+        cur = parents.get(node)
+        while cur is not None:
+            if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                return cur
+            cur = parents.get(cur)
+        return None
+    roots = ("pytest", "unittest", "sys", "os", "builtins")
+    def name_of(n, mapping):
+        root, _, rest = ast.unparse(n).partition(".")
+        base = mapping.get(root, root)
+        return f"{base}.{rest}" if rest else base
+    def scan_map(nodes, mapping):
+        for n in sorted(nodes, key=lambda x: getattr(x, "lineno", 0)):
+            if isinstance(n, (ast.Import, ast.ImportFrom)):
+                for a in n.names:
+                    full = a.name if isinstance(n, ast.Import) else f"{n.module}.{a.name}"
+                    if full.split(".")[0] in roots:
+                        mapping[a.asname or a.name] = full
+            elif isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
+                try:
+                    v = name_of(n.value.func if isinstance(n.value, ast.Call) else n.value, mapping)
+                except Exception:
+                    v = ""
+                if v.split(".")[0] in roots or v in ("exit", "quit"):
+                    mapping[n.targets[0].id] = v
+    global_map = {r: r for r in roots}
+    all_nodes = [n for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom, ast.Assign))]
+    scan_map([n for n in all_nodes if owner_fn(n) is None], global_map)
+    maps = {}
+    for fn in (n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
+        mp = dict(global_map)
+        scan_map([n for n in all_nodes if owner_fn(n) is fn], mp)
+        maps[fn] = mp
+    def full_name(n):
+        return name_of(n, maps.get(owner_fn(n), global_map))
     def zero_args(expr):
         if not isinstance(expr, ast.Call):
             return True
@@ -424,19 +470,33 @@ def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回�
     def caught(node):
         child, cur = node, parents.get(node)
         while cur is not None:
+            if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                return False
             if isinstance(cur, (ast.With, ast.AsyncWith)):
                 for item in cur.items:
                     ce = item.context_expr
                     if isinstance(ce, ast.Call) and full_name(ce.func).rstrip(".").rsplit(".", 1)[-1] in ("assertRaises", "assertRaisesRegex", "raises") and any(catches_system_exit(a) for a in ce.args):
                         return True
-            elif isinstance(cur, ast.ExceptHandler):
-                if catches_system_exit(cur.type):
-                    return True
             elif isinstance(cur, (ast.Try, getattr(ast, "TryStar", ast.Try))):
                 if child in cur.body and any(catches_system_exit(h.type) for h in cur.handlers):
                     return True
             child, cur = cur, parents.get(cur)
         return False
+    def const_bool(n):
+        if isinstance(n, ast.Constant):
+            return bool(n.value)
+        if isinstance(n, ast.Name) and n.id in ("True", "False", "None"):
+            return n.id == "True"
+        if isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.Not):
+            v = const_bool(n.operand)
+            return None if v is None else not v
+        if isinstance(n, ast.BoolOp):
+            vals = [const_bool(x) for x in n.values]
+            if isinstance(n.op, ast.And):
+                return False if False in vals else (True if all(v is True for v in vals) else None)
+            if isinstance(n.op, ast.Or):
+                return True if True in vals else (False if all(v is False for v in vals) else None)
+        return None
     def direct_top_call(node):
         p = parents.get(node)
         return isinstance(p, ast.Expr) and p in tree.body
@@ -453,9 +513,14 @@ def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回�
                   "unittest.skipIf", "unittest.skipUnless", "unittest.SkipTest", "unittest.case.SkipTest",
                   "unittest.expectedFailure")
     for n in ast.walk(tree):
+        if isinstance(n, ast.If) and owner_fn(n) is None and const_bool(n.test) is False:
+            off.add(n.lineno - 1)
         if isinstance(n, ast.Call):
             fn = full_name(n.func).rstrip(".")
-            if fn in EXIT_CALLS:
+            if fn == "os._exit":
+                if is_zero_exit(n):
+                    off.add(n.lineno - 1)
+            elif fn in EXIT_CALLS:
                 if not direct_top_call(n) and is_zero_exit(n) and not in_test_function(n) and not caught(n):
                     off.add(n.lineno - 1)
             elif fn.startswith(skip_names) or fn == "self.skipTest":
@@ -613,14 +678,23 @@ def _attr_spans(lines):
         else:
             i += 1
     return spans
+_ASSERT_HEAD_RE = re.compile(r"\b(?:\w+_)?assert(?:_\w+)?\s*(?:::?\s*<[^>\n]*>)?\s*[!(]")
+_ASSERT_END_RE = re.compile(r"\b(?:\w+_)?assert(?:_\w+)?\s*(?:::?\s*<[^>\n]*>)?\s*$")
 def _assert_stmts(lines):
     out, i = [], 0
     while i < len(lines):
         s = lines[i].strip()
-        if re.search(r"\b(?:\w+_)?assert(?:_\w+)?\s*[!(]", s) and not s.startswith("//") and not FN_RE.match(lines[i]):
+        nxt = lines[i + 1] if i + 1 < len(lines) else ""
+        if (not s.startswith("//") and not FN_RE.match(lines[i])
+                and (_ASSERT_HEAD_RE.search(s) or (_ASSERT_END_RE.search(s) and re.match(r"^\s*[!(]", nxt)))):
             start, buf = i, [s]
             c = _clean(lines[i])
             bal = sum(c.count(x) for x in "({[") - sum(c.count(x) for x in ")}]")
+            if not re.search(r"[!(]", c) and i + 1 < len(lines):
+                i += 1
+                buf.append(lines[i].strip())
+                c = _clean(lines[i])
+                bal += sum(c.count(x) for x in "({[") - sum(c.count(x) for x in ")}]")
             while bal > 0 and i + 1 < len(lines):
                 i += 1
                 buf.append(lines[i].strip())
@@ -740,19 +814,17 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
                     own = given_new[o][place]
                     extras = [v for p, v in given_new[o].items() if p[1] == name and p not in given_old[o]]
                     inner = {f[1] for t in near_new for f in near_new[t]} & set(fresh_fns) & set(re.findall(r"\w+", " ".join(x for _, l, _ in nb[name] for x in l)))
-                    got = [own] + ([] if all(_holds(v, want) for v in extras) else [])
-                    for c in inner:  # 函数体挪进了新帮手：外壳里除了叫它的那句，别的值照样要对得上
-                        rest = _words([re.sub(rf"\b{c}\s*\((?:[^()]|\([^()]*\))*\)", "", "\n".join(l)) for _, l, _ in nb[name]])
-                        got += [body(c) + rest, rest + body(c)]
-                elif name in nb:  # 搬走了：新冒出来的同名的，每一个都要含老值
+                    got = [] if any(not _holds(v, want) for v in extras) else [own]
+                    if got:
+                        for c in inner:  # 函数体挪进了新帮手：外壳里除了叫它的那句，别的值照样要对得上
+                            rest = _words([re.sub(rf"\b{c}\s*\((?:[^()]|\([^()]*\))*\)", "", "\n".join(l)) for _, l, _ in nb[name]])
+                            got += [body(c) + rest, rest + body(c)]
+                elif name in nb:  # 搬走了：新冒出来的同名的，每一份都要含老值，有一份不含就报
                     gone = [p for p in given_old[o] if p[1] == name and p not in given_new[o]]
-                    new_at = [v for p, v in given_new[o].items() if p[1] == name and p not in given_old[o]] or [v for p, v in given_new[o].items() if p[1] == name]
-                    if not new_at:
-                        got = []
-                    elif len(new_at) == len(gone):
-                        got = [new_at[gone.index(place) if place in gone else 0]]
-                    else:
-                        got = [] if any(not _holds(v, want) for v in new_at) else new_at
+                    gone_wants = [given_old[o][p] for p in gone]
+                    fresh = [v for p, v in given_new[o].items() if p[1] == name and p not in given_old[o]] or [v for p, v in given_new[o].items() if p[1] == name]
+                    ok_fresh = bool(fresh) and all(any(_holds(v, w) for w in gone_wants) for v in fresh) and all(any(_holds(v, w) for v in fresh) for w in gone_wants)
+                    got = [want] if ok_fresh else []
                 elif used:  # 换了名字，看下面那条
                     got = [want]
                 else:  # `common/` 里的、顶上的 `const` 叫的：有返回值一样的新帮手，就当是它换了名；没有就是删了
@@ -1047,13 +1119,12 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                         return (p in tests_new[o]) == is_test
                     fresh = [v for p, v in now[o].items() if p[1] == name and p not in was[o] and ok(p)]
                     if fresh:
-                        if name.startswith("="):
-                            if not any(v[k] >= was[o][place][k] for v in fresh):
-                                return True
-                        else:  # 几个同名的一起搬走，按次序一个对一个
-                            gone = [p for p in was[o] if p[1] == name and p not in now[o] and (p in tests_old[o]) == is_test]
-                            if fresh[min(gone.index(place) if place in gone else 0, len(fresh) - 1)][k] < was[o][place][k]:
-                                return True
+                        gone = [p for p in was[o] if p[1] == name and p not in now[o] and (p in tests_old[o]) == is_test]
+                        cover = lambda v, gv: all(v[kk] >= cnt for kk, cnt in gv.items() if kk is not None and cnt)
+                        if not all(any(cover(v, was[o][gp]) for gp in gone) for v in fresh):
+                            return True
+                        if not all(any(cover(v, was[o][gp]) for v in fresh) for gp in gone):
+                            return True
                     elif name[0] != "=" and not any(place in now[x] for x in OSES):  # 在别的目标上还编的，是收窄了 cfg，不是换掉；常量看总数
                         fresh = [v for p, v in now[o].items() if p[1] == name and ok(p)]
                         if fresh and fresh[0][k] < was[o][place][k]:
@@ -1520,20 +1591,9 @@ def main() -> int:
             return 1
         old = bool(OLD_ID_RE.match(tid))
         unchanged_base = base_card is not None and card == base_card
-        if old and unchanged_base and base_card.get("trunk") is True:
-            if card_merged_at_base(root, mb, tid):
-                print(f"{tid}: 这张卡合过了，修补请用 fix/ 分支", file=sys.stderr)
-                return 1
-            line_errors = old_test_line_errors(root, mb, head)
-            if line_errors and "test-change-ok" not in check_labels(root, head)[1]:
-                for e in line_errors:
-                    print(f"{tid}: {e}")
-                return 1
-            print(f"{tid}: 主干卡，不查归属")
-            return 0
-        if old and unchanged_base and tid.split("-", 1)[1][0] == "G":
-            print(f"{tid}: 骨架卡，不查归属")
-            return 0
+        if old and unchanged_base and card_merged_at_base(root, mb, tid):
+            print(f"{tid}: 这张卡合过了，修补请用 fix/ 分支", file=sys.stderr)
+            return 1
         changed = [p for p in gout(root, "diff", "--name-only", "--no-renames", f"{mb}...{head}").splitlines() if p]
         if not changed:
             print(f"{tid}: 改了 0 个文件")

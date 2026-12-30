@@ -26,12 +26,6 @@ replaces_for = CP["replaces_for"]
 check_labels = CP["check_labels"]
 fn_blocks = CP["_fn_blocks"]
 subseq = CP["_subseq"]
-def exempt(tid, t):
-    if tid.startswith("P15-"):
-        return None
-    if t.get("trunk") is True:
-        return "主干卡"
-    return {"G": "骨架卡", "X": "集成卡"}.get(tid.split("-", 1)[1][0])
 def test_like(p):
     return bool(TEST_RE.match(p))
 def p15_paths(card):
@@ -99,30 +93,88 @@ def _py_call_name(n):
         return f"{base}.{n.attr}" if base else n.attr
     return ""
 
-def _bad_py_calls(src):
+def _old_test_classes(src):
     try:
         tree = ast.parse(src)
     except (SyntaxError, ValueError):
         return set()
-    bad = set()
-    def hits(node):
-        for x in ast.walk(node):
-            if isinstance(x, ast.Call):
-                parts = _py_call_name(x.func).split(".")
-                if "setattr" in parts or "patch" in parts:
+    out = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.ClassDef) and any(
+                isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)) and m.name.startswith("test_")
+                for m in n.body):
+            out.add(n.name)
+    return out
+
+def _bad_py_calls(src, old_test_classes=None):
+    try:
+        tree = ast.parse(src)
+    except (SyntaxError, ValueError):
+        return set()
+    old_test_classes = _old_test_classes(src) if old_test_classes is None else set(old_test_classes)
+    aliases = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import):
+            for a in n.names:
+                if a.name == "mock" or a.name.startswith("unittest.mock"):
+                    aliases.add(a.asname or a.name.split(".")[0])
+        elif isinstance(n, ast.ImportFrom) and n.module in ("mock", "unittest", "unittest.mock"):
+            for a in n.names:
+                if a.name in ("mock", "patch"):
+                    aliases.add(a.asname or a.name)
+    def call_name(call):
+        return _py_call_name(call.func)
+    def is_setattr(call):
+        return call_name(call).split(".")[-1] == "setattr"
+    def is_patch(call):
+        parts = call_name(call).split(".")
+        if "patch" not in parts:
+            return False
+        base = ".".join(parts[:parts.index("patch")])
+        if not base:
+            return "patch" in aliases or "mock" in aliases
+        root = base.split(".")[0]
+        return root in aliases or root in ("mock", "unittest")
+    def is_call(x):
+        return is_setattr(x) or is_patch(x)
+    def target_is_old(call):
+        parts = call_name(call).split(".")
+        if parts[-1] == "setattr":
+            tgt = call.args[0] if call.args else None
+        elif "object" in parts and call.args:
+            tgt = call.args[0]
+        else:
+            return False
+        name = _py_call_name(tgt) if tgt is not None else ""
+        return name in old_test_classes or name.split(".")[-1] in old_test_classes
+    def def_time_hits(node):
+        args = getattr(node, "args", None)
+        roots = list(getattr(node, "decorator_list", []))
+        if args is not None:
+            roots += list(args.defaults) + [d for d in args.kw_defaults if d is not None]
+        for r in roots:
+            for x in ast.walk(r):
+                if isinstance(x, ast.Call) and is_call(x):
                     return True
         return False
-    def walk(body, scope):
+    def body_hits(node):
+        for stmt in node.body:
+            for x in ast.walk(stmt):
+                if isinstance(x, ast.Call) and is_call(x) and target_is_old(x):
+                    return True
+        return False
+    bad = set()
+    def walk_defs(body, scope):
         for n in body:
             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                if hits(n):
+                if def_time_hits(n) or body_hits(n):
                     bad.add((scope, n.name))
-                walk(n.body, scope)
             elif isinstance(n, ast.ClassDef):
-                if hits(n):
+                before = set(bad)
+                walk_defs(n.body, f"{scope}{n.name}.")
+                if bad - before:
                     bad.add((scope, n.name))
-                walk(n.body, f"{scope}{n.name}.")
-    walk(tree.body, "")
+    walk_defs(tree.body, "")
     return bad
 
 def _late_py(before, after, mine, scaffold, add):  # 开始写实现以后，这次改动里不许的名字
@@ -130,7 +182,7 @@ def _late_py(before, after, mine, scaffold, add):  # 开始写实现以后，这
         old, new = _py_names(before), _py_names(after)
     except (SyntaxError, ValueError):
         return ["解析不了"]
-    bad_calls = _bad_py_calls(after)
+    bad_calls = _bad_py_calls(after, _old_test_classes(before))
     bad = []
     for key in sorted(set(old) | set(new), key=str):
         (scope, name), was, now = key, old.get(key, []), new.get(key, [])
@@ -309,20 +361,9 @@ def main() -> int:
         if card is None:
             print(f"没有这张卡：{tid}", file=sys.stderr)
             return 1
-        if not p15 and base_card is not None and card == base_card:
-            reason = exempt(tid, base_card)
-            if reason:
-                if reason == "主干卡":
-                    if CP["card_merged_at_base"](root, mb, tid):
-                        print(f"{tid}: 这张卡合过了，修补请用 fix/ 分支", file=sys.stderr)
-                        return 1
-                    line_errors = CP["old_test_line_errors"](root, mb, head)
-                    if line_errors and "test-change-ok" not in check_labels(root, head)[1]:
-                        for e in line_errors:
-                            print(f"{tid}: {e}")
-                        return 1
-                print(f"{tid}: {reason}，不查两次提交")
-                return 0
+        if not p15 and base_card is not None and card == base_card and CP["card_merged_at_base"](root, mb, tid):
+            print(f"{tid}: 这张卡合过了，修补请用 fix/ 分支", file=sys.stderr)
+            return 1
         if base_card is None:
             labels_early = check_labels(root, head)[1]
             fix_ok = (card.get("kind") == "fix"

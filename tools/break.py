@@ -147,6 +147,7 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
     if not isinstance(patches, list) or not patches:
         return errors + ["check.json: 没有补丁"]
     case_names = {c.get("name") for c in card.get("cases", []) if isinstance(c, dict)}
+    bad_cases = lambda xs: isinstance(xs, list) and any(not isinstance(x, str) or x not in case_names for x in xs)
     seen_ids = set()
     break_locs = set()
     all_locs = []
@@ -172,8 +173,8 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
             errors.append(f"补丁 {pid}: 没有点名用例")
         else:
             for name in cases:
-                if name not in case_names:
-                    errors.append(f"补丁 {pid}: 认不得的用例 {name}")
+                if not isinstance(name, str) or name not in case_names:
+                    errors.append(f"补丁 {pid}: 用例名认不得：{name!r}")
         if not str(p.get("assertion") or "").strip():
             errors.append(f"补丁 {pid}: 没有写预期断言原文")
         if not str(p.get("patch") or "").strip():
@@ -285,18 +286,18 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
                 seen_challenge_patches.append(ch.get("patch"))
             trial_script = _is_trial_card(card) and _has_script(ch)
             if trial_script:
-                if isinstance(cases, list) and any(name not in case_names for name in cases):
+                if bad_cases(cases):
                     errors.append(f"挑战 {cid}: 用例名认不得")
             elif trial_result_entry:
-                if isinstance(cases, list) and any(name not in case_names for name in cases):
+                if bad_cases(cases):
                     errors.append(f"挑战 {cid}: 用例名认不得")
             elif kind != "mutation" or not script:
                 if not isinstance(cases, list) or not cases:
                     errors.append(f"挑战 {cid}: 没有点名用例")
-                elif any(name not in case_names for name in cases):
+                elif bad_cases(cases):
                     errors.append(f"挑战 {cid}: 用例名认不得")
             elif isinstance(cases, list) and cases:
-                if any(name not in case_names for name in cases):
+                if bad_cases(cases):
                     errors.append(f"挑战 {cid}: 用例名认不得")
         for dup in sorted({s for s in seen_scripts if seen_scripts.count(s) > 1}):
             errors.append(f"挑战 script 重复使用: {dup}")

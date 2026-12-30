@@ -579,6 +579,7 @@ def _p15_type_ok(v, ty, key=""):
 
 
 def p15_basic_errors(p15_cards, old_phase, errors, infos=None):
+    before_errors = len(errors)
     all_cards = {}
     for c in p15_cards:
         i = c.get("id")
@@ -642,7 +643,7 @@ def p15_basic_errors(p15_cards, old_phase, errors, infos=None):
                 errors.append(f"{name}/{x.get('name')}: bad case kind {x.get('kind')}")
             if x.get("expect") not in (None, "pass"):
                 errors.append(f"{name}/{x.get('name')}: expect only allows pass")
-    if errors:
+    if len(errors) > before_errors:
         return all_cards
     old_ids = set(old_phase)
     all_ids = set(all_cards) | old_ids
@@ -702,6 +703,10 @@ def p15_how_errors(P, cards, deps):
         extra = set(how) - {"say", "use", "change", "write", "steps", "red", "job", "rename_pairs"}
         if extra:
             errors.append(f"{i}: unknown how field {sorted(extra)[0]}")
+        for key in ("write", "change", "use"):
+            if how.get(key) is not None and not isinstance(how.get(key), list):
+                errors.append(f"{i}: how.{key} must be a list")
+        hlist = lambda key: how.get(key) if isinstance(how.get(key), list) else []
         cases = [x.get("name") for x in c.get("cases", []) if isinstance(x, dict)]
         free = {x.get("name") for x in c.get("cases", []) if isinstance(x, dict) and x.get("expect") == "pass"}
         seen = []
@@ -730,7 +735,7 @@ def p15_how_errors(P, cards, deps):
             if any(ch in pat for ch in "*?") and any(fnmatch.fnmatchcase(o, pat) for o in pool):
                 return True
             return any(any(ch in g for ch in "*?") and fnmatch.fnmatchcase(pat, g) for g in pool)
-        for x in how.get("write") or []:
+        for x in hlist("write"):
             if not isinstance(x, dict) or "file" not in x:
                 errors.append(f"{i}: how.write entry is malformed")
                 continue
@@ -738,7 +743,7 @@ def p15_how_errors(P, cards, deps):
             if not covers(f, owns):
                 errors.append(f"{i}: how.write file {f} is outside this card")
         edits = set(c.get("edits", []))
-        for x in how.get("change") or []:
+        for x in hlist("change"):
             if not isinstance(x, dict) or "file" not in x:
                 errors.append(f"{i}: how.change entry is malformed")
                 continue
@@ -746,7 +751,7 @@ def p15_how_errors(P, cards, deps):
             if not (covers(f, edits) or covers(f, owns)):
                 errors.append(f"{i}: how.change file {f} is outside this card")
         before = aug_before[i]
-        for x in how.get("use") or []:
+        for x in hlist("use"):
             if not isinstance(x, dict):
                 errors.append(f"{i}: how.use entry is malformed")
                 continue
@@ -943,7 +948,7 @@ def p15_custom_errors(P, cards, deps, infos):
             if b not in names:
                 errors.append(f"{i}/{b}: benign list names a case not on the card")
         if not any(str(i).startswith("P15-G") for _ in (0,)) and c.get("kind") not in ("outer", "gate") and c.get("kind") != "tests" and isinstance(c.get("how"), dict) and not c.get("scenes"):
-            named = {u.get("card") for u in c["how"].get("use") or [] if isinstance(u, dict)}
+            named = {u.get("card") for u in (c["how"].get("use") if isinstance(c["how"].get("use"), list) else []) if isinstance(u, dict)}
             for j in c.get("after") or []:
                 if j not in cards or j not in cards:
                     continue
@@ -984,12 +989,9 @@ def p15_custom_errors(P, cards, deps, infos):
             if isinstance(p, str) and p in P.files and not p.endswith("/main.rs") and "/common/" not in p:
                 existing_testers[p].append(i)
     for p, ids in sorted(existing_testers.items()):
-        if len(ids) > 1:
-            uniq = sorted(set(ids))
-            if len(uniq) == 1:
-                errors.append(f"tests 重名：{p} 在 {uniq[0]} 这张卡里写了两遍")
-            else:
-                errors.append(f"tests 重名：{p} 出现在 {', '.join(uniq)}")
+        uniq = sorted(set(ids))
+        if len(uniq) > 1:
+            errors.append(f"tests 重名：{p} 出现在 {', '.join(uniq)}")
     return errors
 
 
@@ -1028,7 +1030,7 @@ def p15_entry_errors(P, cards, deps, infos):
         how = c.get("how") if isinstance(c.get("how"), dict) else {}
         case_names = {x.get("name") for x in c.get("cases", []) if isinstance(x, dict)}
         edit_case = []
-        for ch in how.get("change") or []:
+        for ch in how.get("change") if isinstance(how.get("change"), list) else []:
             if isinstance(ch, dict) and isinstance(ch.get("at"), str) and ch["at"].startswith("+"):
                 f = ch.get("file")
                 tail = ch["at"][1:]
@@ -1917,10 +1919,16 @@ class Plan:
             for p in t["tests"]:
                 self.testers[p].append(i)
         for i, t in p15.items():
+            seen_tests = set()
+            for p in (t.get("tests") if isinstance(t.get("tests"), list) else []) or []:
+                if not isinstance(p, str):
+                    continue
+                if p in seen_tests:
+                    err(f"tests 重名：{p} 在 {i} 这张卡里写了两遍")
+                seen_tests.add(p)
+                p15_testers[p].append(i)
             for p in (t.get("owns") if isinstance(t.get("owns"), list) else []) or []:
                 if isinstance(p, str): p15_owners[p].append(i)
-            for p in (t.get("tests") if isinstance(t.get("tests"), list) else []) or []:
-                if isinstance(p, str): p15_testers[p].append(i)
             for g in (t.get("creates") if isinstance(t.get("creates"), list) else []) or []:
                 if isinstance(g, str): self.creates.append((glob_re(g), i))
         for p, ids in sorted(p15_owners.items()):
@@ -1948,13 +1956,10 @@ class Plan:
             return any(path == f or path.startswith(f.rstrip("/") + "/") for f in p15_fixtures)
         p15_tests = set(p15_testers)
         for p in sorted(p for p in p15_testers if p not in self.files):
-            if len(p15_testers[p]) > 1 and not p.endswith("/main.rs") and "/common/" not in p:
+            uniq = sorted(set(p15_testers[p]))
+            if len(uniq) > 1 and not p.endswith("/main.rs") and "/common/" not in p:
                 if any(rx.fullmatch(p) for rx, i in self.creates if i.startswith("P15-G")):
-                    uniq = sorted(set(p15_testers[p]))
-                    if len(uniq) == 1:
-                        err(f"tests 重名：{p} 在 {uniq[0]} 这张卡里写了两遍")
-                    else:
-                        err(f"tests 重名：{p} 出现在 {', '.join(uniq)}")
+                    err(f"tests 重名：{p} 出现在 {', '.join(uniq)}")
         p15_skeleton_files = [rx for rx, i in self.creates if i.startswith("P15-G")]
         for p in sorted(self.files | self.owners.keys() | self.testers.keys() | p15_owners.keys() | p15_tests):
             own_set = set(self.owners.get(p, [])) | set(p15_owners.get(p, []))
