@@ -12420,6 +12420,33 @@ class Fix426Checks(unittest.TestCase):
         self.assertEqual(b["_trial_challenge_errors"](
             manifest, trusted, "trial log\n", card_id="P1-X77"), [])
 
+    def test_mixed_trial_case_entry_in_check_json_is_allowed(self):
+        b = break_module()
+        card = {"id": "P1-X77", "title": "x", "kind": "tests",
+                "runs": ["trial@ubuntu-24.04"], "contract": {"reject": "r"},
+                "cases": [{"name": "a_pass", "kind": "err", "expect": "pass", "run": "trial"},
+                          {"name": "b_fail", "kind": "err"},
+                          {"name": "c_reject", "kind": "err"}]}
+        trusted = [{"kind": "hidden", "when": "pr", "catches": "x"},
+                   {"kind": "pair", "case": "case_name"}]
+        manifest = {
+            "card": "P1-X77", "base": "b" * 40, "head": "h" * 40,
+            "patches": [
+                {"id": "p1", "file": "crates/a/src/a.rs", "line": 10, "cases": ["a_pass"],
+                 "assertion": "a", "patch": "p1.patch"},
+                {"id": "p2", "file": "crates/a/src/b.rs", "line": 20, "cases": ["b_fail"],
+                 "assertion": "b", "patch": "p2.patch"},
+                {"id": "rej", "file": "crates/a/src/c.rs", "line": 30, "reject": True,
+                 "cases": ["c_reject"], "assertion": "c", "patch": "rej.patch"}],
+            "challenges": [
+                {"id": "ch1", "when": "pr", "catches": "x", "cases": ["b_fail"],
+                 "script": "chk/ch.sh", "bad": "chk/b.patch", "red_says": "red"},
+                {"id": "case_name"}]}
+        self.assertEqual(b["verify_materials"](card, trusted, manifest), [])
+        manifest["challenges"].append({"id": "extra"})
+        errs = b["verify_materials"](card, trusted, manifest)
+        self.assertIn("PR 挑战没有交齐或多出", errs)
+
     def test_non_mutation_script_files_must_be_a_path_list(self):
         b = break_module()
         card = {"id": "P1-X77", "owns": ["product.py"], "tests": [],
