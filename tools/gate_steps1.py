@@ -71,7 +71,8 @@ def _parse_test_log_entries(text):
             last = [(prog, name)]
             current = []
             continue
-        m = re.match(r"^\s*(\S+\.py)::(.+?)\s+(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)\b", line)
+        m = re.match(r"^\s*(\S+\.py)::(.+?)\s+(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)"
+                     r"(?:\s+\[\s*\d+\s*%\s*\])?(?:\s+(?:in\s+)?\d+(?:\.\d+)?s)?\s*$", line)
         if m:
             tail = m.group(2).split("[", 1)[0].rsplit("::", 1)[-1]
             state = {"PASSED": "pass", "XFAIL": "pass", "FAILED": "fail", "ERROR": "fail", "XPASS": "fail", "SKIPPED": "skipped"}[m.group(3)]

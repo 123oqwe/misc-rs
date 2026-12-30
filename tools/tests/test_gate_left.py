@@ -171,6 +171,20 @@ class Issue474Checks(unittest.TestCase):
             "tests/test_x.py::test_x[ok] PASSED\n"
             "FAILED tests/test_x.py::test_x[a b/c] - AssertionError: boom\n")
         self.assertEqual(g["_entries_state"](entries, "test_x", ["tests/test_x.py"]), "fail")
+        for param, status, want in (
+            ("expected PASSED", "SKIPPED [100%]", "skipped"),
+            ("expected FAILED", "PASSED [100%]", "pass"),
+            ("expected SKIPPED", "FAILED [100%]", "fail"),
+            ("expected PASSED", "PASSED [ 50%] in 0.01s", "pass"),
+        ):
+            with self.subTest(param=param, status=status):
+                _s, entries = g["_parse_test_log_entries"](
+                    f"tests/test_x.py::test_x[{param}] {status}\n")
+                self.assertEqual(g["_entries_state"](entries, "test_x", ["tests/test_x.py"]), want)
+        _s, entries = g["_parse_test_log_entries"](
+            "tests/test_x.py::test_x[ok] PASSED\n"
+            "FAILED tests/test_x.py::test_x[expected FAILED] - AssertionError\n")
+        self.assertEqual(g["_entries_state"](entries, "test_x", ["tests/test_x.py"]), "fail")
         self.assertEqual(g["_entries_state"]([("x.py", "test_y[a]", "pass"), ("x.py", "test_y[b]", "pass")],
                                              "test_y", ["x.py"]), "pass")
 
