@@ -754,8 +754,8 @@ def provenance_errors(nightly_text, release_text):
                     errors.append(f"nightly.yml: {key} 的全套测试步骤带了 if: 只在一个系统上跑")
                     continue
                 if any("OA_SUITE_RED=yes" in l for l in step):
-                    guard = next((st for st in steps[si + 1:] if (lambda ls: len(ls) == 3 and ls[0].startswith("- name: ") and ls[1] == "run: |" and ls[2] == '[ "${OA_SUITE_RED:-no}" = no ]')([re.sub(r"\s+#.*$", "", l.strip()) for l in st if l.strip() and not l.strip().startswith("#")])), None)
-                    if guard is None or any(re.match(r"^\s*(?:-\s+)?(?:if:|continue-on-error:\s*true)", l) for st in steps[si + 1:] if any("outer.py gate --on nightly" in x for x in st) for l in st):
+                    guard = next((st for st in steps[si + 1:] if [re.sub(r"\s+#.*$", "", l.strip()) for l in st if l.strip() and not l.strip().startswith("#")] == ['- name: outer.py gate (nightly)', 'run: |', 'if [ "${{ matrix.os }}" = "macos-15" ]; then sys=macos; elif [ "${{ matrix.os }}" = "windows-2025" ]; then sys=windows; else sys=linux; fi', 'python3 -I tools/outer.py gate --on nightly --runner-os "$sys" --results "$RUNNER_TEMP/junit-nightly" --seam-log "$OA_SEAM_LOG"', '[ "${OA_SUITE_RED:-no}" = no ]']), None)
+                    if guard is None:
                         errors.append(f"nightly.yml: {key} 的全套失败后没有无条件的判红步骤")
         for platform in required:
             if not any(platform in _job_matrix_oses(v) for _, v in suite_jobs):
