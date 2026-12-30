@@ -587,8 +587,12 @@ SECCOMP_RET_ERRNO = 0x00050000
 def ld(off): return Filter(BPF_LD | BPF_W | BPF_ABS, 0, 0, off)
 def jeq(v, jt, jf): return Filter(BPF_JMP | BPF_JEQ | BPF_K, jt, jf, v)
 def ret(v): return Filter(BPF_RET | BPF_K, 0, 0, v)
-ins = [ld(0), jeq(41, 0, 4), ld(16), jeq(1, 1, 0), ret(SECCOMP_RET_ALLOW), ret(SECCOMP_RET_ERRNO | 1),
-       ld(0), jeq(53, 0, 4), ld(16), jeq(1, 1, 0), ret(SECCOMP_RET_ALLOW), ret(SECCOMP_RET_ERRNO | 1),
+arch = os.uname().machine.strip().lower()
+if arch in ("x86_64", "amd64"): nr_socket, nr_pair = 41, 53
+elif arch in ("aarch64", "arm64"): nr_socket, nr_pair = 198, 199
+else: print("不认识机器类型: " + arch, file=sys.stderr); sys.exit(113)
+ins = [ld(0), jeq(nr_socket, 0, 4), ld(16), jeq(1, 1, 0), ret(SECCOMP_RET_ALLOW), ret(SECCOMP_RET_ERRNO | 1),
+       ld(0), jeq(nr_pair, 0, 4), ld(16), jeq(1, 1, 0), ret(SECCOMP_RET_ALLOW), ret(SECCOMP_RET_ERRNO | 1),
        ret(SECCOMP_RET_ALLOW)]
 arr = (Filter * len(ins))(*ins)
 prog = Prog(len(ins), arr)
