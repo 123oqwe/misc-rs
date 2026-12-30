@@ -7587,8 +7587,8 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         self.assertTrue(b["_is_bad_patch_file"]("tools/listed.py", listing))
         self.assertFalse(b["_is_bad_patch_file"]("tools/other.py", listing))
         self.assertFalse(b["_is_bad_patch_file"]("crates/a/tests/a.rs", listing))
-        self.assertTrue(b["_is_bad_patch_file"]("tests/data/demo/a.json", listing))
-        self.assertTrue(b["_is_bad_patch_file"]("evals/fixture.json", listing))
+        self.assertFalse(b["_is_bad_patch_file"]("tests/data/demo/a.json", listing))
+        self.assertFalse(b["_is_bad_patch_file"]("evals/fixture.json", listing))
         for path in ("tools/listed.py", "evals/listed.json", "docs/guide/x.md",
                      ".github/workflows/x.yml"):
             c = {"id": "P15-T98", "owns": [path]}
@@ -12281,7 +12281,47 @@ class Fix426Checks(unittest.TestCase):
         b = break_module()
         ok = b["_script_new_tests_ok"]("echo hi\n", [b"pytest"], {}, ".", "c", "h")
         self.assertTrue(ok)
-        self.assertFalse(b["_script_new_tests_ok"]("echo new_chal.rs\ncargo test --test old\n", [], {"new_tests": ["crates/x/tests/new_chal.rs"]}, ".", "c", "h"))
+        ok = b["_script_new_tests_ok"]("echo hi\n", [], {}, ".", "c", "h")
+        self.assertTrue(ok)
+
+    def test_filename_checks_command_aware_and_printf_redirection(self):
+        b = break_module()
+        fn = b["_script_new_tests_ok"]
+        orig = fn.__globals__["_show_bytes"]
+        def fake(repo, sha, rel):
+            if sha == "c" and rel == "crates/x/tests/new_chal.rs":
+                return b"test"
+            return None
+        fn.__globals__["_show_bytes"] = fake
+        try:
+            echo = "true; echo new_chal.rs\ncargo test --test old\n"
+            self.assertFalse(fn(echo, [], {"new_tests": ["crates/x/tests/new_chal.rs"]}, ".", "c", "h"))
+            gen = "printf 'x' > crates/x/tests/new_chal.rs\ncargo test --test new_chal\n"
+            self.assertTrue(fn(gen, [], {"new_tests": ["crates/x/tests/new_chal.rs"]}, ".", "c", "h"))
+        finally:
+            fn.__globals__["_show_bytes"] = orig
+
+    def test_fixture_bad_patch_requires_no_shipped_product(self):
+        b = break_module()
+        card = {"id": "P15-C08", "kind": "tests",
+                "owns": ["crates/agent-runner/src/connect/action.rs"],
+                "edits": ["tests/data/keys/connection.toml"], "tests": []}
+        self.assertFalse(b["_is_bad_patch_file"]("tests/world/world.py", card))
+
+    def test_macro_brace_is_not_struct_field(self):
+        import runpy
+        g = runpy.run_path(str(TOOLS / "check_paths.py"))["growth_issues"]
+        old = "fn want() -> Vec<i32> {\nvec! {1, 2}\n}\n"
+        new = "fn want() -> Vec<i32> {\nvec! {1, x, 2}\n}\n"
+        self.assertTrue(g(old, new, path="crates/x/tests/a.rs"))
+
+    def test_custom_assertion_name_removed_is_red(self):
+        import runpy
+        g = runpy.run_path(str(TOOLS / "check_paths.py"))["growth_issues"]
+        old = "#[test]\nfn t() {\nmy_assert!(f() == 42);\n}\n"
+        new = "#[test]\nfn t() {\n}\n"
+        issues = g(old, new, path="crates/x/tests/a.rs")
+        self.assertTrue(any("assertion changed or removed" in i for i in issues), issues)
 
 
 if __name__ == "__main__":
