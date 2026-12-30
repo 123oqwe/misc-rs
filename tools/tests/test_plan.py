@@ -252,10 +252,16 @@ class PlanNamesChecks(unittest.TestCase):
         self.assertNotIn('or "123oqwe/openagent"', text)
 
     def test_docs_do_not_keep_private_repo_wording(self):
-        self.assertNotIn("私有时（现在）", (ROOT / "README.md").read_text(encoding="utf-8"))
+        old_words = "私有" + "时（现在）"
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
         install = (ROOT / "install/README.md").read_text(encoding="utf-8")
-        self.assertNotIn("私有时（现在）", install)
+        self.assertNotIn(old_words, readme)
+        self.assertNotIn(old_words, install)
+        self.assertIn("一条命令装好", readme)
+        self.assertIn("一条命令装好", install)
+        self.assertNotIn("github.com/123oqwe/openagent", readme)
         self.assertNotIn("github.com/123oqwe/openagent", install)
+        self.assertIn("github.com/123oqwe/misc-rs", install)
 
     def test_existing_test_file_in_two_cards_is_duplicate(self):
         with tempfile.TemporaryDirectory() as tmp:
