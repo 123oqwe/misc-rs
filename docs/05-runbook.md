@@ -60,7 +60,7 @@
 
 Cubic 不用了。**两家按顺序审：CodeRabbit 先，Codex 做最后一审。** Codex 已装好；合并命令会查它审没审完最后那一版。`cubic.yaml` 先留着不删，等 Cubic App 卸掉再说。
 
-1. 推上去：检查和 CodeRabbit 同时开始。CodeRabbit 一两分钟还没开始（`paused`、`skipped`、`rate limited`），就留言 `@coderabbitai review`；同一版一直 `Review cancelled`，重叫没用，接一次主干推新版；`@coderabbitai ignore` 作废，PR 正文里有就删掉。
+1. 推上去：检查和 CodeRabbit 同时开始。CodeRabbit 一两分钟还没开始（`paused`、`skipped`、`rate limited`），就留言 `@coderabbitai review`；同一版一直 `Review cancelled`，重叫没用，停下，写进给 Claude 的交接；`@coderabbitai ignore` 作废，PR 正文里有就删掉。
 2. 等检查和 CodeRabbit 都出来，每条意见真跑一遍判真假，真的一起改完，只推一次；推了就回到第 1 步。
 3. 等 12 项非 review checks 全绿、CodeRabbit 审完这一版且它的意见都处理完，才跑 `oa.py ask <PR 号>` 叫 Codex 做最后一审（`bot-review` 这时还红是等 Codex；`oa.py ask` 不会因为 `bot-review` 红就拒绝）。顺序不到命令不会叫它；别自己手动留言 `@codex review`。
 4. Codex 审完先逐条真跑判真假：有真的就改、推、回到第 1 步两家按顺序重审；都不是真的就逐条回清楚，回清楚以后再重跑 `bot-review` 作业（它只在推的时候跑，不随评论重跑），绿了进第 5 步；没有意见就直接重跑。
