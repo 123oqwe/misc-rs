@@ -3250,5 +3250,399 @@ class X49Round3Checks(unittest.TestCase):
         go([{"name": "b", "status": "passed", "output": ""}], False, py=skip_py)
         go([{"name": "b", "status": "passed", "output": ""}], False, py='import missing_module\ndef test_a(): assert False\n', msg='"a" did not run')
 
+class SelfCheckL1(unittest.TestCase):
+    def _root(self, tmp, *, kind="outer", files=None):
+        card = mkcard("P15-X33", kind=kind, cases=[mkcase("a", where="outer")],
+                      tests=["tests/scenarios/tests/outer_x33.rs"])
+        cards = [c if c["id"] != "P15-X33" else card for c in outer_cards()]
+        return outer_repo(tmp, [entry("a", card="P15-X33", by=[])], cards, merged=["P15-X33"],
+                          branch="task/P15-X33", files=files)
+
+    def test_passing_unittest_log_text_is_still_passed(self):
+        m = outer_mod()
+        case = ("import unittest\nclass T(unittest.TestCase):\n    def test_x(self):\n"
+                "        print(%r)\n        self.assertTrue(True)\n"
+                "if __name__ == '__main__': unittest.main()\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            for i, text in enumerate(("1 failed attempt recovered", "2 skipped files",
+                                      "1 failed in 0.01s", "1 skipped in 0.01s")):
+                p = pathlib.Path(tmp) / f"t{i}.py"
+                p.write_text(case % text, encoding="utf-8")
+                res, _ = m["run_python_test"](pathlib.Path(tmp), p, "T", "test_x", "linux", name="x")
+                self.assertEqual(res["status"], "passed", (text, res))
+
+    def test_assertion_with_error_log_is_red(self):
+        m = outer_mod()
+        for out in ("ERROR: log\nFAIL: test_a (m.T.test_a)\nAssertionError: 1 != 2\n",
+                    "ERROR: log\nFAILED tests/x.py::test_a - AssertionError: assert 1 == 2\n"):
+            self.assertEqual(m["classify_result"]({"name": "a", "status": "failed", "output": out}, "a")["state"],
+                             "red", out)
+            self.assertTrue(m["red_reason"](pathlib.Path("."), {"name": "a", "card": "P15-X33", "by": []},
+                                            {"output": out}, "P15-X33", set(), {"P15-X33": {"id": "P15-X33"}})[0], out)
+        rust = "ERROR: the fake server said no\nthread 'a' panicked at crates/a/tests/b.rs:3:5:\n"
+        rust += "assertion `left == right` failed\n"
+        self.assertTrue(m["_proof_assertion_reason"](rust)[0])
+
+    def test_printed_skip_lines_never_pass(self):
+        m = outer_mod()
+        skips = ("skipped: no docker here\n", "test_a (m.T.test_a) ... skipped 'no docker'\n",
+                 "tests/x.py::test_a SKIPPED\n", "SKIPPED tests/x.py::test_a\n",
+                 "test_a (m.T.test_a) ... expected failure\n",
+                 "1 skipped in 0.01s\n", "1 xfailed in 0.01s\n")
+        for line in skips:
+            self.assertFalse(m["passed"]({"status": "passed", "output": line}), line)
+        self.assertTrue(m["passed"]({"status": "passed", "output": 'assertion failed: left: "skipped"\n'}))
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, "python.log", "test_a (m.T.test_a) ...\nskipped: no docker here\nok\n")
+            got = m["_python_log_results"](pathlib.Path(tmp)).get("a", [])
+            self.assertEqual([x[0] for x in got], ["skipped"], got)
+
+    def test_mine_passed_with_unittest_skip_line_is_did_not_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._root(tmp, files={"tests/scenarios/Cargo.toml": '[package]\nname = "scenarios"\n',
+                                           "tests/scenarios/tests/outer_x33.rs": "#[test]\nfn a(){}\n"})
+            write_results(root, "target/outer/skip.json", results(root, [
+                {"name": "a", "binary": "scenarios::outer_x33", "status": "passed",
+                 "output": "test_a (m.T.test_a) ... skipped 'no docker'\n"}]))
+            r = run_outer(root, "mine", "P15-X33", "--results", str(root / "target/outer/skip.json"))
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn('"a" did not run', r.stdout + r.stderr)
+
+    def test_cmd_proof_only_failed_status_is_red(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._root(tmp, files={"tests/scenarios/Cargo.toml": '[package]\nname = "scenarios"\n',
+                                           "tests/scenarios/tests/outer_x33.rs": "#[test]\nfn a(){}\n"})
+            rows = (
+                ({"name": "a", "binary": "scenarios::outer_x33", "status": "ignored",
+                  "output": "AssertionError: x\n"}, "skipped", ""),
+                ({"name": "a", "binary": "scenarios::outer_x33", "status": "error",
+                  "output": "FAIL: test_a\nAssertionError: x\n"}, "skipped", ""),
+                ({"name": "a", "binary": "scenarios::outer_x33", "status": "passed",
+                  "output": "skipped: no docker here\n"}, "skipped", ""),
+                ({"name": "a", "binary": "scenarios::outer_x33", "status": "failed",
+                  "output": "ERROR: log\nFAIL: test_a (m.T.test_a)\nAssertionError: 1 != 2\n"},
+                 "failed", "FAIL: test_a (m.T.test_a)"),
+            )
+            for row, status, assertion in rows:
+                write_results(root, "target/tdd/first/junit.json", results(root, [row]))
+                r = run_outer(root, "proof", "--card", "P15-X33", "--first", "target/tdd/first")
+                got = json.loads((root / "target/tdd/proof.json").read_text(encoding="utf-8"))["cases"]["a"]
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(got["status"], status, (row, got))
+                self.assertEqual(got["assertion"], assertion, (row, got))
+
+    def test_mine_bad_results_file_reports_unreadable(self):
+        py = ("import unittest\nclass T(unittest.TestCase):\n    def test_a(self): pass\n"
+              "if __name__ == '__main__': unittest.main()\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            card = mkcard("P15-X33", kind="outer", cases=[mkcase("a", where="test:tools/tests/outer_y.py")],
+                          tests=["tools/tests/outer_y.py"])
+            cards = [c if c["id"] != "P15-X33" else card for c in outer_cards()]
+            root = outer_repo(tmp, [entry("a", card="P15-X33", by=[])], cards, merged=["P15-X33"],
+                              branch="task/P15-X33", files={"tools/tests/outer_y.py": py})
+            write(root, "target/outer/results-linux.json", "{broken")
+            r = run_outer(root, "mine", "P15-X33")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("unreadable results file", r.stdout + r.stderr)
+            r = run_outer(root, "mine", "P15-X33", "--results", str(root / "target/outer/results-linux.json"))
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("unreadable results file", r.stdout + r.stderr)
+            (root / "target/outer/results-linux.json").unlink()
+            r = run_outer(root, "mine", "P15-X33")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_unittest_expected_failure_summaries_are_error(self):
+        m = outer_mod()
+        body = "import unittest\nclass T(unittest.TestCase):\n    @unittest.expectedFailure\n    def test_x(self):\n        {}\nif __name__ == '__main__': unittest.main()\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            for i, stmt in enumerate(("self.assertEqual(1, 2)", "self.assertTrue(True)")):
+                p = pathlib.Path(tmp) / f"e{i}.py"
+                p.write_text(body.format(stmt), encoding="utf-8")
+                res, _ = m["run_python_test"](pathlib.Path(tmp), p, "T", "test_x", "linux", name="x")
+                self.assertEqual(res["status"], "error", (stmt, res))
+
+    def test_proof_log_filters_same_name_by_card_file_then_keeps_skip_priority(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            card = mkcard("P15-X33", kind="outer", tests=["tools/tests/this.py"],
+                          cases=[mkcase("a", where="test:tools/tests/this.py"),
+                                 mkcase("b", where="test:tools/tests/this.py")])
+            cards = [c if c["id"] != "P15-X33" else card for c in outer_cards()]
+            root = outer_repo(tmp, [], cards, merged=[], branch="task/P15-X33")
+            write(root, "target/tdd/first/python.log",
+                  "SKIPPED tools/tests/other.py::test_a\n"
+                  "FAILED tools/tests/this.py::test_a - AssertionError: assert 1 == 2\n"
+                  "FAILED tools/tests/this.py::test_b[one] - AssertionError: assert 1 == 2\n"
+                  "SKIPPED tools/tests/this.py::test_b[two]\n")
+            write_results(root, "target/tdd/first/junit.json", results(root, {"other": "passed"}))
+            r = run_outer(root, "proof", "--card", "P15-X33", "--first", "target/tdd/first")
+            got = json.loads((root / "target/tdd/proof.json").read_text(encoding="utf-8"))["cases"]
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(got["a"]["status"], "failed", got)
+            self.assertTrue(got["a"]["assertion"], got)
+            self.assertEqual(got["b"]["status"], "skipped", got)
+
+    def test_mine_unattributed_xml_and_classname_less_xml_are_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._root(tmp, files={"tests/scenarios/Cargo.toml": '[package]\nname = "scenarios"\n',
+                                           "tests/scenarios/tests/outer_x33.rs": "#[test]\nfn a(){}\n"})
+            raw = write(root, "target/outer/raw.xml",
+                        '<testsuites><testcase classname="scenarios::outer_x33" name="a"/></testsuites>')
+            r = run_outer(root, "mine", "P15-X33", "--results", str(raw))
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("commit", r.stdout + r.stderr)
+            bad = write(root, "target/outer/bad.xml", '<testsuites><testcase name="a"/></testsuites>')
+            m = outer_mod()
+            data, err = m["load_results"](bad, root)
+            self.assertIsNone(data)
+            self.assertIn("unreadable results file", err or "")
+            ok = write(root, "target/outer/ok.xml",
+                       '<testsuites><testcase classname="scenarios::outer_x33" name="a"/></testsuites>')
+            data, err = m["load_results"](ok, root)
+            self.assertIsNone(err)
+            self.assertEqual((data or {}).get("tests", [{}])[0].get("status"), "passed")
+
+
+class SelfCheckL3(unittest.TestCase):
+    def test_string_fn_and_phantom_markers_are_ignored(self):
+        mod = outer_mod()
+        for body in ('pub fn f() { let s = "via!(X)"; }\n',
+                     'pub fn f() { let s = r#"mark!("x::y")"#; }\n',
+                     'pub fn f() { let s = r#"hit!("x::y")"#; }\n'):
+            self.assertEqual(mod["_collect_markers_from_texts"](
+                [("crates/a/src/x.rs", body)]), [], body)
+        with tempfile.TemporaryDirectory() as tmp:
+            cards = outer_cards() + [
+                mkcard("P15-L03", stage="1", owns=["crates/agent-runner/src/budget/close.rs"]),
+                mkcard("P15-V01", stage="1", owns=["crates/agent-runner/src/verify/frame.rs"]),
+                mkcard("P15-X06", stage="1", kind="gate")]
+            files = {
+                "crates/agent-runner/src/budget/close.rs":
+                    'pub fn close() { let s = "fn fake("; mark!("budget::close"); }\n',
+                "crates/agent-runner/src/verify/frame.rs": "fn f() { budget::close(); }\n",
+            }
+            root = outer_repo(tmp, [], cards, merged=["P15-L03", "P15-V01"],
+                              branch="task/P15-X06", files=files)
+            write_results(root, "target/outer/results-linux.json", results(root, []))
+            r = run_outer(root, "gate", "--on", "linux", "--merged", "P15-L03,P15-V01",
+                          "--results", str(root / "target/outer/results-linux.json"))
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("not crossed yet: verify/frame -> budget::close", r.stdout + r.stderr)
+
+    def test_stub_in_string_is_not_a_stub_macro(self):
+        mod = outer_mod()
+        cards = {c["id"]: c for c in outer_cards()}
+        cards["P15-G01"] = mkcard("P15-G01", stage="1", owns=["crates/agent-std/src/a.rs"])
+        for code in ('pub fn f() { let s = "stub!"; }\n',
+                     'pub fn f() { let s = r#"stub!(\"P15-Z99\")"#; }\n'):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                write(root, "crates/agent-std/src/a.rs", code)
+                self.assertEqual(mod["scan_errors"](root, {"outer": []}, cards, set()), ([], 0), code)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            write(root, "crates/agent-std/src/a.rs", 'pub fn f() { stub!("P15-G01"); }\n')
+            self.assertEqual(mod["scan_errors"](root, {"outer": []}, cards, set()), ([], 0))
+
+    def test_two_markers_remove_one_is_reported(self):
+        mod = outer_mod()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "r"
+            init_repo(root, {
+                "crates/agent-runner/src/budget/close.rs":
+                    'pub fn close() { mark!("budget::close1"); mark!("budget::close2"); }\n',
+                "docs/tasks/blocks.json": json.dumps({"outer": []}),
+            }, branch="task/X")
+            self.assertEqual(mod["marker_removed_errors"](root), [])
+            write(root, "crates/agent-runner/src/budget/close.rs",
+                  'pub fn close() { mark!("budget::close1"); }\n')
+            git(root, "add", ".")
+            git(root, "commit", "-m", "drop second marker")
+            errs = mod["marker_removed_errors"](root)
+            self.assertTrue(any("budget::close2" in e for e in errs), errs)
+
+    def test_use_tree_and_turbofish_resolve_calls(self):
+        mod = outer_mod()
+        marker = 'pub fn close() { mark!("budget::close"); }\n'
+        cases = {
+            "list": "use crate::{budget::close, wait};\nfn f() { close(); }\n",
+            "nested": "use crate::{budget::{close}};\nfn f() { close(); }\n",
+            "module alias": "use crate::budget as b;\nfn f() { b::close(); }\n",
+            "glob": "use crate::budget::*;\nfn f() { close(); }\n",
+            "turbofish": "fn f() { budget::close::<i32>(); }\n",
+            "fn alias": "use crate::budget::close as c;\nfn f() { c(); }\n",
+        }
+        for label, frame in cases.items():
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                root = outer_repo(tmp, [], outer_cards(), files={
+                    "crates/agent-runner/src/budget/close.rs": marker,
+                    "crates/agent-runner/src/verify/frame.rs": frame})
+                calls = mod["_func_calls_and_marked"](root)
+                got = [tgt for rel, tgt, _ in calls if rel.endswith("verify/frame.rs")]
+                self.assertIn("budget::close", got, (label, calls))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = outer_repo(tmp, [], outer_cards(), files={
+                "crates/agent-runner/src/budget/close.rs": marker,
+                "crates/agent-runner/src/verify/frame.rs":
+                    "use crate::budget::*;\nfn f() { other(); }\n"})
+            calls = mod["_func_calls_and_marked"](root)
+            self.assertNotIn("budget::other", [tgt for rel, tgt, _ in calls if rel.endswith("frame.rs")])
+
+    def test_empty_and_comment_only_scripts_are_empty_stubs(self):
+        mod = outer_mod()
+        for content in ("", "#!/bin/sh\n", "#!/bin/sh\n# nothing\n"):
+            with self.subTest(content=content), tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                write(root, "tools/x.sh", content)
+                errs, stub_errors = mod["scan_errors"](root, {"outer": []}, {}, set())
+                self.assertEqual(stub_errors, 1, errs)
+                self.assertIn("tools/x.sh:1: empty script exits 0", errs[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            write(root, "tools/x.sh", "#!/bin/sh\necho hi\n")
+            self.assertEqual(mod["scan_errors"](root, {"outer": []}, {}, set()), ([], 0))
+
+    def test_gate_global_error_marks_export_and_report_not_success(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            es = [entry("a", by=["P15-L07"], on=["linux", "macos", "windows"])]
+            root = outer_repo(tmp, es, outer_cards(), merged=["P15-L07"], branch="task/P15-L07",
+                              files={"crates/agent-runner/src/db/x.rs":
+                                     'fn f() { sql("UPDATE asks SET x=1"); }\n'})
+            exp = pathlib.Path(tmp) / "exports"
+            exp.mkdir()
+            for system in ("linux", "macos", "windows"):
+                write_results(root, f"target/outer/results-{system}.json",
+                              results(root, [{"name": "a", "status": "passed", "output": ""}], system=system))
+                r = run_outer(root, "gate", "--on", system, "--merged", "P15-L07",
+                              "--results", str(root / f"target/outer/results-{system}.json"))
+                self.assertEqual(r.returncode, 1, system + r.stdout + r.stderr)
+                data = json.loads((root / f"target/outer/outer-results-{system}.json").read_text(encoding="utf-8"))
+                self.assertTrue(data.get("gate_failed"), data)
+                self.assertEqual(data["tests"][0]["status"], "passed", data)
+                (exp / f"{system}.json").write_text(json.dumps(data), encoding="utf-8")
+            r = run_outer(root, "report", "--dry-run", "--results", str(exp))
+            out = r.stdout + r.stderr
+            self.assertIn("block/books-1 pending", out)
+            self.assertNotIn("block/books-1 success", out)
+
+    def test_clean_gate_export_report_stays_success(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            es = [entry("a", by=["P15-L07"], on=["linux", "macos", "windows"])]
+            root = outer_repo(tmp, es, outer_cards(), merged=["P15-L07"], branch="task/P15-L07")
+            exp = pathlib.Path(tmp) / "exports"
+            exp.mkdir()
+            for system in ("linux", "macos", "windows"):
+                write_results(root, f"target/outer/results-{system}.json",
+                              results(root, [{"name": "a", "status": "passed", "output": ""}], system=system))
+                r = run_outer(root, "gate", "--on", system, "--merged", "P15-L07",
+                              "--results", str(root / f"target/outer/results-{system}.json"))
+                self.assertEqual(r.returncode, 0, system + r.stdout + r.stderr)
+                data = json.loads((root / f"target/outer/outer-results-{system}.json").read_text(encoding="utf-8"))
+                self.assertFalse(data.get("gate_failed"), data)
+                (exp / f"{system}.json").write_text(json.dumps(data), encoding="utf-8")
+            r = run_outer(root, "report", "--dry-run", "--results", str(exp))
+            self.assertIn("block/books-1 success 1 of 1", r.stdout + r.stderr)
+
+    def test_short_mark_is_red_from_code_even_with_short_or_missing_log(self):
+        src = {"crates/agent-runner/src/db/end.rs": "fn x() { budget::close(1); }\n",
+               "crates/agent-runner/src/budget/mod.rs": 'pub fn close() { mark!("close"); }\n'}
+        cards = outer_cards() + [
+            mkcard("P15-R01", stage="1", owns=["crates/agent-runner/src/db/end.rs"]),
+            mkcard("P15-L03", stage="1", owns=["crates/agent-runner/src/budget/mod.rs"])]
+        for label, logs in (("missing", []),
+                            ("short", ["fn close real crates/agent-runner/src/budget/mod.rs:2"] * 30)):
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                root = outer_repo(tmp, [entry("a", card="P15-X07", by=["P15-R01", "P15-L03"])],
+                                  cards, merged=["P15-R01", "P15-L03", "P15-X07"], files=src)
+                write_results(root, "target/outer/results-linux.json",
+                              results(root, [{"name": "a", "status": "passed", "output": ""}]))
+                seam_file(root, "a", logs)
+                r = run_outer(root, "gate", "--results", str(root / "target/outer/results-linux.json"),
+                              "--seam-log", str(root / "target/seam"))
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn('记号要写全：mark!("budget::close")', r.stdout + r.stderr)
+
+    def test_single_check_failure_does_not_mark_gate_failed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            es = [entry("a", block="books", by=["P15-L07"], on=["linux", "macos", "windows"]),
+                  entry("b", block="graph", by=["P15-F01"], on=["linux", "macos", "windows"])]
+            root = outer_repo(tmp, es, outer_cards(), merged=["P15-L07", "P15-F01"],
+                              branch="task/P15-L07")
+            exp = pathlib.Path(tmp) / "exports"
+            exp.mkdir()
+            for system in ("linux", "macos", "windows"):
+                write_results(root, f"target/outer/results-{system}.json", results(root, [
+                    {"name": "a", "status": "failed", "output": "assertion failed"},
+                    {"name": "b", "status": "passed", "output": ""}], system=system))
+                r = run_outer(root, "gate", "--on", system, "--merged", "P15-L07,P15-F01",
+                              "--results", str(root / f"target/outer/results-{system}.json"))
+                self.assertEqual(r.returncode, 1, system + r.stdout + r.stderr)
+                data = json.loads((root / f"target/outer/outer-results-{system}.json").read_text(encoding="utf-8"))
+                self.assertFalse(data.get("gate_failed"), data)
+                got = {t["name"]: t["status"] for t in data["tests"]}
+                self.assertEqual(got, {"a": "failed", "b": "passed"}, data)
+                (exp / f"{system}.json").write_text(json.dumps(data), encoding="utf-8")
+            r = run_outer(root, "report", "--dry-run", "--results", str(exp))
+            out = r.stdout + r.stderr
+            self.assertIn("block/books-1 pending", out)
+            self.assertIn("block/graph-1 success 1 of 1", out)
+            self.assertNotIn("gate failed", out)
+
+    def test_report_bad_results_files_make_block_pending_and_name_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            es = [entry("a", by=["P15-L07"], on=["linux", "macos", "windows"])]
+            root = outer_repo(tmp, es, outer_cards(), merged=["P15-L07"], branch="task/P15-L07")
+            d = root / "target/outer/results"
+            for system in ("linux", "macos", "windows"):
+                write_results(root, f"target/outer/results/{system}.json",
+                              results(root, {"a": "passed"}, system=system))
+            for name, text in (("stale.json", json.dumps(results(root, {"a": "failed"}, commit="0" * 40))),
+                               ("broken.json", "{bad")):
+                with self.subTest(name=name):
+                    p = d / name
+                    p.write_text(text, encoding="utf-8")
+                    try:
+                        r = run_outer(root, "report", "--dry-run", "--results", str(d), "--sha", head(root))
+                        out = r.stdout + r.stderr
+                        self.assertIn(name, out)
+                        self.assertIn("block/books-1 pending", out)
+                        self.assertNotIn("block/books-1 success", out)
+                    finally:
+                        p.unlink()
+            r = run_outer(root, "report", "--dry-run", "--results", str(d), "--sha", head(root))
+            self.assertIn("block/books-1 success 1 of 1", r.stdout + r.stderr)
+
+    def test_filter_blocking_out_keeps_only_due(self):
+        entries = [
+            entry("a_due", on=["linux"], by=["P15-L08"]),
+            entry("b_notdue", on=["linux"], by=["P15-L09"]),
+            entry("c_macos", on=["macos"], by=["P15-L08"]),
+            entry("d_nightly", on=["nightly"], by=["P15-L08"]),
+            entry("e_nightly_notdue", on=["nightly"], by=["P15-L09"]),
+            entry("f_hand", on=["hand"], by=["P15-L08"]),
+            entry("g_real", level="eval", by=["P15-L08"]),
+            entry("h_all", on=["linux", "macos", "windows"], by=["P15-L08"]),
+        ]
+        cards = outer_cards() + [mkcard("P15-L08", stage="1"), mkcard("P15-L09", stage="1"),
+                                 mkcard("P15-X33", stage="1", kind="outer")]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = outer_repo(tmp, entries, cards, merged=["P15-L08", "P15-X33"],
+                              files={".config/nextest.toml": "[profile.ci]\n"})
+            for system, expected in (("linux", {"a_due", "h_all"}),
+                                     ("macos", {"c_macos", "h_all"}),
+                                     ("nightly", {"a_due", "d_nightly", "h_all"})):
+                cfg = root / f"target/block-{system}.toml"
+                args = ["filter", "--on", system, "--not-due", "--merged", "P15-L08",
+                        "--config-blocking-out", str(cfg)]
+                if system == "nightly":
+                    args += ["--runner-os", "linux"]
+                r = run_outer(root, *args)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                m = re.search(r'^default-filter = "(.+)"$', cfg.read_text(encoding="utf-8"), re.M)
+                self.assertIsNotNone(m, cfg.read_text(encoding="utf-8"))
+                expr = m.group(1)
+                allowed = {e["name"] for e in entries if f"test(/(^|::){e['name']}$/)" not in expr}
+                self.assertEqual(allowed, expected, (system, expr))
+
+
 if __name__ == "__main__":
     unittest.main()
