@@ -2691,5 +2691,35 @@ class X49Round3Checks(unittest.TestCase):
         ci = (REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         self.assertIn("add os-matrix when opening the PR", ci)
 
+
+    def test_main_ci_uses_commit_subject_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "r"; root.mkdir()
+            _git(root, "init", "-b", "main")
+            _write(root, "a.txt", "a\n"); _git(root, "add", "."); _git(root, "commit", "-m", "[P15-X06] gate")
+            good = _git(root, "rev-parse", "HEAD").stdout.strip()
+            _write(root, "b.txt", "b\n"); _git(root, "add", ".")
+            _git(root, "commit", "-m", "[P15-A01] other", "-m", "body line\n[P15-X06] not a subject")
+            _git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+            mod = _load(PLAN)
+            seen = []
+            orig = mod["subprocess"]
+            class Fake:
+                class R:  # noqa: N801
+                    returncode = 0; stdout = '[{"status":"completed","conclusion":"success"}]'; stderr = ""
+                @staticmethod
+                def run(args, **kw):
+                    if args and args[0] == "gh":
+                        seen.append(args[args.index("--commit") + 1])
+                        return Fake.R()
+                    return orig.run(args, **kw)
+            mod["subprocess"] = Fake
+            try:
+                ok = mod["_main_ci_green"](root, {"id": "P15-X06"})
+            finally:
+                mod["subprocess"] = orig
+            self.assertTrue(ok)
+            self.assertEqual(seen, [good])
+
 if __name__ == "__main__":
     unittest.main()
