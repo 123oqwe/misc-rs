@@ -1070,8 +1070,21 @@ jobs:
           ]
 
           def check_runs_for(row):
-              data = api_one(f"commits/{head}/check-runs?per_page=100")
-              runs = data if isinstance(data, list) else (data or {}).get("check_runs", [])
+              runs = []
+              page = 1
+              while True:
+                  data = api_one(f"commits/{head}/check-runs?per_page=100&page={page}")
+                  if isinstance(data, dict):
+                      batch = data.get("check_runs") or []
+                      total = data.get("total_count")
+                  elif isinstance(data, list):
+                      batch, total = data, None
+                  else:
+                      batch, total = [], None
+                  runs.extend(batch)
+                  if not batch or not isinstance(total, int) or len(runs) >= total:
+                      break
+                  page += 1
               return [c for c in runs if (c.get("app") or {}).get("slug") == row.get("app")]
 
           def code_check_error(row):

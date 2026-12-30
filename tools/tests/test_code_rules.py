@@ -6,6 +6,7 @@ import runpy
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -274,6 +275,34 @@ class CodeRulesChecks(unittest.TestCase):
         self.assertIn('python3 -I tools/check_code.py --base "origin/$BASE_REF" --head HEAD', tb)
         spec = (ROOT / "docs/04-spec/16-ci-and-gates.md").read_text(encoding="utf-8")
         self.assertIn("tools/check_code.py", spec)
+
+    def test_bot_review_check_runs_paginates_by_total_count(self):
+        text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        marker = "          def check_runs_for(row):\n"
+        block = marker + text.split(marker, 1)[1].split("\n          def code_check_error", 1)[0]
+        code = textwrap.dedent(block)
+        first = [{"id": i, "app": {"slug": "other"}, "name": "other"} for i in range(1, 101)]
+        second = [{"id": 101, "app": {"slug": "coderabbitai"}, "name": "CodeRabbit",
+                   "status": "completed", "conclusion": "success",
+                   "output": {"title": "Finished"}}]
+        calls = []
+
+        def api_one(path):
+            calls.append(path)
+            page = path.rsplit("page=", 1)[1]
+            if page == "1":
+                return {"total_count": 101, "check_runs": first}
+            if page == "2":
+                return {"total_count": 101, "check_runs": second}
+            raise AssertionError("unexpected path " + path)
+
+        env = {"api_one": api_one, "head": "a" * 40}
+        exec(code, env)
+        runs = env["check_runs_for"]({"app": "coderabbitai"})
+        self.assertEqual([r["id"] for r in runs], [101])
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(calls[0].endswith("page=1"))
+        self.assertTrue(calls[1].endswith("page=2"))
 
     def fn_spans(self, src, via_code=False):
         cp = runpy.run_path(str(ROOT / "tools/check_paths.py"))
