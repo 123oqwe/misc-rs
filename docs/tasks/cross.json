@@ -5612,8 +5612,8 @@
       "phase": 1,
       "tier": "strong",
       "size": "L",
-      "owns": [],
-      "tests": [],
+      "owns": ["tools/gate_audit.py"],
+      "tests": ["tools/tests/test_gate_audit.py"],
       "read": [
         "docs/proposals/p15/06-workflow.md#06-7",
         "docs/proposals/p15/04-testing.md#04-5",
