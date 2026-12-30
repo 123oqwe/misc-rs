@@ -925,9 +925,8 @@ _TEST_RUNNER_BYTES_RE = re.compile(rb"\b(?:nextest|unittest|pytest)\b|cargo[^\n]
 
 
 def _script_text_bytes(value):
-    if isinstance(value, bytes):
-        return value
-    return (value or "").encode("utf-8")
+    raw = value if isinstance(value, bytes) else (value or "").encode("utf-8")
+    return re.sub(rb"\\\r?\n", b" ", raw)
 
 
 def _is_new_test_path(rel):
@@ -1179,6 +1178,23 @@ def _trial_challenge_errors(manifest, challenges, pr_body=None, card_id=None):
         if not mc.get("id"):
             label = mc.get("catches") or mc.get("script") or i
             errors.append(f"挑战 {label}: 没有 id")
+    trusted_all = [c for c in challenges or [] if isinstance(c, dict)]
+    trusted_catches = {c.get("catches") for c in trusted_all
+                       if _trial_is_pr_entry(c) and isinstance(c.get("catches"), str)}
+    case_entries = [c for c in trusted_all if _trial_is_pr_entry(c) and _trial_case_entry(c)]
+    for mc in manifest_chs:
+        catches = mc.get("catches")
+        if isinstance(catches, str):
+            if catches not in trusted_catches:
+                errors.append(f"挑战 {mc.get('id') or catches}: catches 与登记表对不上")
+        elif not any(_trial_entry_matches(c, mc) for c in case_entries):
+            errors.append(f"挑战 {mc.get('id') or '?'}: catches 与登记表对不上")
+    want_counts = collections.Counter(c.get("catches") for c in trusted_all
+                                      if _trial_is_pr_entry(c) and isinstance(c.get("catches"), str))
+    got_counts = collections.Counter(mc.get("catches") for mc in manifest_chs
+                                     if isinstance(mc.get("catches"), str))
+    if got_counts != want_counts:
+        errors.append("PR 挑战没有交齐或多出")
     trusted_ids = []
     for c in challenges or []:
         if isinstance(c, dict) and c.get("when") == "pr":
