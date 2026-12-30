@@ -636,27 +636,52 @@ def _meta_json_text(stage_dir, meta, default_name):
 def _prog_matches(prog, path):
     if not prog:
         return False
-    pr = str(prog).replace("\\", "/").lower()
+    pr = str(prog).replace("\\", "/").lower().lstrip("./")
     p = str(path).replace("\\", "/").lower()
     base = p.rsplit("/", 1)[-1]
     stem = base.rsplit(".", 1)[0]
+    if "/" in pr:
+        return pr == p
+    if "::" in pr:
+        pkg_part, target = pr.split("::", 1)
+        pkgs = set()
+        if p.startswith("crates/"):
+            pkgs.add(p.split("/", 1)[1].split("/", 1)[0])
+        elif p.startswith("tests/"):
+            pkgs.add(p.split("/", 1)[1].split("/", 1)[0])
+        cur = pathlib.Path(path).resolve()
+        for parent in [cur.parent, *cur.parents]:
+            cf = parent / "Cargo.toml"
+            if cf.is_file():
+                try:
+                    m = re.search(r'(?m)^name\s*=\s*"([^"]+)"', cf.read_text(encoding="utf-8", errors="replace"))
+                    if m:
+                        pkgs.add(m.group(1).lower())
+                except OSError:
+                    pass
+                break
+        if pkg_part not in pkgs:
+            return False
+        targets = {stem}
+        if "/tests/" in "/" + p:
+            tail = ("/" + p).rsplit("/tests/", 1)[1]
+            if "/" in tail:
+                targets.add(tail.split("/", 1)[0])
+        return target in targets or target.rsplit(".", 1)[0] in targets
     cands = {p, base, stem}
     for mark in ("/tests/", "tests/"):
         if mark in p:
             tail = p.split(mark, 1)[1]
             cands.add(tail)
             cands.add(tail.rsplit(".", 1)[0])
-            if mark == "/tests/" and p.startswith(("crates/", "tests/")):
-                pkg = p.split("/", 1)[1].split("/", 1)[0]
-                first = tail.split("/", 1)[0].rsplit(".", 1)[0]
-                cands.add(pkg + "::" + first)
     cands.discard("")
     for c in cands:
-        if pr == c or pr.endswith("/" + c) or pr.endswith("::" + c) or pr.endswith(" " + c):
+        if pr == c:
             return True
-        if pr.startswith(c + ".") or ("." + c + ".") in pr or pr.endswith("." + c):
+        if "." in pr and (pr.startswith(c + ".") or ("." + c + ".") in pr or pr.endswith("." + c)):
             return True
     return False
+
 def _fn_matches(name, fn):
     names = {str(name), str(name).rsplit("::", 1)[-1]}
     wanted = {str(fn), "test_" + str(fn)}

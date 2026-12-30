@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from test_gate_left import SHA, TOOLS, clean_audit, nightly_doc, write_json
+from test_gate_left import SHA, TOOLS, clean_audit, load_tool_module, nightly_doc, write_json
 
 
 class CheapStepsLeft2Checks(unittest.TestCase):
@@ -71,6 +71,19 @@ class NightlyLogErrorLeft2Checks(unittest.TestCase):
             gl["_gh_bytes"] = orig
         self.assertFalse(skip)
         self.assertIn("gh api logs failed: boom", err)
+
+
+class ProgMatchesLeft2Checks(unittest.TestCase):
+    def test_full_path_and_package_compare_exactly_short_forms_still_work(self):
+        plan = load_tool_module("gate_plan")
+        m = plan._prog_matches
+        self.assertTrue(m("tests/scenarios/x.py", "tests/scenarios/x.py"))
+        self.assertFalse(m("tests/scenarios/x.py", "tests/other/x.py"))
+        self.assertTrue(m("pkg::x", "crates/pkg/tests/x.rs"))
+        self.assertFalse(m("other::x", "crates/pkg/tests/x.rs"))
+        self.assertTrue(m("x.T.test_a", "tests/scenarios/x.py"))
+        self.assertTrue(m("x", "tests/scenarios/x.py"))
+        self.assertTrue(m("x.py", "tests/scenarios/x.py"))
 
 
 if __name__ == "__main__":
