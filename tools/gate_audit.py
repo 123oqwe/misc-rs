@@ -820,6 +820,21 @@ def nightly_command(args):
     return 0
 
 
+def systems_command(args):
+    root = pathlib.Path(getattr(args, "root", ".") or ".")
+    commit = getattr(args, "commit", "") or os.environ.get("GITHUB_SHA") or ""
+    directory = pathlib.Path(getattr(args, "dir", "") or pathlib.Path("target") / "audit" / args.stage)
+    if not directory.is_absolute():
+        directory = root / directory
+    doc, errors = sum_systems(root, args.stage, commit, directory)
+    if errors:
+        doc["errors"] = errors
+    sys.stdout.write(json.dumps(doc, ensure_ascii=False, indent=2) + "\n")
+    for err in errors:
+        print(err, file=sys.stderr)
+    return 1 if errors else 0
+
+
 def cli_command(name, argv):
     parser = argparse.ArgumentParser(description=f"gate.py {name}")
     if name == "nightly":
@@ -832,6 +847,10 @@ def cli_command(name, argv):
         return nightly_command(parser.parse_args(argv))
     parser.add_argument("--stage", required=True)
     parser.add_argument("--dir", default="")
+    if name == "audit-systems":
+        parser.add_argument("--root", default=".")
+        parser.add_argument("--commit", default="")
+        return systems_command(parser.parse_args(argv))
     return merge_command(parser.parse_args(argv))
 
 

@@ -2387,7 +2387,7 @@ def _ev_step3(stage, stage_dir, candidate, ctx):
             }, "")
 def _ev_step4(stage_dir, candidate, ctx):
     docs, errors = ctx["docs"], ctx["errors"]
-    audit_meta_path = stage_dir / "step4-audit.meta.json"
+    audit_meta_path = next(iter(sorted(stage_dir.glob("step4-audit*.meta.json"))), stage_dir / "step4-audit.meta.json")
     inject_meta_path = stage_dir / "step4-inject.meta.json"
     if not (audit_meta_path.is_file() or inject_meta_path.is_file()): return
     audit_meta = _meta_load(audit_meta_path) if audit_meta_path.is_file() else None
@@ -4749,7 +4749,7 @@ def selftest_command(argv):
     return subprocess.run([sys.executable, "-I", str(tests), *selectors], cwd=root).returncode
 def main(argv=None):
     raw = list(sys.argv[1:] if argv is None else argv)
-    if raw and raw[0] in ("nightly", "audit-merge"):
+    if raw and raw[0] in ("nightly", "audit-merge", "audit-systems"):
         ga = _audit_mod()
         return ga.cli_command(raw[0], raw[1:]) if ga else 2
     if raw and raw[0] == "--selftest":
