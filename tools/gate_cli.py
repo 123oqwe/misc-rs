@@ -493,27 +493,22 @@ def selftest_command(argv):
 
 def outer_eval_lines(root, merged=None):
     return runpy.run_path(str(pathlib.Path(__file__).with_name("outer.py")))["eval_lines"](root, merged)
-def main(argv=None):
-    raw = list(sys.argv[1:] if argv is None else argv)
-    if raw and raw[0] in ("nightly", "audit-merge"):
-        ga = _audit_mod()
-        return ga.cli_command(raw[0], raw[1:]) if ga else 2
-    if raw and raw[0] == "--selftest":
-        return selftest_command(raw[1:])
-    if raw and (raw[0] == "--stage" or raw[0] == "stage"):
-        sp = argparse.ArgumentParser(description="批门九步核验")
-        if raw[0] == "stage":
-            sp.add_argument("stage", choices=STAGES_ORDER)
-            args_in = raw[1:]
-        else:
-            sp.add_argument("--stage", required=True, choices=STAGES_ORDER)
-            args_in = raw
-        sp.add_argument("--root", default=".")
-        sa = sp.parse_args(args_in)
-        stage = getattr(sa, "stage", None)
-        errors, report = stage_report(sa.root, stage)
-        _print_errors(errors)
-        return 1 if errors else 0
+def _stage_command(raw):
+    sp = argparse.ArgumentParser(description="批门九步核验")
+    if raw[0] == "stage":
+        sp.add_argument("stage", choices=STAGES_ORDER)
+        args_in = raw[1:]
+    else:
+        sp.add_argument("--stage", required=True, choices=STAGES_ORDER)
+        args_in = raw
+    sp.add_argument("--root", default=".")
+    sa = sp.parse_args(args_in)
+    stage = getattr(sa, "stage", None)
+    errors, report = stage_report(sa.root, stage)
+    _print_errors(errors)
+    return 1 if errors else 0
+
+def _build_parser():
     parser = argparse.ArgumentParser(description="CI 结果核验与切换对照")
     sub = parser.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("jobs")
@@ -592,7 +587,9 @@ def main(argv=None):
     p = sub.add_parser("cheap-steps")
     p.add_argument("--stage", required=True, choices=STAGES_ORDER)
     p.add_argument("--root", default=".")
-    a = parser.parse_args(argv)
+    return parser
+
+def _dispatch_command(a):
     if a.cmd == "record":
         return record_command(a)
     if a.cmd == "artifact-id":
@@ -668,6 +665,18 @@ def main(argv=None):
         errors = provenance_errors(nightly, release)
     _print_errors(errors)
     return 1 if errors else 0
+
+def main(argv=None):
+    raw = list(sys.argv[1:] if argv is None else argv)
+    if raw and raw[0] in ("nightly", "audit-merge"):
+        ga = _audit_mod()
+        return ga.cli_command(raw[0], raw[1:]) if ga else 2
+    if raw and raw[0] == "--selftest":
+        return selftest_command(raw[1:])
+    if raw and (raw[0] == "--stage" or raw[0] == "stage"):
+        return _stage_command(raw)
+    a = _build_parser().parse_args(argv)
+    return _dispatch_command(a)
 
 from gate_ci import BIG, B_ONLY_SCENES, EXCLUDED_FILES, EXCLUDED_PREFIXES, GATE_SELFTEST_CLASSES, GATE_STAGE_BY_VERSION, JOBS_PARITY, J_DUE_COUNTS, PACKAGES, PROGRESSIVE_ROWS, REAL_EVIDENCE_FILES, RESULT_LABELS, SKIP_PARITY, SMALL, STAGES_ORDER, STAGE_FILES, STAGE_RANK, UX_BY_STAGE, _AUDIT_MOD, _audit_mod, _display_name, _eval_runner, _github_expressions, _has_secret_usage, _if_value, _job_blocks, _job_matrix_oses, _job_parts, _live_guard, _main_guarded, _nightly_jobs, _parity_inspect, _parse_tag, _parse_yaml_list, _run_contains, _secret_names, _steps, _strip_yaml_comments, _toml, assign_slots, check_jobs_run, ci_jobs, compare_exports, compare_hosted, feature_tree, main_proof_errors, nextest_fail_fast_errors, normalize_ci, provenance_errors, requeue_after_removal, route_table, run_nextest, secrets_reachable, testkit_errors, unchanged_errors, watch_offline
 from gate_plan import JUDGE_V1_SAMPLE, _BOOTSTRAP_CACHE, _REPO_OVERRIDE, _artifact_id, _bootstrap_module, _ca_manifest, _commit_of, _due, _due_scenes, _field_valid, _fn_matches, _gh, _gh_api, _gh_api_result, _gh_bytes, _is_pass, _issue_lookup, _items_of, _jobs_due, _judge_due, _load_artifacts_mapping, _load_result, _meta_common, _meta_json_text, _meta_load, _meta_raw_text, _model_recorded, _normalize_model, _parse_review, _parse_slowdown, _prog_matches, _progressive_due, _read_acceptance, _repo_name, _review_file_errors, _section_value, _sections_ok, _session_record_for, _stage_index, _stage_review_cards, _step_for_name, _task_cards, _validate_jobs, _validate_jobs_rows, _validate_judge, gate_stage_for_tag, job_manifest, progressive_manifest, report_step_errors, set_repo_override
