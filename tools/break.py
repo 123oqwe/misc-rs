@@ -929,13 +929,22 @@ def _script_did(output):
 
 
 _TEST_RUNNER_BYTES_RE = re.compile(rb"\b(?:nextest|unittest|pytest)\b|cargo[^\n]*\btest\b|\btest_\w+\.py\b")
+_DATA_ATTACH_SUFFIXES = (".json", ".jsonl", ".txt", ".md", ".toml", ".yaml", ".yml",
+                         ".csv", ".log", ".diff", ".patch")
 _RS_TEST_FN_RE = re.compile(rb"(#\[(?:\w+::)*test(?:\([^\]]*\))?\](?:(?!\bfn\s).)*\bfn\s+\w+[^{;]*\{)", re.S)
 _BLANK_RAISE = b'raise SystemExit("new test blanked out")\n'
 
 
 def _py_test_nodes(tree):
-    return [n for n in ast.walk(tree)
-            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test")]
+    out = []
+    def walk(node):  # 类、if、try 里面都找，函数里面套的不找
+        for n in ast.iter_child_nodes(node):
+            if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                walk(n)
+            elif n.name.startswith("test"):
+                out.append(n)
+    walk(tree)
+    return out
 
 
 def _has_test_declaration(rel, text):
@@ -959,29 +968,27 @@ def _blank_py(text):
     if not funcs:
         return text
     lines = text.splitlines(keepends=True)
-    inserts, same_line = {}, {}
+    edits = {}
     for fn in funcs:
         if not fn.body:
             continue
         first = fn.body[0]
         idx, col = first.lineno - 1, first.col_offset
-        if idx < 0 or idx >= len(lines):
-            continue
+        if 0 <= idx < len(lines):
+            edits.setdefault(idx, set()).add(col)
+    for idx in sorted(edits, reverse=True):
         line = lines[idx]
-        if line[:col].strip():
-            same_line[idx] = (line[:col], line[col:])
-        else:
-            inserts.setdefault(idx, set()).add(col)
-    for idx in sorted(set(inserts) | set(same_line), reverse=True):
-        if idx in same_line:
-            prefix, rest = same_line[idx]
-            head = prefix.rstrip(b" \t")
-            if head.endswith(b":"):
-                indent = prefix[:len(prefix) - len(prefix.lstrip())] + b"    "
-                lines[idx:idx + 1] = [head + b"\n", indent + _BLANK_RAISE, indent + rest]
-        else:
-            for col in sorted(inserts[idx], reverse=True):
-                lines.insert(idx, b" " * col + _BLANK_RAISE)
+        for col in sorted(edits[idx], reverse=True):
+            prefix, rest = line[:col], line[col:]
+            if prefix.strip():
+                head = prefix.rstrip(b" \t")
+                if head.endswith(b":"):
+                    lead = prefix[:len(prefix) - len(prefix.lstrip(b" \t"))]
+                    unit = b"\t" if b"\t" in lead or any(l[:1] == b"\t" for l in lines) else b"    "
+                    indent = lead + unit
+                    lines[idx:idx + 1] = [head + b"\n", indent + _BLANK_RAISE, indent + rest]
+            else:
+                lines.insert(idx, prefix + _BLANK_RAISE)
     return b"".join(lines)
 
 
@@ -1007,8 +1014,8 @@ def _is_new_test_path(rel):
 
 
 def _script_new_tests_ok(script_text, attached_texts, ch, repo, check_sha, head_sha, exclude=()):
-    text = _script_text_bytes(script_text)
-    if not _TEST_RUNNER_BYTES_RE.search(text):
+    if not any(_TEST_RUNNER_BYTES_RE.search(_script_text_bytes(t))
+               for t in [script_text, *(attached_texts or ())]):
         return True
     new_tests = ch.get("new_tests")
     if not isinstance(new_tests, list) or not new_tests:
@@ -1607,7 +1614,7 @@ def _script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
     attached = []
     files = ch.get("files") if isinstance(ch.get("files"), list) else []
     for rel in files:
-        if _safe_rel(rel):
+        if _safe_rel(rel) and not rel.lower().endswith(_DATA_ATTACH_SUFFIXES):
             data = _show_bytes(repo, check_sha, rel)
             if data is not None:
                 attached.append(data)
@@ -1616,8 +1623,8 @@ def _script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
         rec["message"] = "script reruns existing tests"
         rec["challenge_error"] = "reruns tests that are already there"
         return rec
-    blank_rels = ((ch.get("new_tests") or [])
-                  if _TEST_RUNNER_BYTES_RE.search(_script_text_bytes(script_text)) else [])
+    blank_rels = ((ch.get("new_tests") or []) if any(_TEST_RUNNER_BYTES_RE.search(_script_text_bytes(t))
+                  for t in [script_text, *attached]) else [])
     for rel in blank_rels:
         data = _show_bytes(repo, check_sha, rel)
         if data is None or not _has_test_declaration(rel, data):

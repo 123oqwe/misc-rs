@@ -11377,6 +11377,24 @@ class AuditReferenceSelftestChecks(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             lines = [line.strip() for line in r.stdout.splitlines() if line.strip()]
             self.assertEqual(lines[-1], "did 299 ledgers", r.stdout)
+    def test_reference_selftest_compares_all_twelve_rules(self):
+        mod = runpy.run_path(str(TOOLS.parent / "evals" / "audit.py"))
+        func = mod["audit_reference_matches_naive"]
+        globs = func.__globals__
+        original = globs["audit"]
+        def extra_rule(*args, **kwargs):
+            counts, details = original(*args, **kwargs)
+            counts[4] = counts.get(4, 0) + 1
+            return counts, details
+        globs["audit"] = extra_rule
+        try:
+            with self.assertRaises(AssertionError) as caught:
+                func("fixed-seed", 30)
+            self.assertIn("audit disagrees with naive", str(caught.exception))
+        finally:
+            globs["audit"] = original
+        self.assertEqual(func("fixed-seed", 30), 30)
+
 class Debts2Checks(unittest.TestCase):
     EXAMPLES = [
         ('模块常量改值，别的模块凑数', 'mod a {\nconst W: i32 = 1;\n}\n', 'mod a {\nconst W: i32 = 2;\n}\nmod z {\nconst W: i32 = 1;\n}\n', 1),
@@ -12240,7 +12258,7 @@ class Fix426Checks(unittest.TestCase):
         self.assertTrue(g(old, new, path="crates/x/tests/a.rs"))
         b = break_module()
         ok = b["_script_new_tests_ok"]("echo hi\n", [b"pytest"], {}, ".", "c", "h")
-        self.assertTrue(ok)
+        self.assertFalse(ok)
         ok = b["_script_new_tests_ok"]("echo hi\n", [], {}, ".", "c", "h")
         self.assertTrue(ok)
 
@@ -12809,6 +12827,88 @@ class Fix426Checks(unittest.TestCase):
                     self.assertTrue(errors, (label, errors))
                     self.assertNotEqual(rec["status"], "ok", (label, rec))
 
+
+    def test_attached_helper_runner_blocks_and_triggers_blank_pass(self):
+        b = break_module()
+        card = {"id": "P1-X77", "kind": "tests", "runs": ["trial@ubuntu-24.04"],
+                "cases": [{"name": "x", "kind": "ok", "run": "trial"}],
+                "owns": ["product.py"], "tests": [], "green_cmd": "true"}
+        trusted = [{"kind": "hidden", "when": "pr", "catches": "x"}]
+        test_text = ("import unittest, product\n"
+                     "class T(unittest.TestCase):\n"
+                     "    def test_a(self):\n"
+                     "        self.assertEqual(product.VALUE, \"ok\", \"challenge went red\")\n")
+        script = "#!/bin/bash\nbash chk/helper.sh\necho 'did 1 row'\n"
+        helper = "python3 -m unittest old_test\n"
+        cases = (
+            ("no new_tests", {"id": "ch_wrap", "when": "pr", "catches": "x",
+                              "script": "chk/ch.sh", "files": ["helper.sh"],
+                              "bad": "chk/bad.patch", "red_says": "challenge went red"}),
+            ("new_tests not run", {"id": "ch_wrap", "when": "pr", "catches": "x",
+                                   "script": "chk/ch.sh", "files": ["helper.sh", "test_new.py"],
+                                   "new_tests": ["test_new.py"],
+                                   "bad": "chk/bad.patch", "red_says": "challenge went red"}),
+        )
+        for label, challenge in cases:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                root, base, head, check = BreakScriptChallengeChecks._script_repo(
+                    None, tmp, trusted, [challenge], card=card,
+                    head_extra={"old_test.py": test_text},
+                    check_extra={"helper.sh": helper, "chk/ch.sh": script, "test_new.py": test_text})
+                outcomes = pathlib.Path(tmp) / "o.json"
+                errors = b["run_round"](root, "P1-X77", base, head, check,
+                                        str(outcomes), "trial log\n")
+                data = json.loads(outcomes.read_text(encoding="utf-8"))
+                rec = next(r for r in data["results"] if r["id"] == "ch_wrap")
+                self.assertTrue(errors, (label, errors))
+                self.assertNotEqual(rec["status"], "ok", (label, rec))
+
+    def test_data_attachment_pytest_does_not_require_new_tests(self):
+        b = break_module()
+        card = {"id": "P1-X77", "kind": "tests", "runs": ["trial@ubuntu-24.04"],
+                "cases": [{"name": "x", "kind": "ok", "run": "trial"}],
+                "owns": ["product.py"], "tests": [], "green_cmd": "true"}
+        trusted = [{"kind": "hidden", "when": "pr", "catches": "x"}]
+        script = ("#!/bin/bash\necho hi\n"
+                  "if grep -q bad2 product.py; then echo 'challenge went red'; exit 1; fi\n"
+                  "echo 'did 1 row'\n")
+        challenge = {"id": "ch_data", "when": "pr", "catches": "x",
+                     "script": "chk/ch.sh", "files": ["model.json"],
+                     "bad": "chk/bad.patch", "red_says": "challenge went red"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head, check = BreakScriptChallengeChecks._script_repo(
+                None, tmp, trusted, [challenge], card=card,
+                check_extra={"chk/ch.sh": script, "model.json": "{\"cmd\": \"pytest -q\"}\n"})
+            outcomes = pathlib.Path(tmp) / "o.json"
+            errors = b["run_round"](root, "P1-X77", base, head, check,
+                                    str(outcomes), "trial log\n")
+            data = json.loads(outcomes.read_text(encoding="utf-8"))
+            rec = next(r for r in data["results"] if r["id"] == "ch_data")
+            self.assertEqual(errors, [], errors)
+            self.assertEqual(rec["status"], "ok", rec)
+
+    def test_blank_py_nested_test_and_tab_indent(self):
+        blank = break_module()["_blank_test"]
+        nested = "def test_outer():\n    def test_inner(): pass\n"
+        out = blank("test_new.py", nested.encode("utf-8"))
+        ns = {}
+        exec(compile(out, "<blank>", "exec"), ns)
+        with self.assertRaises(SystemExit):
+            ns["test_outer"]()
+        tab = "import unittest\nclass T(unittest.TestCase):\n\tdef test_a(self):\n\t\tself.assertTrue(True)\n"
+        out = blank("test_new.py", tab.encode("utf-8"))
+        ns = {}
+        exec(compile(out, "<blank>", "exec"), ns)
+        with self.assertRaises(SystemExit):
+            ns["T"]().test_a()
+        for source in ("import sys\nif sys.platform:\n    def test_a():\n        pass\n",
+                       "try:\n    def test_a():\n        pass\nfinally:\n    pass\n"):
+            self.assertTrue(break_module()["_has_test_declaration"]("test_new.py", source.encode("utf-8")))
+            out = blank("test_new.py", source.encode("utf-8"))
+            ns = {}
+            exec(compile(out, "<blank>", "exec"), ns)
+            with self.assertRaises(SystemExit):
+                ns["test_a"]()
 
 if __name__ == "__main__":
     unittest.main()

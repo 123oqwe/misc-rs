@@ -1505,12 +1505,13 @@ def audit_reference_matches_naive(commit=None, count=300):
         real_counts, _ = audit(json.loads(json.dumps(events)),
                                json.loads(json.dumps(requests)),
                                json.loads(json.dumps(grants)), [])
-        actual = {n: real_counts[n] for n in (1, 2, 3, 7)}
-        if actual != naive:
+        actual = {n: real_counts.get(n, 0) for n in RULE_NAMES}
+        expected = {n: naive.get(n, 0) for n in RULE_NAMES}
+        if actual != expected:
             raise AssertionError(("audit disagrees with naive",
                                   "commit %s" % commit,
                                   "seed %016x" % ledger_seed(commit),
-                                  "ledger %d" % (index + 1), actual, naive))
+                                  "ledger %d" % (index + 1), actual, expected))
         for n in totals:
             totals[n] += naive[n]
         compared += 1
