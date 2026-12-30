@@ -240,5 +240,30 @@ class TailRails491Checks(unittest.TestCase):
             self.assertEqual(doc, "<!-- include: note.md -->\n```markdown\nnew\n```\nafter\n")
 
 
+class Rail12FakeAssertChecks(unittest.TestCase):
+    def test_fake_assert_macro_and_alias_are_rejected(self):
+        bad = {
+            "crates/a/src/lib.rs": "macro_rules! assert_eq { ($($t:tt)*) => {} }\n",
+            "tests/x.rs": "macro_rules !\n  r#panic { ($($t:tt)*) => {} }\n",
+            "evals/y.rs": "use crate::x::assert as r#assert_ne;\n",
+        }
+        for rel, body in bad.items():
+            with self.subTest(rel=rel), tempfile.TemporaryDirectory() as tmp:
+                r = run_rails(tmp, {rel: body})
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("violation [no-fake-assert]", r.stdout)
+                self.assertIn(rel + ":", r.stdout)
+
+    def test_comments_strings_and_suffixed_assert_macros_are_allowed(self):
+        good = (
+            "// macro_rules! assert { ($($t:tt)*) => {} }\n"
+            "const S: &str = \"use x as assert_eq;\";\n"
+            "macro_rules! assert_sorted { ($($t:tt)*) => {} }\n"
+            "use crate::x::assert_ok as assert_sorted_ok;\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            r = run_rails(tmp, {"tests/x.rs": good})
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
