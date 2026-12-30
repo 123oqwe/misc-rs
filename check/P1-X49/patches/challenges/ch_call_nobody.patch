@@ -1,10 +1,10 @@
 diff --git a/tools/outer.py b/tools/outer.py
-index bd39d968..8550bfee 100644
+index d8d782ea..d3562c28 100644
 --- a/tools/outer.py
 +++ b/tools/outer.py
 @@ -1451,7 +1451,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
-         if attempted:
-             errors.append(f"no green outer test crosses {disp} with both sides real; 在 {caller_rel} 加 mark!")
+             errors.append(f"no green outer test crosses {disp} with both sides real" + (f"; 在 {caller_rel} 加 mark!" if any((target, "?") in [tuple(x) for x in lg.get("real", [])] for _, lg in green_logs) else ""))
+             LAST_GATE_BAD.update(n for n, lg in green_logs if any(y == target for y, _ in lg.get("real", [])))
          elif (gate_card or last_all) and system == "linux":
 -            errors.append(f"not crossed yet: {disp}")
 +            infos.append(f"not crossed yet: {disp}")
