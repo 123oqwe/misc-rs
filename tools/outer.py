@@ -285,26 +285,22 @@ def batch_real_state(root, stage, candidate, case_name):
             continue
         try: text = p.read_text(encoding="utf-8")
         except OSError: continue
-        if name.endswith(".json"):
-            try: whole = json.loads(text)
-            except ValueError: continue
-            if isinstance(whole, dict): rows.append(whole)
-            elif isinstance(whole, list): rows.extend(x for x in whole if isinstance(x, dict))
-        else:
+        try:
+            whole = json.loads(text)
+            items = [whole] if isinstance(whole, dict) else whole if isinstance(whole, list) else []
+        except ValueError:
+            items = []
             for line in text.splitlines():
-                if not line.strip(): continue
-                try: item = json.loads(line)
-                except ValueError: continue
-                if isinstance(item, dict): rows.append(item)
+                try: items.append(json.loads(line))
+                except ValueError: pass
+        rows.extend(x for x in items if isinstance(x, dict))
     states = []
     for row in rows:
         c = row.get("commit") or row.get("candidate") or row.get("head")
         nm = row.get("case") or row.get("name") or row.get("test")
         if c != candidate or nm != case_name: continue
         vals = [row[k] for k in ("result", "status") if k in row]
-        for k in ("runs", "results"):
-            for sub in row.get(k) or [] if isinstance(row.get(k), list) else []:
-                vals.append(sub.get("status", sub.get("result")) if isinstance(sub, dict) else sub)
+        vals += [sub.get("status", sub.get("result")) if isinstance(sub, dict) else sub for k in ("runs", "results") for sub in (row.get(k) or [] if isinstance(row.get(k), list) else [])]
         norm = []
         for v in vals:
             t = str(v or "").strip().lower()
@@ -1325,6 +1321,9 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
                 infos.append(f'"{name}" judged on {", ".join(judged_on(root, cards, e))}')
             continue
         if missing:
+            got = tests.get(name) or ({} if tests and _body_present(root, name) else None)
+            if got is not None and (got.get("status") not in ("passed", "failed") or SKIP_LINE_RE.search(got.get("output") or "")):
+                errors.append(f'"{name}" did not run')
             waiting_by_piece.setdefault(pid, []).append((name, missing))
             continue
         res = result_now(root, tests, e, system, cards)
