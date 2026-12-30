@@ -167,6 +167,47 @@ class GuardsLeft2Checks(unittest.TestCase):
         out = g(old, new, pythonish=False, path="crates/a/tests/x.rs")
         self.assertTrue(any("external mod moved or removed" in x for x in out), out)
 
+    def test_499_cfg_attr_multiline_comment_path_change(self):
+        g = mod("check_paths.py")["growth_issues"]
+        keep = "#[test]\nfn keep() {\n    assert!(ok());\n}\n"
+        old = ('#[cfg_attr(\n    unix, // platform\n    path = "a.rs"\n)]\n'
+               '// 说明\nmod chaos;\n' + keep)
+        new = old.replace('"a.rs"', '"b.rs"')
+        out = g(old, new, pythonish=False, path="crates/a/tests/x.rs")
+        self.assertTrue(any("external mod moved or removed" in x for x in out), out)
+
+    def test_499_cfg_attr_condition_change(self):
+        g = mod("check_paths.py")["growth_issues"]
+        keep = "#[test]\nfn keep() {\n    assert!(ok());\n}\n"
+        old = '#[cfg_attr(unix, path = "a.rs", doc = "x")]\n// 说明\nmod chaos;\n' + keep
+        new = old.replace("unix", "windows")
+        out = g(old, new, pythonish=False, path="crates/a/tests/x.rs")
+        self.assertTrue(any("external mod moved or removed" in x for x in out), out)
+
+    def test_499_cfg_attr_doc_only_change_allowed(self):
+        g = mod("check_paths.py")["growth_issues"]
+        keep = "#[test]\nfn keep() {\n    assert!(ok());\n}\n"
+        old = '#[cfg_attr(unix, path = "a.rs", doc = "x")]\n// 说明\nmod chaos;\n' + keep
+        new = old.replace('doc = "x"', 'doc = "y"')
+        self.assertEqual(g(old, new, pythonish=False, path="crates/a/tests/x.rs"), [])
+
+    def test_499_cfg_widened_plus_plain_t_allowed(self):
+        g = mod("check_paths.py")["growth_issues"]
+        keep = "#[test]\nfn keep() {\n    assert!(ok());\n}\n"
+        old = self._panic_block("unix", True) + keep
+        new = (self._panic_block(None, True) +
+               self._panic_mod("b", self._panic_block(None, False)) + keep)
+        self.assertEqual(g(old, new, pythonish=False, path="crates/a/tests/os_x.rs"), [])
+
+    def test_499_cfg_widened_lost_panic_with_new_panic_blocked(self):
+        g = mod("check_paths.py")["growth_issues"]
+        keep = "#[test]\nfn keep() {\n    assert!(ok());\n}\n"
+        old = self._panic_block("unix", True) + keep
+        new = (self._panic_block(None, False) +
+               self._panic_mod("b", self._panic_block(None, True)) + keep)
+        out = g(old, new, pythonish=False, path="crates/a/tests/os_x.rs")
+        self.assertTrue(any("should_panic removed" in x for x in out), out)
+
 
 if __name__ == "__main__":
     unittest.main()

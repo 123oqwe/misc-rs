@@ -2052,9 +2052,9 @@ def _external_mod_issues(before, after):
                 start, text, _end = spans[j]
                 attrs.append(text)
                 j = start - 1
-            paths = [n for a in reversed(attrs) for n in (
-                re.sub(r'("(?:\\.|[^"\\])*")|//.*|\s+', lambda m: m[1] or "", a),)
-                     if re.search(r'\bpath=r?#*"', re.sub(r'"(?:\\.|[^"\\])*"', '""', n))]
+            hits = [re.match(r'(?:"(?:\\.|[^"\\])*"|[^"])*?\bpath\s*=\s*r?#*"(?:\\.|[^"\\])*"'
+                             r'|.*?\bpath\s*=\s*"(?:\\.|[^"\\])*"', a, re.S) for a in reversed(attrs)]
+            paths = [re.sub(r'("(?:\\.|[^"\\])*")|\s+', lambda m: m[1] or "", h[0]) for h in hits if h]
             name = (m.group(1) or "") + m.group(2)
             out[(mods[n][0], tuple(paths), name)] += 1
         return out
@@ -2340,11 +2340,10 @@ def _assert_at_place_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
 
 def _should_panic_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
     old, new = collections.defaultdict(list), collections.defaultdict(list)
-    for blocks, lines, mods, out in ((ob, bl, mods_old, old), (nb, al, mods_new, new)):
-        spans = _attr_spans(lines)
-        for name, segs in blocks.items():
+    for blk, src, span, mods, out in (ob, bl, _attr_spans(bl), mods_old, old), (nb, al, _attr_spans(al), mods_new, new):
+        for name, segs in blk.items():
             for s, _ls, _t in segs if name not in allow_funcs else ():
-                attrs = _header_attrs(lines, spans, s)
+                attrs = _header_attrs(src, span, s)
                 if any(re.match(r"#\[\s*(?:\w+::)*test\b", a) for a in attrs):
                     panics = any(re.search(r"#\[\s*should_panic\b", a) for a in attrs)
                     out[(mods[s][0], name)].append((tuple(sorted(mods[s][1])), panics))
@@ -2353,14 +2352,16 @@ def _should_panic_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
         lost, gained, plain, sure = collections.Counter(), collections.Counter(), 0, False
         for place in {p for p in [*old, *new] if p[1] == name}:
             was, now = collections.Counter(old.get(place, [])), collections.Counter(new.get(place, []))
+            for c, g in itertools.product([*was], [*now]):  # 原处放宽系统（unix 变成都跑）不算少了
+                wider = min(was[c] - now[c], now[g] - was[g]) if c[1] and g[1] and set(g[0]) < set(c[0]) else 0
+                was.update({c: -max(0, wider), g: max(0, wider)})
             for c in {c for c, _ in [*was, *now]}:
                 more, more_plain = now[c, True] - was[c, True], now[c, False] - was[c, False]
                 sure |= more_plain > 0 and (more < 0 or place not in old)
                 (gained if more > 0 else lost)[c] += abs(more)
                 plain += max(0, more_plain)
-        gone, came = lost - gained, gained - lost
-        swapped = any(not any(set(g) <= set(c) for g in came) for c in gone)
-        if (+lost and sure) or (plain and gone) or swapped:
+        gone = lost - gained
+        if (+lost and sure) or (plain and gone) or any(not any(set(g) <= set(c) for g in gained - lost) for c in gone):
             issues.append(f"should_panic removed: {name}")
     return issues
 
