@@ -316,7 +316,7 @@ def step4_errors(root, stage_dir, stage, candidate, audit_doc=None):
     if nerr:
         errors.append(nerr)
     else:
-        nerrs, nlines = nightly_errors(nightly, verdicts, stage, candidate)
+        nerrs, nlines = nightly_errors(nightly, verdicts, stage, candidate, root=root)
         errors.extend(nerrs)
         lines.extend(nlines)
     return errors, lines
@@ -544,6 +544,8 @@ def _fetch_runs(root, repo, allowed=None):
                 return None, f"nightly: run {rid} has bad conclusion"
             if "status" in row and not _status_ok(row.get("status")):
                 return None, f"nightly: run {rid} has bad status"
+            if "run_attempt" in row and not _pos_int(row.get("run_attempt")):
+                return None, f"nightly: run {rid} has bad run_attempt"
         runs.extend(data["workflow_runs"])
         if len(data["workflow_runs"]) < 100:
             break
@@ -558,30 +560,63 @@ def _fetch_runs(root, repo, allowed=None):
     runs.sort(key=lambda r: str(r.get("created_at") or r.get("updated_at") or ""))
     return runs, ""
 
-def _run_jobs(root, repo, run_id):
-    data, err = _gh_json(root, repo, f"actions/runs/{run_id}/jobs?per_page=100")
-    if err:
-        return None, err
-    if not isinstance(data, dict) or not isinstance(data.get("jobs"), list):
-        return None, f"nightly: run {run_id} jobs: response has no jobs list"
+def _run_jobs_full(root, repo, run_id):
+    rows = []
+    total = None
+    page = 1
+    while True:
+        data, err = _gh_json(root, repo, f"actions/runs/{run_id}/jobs?filter=all&per_page=100&page={page}")
+        if err:
+            return None, None, err
+        if not isinstance(data, dict) or not isinstance(data.get("jobs"), list):
+            return None, None, f"nightly: run {run_id} jobs: response has no jobs list"
+        if "total_count" in data:
+            tc = data["total_count"]
+            if not _nonneg_int(tc):
+                return None, None, f"nightly: run {run_id} jobs: bad total_count"
+            if total is None:
+                total = tc
+            elif total != tc:
+                return None, None, f"nightly: run {run_id} jobs: total_count changed while paging"
+        page_rows = data["jobs"]
+        rows.extend(page_rows)
+        if total is None:
+            break
+        if len(rows) >= total:
+            break
+        if not page_rows:
+            return None, None, f"nightly: run {run_id} jobs: got {len(rows)} of {total}"
+        page += 1
+        if page > 1000:
+            return None, None, f"nightly: run {run_id} jobs: got {len(rows)} of {total}"
     jobs = {}
-    for idx, row in enumerate(data["jobs"], 1):
+    attempts = {}
+    for idx, row in enumerate(rows, 1):
         if not isinstance(row, dict) or not isinstance(row.get("name"), str) or not row["name"].strip():
-            return None, f"nightly: run {run_id} jobs: bad job row {idx}"
+            return None, None, f"nightly: run {run_id} jobs: bad job row {idx}"
         name = row["name"].strip()
         status = row.get("status")
         if "status" in row and not _status_ok(status):
-            return None, f"nightly: run {run_id} job {name}: bad status"
+            return None, None, f"nightly: run {run_id} job {name}: bad status"
         conclusion = row.get("conclusion")
         if conclusion is None and status is None:
-            return None, f"nightly: run {run_id} job {name}: missing conclusion or status"
+            return None, None, f"nightly: run {run_id} job {name}: missing conclusion or status"
         if conclusion is not None and (not isinstance(conclusion, str)
                                        or conclusion.strip().lower() not in CONCLUSIONS):
-            return None, f"nightly: run {run_id} job {name}: bad conclusion"
+            return None, None, f"nightly: run {run_id} job {name}: bad conclusion"
+        attempt = row.get("run_attempt", 1)
+        if not _pos_int(attempt):
+            return None, None, f"nightly: run {run_id} job {name}: bad run_attempt"
         value = _job_conclusion(status if conclusion is None else conclusion)
         key = _job_key(name)
         jobs[key] = value if key not in jobs else _merge_job_value(jobs[key], value)
-    return jobs, ""
+        per = attempts.setdefault(attempt, {})
+        per[key] = value if key not in per else _merge_job_value(per[key], value)
+    return jobs, [{"attempt": n, "jobs": attempts[n]} for n in sorted(attempts)], ""
+
+def _run_jobs(root, repo, run_id):
+    jobs, _attempts, err = _run_jobs_full(root, repo, run_id)
+    return jobs, err
 
 def _collect_artifact_reviews(zdata, artifact_name, filename):
     items = []
@@ -619,15 +654,55 @@ def _collect_artifact_reviews(zdata, artifact_name, filename):
 
 def _system_from_name(name):
     low = str(name or "").lower()
-    return next((system for system in SYSTEMS if system in low), "")
+    if "linux" in low or "ubuntu" in low:
+        return "linux"
+    if "macos" in low or "darwin" in low or "osx" in low:
+        return "macos"
+    if "windows" in low:
+        return "windows"
+    return ""
 
-def _run_reviews(root, repo, run_id):
+def _log_line(line):
+    line = line.lstrip("\ufeff")
+    line = re.sub(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z[ \t]?", "", line)
+    return line.lstrip("\ufeff").strip()
+
+def _picker_skip(root, repo, run_id):
+    data, err = _gh_bytes(root, repo, f"actions/runs/{run_id}/logs")
+    if err or not data:
+        return False
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            files = [info for info in archive.infolist() if not info.is_dir()]
+            job_logs = [info for info in files if "/" not in info.filename]
+            for info in job_logs or files:
+                try:
+                    text = archive.read(info).decode("utf-8", "replace")
+                except (OSError, RuntimeError, zipfile.BadZipFile):
+                    continue
+                lines = [_log_line(raw) for raw in text.splitlines()]
+                if any(x.startswith("##[error]") for x in lines):
+                    continue
+                start = next((i for i, x in enumerate(lines)
+                              if x.startswith("##[group]Run") and "nightly_pick.py run" in x), None)
+                if start is None:
+                    continue
+                end = next((j for j in range(start + 1, len(lines))
+                            if lines[j].startswith("##[group]Run")), len(lines))
+                if any(x == "skip" for x in lines[start + 1:end]):
+                    return True
+    except (OSError, RuntimeError, zipfile.BadZipFile):
+        return False
+    return False
+
+def _run_reviews(root, repo, run_id, require_systems=True):
     data, err = _gh_json(root, repo, f"actions/runs/{run_id}/artifacts?per_page=100")
     if err:
         return None, err
     if not isinstance(data, dict) or not isinstance(data.get("artifacts"), list):
         return None, f"nightly: run {run_id} artifacts: response has no artifacts list"
     reviews = []
+    seen_systems = set()
     for idx, art in enumerate(data["artifacts"], 1):
         if not isinstance(art, dict) or not isinstance(art.get("name"), str) or not art["name"].strip():
             return None, f"nightly: run {run_id} artifacts: bad artifact row {idx}"
@@ -637,6 +712,9 @@ def _run_reviews(root, repo, run_id):
             return None, f"nightly: run {run_id} artifact {name}: {'missing id' if aid is None else 'bad id'}"
         if "audit" not in name.lower():
             continue
+        system = _system_from_name(name)
+        if system:
+            seen_systems.add(system)
         zdata, zerr = _gh_bytes(root, repo, f"actions/artifacts/{aid}/zip")
         if zerr:
             return None, zerr
@@ -644,6 +722,10 @@ def _run_reviews(root, repo, run_id):
         if cerr:
             return None, cerr
         reviews.extend(items)
+    if require_systems:
+        missing = [system for system in SYSTEMS if system not in seen_systems]
+        if missing:
+            return None, f"nightly: run {run_id}: missing audit for {', '.join(missing)}"
     return reviews, ""
 
 def _nightly_run_row(root, repo, raw):
@@ -655,17 +737,19 @@ def _nightly_run_row(root, repo, raw):
     if not isinstance(sha, str) or not _commit_id(sha.strip()):
         return None, f"nightly: run {rid} has no head_sha or bad head_sha"
     sha = sha.strip()
-    jobs, jerr = _run_jobs(root, repo, rid)
+    jobs, attempts, jerr = _run_jobs_full(root, repo, rid)
     if jerr:
         return None, jerr
-    reviews, rerr = _run_reviews(root, repo, rid)
+    conclusions = [jobs[key] for key in TRACKED_JOBS if key in jobs]
+    all_skipped = bool(conclusions) and all(c.strip().lower() in ("skipped", "neutral", "") for c in conclusions)
+    picker = "skip" if all_skipped and _picker_skip(root, repo, rid) else "run"
+    skipped = picker == "skip"
+    reviews, rerr = _run_reviews(root, repo, rid, require_systems=not skipped)
     if rerr:
         return None, rerr
-    conclusions = [jobs[key] for key in TRACKED_JOBS if key in jobs]
-    skipped = bool(conclusions) and all(c.strip().lower() in ("skipped", "neutral", "") for c in conclusions)
     return {"run": raw_id, "commit": sha, "created_at": str(raw.get("created_at") or ""),
-            "conclusion": str(raw.get("conclusion") or ""), "skip": skipped,
-            "jobs": jobs, "needs_review": reviews}, ""
+            "conclusion": str(raw.get("conclusion") or ""), "skip": skipped, "picker": picker,
+            "jobs": jobs, "attempts": attempts, "needs_review": reviews}, ""
 
 def build_nightly(root, stage, commit, base, repo):
     if not base:
