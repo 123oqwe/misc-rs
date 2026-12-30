@@ -1927,11 +1927,152 @@ done
 report tools-ext-io "no std::fs, tokio::fs, std::process, tokio::process in crates/*/src/tools/ and crates/*/src/ext/ (go through the Env trait)" "$tmp/hits"
 
 # 6. 平台相关的写法只在 os.rs、os_*.rs 里：别的 .rs 文件里没有按系统分的 cfg，也没有 std::os::。
+#    上一行的 grep 照旧逐行查；下面 python 另查跨行的 cfg/cfg_attr（先去掉注释和字符串，再按括号配对）。
 : >"$tmp/hits"
+: >"$tmp/cfg_os"
+: >"$tmp/cfg_test"
 if [ -d crates ]; then
   find crates -type f -name '*.rs' ! -name os.rs ! -name 'os_*.rs' -not -path '*/target/*' \
     -exec grep -nHE 'cfg(_attr)?!?\([^)]*(windows|unix|target_os|target_family)|std::os::' {} + >"$tmp/hits"
 fi
+if ! python3 -I -B - "$tmp/cfg_os" "$tmp/cfg_test" 2>"$tmp/py.err" <<'PY'
+import pathlib
+import re
+import sys
+
+os_out, test_out = sys.argv[1], sys.argv[2]
+root = pathlib.Path.cwd()
+cfg_re = re.compile(r"(?<![A-Za-z0-9_])cfg(?:_attr)?!?\s*\(")
+kw_re = re.compile(r"(?<![A-Za-z0-9_])(windows|unix|target_os|target_family)(?![A-Za-z0-9_])")
+test_re = re.compile(r"(?<![A-Za-z0-9_])test(?![A-Za-z0-9_])")
+raw_re = re.compile(r'(?:br|cr|r)(#*)"')
+char_re = re.compile(r"'(?:\\(?:x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f_]+\}|.)|[^'\\\n])'")
+
+
+def strip_rust(text):
+    n = len(text)
+    out = list(text)
+
+    def blank(a, b):
+        for k in range(a, min(b, n)):
+            if out[k] != "\n":
+                out[k] = " "
+
+    i = 0
+    while i < n:
+        c = text[i]
+        if c == "/" and i + 1 < n and text[i + 1] == "/":
+            j = text.find("\n", i + 2)
+            if j == -1:
+                j = n
+            blank(i, j)
+            i = j
+            continue
+        if c == "/" and i + 1 < n and text[i + 1] == "*":
+            j, depth = i + 2, 1
+            while j < n and depth:
+                if text.startswith("/*", j):
+                    depth += 1
+                    j += 2
+                elif text.startswith("*/", j):
+                    depth -= 1
+                    j += 2
+                else:
+                    j += 1
+            blank(i, j)
+            i = j
+            continue
+        if c in "rbc" and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
+            m = raw_re.match(text, i)
+            if m:
+                end = '"' + m.group(1)
+                j = text.find(end, m.end())
+                j = n if j == -1 else j + len(end)
+                blank(i, j)
+                i = j
+                continue
+        if c == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == "\\":
+                    j += 2
+                elif text[j] == '"':
+                    j += 1
+                    break
+                else:
+                    j += 1
+            blank(i, j)
+            i = j
+            continue
+        if c == "'":
+            m = char_re.match(text, i)
+            if m:
+                blank(i, m.end())
+                i = m.end()
+                continue
+        i += 1
+    return "".join(out)
+
+
+def cfg_blocks(clean):
+    skipped = -1
+    for m in cfg_re.finditer(clean):
+        if m.start() < skipped:
+            continue
+        open_i = clean.find("(", m.start())
+        if open_i == -1:
+            continue
+        depth, j = 0, open_i
+        end = None
+        while j < len(clean):
+            if clean[j] == "(":
+                depth += 1
+            elif clean[j] == ")":
+                depth -= 1
+                if depth == 0:
+                    end = j + 1
+                    break
+            j += 1
+        if end is None:
+            continue
+        skipped = end
+        yield m.start(), end
+
+
+def hits(src, clean, rel, is_os, in_src):
+    lines = src.splitlines()
+    for start, end in cfg_blocks(clean):
+        first = clean.count("\n", 0, start) + 1
+        last = clean.count("\n", 0, end - 1) + 1
+        if last == first:
+            continue
+        block = clean[start:end]
+        line_text = lines[first - 1] if first <= len(lines) else ""
+        if is_os and kw_re.search(block):
+            yield "os", f"{rel}:{first}:{line_text}"
+        if in_src and test_re.search(block):
+            yield "test", f"{rel}:{first}:{line_text}"
+
+
+with open(os_out, "w", encoding="utf-8") as fo, open(test_out, "w", encoding="utf-8") as ft:
+    for path in sorted((root / "crates").rglob("*.rs")):
+        parts = path.relative_to(root).parts
+        if "target" in parts:
+            continue
+        rel = path.relative_to(root).as_posix()
+        src = path.read_text(encoding="utf-8")
+        clean = strip_rust(src)
+        is_os = not (path.name == "os.rs" or (path.name.startswith("os_") and path.suffix == ".rs"))
+        in_src = len(parts) >= 4 and parts[0] == "crates" and parts[2] == "src"
+        for kind, line in hits(src, clean, rel, is_os, in_src):
+            (fo if kind == "os" else ft).write(line + "\n")
+PY
+then
+  cat "$tmp/py.err" >&2
+  broken os-only "python3 could not scan multiline cfg(...) under crates"
+  broken no-cfg-test "python3 could not scan multiline cfg(...) under crates"
+fi
+cat "$tmp/cfg_os" >>"$tmp/hits"
 report os-only "platform-specific code (cfg(windows), cfg(unix), cfg(target_os, cfg(target_family, std::os::) only in files named os.rs or os_*.rs" "$tmp/hits"
 
 # 7. 仓库文件不引用裁决编号，也不引用设计期的工作目录（下面两个模式故意写成不会命中本文件自己的样子）。
@@ -2123,6 +2264,7 @@ for d in crates/*/src; do
   [ -d "$d" ] || continue
   grep -rnE --include='*.rs' 'cfg(_attr)?!?\((.*[(, ])?test[,)]' "$d" >>"$tmp/hits"
 done
+cat "$tmp/cfg_test" >>"$tmp/hits"
 report no-cfg-test "no cfg(test) under crates/*/src/ (tests live in each crate's tests/ directory and use the public API)" "$tmp/hits"
 
 # 10. 仓库外面的项目从公开接口接进来，不带测试件的特性：consumer-check 的正常依赖树里没有 feature "testkit"。

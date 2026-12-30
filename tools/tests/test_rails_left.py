@@ -1,0 +1,181 @@
+"""#491：跨行 cfg 护栏与 spec_include 围栏长度。"""
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+CHECK_RAILS = ROOT / "tools" / "check_rails.sh"
+SPEC_INCLUDE = ROOT / "tools" / "spec_include.py"
+
+FAKE_CARGO = """#!/bin/sh
+case "$1" in
+  tree)
+    case "$*" in
+      *"-p agent-kernel"*) echo "agent-kernel v0.1.0" ;;
+    esac
+    exit 0 ;;
+esac
+exit 0
+"""
+
+
+def make_rails_repo(tmp):
+    root = pathlib.Path(tmp)
+    (root / "tools").mkdir()
+    shutil.copy(CHECK_RAILS, root / "tools" / "check_rails.sh")
+    (root / "crates" / "a" / "src").mkdir(parents=True)
+    (root / "crates" / "agent-kernel" / "src").mkdir(parents=True)
+    (root / "crates" / "agent-kernel" / "deps.allow").write_text("", encoding="utf-8")
+    bindir = root / "bin"
+    bindir.mkdir()
+    cargo = bindir / "cargo"
+    cargo.write_text(FAKE_CARGO, encoding="utf-8")
+    cargo.chmod(0o755)
+    return root, bindir
+
+
+def run_rails(tmp, files):
+    root, bindir = make_rails_repo(tmp)
+    for rel, text in files.items():
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+    env = dict(os.environ)
+    env["PATH"] = str(bindir) + os.pathsep + env.get("PATH", "")
+    return subprocess.run(["sh", "tools/check_rails.sh"], cwd=root, env=env,
+                          capture_output=True, text=True, timeout=120)
+
+
+def make_spec_repo(tmp, source, existing_doc=None):
+    root = pathlib.Path(tmp)
+    (root / "tools").mkdir()
+    shutil.copy(SPEC_INCLUDE, root / "tools" / "spec_include.py")
+    (root / "docs" / "04-spec").mkdir(parents=True)
+    (root / "docs" / "04-spec" / "doc.md").write_text(
+        existing_doc if existing_doc is not None else "<!-- include: note.md -->\n",
+        encoding="utf-8")
+    (root / "note.md").write_text(source, encoding="utf-8")
+    return root
+
+
+class RailsCrossLineChecks(unittest.TestCase):
+    def test_os_only_catches_multiline_cfg_and_cfg_attr(self):
+        bad = {
+            "multiline-cfg": "#[cfg(\n    windows\n)]\nfn f() {}\n",
+            "cargo-fmt-all-any": (
+                "#[cfg(all(\n    any(target_arch = \"x86_64\", target_arch = \"aarch64\"),\n"
+                "    target_os = \"macos\"\n))]\nfn f() {}\n"),
+            "multiline-cfg-attr": (
+                "#[cfg_attr(\n    target_os = \"macos\",\n    allow(dead_code)\n)]\n"
+                "fn f() {}\n"),
+            "line-comment-between": (
+                "#[cfg(\n    // note\n    all(unix, feature = \"x\")\n)]\nfn f() {}\n"),
+            "block-comment-between": (
+                "#[cfg(\n    /* note */\n    all(unix, feature = \"x\")\n)]\nfn f() {}\n"),
+        }
+        for name, body in bad.items():
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                r = run_rails(tmp, {"crates/a/src/lib.rs": body})
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("violation [os-only]", r.stdout)
+                self.assertIn("crates/a/src/lib.rs:1:", r.stdout)
+
+    def test_os_only_good_samples_pass_and_keep_single_line_rule(self):
+        good = {
+            "crates/a/src/lib.rs": (
+                "const S: &str = \"cfg(\nwindows)\";\n"
+                "const R: &str = r#\"cfg(\nwindows)\"#;\n"
+                "/* cfg(\nwindows) */\n"
+                "// cfg(\n// windows)\n"
+                "#[cfg(\n    feature = \"windows\"\n)]\n"
+                "fn f() {}\n"),
+            "crates/a/src/os.rs": "#[cfg(\n    windows\n)]\nfn p() {}\n",
+            "crates/a/src/os_extra.rs": "#[cfg(\n    windows\n)]\nfn q() {}\n",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            r = run_rails(tmp, good)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            r = run_rails(tmp, {"crates/a/src/lib.rs": "#[cfg(windows)]\nfn f() {}\n"})
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("violation [os-only]", r.stdout)
+
+    def test_no_cfg_test_catches_multiline_cfg_and_cfg_attr(self):
+        bad = {
+            "multiline-cfg": "#[cfg(\n    test\n)]\nmod t {}\n",
+            "cargo-fmt-all": (
+                "#[cfg(all(\n    test,\n    feature = \"testkit\"\n))]\nmod t {}\n"),
+            "multiline-cfg-attr": (
+                "#[cfg_attr(\n    not(test),\n    allow(dead_code)\n)]\nfn f() {}\n"),
+        }
+        for name, body in bad.items():
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                r = run_rails(tmp, {"crates/a/src/lib.rs": body})
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("violation [no-cfg-test]", r.stdout)
+                self.assertIn("crates/a/src/lib.rs:1:", r.stdout)
+
+    def test_no_cfg_test_good_samples_pass_and_keep_single_line_rule(self):
+        good = (
+            "#[cfg(\n    feature = \"testkit\"\n)]\n"
+            "#[cfg(\n    feature = \"test\"\n)]\n"
+            "const S: &str = \"cfg(\ntest)\";\n"
+            "// cfg(\n// test)\n"
+            "fn f() {}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            r = run_rails(tmp, {"crates/a/src/lib.rs": good})
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            r = run_rails(tmp, {"crates/a/src/lib.rs": "#[cfg(test)]\nmod t {}\n"})
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("violation [no-cfg-test]", r.stdout)
+
+
+class SpecIncludeFenceChecks(unittest.TestCase):
+    def test_fence_is_longer_than_longest_backtick_run(self):
+        for count in (4, 5):
+            with self.subTest(count=count), tempfile.TemporaryDirectory() as tmp:
+                body = "before\n" + "`" * count + "\nafter\n"
+                root = make_spec_repo(tmp, body)
+                script = root / "tools" / "spec_include.py"
+                r = subprocess.run([sys.executable, "-I", str(script)], cwd=root,
+                                   capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                doc = (root / "docs" / "04-spec" / "doc.md").read_text(encoding="utf-8")
+                fence = "`" * (count + 1)
+                self.assertIn(fence + "markdown\n", doc)
+                self.assertIn("\n" + fence + "\n", doc)
+                r = subprocess.run([sys.executable, "-I", str(script), "--check"], cwd=root,
+                                   capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                r = subprocess.run([sys.executable, "-I", str(script)], cwd=root,
+                                   capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(
+                    (root / "docs" / "04-spec" / "doc.md").read_text(encoding="utf-8"), doc)
+
+    def test_rewrites_old_short_fence_without_leftover_closing_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old_doc = (
+                "<!-- include: note.md -->\n"
+                "````markdown\n"
+                "````\n"
+                "````\n")
+            root = make_spec_repo(tmp, "````\n", existing_doc=old_doc)
+            script = root / "tools" / "spec_include.py"
+            r = subprocess.run([sys.executable, "-I", str(script)], cwd=root,
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            doc = (root / "docs" / "04-spec" / "doc.md").read_text(encoding="utf-8")
+            self.assertEqual(doc, "<!-- include: note.md -->\n`````markdown\n````\n`````\n")
+            r = subprocess.run([sys.executable, "-I", str(script), "--check"], cwd=root,
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
