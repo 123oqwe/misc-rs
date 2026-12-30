@@ -477,6 +477,10 @@ class GateAuditChecks(unittest.TestCase):
         self.assertNotIn("download nightly manifest", manual)
         self.assertIn("OA_AUDIT_DIR:", nightly)
         self.assertIn("actions/upload-artifact", nightly)
+        explore = nightly.split("  explore:\n", 1)[1].split("  a1-live:", 1)[0]
+        self.assertNotIn("if:", explore)
+        self.assertLess(explore.index("three-system full suite"), explore.index("upload audits"))
+        self.assertLess(explore.index("upload audits"), explore.index("doc tests"))
 
 
 if __name__ == "__main__":

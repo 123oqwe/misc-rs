@@ -72,16 +72,15 @@ jobs:
         run: python3 -I -B explore.py --seed "$(date -u +%Y%m%d)000000" --json "$RUNNER_TEMP/explore_full.json"
       - name: three-system full suite
         run: cargo nextest run --workspace --all-targets --locked --no-tests=fail
-      - name: doc tests
-        run: cargo test --workspace --doc --locked
       - name: upload audits
-        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: nightly-audit-${{ matrix.os }}
           path: target/audit/nightly/${{ matrix.os }}
           if-no-files-found: warn
           retention-days: 90
+      - name: doc tests
+        run: cargo test --workspace --doc --locked
 
   a1-live:
     if: ${{ vars.NIGHTLY_LIVE == 'true' }}
