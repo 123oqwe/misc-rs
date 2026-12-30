@@ -13,6 +13,7 @@ import pathlib
 import itertools
 import re
 import runpy
+import shlex
 import subprocess
 import sys
 DEFAULT_ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -356,32 +357,73 @@ SKIPS = r"(?:unittest\.skip|unittest\.SkipTest|pytest\.mark\.skip|self\.skipTest
 def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回行号（从 0 数）
     lines = text.splitlines()
     exit0 = lambda s: re.match(r"exit(?:\s+0\b|\s*(?:$|[;#&|]|\d?[<>]))", s) is not None
-    if path.endswith(".sh"):  # 头一句真的命令就是 exit 0
-        for n, l in enumerate(lines):
-            s = l.strip()
+    if path.endswith(".sh"):
+        def split_cmds(text):
+            out, buf, quote, op, i = [], [], None, ";", 0
+            def flush(next_op):
+                nonlocal buf, op
+                cmd = "".join(buf).strip()
+                if cmd:
+                    out.append((op, cmd))
+                buf, op = [], next_op
+            while i < len(text):
+                c = text[i]
+                if quote:
+                    buf.append(c)
+                    if c == "\\" and quote == '"' and i + 1 < len(text):
+                        buf.append(text[i + 1]); i += 2; continue
+                    if c == quote:
+                        quote = None
+                    i += 1; continue
+                if c in "'\"":
+                    quote = c; buf.append(c); i += 1; continue
+                if c == "\\" and i + 1 < len(text):
+                    buf += [c, text[i + 1]]; i += 2; continue
+                if text.startswith(("&&", "||"), i):
+                    flush(text[i:i + 2]); i += 2; continue
+                if c in ";\n":
+                    flush(";"); i += 1; continue
+                buf.append(c); i += 1
+            flush(";")
+            return out
+        def first_cmd(text):
+            parts = split_cmds(text)
+            return parts[0][1] if parts else ""
+        def exit_stmt(cmd):
+            try:
+                t = shlex.split(cmd, posix=True)
+            except ValueError:
+                return False
+            return bool(t) and t[0] == "exit" and (len(t) == 1 or (len(t) == 2 and t[1] == "0"))
+        i = 0
+        while i < len(lines):
+            s = lines[i].strip()
             if not s or s.startswith("#"):
-                continue
+                i += 1; continue
             m = re.match(r"^if\s+(true|:)\s*;\s*then\b(.*)$", s)
             if m:
-                if any(exit0(x.strip()) for x in re.split(r";|&&|\|\|", m.group(2))):
-                    return {n}
-                for k in range(n + 1, len(lines)):
-                    t = lines[k].strip()
-                    if not t or t.startswith("#"):
-                        continue
-                    if re.match(r"^(?:fi\b|else\b|elif\b)", t):
-                        break
-                    cmd = next((x.strip() for x in re.split(r";|&&|\|\|", t)
-                                if x.strip() and not re.match(r"set\s+[-+]", x.strip())), "")
-                    if cmd and exit0(cmd):
-                        return {n, k}
-                    if cmd:
-                        break
+                rest = m.group(2)
+                first = first_cmd(rest) if rest.strip() else ""
+                j = i + 1
+                if not rest.strip():
+                    while j < len(lines):
+                        t = lines[j].strip()
+                        if not t or t.startswith("#"):
+                            j += 1; continue
+                        if re.match(r"^(?:fi\b|else\b|elif\b)", t):
+                            break
+                        first = first_cmd(t); break
+                if first and exit_stmt(first):
+                    return {i}
+                while j < len(lines) and not re.match(r"^fi\b", lines[j].strip()):
+                    j += 1
+                i = j + 1
                 continue
-            for seg in ([] if s.startswith("#") else re.split(r";|&&|\|\|", l)):
-                seg = seg.strip()
-                if seg and not re.match(r"set\s+[-+]", seg):
-                    return {n} if exit0(seg) else set()
+            real = [(op, cmd) for op, cmd in split_cmds(s)
+                    if cmd and not re.match(r"^set\s+[-+]", cmd)]
+            if real:
+                return {i} if exit0(real[0][1]) else set()
+            i += 1
         return set()
     try:
         tree = ast.parse(text)
@@ -399,35 +441,42 @@ def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回�
                 return cur
             cur = parents.get(cur)
         return None
-    roots = ("pytest", "unittest", "sys", "os", "builtins")
-    def name_of(n, mapping):
-        root, _, rest = ast.unparse(n).partition(".")
-        base = mapping.get(root, root)
-        return f"{base}.{rest}" if rest else base
-    def scan_map(nodes, mapping):
-        for n in sorted(nodes, key=lambda x: getattr(x, "lineno", 0)):
-            if isinstance(n, (ast.Import, ast.ImportFrom)):
-                for a in n.names:
-                    full = a.name if isinstance(n, ast.Import) else f"{n.module}.{a.name}"
-                    if full.split(".")[0] in roots:
-                        mapping[a.asname or a.name] = full
-            elif isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
-                try:
-                    v = name_of(n.value.func if isinstance(n.value, ast.Call) else n.value, mapping)
-                except Exception:
-                    v = ""
-                if v.split(".")[0] in roots or v in ("exit", "quit"):
-                    mapping[n.targets[0].id] = v
-    global_map = {r: r for r in roots}
-    all_nodes = [n for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom, ast.Assign))]
-    scan_map([n for n in all_nodes if owner_fn(n) is None], global_map)
-    maps = {}
-    for fn in (n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
-        mp = dict(global_map)
-        scan_map([n for n in all_nodes if owner_fn(n) is fn], mp)
-        maps[fn] = mp
-    def full_name(n):
-        return name_of(n, maps.get(owner_fn(n), global_map))
+    roots = ("pytest", "unittest", "sys", "os", "builtins", "exit", "quit")
+    alias = {r: {r} for r in roots}
+    def add_alias(name, vals):
+        before = set(alias.get(name, set()))
+        alias.setdefault(name, set()).update(vals)
+        return alias[name] != before
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import):
+            for a in n.names:
+                if a.name.split(".")[0] in roots:
+                    key = a.asname or a.name.split(".")[0]
+                    add_alias(key, {a.name if a.asname else a.name.split(".")[0]})
+        elif isinstance(n, ast.ImportFrom):
+            for a in n.names:
+                full = f"{n.module}.{a.name}"
+                if full.split(".")[0] in roots:
+                    add_alias(a.asname or a.name, {full})
+    def resolve(node):
+        if isinstance(node, ast.Call):
+            return resolve(node.func)
+        try:
+            text_n = ast.unparse(node)
+        except Exception:
+            return set()
+        root, _, rest = text_n.partition(".")
+        bases = alias.get(root, {root})
+        return {b + "." + rest if rest else b for b in bases}
+    changed = True
+    while changed:
+        changed = False
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
+                vals = {v for v in resolve(n.value) if v.split(".")[0] in roots}
+                if vals and add_alias(n.targets[0].id, vals):
+                    changed = True
+    EXIT_CALLS = ("sys.exit", "os._exit", "exit", "quit", "builtins.exit", "builtins.quit")
     def zero_args(expr):
         if not isinstance(expr, ast.Call):
             return True
@@ -438,18 +487,11 @@ def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回�
         if not expr.args and len(expr.keywords) == 1 and expr.keywords[0].arg in ("code", "status") and isinstance(expr.keywords[0].value, ast.Constant) and expr.keywords[0].value.value in (0, None, False):
             return True
         return False
-    EXIT_CALLS = ("sys.exit", "os._exit", "exit", "quit")
-    def exit_name(expr):
-        if isinstance(expr, ast.Call):
-            return full_name(expr.func).rstrip(".")
-        if isinstance(expr, (ast.Name, ast.Attribute)):
-            return full_name(expr).rstrip(".")
-        return ""
     def is_exit_name(fn):
         return fn in EXIT_CALLS or fn.rsplit(".", 1)[-1] == "SystemExit"
     def is_zero_exit(expr):
-        fn = exit_name(expr)
-        if not is_exit_name(fn):
+        names = resolve(expr.func if isinstance(expr, ast.Call) else expr)
+        if not any(is_exit_name(fn) for fn in names):
             return False
         return zero_args(expr) if isinstance(expr, ast.Call) else True
     def in_test_function(node):
@@ -464,18 +506,18 @@ def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回�
             return True
         if isinstance(expr, ast.Tuple):
             return any(catches_system_exit(x) for x in expr.elts)
-        if isinstance(expr, (ast.Name, ast.Attribute)):
-            return full_name(expr).rstrip(".").rsplit(".", 1)[-1] in ("SystemExit", "BaseException")
-        return False
+        return any(fn.rsplit(".", 1)[-1] in ("SystemExit", "BaseException") for fn in resolve(expr))
     def caught(node):
         child, cur = node, parents.get(node)
         while cur is not None:
-            if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)) and child in cur.body:
                 return False
             if isinstance(cur, (ast.With, ast.AsyncWith)):
                 for item in cur.items:
                     ce = item.context_expr
-                    if isinstance(ce, ast.Call) and full_name(ce.func).rstrip(".").rsplit(".", 1)[-1] in ("assertRaises", "assertRaisesRegex", "raises") and any(catches_system_exit(a) for a in ce.args):
+                    if isinstance(ce, ast.Call) and any(
+                            fn.rsplit(".", 1)[-1] in ("assertRaises", "assertRaisesRegex", "raises")
+                            for fn in resolve(ce.func)) and any(catches_system_exit(a) for a in ce.args):
                         return True
             elif isinstance(cur, (ast.Try, getattr(ast, "TryStar", ast.Try))):
                 if child in cur.body and any(catches_system_exit(h.type) for h in cur.handlers):
@@ -497,6 +539,25 @@ def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回�
             if isinstance(n.op, ast.Or):
                 return True if True in vals else (False if all(v is False for v in vals) else None)
         return None
+    def call_name(n):
+        if isinstance(n, ast.Name):
+            return n.id
+        if isinstance(n, ast.Attribute):
+            base = call_name(n.value)
+            return f"{base}.{n.attr}" if base else n.attr
+        return ""
+    def disables(body):
+        for st in body:
+            for x in ast.walk(st):
+                if isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef)) and x.name.startswith("test_"):
+                    return True
+                if isinstance(x, ast.ClassDef):
+                    if any(m.name.startswith("test_") for m in x.body
+                           if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef))):
+                        return True
+                    if any(call_name(b).split(".")[-1] == "TestCase" for b in x.bases):
+                        return True
+        return False
     def direct_top_call(node):
         p = parents.get(node)
         return isinstance(p, ast.Expr) and p in tree.body
@@ -512,31 +573,36 @@ def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回�
     skip_names = ("pytest.skip", "pytest.importorskip", "pytest.mark.skip", "unittest.skip",
                   "unittest.skipIf", "unittest.skipUnless", "unittest.SkipTest", "unittest.case.SkipTest",
                   "unittest.expectedFailure")
+    def matches_skip(fn):
+        if fn == "unittest.skipTest":
+            return False
+        return fn.startswith(skip_names) or fn == "self.skipTest"
     for n in ast.walk(tree):
-        if isinstance(n, ast.If) and owner_fn(n) is None and const_bool(n.test) is False:
+        if isinstance(n, ast.If) and owner_fn(n) is None and const_bool(n.test) is False and disables(n.body):
             off.add(n.lineno - 1)
         if isinstance(n, ast.Call):
-            fn = full_name(n.func).rstrip(".")
-            if fn == "os._exit":
+            names = resolve(n.func)
+            if any(fn == "os._exit" for fn in names):
                 if is_zero_exit(n):
                     off.add(n.lineno - 1)
-            elif fn in EXIT_CALLS:
+            elif any(fn in EXIT_CALLS for fn in names):
                 if not direct_top_call(n) and is_zero_exit(n) and not in_test_function(n) and not caught(n):
                     off.add(n.lineno - 1)
-            elif fn.startswith(skip_names) or fn == "self.skipTest":
-                if fn not in ("unittest.skipTest",):
-                    off.add(n.lineno - 1)
-        elif isinstance(n, ast.Attribute) and re.match(r"pytest\.mark\.skip|unittest\.(?:skip|SkipTest)", full_name(n)):
-            off.add(n.lineno - 1)
+            elif any(matches_skip(fn) for fn in names):
+                off.add(n.lineno - 1)
+        elif isinstance(n, ast.Attribute):
+            names = resolve(n)
+            if any(re.match(r"pytest\.mark\.skip|unittest\.(?:skip|SkipTest)", fn) or matches_skip(fn) for fn in names):
+                off.add(n.lineno - 1)
         elif isinstance(n, ast.ImportFrom) and (n.module or "").startswith(("unittest", "pytest", "sys")) and any(a.name.lower().startswith(("skip", "importorskip")) for a in n.names):
             off.update(k for a in n.names if a.name.lower().startswith(("skip", "importorskip"))
                        for k in range(n.lineno - 1, n.end_lineno) if re.search(rf"\b{a.name}\b", lines[k]))
         elif isinstance(n, ast.Raise) and n.exc is not None:
-            fn = full_name(n.exc.func if isinstance(n.exc, ast.Call) else n.exc).rstrip(".")
-            if is_exit_name(fn):
+            names = resolve(n.exc.func if isinstance(n.exc, ast.Call) else n.exc)
+            if any(is_exit_name(fn) for fn in names):
                 if not direct_top_raise(n) and is_zero_exit(n.exc) and not in_test_function(n) and not caught(n):
                     off.add(n.lineno - 1)
-            elif fn.startswith(skip_names):
+            elif any(matches_skip(fn) for fn in names):
                 off.add(n.lineno - 1)
     return off
 
@@ -812,11 +878,20 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
                     continue
                 if place in given_new[o]:
                     own = given_new[o][place]
-                    extras = [v for p, v in given_new[o].items() if p[1] == name and p not in given_old[o]]
                     old_same = [v for p, v in given_old[o].items() if p[1] == name]
+                    extras = [(p, v) for p, v in given_new[o].items() if p[1] == name and p not in given_old[o]]
+                    def extra_bad(p_extra, v_extra):
+                        if p_extra[0].strip().startswith("impl "):
+                            return False
+                        for t, nt in tests.items():
+                            if nt is None or nt[0] == t[0] or t not in used:
+                                continue
+                            if p_extra in near_new.get(nt, set()):
+                                return not any(_holds(v_extra, w) for w in old_same)
+                        return False
                     inner = ({f[1] for t in near_new for f in near_new[t]} & set(fresh_fns)
                              & set(re.findall(r"\w+", " ".join(x for _, l, _ in nb[name] for x in l))))
-                    got = [] if any(not any(_holds(v, w) for w in old_same) for v in extras) else [own]
+                    got = [] if any(extra_bad(p, v) for p, v in extras) else [own]
                     if got:
                         for c in inner:  # 函数体挪进了新帮手：外壳里除了叫它的那句，别的值照样要对得上
                             pat = rf"\b{c}\s*\((?:[^()]|\([^()]*\))*\)"
@@ -983,6 +1058,46 @@ def _new_test_cfg_issues(al, ranges_new, old_names, spans, added):
     return issues
 
 
+def _moved_test_assertion_issues(bl, al, ob, nb, mods_old, mods_new):
+    issues = []
+    def seg_stmts(seg_lines):
+        prepared = []
+        for line in seg_lines:
+            m = re.match(r"^\s*(?:pub\s+)?(?:async\s+)?fn\s+\w+[^{]*(\{.*)$", line)
+            prepared.append(" " * line.find("{") + m.group(1) if m and "{" in line else line)
+        return collections.Counter(s for _, s in _assert_stmts(prepared))
+    def blocks(blocks_map, lines, mods):
+        out = collections.defaultdict(list)
+        for name, segs in blocks_map.items():
+            for start, seg_lines, tested in segs:
+                if not tested:
+                    continue
+                stmts = seg_stmts(seg_lines)
+                out[name].append((mods[start][0], start, stmts))
+        return out
+    oldb, newb = blocks(ob, bl, mods_old), blocks(nb, al, mods_new)
+    for name, old_segs in oldb.items():
+        new_segs = newb.get(name, [])
+        old_places = {p for p, _, _ in old_segs}
+        new_places = {p for p, _, _ in new_segs}
+        gone = [(p, s, c) for p, s, c in old_segs if p not in new_places and c]
+        fresh = [(p, s, c) for p, s, c in new_segs if p not in old_places]
+        if not gone or not fresh:
+            continue
+        def covers(fc, oc):
+            return all(fc[k] >= v for k, v in oc.items())
+        for _, s, oc in gone:
+            if not any(covers(fc, oc) for _, _, fc in fresh):
+                for stmt in oc:
+                    issues.append(f"line {s + 1}: assertion changed or removed: {stmt}")
+        for _, s, fc in fresh:
+            if not any(covers(fc, oc) for _, _, oc in gone):
+                for stmt in fc:
+                    issues.append(f"line {s + 1}: assertion changed or removed: {stmt}")
+                if not fc:
+                    issues.append(f"line {s + 1}: assertion changed or removed")
+    return issues
+
 def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False, strict_new=False, path="", skeleton=False, scaffold=()):
     issues = []
     os_file = path.rsplit("/", 1)[-1] == "os.rs" or path.rsplit("/", 1)[-1].startswith("os_")
@@ -1127,7 +1242,9 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                     if fresh:
                         gone = [p for p in was[o] if p[1] == name and p not in now[o]
                                 and (p in tests_old[o]) == is_test]
-                        cover = lambda v, gv: all(v[kk] >= cnt for kk, cnt in gv.items() if kk is not None and cnt)
+                        def cover(v, gv):
+                            return all(v[kk] >= cnt for kk, cnt in gv.items()
+                                       if kk is not None and cnt and LET_LIT_RE.match(kk))
                         if not all(any(cover(v, was[o][gp]) for gp in gone) for v in fresh):
                             return True
                         if not all(any(cover(v, was[o][gp]) for v in fresh) for gp in gone):
@@ -1158,6 +1275,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             if lost(top, fn, _lit_key(line), mine):
                 issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
         issues += _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaffold)
+        issues += _moved_test_assertion_issues(bl, al, ob, nb, mods_old, mods_new)
     old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs
                     for _, _, tested in segs if tested)
     new_attrs = sum(bool(re.match(r"\s*#\[(?:tokio::)?test\b", l)) for l in al)
@@ -1173,11 +1291,6 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
         need[(fn, s)] += 1
         if new_stmts[(fn, s)] < need[(fn, s)]:
             issues.append(f"line {start + 1}: assertion changed or removed: {s}")
-    bm = collections.Counter(l.strip() for l in bl if re.match(r"^(?:pub\s+)?mod\s+", l.strip()))
-    am = collections.Counter(l.strip() for l in al if re.match(r"^(?:pub\s+)?mod\s+", l.strip()))
-    for s, cnt in bm.items():
-        if am[s] < cnt:
-            issues.append(f"mod line removed: {s}")
     sm = difflib.SequenceMatcher(None, [l.strip() for l in bl], [l.strip() for l in al])
     added = set()
     for tag, i1, i2, j1, j2 in sm.get_opcodes():

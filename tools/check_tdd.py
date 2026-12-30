@@ -3,6 +3,7 @@
 import argparse
 import ast
 import builtins
+import collections
 import difflib
 import fnmatch
 import json
@@ -104,13 +105,27 @@ def _old_test_classes(src):
         tree = ast.parse(src)
     except (SyntaxError, ValueError):
         return set()
-    out = set()
-    for n in ast.walk(tree):
-        if isinstance(n, ast.ClassDef) and any(
-                isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)) and m.name.startswith("test_")
-                for m in n.body):
-            out.add(n.name)
-    return out
+    classes = [n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)]
+    by_name = collections.defaultdict(list)
+    for n in classes:
+        by_name[n.name].append(n)
+    memo = {}
+    def has_tests(cls, seen):
+        if id(cls) in memo:
+            return memo[id(cls)]
+        if any(isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)) and m.name.startswith("test_")
+               for m in cls.body):
+            memo[id(cls)] = True
+            return True
+        for base in cls.bases:
+            bn = _py_call_name(base).split(".")[-1]
+            if bn in by_name and bn not in seen:
+                if any(has_tests(x, seen | {cls.name}) for x in by_name[bn]):
+                    memo[id(cls)] = True
+                    return True
+        memo[id(cls)] = False
+        return False
+    return {n.name for n in classes if has_tests(n, set())}
 
 def _bad_py_calls(src, old_test_classes=None):
     try:
@@ -118,68 +133,62 @@ def _bad_py_calls(src, old_test_classes=None):
     except (SyntaxError, ValueError):
         return set()
     old_test_classes = _old_test_classes(src) if old_test_classes is None else set(old_test_classes)
-    aliases = set()
-    for n in ast.walk(tree):
-        if isinstance(n, ast.Import):
-            for a in n.names:
-                if a.name == "mock" or a.name.startswith("unittest.mock"):
-                    aliases.add(a.asname or a.name.split(".")[0])
-        elif isinstance(n, ast.ImportFrom) and n.module in ("mock", "unittest", "unittest.mock"):
-            for a in n.names:
-                if a.name in ("mock", "patch"):
-                    aliases.add(a.asname or a.name)
-    def call_name(call):
-        return _py_call_name(call.func)
-    def is_setattr(call):
-        return call_name(call).split(".")[-1] == "setattr"
-    def is_patch(call):
-        parts = call_name(call).split(".")
-        if "patch" not in parts:
-            return False
-        base = ".".join(parts[:parts.index("patch")])
-        if not base:
-            return "patch" in aliases or "mock" in aliases
-        root = base.split(".")[0]
-        return root in aliases or root in ("mock", "unittest")
-    def is_call(x):
-        return is_setattr(x) or is_patch(x)
-    def target_is_old(call):
-        parts = call_name(call).split(".")
-        if parts[-1] == "setattr":
-            tgt = call.args[0] if call.args else None
-        elif "object" in parts and call.args:
-            tgt = call.args[0]
-        else:
-            return False
-        name = _py_call_name(tgt) if tgt is not None else ""
-        return name in old_test_classes or name.split(".")[-1] in old_test_classes
-    def def_time_hits(node):
-        args = getattr(node, "args", None)
-        roots = list(getattr(node, "decorator_list", []))
-        if args is not None:
-            roots += list(args.defaults) + [d for d in args.kw_defaults if d is not None]
-        for r in roots:
-            for x in ast.walk(r):
-                if isinstance(x, ast.Call) and is_call(x):
+    class_names = {n.name for n in ast.walk(tree) if isinstance(n, ast.ClassDef)} | old_test_classes
+    def is_hook(name):
+        return name.startswith("test_") or bool(HOOK.match(name))
+    def dangerous(node):
+        for x in ast.walk(node):
+            if not isinstance(x, ast.Call):
+                continue
+            parts = _py_call_name(x.func).split(".")
+            if parts[-1] in ("setattr", "delattr"):
+                return True
+            if "patch" in parts and parts[-1] in ("patch", "object", "multiple", "dict"):
+                return True
+        return False
+    def suspicious(node):
+        for x in ast.walk(node):
+            if isinstance(x, ast.Name):
+                if x.id in ("cls", "globals", "vars", "__class__", "__dict__"):
+                    return True
+                if is_hook(x.id) or x.id in class_names:
+                    return True
+            elif isinstance(x, ast.Attribute):
+                if x.attr in ("__class__", "__dict__"):
+                    return True
+                full = _py_call_name(x)
+                if full == "sys.modules":
+                    return True
+                if is_hook(x.attr) or x.attr in class_names:
+                    return True
+            elif isinstance(x, ast.Constant) and isinstance(x.value, str):
+                val = x.value
+                if is_hook(val) or is_hook(val.rsplit(".", 1)[-1]):
+                    return True
+                if any(part in class_names for part in val.split(".")):
+                    return True
+            elif isinstance(x, ast.keyword) and x.arg:
+                if is_hook(x.arg) or x.arg.rsplit(".", 1)[-1] in class_names:
+                    return True
+            elif isinstance(x, ast.Call):
+                full = _py_call_name(x.func)
+                if full.split(".")[-1] in ("type", "globals", "vars"):
+                    return True
+                if full == "sys.modules":
                     return True
         return False
-    def body_hits(node):
-        for stmt in node.body:
-            for x in ast.walk(stmt):
-                if isinstance(x, ast.Call) and is_call(x) and target_is_old(x):
-                    return True
-        return False
+    def bad_node(node):
+        return dangerous(node) and suspicious(node)
     bad = set()
     def walk_defs(body, scope):
         for n in body:
             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                if def_time_hits(n) or body_hits(n):
+                if bad_node(n):
                     bad.add((scope, n.name))
             elif isinstance(n, ast.ClassDef):
-                before = set(bad)
-                walk_defs(n.body, f"{scope}{n.name}.")
-                if bad - before:
+                if bad_node(n) or any(bad_node(m) for m in n.body):
                     bad.add((scope, n.name))
+                walk_defs(n.body, f"{scope}{n.name}.")
     walk_defs(tree.body, "")
     return bad
 

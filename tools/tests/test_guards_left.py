@@ -112,6 +112,15 @@ class GuardsLeftChecks(unittest.TestCase):
         self.assertTrue(any("helper value changed" in x for x in issues), issues)
         same = new.replace("43", "42")
         self.assertEqual(g(old, same, path="crates/x/tests/a.rs"), [])
+        base_impl = ("#[test]\nfn t() {\ng(Buf.write(1));\n}\nstruct Buf;\n"
+                     "impl Write for Buf {\nfn write(&mut self) -> i32 {\n1\n}\n}\n")
+        extra_impl = base_impl + ("struct BlockingOut;\nimpl Write for BlockingOut {\n"
+                                  "fn write(&mut self) -> i32 {\n2\n}\n}\n")
+        self.assertEqual(g(base_impl, extra_impl, path="crates/x/tests/a.rs"), [])
+        renamed = ("#[test]\nfn t() {\ng(Buf.write(1));\n}\nstruct Buf;\n"
+                   "impl Write for NewBuf {\nfn write(&mut self) -> i32 {\n2\n}\n}\n")
+        self.assertTrue(any("helper value changed" in x
+                            for x in g(base_impl, renamed, path="crates/x/tests/a.rs")))
 
     def test_482_3_p1_x25_recognized_as_merged_old_card(self):
         for cid in ("P1-X25",):
@@ -173,6 +182,26 @@ class GuardsLeftChecks(unittest.TestCase):
              "\nimport unittest.mock as mock\ndef test_z():\n    mock.patch('product.fn')\n", 0),
             ("own object setattr allowed", "\ndef test_z():\n    obj = object()\n    setattr(obj, 'x', 1)\n", 0),
             ("own object patch allowed", "\ndef test_z():\n    obj.patch('x')\n", 0),
+            ("type(self) test_a", "\ndef test_z(self):\n    setattr(type(self), 'test_a', None)\n", 1),
+            ("self class test_a", "\ndef test_z(self):\n    setattr(self.__class__, 'test_a', None)\n", 1),
+            ("cls any attr", "\ndef test_z(cls):\n    setattr(cls, 'x', 1)\n", 1),
+            ("file class any attr", "\ndef test_z():\n    setattr(T, 'x', 1)\n", 1),
+            ("own object test attr", "\ndef test_z():\n    setattr(obj, 'test_a', None)\n", 1),
+            ("own object hook attr", "\ndef test_z():\n    setattr(obj, 'setUp', None)\n", 1),
+            ("patch string test attr", "\ndef test_z():\n    mock.patch('test_x.T.test_a').start()\n", 1),
+            ("patch string hook", "\ndef test_z():\n    mock.patch('test_x.T.setUp').start()\n", 1),
+            ("patch string product", "\ndef test_z():\n    mock.patch('os.getcwd')\n", 0),
+            ("patch.object class", "\ndef test_z():\n    mock.patch.object(T, 'x')\n", 1),
+            ("patch.object object test attr",
+             "\ndef test_z():\n    mock.patch.object(o, 'test_a')\n", 1),
+            ("patch.object object normal attr",
+             "\ndef test_z():\n    mock.patch.object(o, 'v')\n", 0),
+            ("patch.multiple class", "\ndef test_z():\n    mock.patch.multiple(T, v=1)\n", 1),
+            ("patch.multiple test kw", "\ndef test_z():\n    mock.patch.multiple(o, test_a=1)\n", 1),
+            ("patch.multiple normal", "\ndef test_z():\n    mock.patch.multiple(o, v=1)\n", 0),
+            ("delattr class", "\ndef test_z():\n    delattr(T, 'x')\n", 1),
+            ("delattr test attr", "\ndef test_z():\n    delattr(o, 'test_a')\n", 1),
+            ("delattr normal", "\ndef test_z():\n    delattr(o, 'v')\n", 0),
         ]
         for label, addition, want in cases:
             bad = M["_late_py"](old, old + addition, set(), False, True)
@@ -269,6 +298,98 @@ class GuardsLeftChecks(unittest.TestCase):
             txt = p.read_text(encoding="utf-8")
             rel = str(p.relative_to(ROOT))
             self.assertEqual(g(txt, txt, (), False, False, False, path=rel), [], rel)
+
+    def test_482_10_moved_test_inline_assert_and_pairs(self):
+        g = mod("check_paths.py")["growth_issues"]
+        def moved(macro, val, reverse=False):
+            old = f"mod a {{\n    #[test]\n    fn t() {{ {macro.format(val)} }}\n}}\n"
+            changed = f"mod a {{\n}}\nmod m {{\n    #[test]\n    fn t() {{ {macro.format(val + 1)} }}\n}}\n"
+            decoy = f"mod z {{\n    #[test]\n    fn t() {{ {macro.format(val)} }}\n}}\n"
+            return old, (decoy + changed if reverse else changed + decoy)
+        for macro in ("assert!(got() == {});", "assert_eq!(got(), {});",
+                      "assert_ne!(got(), {});", "assert_sorted!(got(), {});"):
+            for reverse in (False, True):
+                old, new = moved(macro, 1, reverse)
+                out = g(old, new, (), False, False, False, path="crates/a/tests/x.rs")
+                self.assertTrue(any("assertion changed or removed" in x for x in out),
+                                (macro, reverse, out))
+            old, new = moved(macro, 1)
+            out = g(old, "mod a {\n}\nmod m {\n    #[test]\n    fn t() { "
+                     + macro.format(1) + " }\n}\n", (), False, False, False,
+                     path="crates/a/tests/x.rs")
+            self.assertFalse(any("assertion changed" in x for x in out), (macro, out))
+        two = ("mod a {\n    #[test]\n    fn t() { assert_eq!(got(), 1); }\n}\n"
+               "mod b {\n    #[test]\n    fn t() { assert_eq!(got(), 5); }\n}\n")
+        both = two.replace("mod a", "mod m").replace("mod b", "mod n")
+        self.assertEqual(g(two, both, (), False, False, False, path="crates/a/tests/x.rs"), [])
+        changed = both.replace("assert_eq!(got(), 5);", "assert_eq!(got(), 6);")
+        out = g(two, changed, (), False, False, False, path="crates/a/tests/x.rs")
+        self.assertTrue(any("assertion changed or removed" in x for x in out), out)
+        old2 = ("mod a {\n    const N: u32 = 1;\n    #[test]\n    fn t() { assert_eq!(got(), N); }\n}\n")
+        new2 = ("mod a {\n    use super::m::N;\n    #[test]\n    fn t() { assert_eq!(got(), N); }\n}\n"
+                "mod m {\n    pub const N: u32 = 2;\n}\nmod z {\n    const N: u32 = 1;\n}\n")
+        self.assertTrue(g(old2, new2, (), False, False, False, path="crates/a/tests/x.rs"))
+
+    def test_485_review_guard_regressions(self):
+        sw = mod("check_paths.py")["_switched_off"]
+        g = mod("check_paths.py")["growth_issues"]
+        alias = ("def main():\n    import sys as s\n    def stop():\n"
+                 "        s.exit(0)\n    stop()\nmain()\ndef test_a():\n    assert True\n")
+        self.assertTrue(sw("tools/tests/x.py", alias))
+        nested_skip = ("def test_a():\n    import pytest as pt\n"
+                       "    def helper():\n        pt.skip('x')\n    helper()\n")
+        self.assertTrue(sw("tools/tests/x.py", nested_skip))
+        f = "def test_a():\n    assert False\n"
+        self.assertFalse(sw("tools/tests/x.py", "if False:\n    print('debug')\n" + f))
+        indented = "\n".join("    " + line for line in f.splitlines())
+        self.assertFalse(sw("tools/tests/x.py", "if False:\n    pass\nelse:\n" + indented + "\n"))
+        self.assertTrue(sw("tools/tests/x.py", "if False:\n" + indented + "\n"))
+        caught_default = ("import sys\ntry:\n    def helper(value=sys.exit(0)):\n"
+                          "        pass\nexcept SystemExit:\n    pass\n" + f)
+        self.assertFalse(sw("tools/tests/x.py", caught_default))
+        for src, want in (
+            ("if true; then echo 'status; exit 0'; fi\n", False),
+            ("if true; then false && exit 0; fi\n", False),
+            ("if true; then false || exit 0; fi\n", False),
+            ("if true; then exit 0 && true; fi\n", True),
+            ("if true; then exit 0; fi\n", True),
+            ("if true; then\n  exit 0\nfi\n", True),
+        ):
+            self.assertEqual(bool(sw("tools/x.sh", src)), want, src)
+        old = ("mod a {\n    #[test]\n    fn t() {\n        let w = 1;\n"
+               "        setup_old();\n        assert_eq!(got(), w);\n    }\n}\n")
+        new = ("mod a {\n}\nmod m {\n    #[test]\n    fn t() {\n        let w = 1;\n"
+               "        setup_new();\n        assert_eq!(got(), w);\n    }\n}\n")
+        self.assertEqual(g(old, new, path="crates/a/tests/x.rs"), [])
+        M = mod("check_tdd.py")
+        base = ("import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n"
+                "        self.assertEqual(1, 1)\n")
+        for addition in (
+            "\nclass B(setattr(T, 'test_a', lambda self: None) or unittest.TestCase):\n    pass\n",
+            "\n@setattr(T, 'test_a', lambda self: None)\nclass B(unittest.TestCase):\n    pass\n",
+            "\nclass B(unittest.TestCase):\n    x = setattr(T, 'test_a', lambda self: None)\n"
+            "    def test_z(self):\n        pass\n",
+        ):
+            self.assertTrue(M["_bad_py_calls"](base + addition, {"T"}))
+        inherited = ("import unittest\nclass Base(unittest.TestCase):\n    def test_a(self):\n"
+                     "        self.assertEqual(1, 1)\nclass T(Base, unittest.TestCase):\n    pass\n")
+        self.assertIn("T", M["_old_test_classes"](inherited))
+        inh_add = ("\nclass T(Base, unittest.TestCase):\n    def test_0(self):\n"
+                   "        setattr(T, 'test_a', lambda self: None)\n")
+        self.assertTrue(M["_late_py"](inherited, inherited + inh_add, set(), False, True))
+        normal = base + ("\nclass New(unittest.TestCase):\n    def test_z(self):\n"
+                         "        setattr(o, 'v', 1)\n        mock.patch('os.getcwd')\n"
+                         "        client.patch('/x')\n")
+        self.assertEqual(M["_late_py"](base, normal, set(), False, True), [])
+        for body in ("mock.patch('fixture.T.test_a', replacement).start()",
+                     "mock.patch.multiple(T, test_a=replacement).start()",
+                     "mock.patch.multiple(o, test_a=replacement).start()",
+                     "mock.patch.object(target=T, attribute='test_a', new=replacement).start()",
+                     "c = T\nsetattr(c, 'test_a', replacement)",
+                     "setattr(sys.modules[__name__], 'T', None)"):
+            add = "\nclass New(unittest.TestCase):\n    def test_z(self):\n        " + \
+                body.replace("\n", "\n        ") + "\n"
+            self.assertTrue(M["_late_py"](base, base + add, set(), False, True), body)
 
     def test_475_3_4_5_plan_guard_fixes(self):
         T = runpy.run_path(str(ROOT / "tools/tests/test_plan.py"))
