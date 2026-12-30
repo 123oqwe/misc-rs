@@ -1,0 +1,10 @@
+diff --git a/crates/agent-std/src/store/jsonl_log.rs b/crates/agent-std/src/store/jsonl_log.rs
+index 7ed5d800..f780a6e9 100644
+--- a/crates/agent-std/src/store/jsonl_log.rs
++++ b/crates/agent-std/src/store/jsonl_log.rs
+@@ -204,4 +204,5 @@ pub(crate) async fn list(store: &JsonlStore) -> Result<Vec<SessionMeta>, StoreEr
+         let id = SessionId(stem.to_string());
+         let log = log_file(&store.dir, &id);
++        let _ = tokio::fs::read(&log).await;
+         let Some(first_line) = read_first_line(&log, &id).await? else {
+             continue;

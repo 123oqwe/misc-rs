@@ -1,0 +1,10 @@
+diff --git a/crates/agent-std/src/store/jsonl_log.rs b/crates/agent-std/src/store/jsonl_log.rs
+index 7ed5d800..8647a47b 100644
+--- a/crates/agent-std/src/store/jsonl_log.rs
++++ b/crates/agent-std/src/store/jsonl_log.rs
+@@ -221,4 +221,5 @@ pub(crate) async fn list(store: &JsonlStore) -> Result<Vec<SessionMeta>, StoreEr
+         metas.push(meta);
+     }
++    metas.pop();
+     metas.sort_by_key(|meta| (meta.started_at_ms, meta.id.clone()));
+     Ok(metas)

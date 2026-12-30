@@ -1,0 +1,56 @@
+{
+  "card": "P15-L94",
+  "base": "f6a50872ea5a3c55f9464e4e514b639f9a4454f2",
+  "head": "a4b67f622124b92f801939abb56bad54dc59e902",
+  "patches": [
+    {
+      "id": "p_first_line_reads_whole_log",
+      "file": "crates/agent-std/src/store/jsonl_log.rs",
+      "line": 272,
+      "reject": false,
+      "cases": [
+        "store_list_vs_log_size"
+      ],
+      "assertion": "2000-event list",
+      "patch": "check/P15-L94/patches/p_first_line_reads_whole_log.patch"
+    },
+    {
+      "id": "p_list_reads_log_first",
+      "file": "crates/agent-std/src/store/jsonl_log.rs",
+      "line": 206,
+      "reject": false,
+      "cases": [
+        "store_list_vs_log_size"
+      ],
+      "assertion": "2000-event list",
+      "patch": "check/P15-L94/patches/p_list_reads_log_first.patch"
+    },
+    {
+      "id": "p_list_drops_a_session",
+      "file": "crates/agent-std/src/store/jsonl_log.rs",
+      "line": 223,
+      "reject": true,
+      "cases": [
+        "store_list_vs_log_size"
+      ],
+      "assertion": "assertion `left == right` failed",
+      "patch": "check/P15-L94/patches/p_list_drops_a_session.patch"
+    }
+  ],
+  "challenges": [],
+  "zero_enumeration": {
+    "all": {
+      "head": "a4b67f622124b92f801939abb56bad54dc59e902",
+      "diff_paths": [
+        "crates/agent-std/tests/perf.rs"
+      ],
+      "exclusions": [
+        {
+          "path": "crates/agent-std/tests/perf.rs",
+          "reason": "只改测试的量法，没有产品代码变动"
+        }
+      ],
+      "digest": "fbd8a9dd265b75d0b8f9939c20408d10dbed38a8ef3d2f8922801a2c3721a5bd"
+    }
+  }
+}
