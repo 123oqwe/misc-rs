@@ -70,9 +70,9 @@ def expand(text: str, name: str, owned: set, errors: list, kept: list) -> str:
         if i < len(lines) and lines[i].startswith("```"):
             fence_len = len(lines[i]) - len(lines[i].lstrip("`"))
             i += 1
+            close_re = re.compile(r"^ {0,3}`{%d,}[ \t]*$" % fence_len)
             while i < len(lines):
-                stripped = lines[i].strip()
-                if stripped and set(stripped) == {"`"} and len(stripped) >= fence_len:
+                if close_re.match(lines[i].rstrip("\r")):
                     break
                 i += 1
             i += 1

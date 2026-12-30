@@ -5,8 +5,9 @@ import runpy
 from gate_ci import (UX_BY_STAGE, _audit_mod, _toml
 )
 from gate_plan import (_due, _fn_matches, _meta_common, _meta_json_text, _meta_load, _meta_raw_text,
-    _not_run_disclosure, _prog_matches, _raw_text_status, _scene_due_cases
+    _not_run_disclosure, _raw_text_status, _scene_due_cases
 )
+from gate_names import _prog_matches
 from gate_release import (DRILL_FILES, _git
 )
 from gate_steps2 import (_no_mutants_messages, _verdicts_doc, _verdicts_entries
@@ -18,11 +19,36 @@ _PYTEST_WORDS = {
 }
 _PYTEST_RANK = {"PASSED": 0, "XFAIL": 0, "SKIPPED": 1, "FAILED": 2, "ERROR": 2, "XPASS": 2}
 
+def _pytest_top_words(rest):
+    pairs = {")": "(", "]": "[", "}": "{"}
+    stack, top, i = [], [], 0
+    while i < len(rest):
+        c = rest[i]
+        if c in "([{":
+            stack.append(c); i += 1; continue
+        if c in ")]}":
+            if not stack or stack[-1] != pairs[c]:
+                return None, True
+            stack.pop(); i += 1; continue
+        if not stack:
+            m = re.match(r"(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)(?=\s|$)", rest[i:])
+            if m and (i == 0 or rest[i - 1].isspace()):
+                top.append((m.group(1), i, i + m.end())); i += m.end()
+                continue
+        i += 1
+    if stack:
+        return None, True
+    return top, False
+
 def pytest_outcome_state(rest):
     words = re.findall(r"(?<=\s)(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)(?=\s|$)", rest)
     if not words:
         return None
-    worst = max(words, key=lambda w: _PYTEST_RANK[w])
+    top, bad = _pytest_top_words(rest)
+    if bad or not top or len(top) != 1:
+        return _PYTEST_WORDS[max(words, key=lambda w: _PYTEST_RANK[w])]
+    word, start, end = top[0]
+    tail = rest[end:]
     rem = re.sub(r"(?<=\s)(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)(?=\s|$)", " ", rest)
     prev = None
     while rem != prev:
@@ -31,9 +57,9 @@ def pytest_outcome_state(rest):
         rem = re.sub(r"\[[^\[\]]*\]", " ", rem)
         rem = re.sub(r"\bin\s+\d+(?:\.\d+)?s\b", " ", rem)
         rem = re.sub(r"\b\d+(?:\.\d+)?s\b", " ", rem)
-    if rem.strip() and not rest.lstrip().startswith(("[" , "FAILED")):
+    if rem.strip() and not rest.lstrip().startswith(("[", "FAILED")):
         return None
-    return _PYTEST_WORDS[worst]
+    return _PYTEST_WORDS[word]
 
 def _parse_test_log_entries(text):
     entries = []
@@ -113,7 +139,7 @@ def _parse_test_log_entries(text):
             last = [(m.group(1), tail)]
             current = []
             continue
-        m = re.match(r"^\s*FAILED\s+(\S+\.py)::([^\s\[]+)", line)
+        m = re.match(r"^\s*(?:FAILED|ERROR)\s+(\S+\.py)::([^\s\[]+)", line)
         if m:
             tail = m.group(2).rsplit("::", 1)[-1]
             rest = line[m.end():]
@@ -146,13 +172,13 @@ def _parse_test_log_entries(text):
     return status, entries
 def _parse_test_log(text):
     return _parse_test_log_entries(text)[0]
-def _entries_state(entries, fn, paths=None):
+def _entries_state(entries, fn, paths=None, root=None):
     states = []
     for prog, name, state in entries:
         clean = re.sub(r"\[[^\]]*\]$", "", str(name))
         if not _fn_matches(clean, fn):
             continue
-        if paths and not any(_prog_matches(prog, path) for path in paths):
+        if paths and not any(_prog_matches(prog, path, root) for path in paths):
             continue
         states.append(state)
     if not states:
@@ -201,14 +227,14 @@ def _step1_scene_states(root, stage, candidate, scene_info, sysname, statuses, e
                     paths = cm.get("tests") or []
                     py_paths = [p for p in paths if p.endswith(".py")] or None
                     if cm.get("python"):
-                        state = _entries_state(python_entries, fn, py_paths)
+                        state = _entries_state(python_entries, fn, py_paths, root)
                         if state is None and not paths:
                             state = python_status.get(fn) or python_status.get("test_" + fn)
                         if state is None and python_status.get("__error__"):
                             state = "fail"
                     else:
                         rs_paths = [p for p in paths if p.endswith(".rs")] or None
-                        state = _entries_state(entries, fn, rs_paths)
+                        state = _entries_state(entries, fn, rs_paths, root)
                         if state is None and not paths:
                             state = statuses.get(fn) or statuses.get("test_" + fn)
                 if (sid, fn) in real_set and (state is None or state == "skipped"):

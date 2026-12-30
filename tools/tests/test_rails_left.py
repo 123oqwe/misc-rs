@@ -197,5 +197,48 @@ class SpecIncludeFenceChecks(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
+class TailRails491Checks(unittest.TestCase):
+    def test_os_only_catches_raw_ident_cfg_multiline(self):
+        bad = {
+            "r-cfg": "#[r#cfg(\n    windows\n)]\nfn f() {}\n",
+            "r-cfg-attr": ("#[r#cfg_attr(\n    target_os = \"macos\",\n    allow(dead_code)\n)]\n"
+                           "fn f() {}\n"),
+        }
+        for name, body in bad.items():
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                r = run_rails(tmp, {"crates/a/src/lib.rs": body})
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("violation [os-only]", r.stdout)
+        with tempfile.TemporaryDirectory() as tmp:
+            r = run_rails(tmp, {"crates/a/src/lib.rs":
+                                "#[r#cfg(\n    feature = \"ok\"\n)]\nfn f() {}\n"})
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_no_cfg_test_catches_raw_ident_cfg_multiline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = run_rails(tmp, {"crates/a/src/lib.rs":
+                                "#[r#cfg(\n    test\n)]\nmod t {}\n"})
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("violation [no-cfg-test]", r.stdout)
+
+    def test_closing_fence_with_four_spaces_does_not_close_include_block(self):
+        old_doc = (
+            "<!-- include: note.md -->\n"
+            "```\n"
+            "old\n"
+            "    ```\n"
+            "still old\n"
+            "```\n"
+            "after\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_spec_repo(tmp, "new\n", existing_doc=old_doc)
+            script = root / "tools" / "spec_include.py"
+            r = subprocess.run([sys.executable, "-I", str(script)], cwd=root,
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            doc = (root / "docs" / "04-spec" / "doc.md").read_text(encoding="utf-8")
+            self.assertEqual(doc, "<!-- include: note.md -->\n```markdown\nnew\n```\nafter\n")
+
+
 if __name__ == "__main__":
     unittest.main()

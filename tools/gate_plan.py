@@ -8,7 +8,7 @@ import runpy
 import subprocess
 from gate_ci import (B_ONLY_SCENES, J_DUE_COUNTS, PROGRESSIVE_ROWS, STAGES_ORDER, STAGE_RANK, _toml
 )
-
+from gate_names import _prog_matches
 def report_step_errors(text, label):
     errors = []
     found = []
@@ -32,11 +32,14 @@ def report_step_errors(text, label):
         if [n for n, _ in found] != expected:
             errors.append(f"{label}: step lines out of order")
     return errors
+
 def _stage_index(stage):
     return STAGES_ORDER.index(stage) if stage in STAGES_ORDER else -1
+
 def _due(stage, first):
     a, b = _stage_index(stage), _stage_index(first)
     return a >= 0 and b >= 0 and a >= b
+
 def _load_result(path):
     try:
         text = pathlib.Path(path).read_text(encoding="utf-8", errors="replace")
@@ -67,6 +70,7 @@ def _load_result(path):
         if m:
             doc[m.group(1).lower()] = m.group(2)
     return (doc if doc else None), text
+
 def _commit_of(doc):
     if not isinstance(doc, dict):
         return ""
@@ -75,6 +79,7 @@ def _commit_of(doc):
         if isinstance(value, str) and re.fullmatch(r"[0-9a-fA-F]{7,40}", value.strip()):
             return value.strip()
     return ""
+
 def _items_of(doc):
     if not isinstance(doc, dict):
         return None
@@ -83,12 +88,14 @@ def _items_of(doc):
         if isinstance(value, (list, dict)):
             return value
     return None
+
 def _is_pass(value):
     if value is True:
         return True
     if isinstance(value, dict):
         value = value.get("status", value.get("result"))
     return str(value).strip().lower() in ("pass", "passed", "ok", "success", "green", "done")
+
 def _gh(root, args, timeout=60):
     try:
         proc = subprocess.run(["gh", *args], cwd=root, capture_output=True, text=True, timeout=timeout)
@@ -97,6 +104,7 @@ def _gh(root, args, timeout=60):
     if proc.returncode != 0:
         return proc.returncode, None
     return 0, proc.stdout
+
 def _gh_bytes(root, args, timeout=120):
     try:
         proc = subprocess.run(["gh", *args], cwd=root, capture_output=True, timeout=timeout)
@@ -107,13 +115,16 @@ def _gh_bytes(root, args, timeout=120):
         return None, f"gh exit {proc.returncode}: {msg}"
     return proc.stdout, ""
 _REPO_OVERRIDE = None
+
 def set_repo_override(repo):
     global _REPO_OVERRIDE
     _REPO_OVERRIDE = repo or None
+
 def _repo_name(root):
     if _REPO_OVERRIDE:
         return _REPO_OVERRIDE
     return os.environ.get("GH_REPO") or os.environ.get("GITHUB_REPOSITORY") or ""
+
 def _gh_api_result(root, endpoint):
     repo = _repo_name(root)
     if not repo:
@@ -127,9 +138,11 @@ def _gh_api_result(root, endpoint):
         return json.loads(out), ""
     except ValueError as e:
         return None, f"gh api {endpoint}: invalid JSON: {e}"
+
 def _gh_api(root, endpoint):
     data, _ = _gh_api_result(root, endpoint)
     return data
+
 def _load_artifacts_mapping(path):
     """返回 (mapping, duplicate_keys)；重复键不静默合并。"""
     if not path.is_file():
@@ -149,6 +162,7 @@ def _load_artifacts_mapping(path):
     if not isinstance(data, dict):
         return None, duplicates
     return data, duplicates
+
 def _artifact_id(root, stage_dir, filename, doc):
     """只按精确相对路径认 artifact id，同一 basename 的别的路径不算。"""
     data, _dups = _load_artifacts_mapping(stage_dir / "artifacts.json")
@@ -165,6 +179,7 @@ def _artifact_id(root, stage_dir, filename, doc):
         return int(value)
     except (TypeError, ValueError):
         return str(value)
+
 def _step_for_name(name):
     rel = str(name).replace("\\", "/")
     base = pathlib.Path(rel).name
@@ -194,6 +209,7 @@ def _step_for_name(name):
     if base.startswith("step10-"):
         return 10
     return 9
+
 def _parse_review(text, path):
     doc = {"path": path, "text": text, "commit": "", "round": None, "token": "", "issue": None, "result": ""}
     m = re.search(r"(?m)^\s*Commit\s*:\s*([0-9a-fA-F]{7,40})\s*$", text)
@@ -217,6 +233,7 @@ def _parse_review(text, path):
     if m:
         doc["result"] = m.group(1).strip().lower()
     return doc
+
 def _read_acceptance(path):
     try:
         return path.read_text(encoding="utf-8"), ""
@@ -224,6 +241,7 @@ def _read_acceptance(path):
         return None, f"bad acceptance file {path.name}: not utf-8"
     except OSError:
         return None, f"bad acceptance file {path.name}: cannot read"
+
 def _review_file_errors(path):
     text, err = _read_acceptance(path)
     if err:
@@ -236,6 +254,7 @@ def _review_file_errors(path):
     if not re.search(r"(?m)^\s*Result\s*:\s*\S+\s*$", text):
         missing.append("no Result")
     return [f"bad acceptance file {path.name}: {', '.join(missing)}"] if missing else []
+
 def _issue_lookup(root, stage, candidate):
     repo = _repo_name(root)
     owner = repo.split("/", 1)[0] if "/" in repo else ""
@@ -282,6 +301,7 @@ def _issue_lookup(root, stage, candidate):
         return None, ""
     issues.sort(key=lambda x: (x.get("round") or 0, x.get("number") or 0))
     return issues[-1], ""
+
 def _task_cards(root):
     tasks_dir = pathlib.Path(root) / "docs" / "tasks"
     if not tasks_dir.is_dir():
@@ -298,6 +318,7 @@ def _task_cards(root):
             if isinstance(card, dict) and card.get("id"):
                 cards[str(card["id"])] = card
     return cards or None
+
 def _stage_review_cards(cards, stage):
     mapped = {"A": "5", "B": "5"}.get(str(stage), str(stage))
     skeleton = {cid for cid, card in cards.items() if str(cid).startswith("P15-G") and str(card.get("stage") or "") == mapped}
@@ -311,6 +332,7 @@ def _stage_review_cards(cards, stage):
         if letter in ("F", "L", "P") or (letter == "R" and crashes):
             critical.add(str(cid))
     return skeleton | critical
+
 def _section_value(body, key, others):
     for line in body.splitlines():
         m = re.search(r"\b" + key + r"\s*:\s*(.*)$", line)
@@ -321,12 +343,15 @@ def _section_value(body, key, others):
             value = re.split(r"\s+" + other + r"\s*:", value, maxsplit=1)[0]
         return value.strip()
     return ""
+
 def _field_valid(value):
     if not value or len(value) <= 1:
         return False
     return value.strip().lower() not in ("x", "?", "-", "none", "null", "todo", "tbd", "n/a")
+
 def _normalize_model(value):
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", str(value or "").lower())).strip()
+
 def _model_recorded(model, models):
     if not isinstance(models, dict):
         return False
@@ -343,6 +368,7 @@ def _model_recorded(model, models):
         if name and (wanted == name or wanted in name or name in wanted):
             return True
     return False
+
 def _session_record_for(root, stage, session):
     if root is None or not re.fullmatch(r"[A-Za-z0-9._-]+", str(session or "")):
         return None
@@ -357,6 +383,7 @@ def _session_record_for(root, stage, session):
             return None
         return doc if isinstance(doc, dict) else None
     return None
+
 def _sections_ok(text, root=None, stage=None, candidate=None):
     lines = text.splitlines()
     headings = []
@@ -431,6 +458,7 @@ def _sections_ok(text, root=None, stage=None, candidate=None):
             if not rec_commit or (candidate and rec_commit != candidate):
                 checks[name] = False
     return checks
+
 def _validate_jobs_rows(raw_jobs, candidate, expected_pkg, expected_crit, stage, root):
     errors, due_lines, pending_lines = [], [], []
     jobs, packages, criteria, seen, ids = [], set(), set(), {}, set()
@@ -502,7 +530,6 @@ def _validate_jobs_rows(raw_jobs, candidate, expected_pkg, expected_crit, stage,
             criteria.add(str(row.get("criteria")))
     return errors, due_lines, pending_lines, expected_pkg, expected_crit, jobs, packages, criteria, seen
 
-
 def _judge_due(root, stage):
     if root is None:
         return {"regression": 32}, []
@@ -543,9 +570,11 @@ JUDGE_V1_SAMPLE = { "format": "judge-v1", "commit": "0" * 40, "stage": "1", "res
     },
     "not_run": [],
 }
+
 def _due_scenes(root, stage):
     info = _scene_due_cases(root, stage)
     return None if info is None else info["scene_ids"]
+
 def _parse_slowdown(value):
     if isinstance(value, bool) or value is None:
         return None
@@ -561,12 +590,14 @@ def _parse_slowdown(value):
         return float(m.group(1))
     except ValueError:
         return None
+
 def _meta_load(path):
     try:
         doc = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     return doc if isinstance(doc, dict) else None
+
 def _meta_common(meta, candidate, step, label, errors):
     if not isinstance(meta, dict):
         errors.append((step, f"{label}: meta is not readable"))
@@ -587,6 +618,7 @@ def _meta_common(meta, candidate, step, label, errors):
         errors.append((step, f"{label}: meta has no exit code"))
         ok = False
     return ok
+
 def _meta_raw_text(stage_dir, meta, default_name):
     raw = meta.get("raw")
     names = []
@@ -606,6 +638,7 @@ def _meta_raw_text(stage_dir, meta, default_name):
         except OSError:
             return None, names
     return "\n".join(texts), names
+
 def _meta_json_text(stage_dir, meta, default_name):
     raw = meta.get("raw") if isinstance(meta, dict) else ""
     stdout = meta.get("stdout") if isinstance(meta, dict) else ""
@@ -633,30 +666,7 @@ def _meta_json_text(stage_dir, meta, default_name):
             except OSError:
                 continue
     return None, candidates
-def _prog_matches(prog, path):
-    if not prog:
-        return False
-    pr = str(prog).replace("\\", "/").lower()
-    p = str(path).replace("\\", "/").lower()
-    base = p.rsplit("/", 1)[-1]
-    stem = base.rsplit(".", 1)[0]
-    cands = {p, base, stem}
-    for mark in ("/tests/", "tests/"):
-        if mark in p:
-            tail = p.split(mark, 1)[1]
-            cands.add(tail)
-            cands.add(tail.rsplit(".", 1)[0])
-            if mark == "/tests/" and p.startswith(("crates/", "tests/")):
-                pkg = p.split("/", 1)[1].split("/", 1)[0]
-                first = tail.split("/", 1)[0].rsplit(".", 1)[0]
-                cands.add(pkg + "::" + first)
-    cands.discard("")
-    for c in cands:
-        if pr == c or pr.endswith("/" + c) or pr.endswith("::" + c) or pr.endswith(" " + c):
-            return True
-        if pr.startswith(c + ".") or ("." + c + ".") in pr or pr.endswith("." + c):
-            return True
-    return False
+
 def _fn_matches(name, fn):
     names = {str(name), str(name).rsplit("::", 1)[-1]}
     wanted = {str(fn), "test_" + str(fn)}
@@ -664,6 +674,7 @@ def _fn_matches(name, fn):
         if n in wanted or n.rsplit("::", 1)[-1] in wanted:
             return True
     return False
+
 def _scene_due_cases(root, stage):
     path = pathlib.Path(root) / "docs" / "tasks" / "_p15-scenes.json"
     if not path.is_file():
@@ -805,7 +816,6 @@ def _not_run_disclosure(root, meta, names=()):
             if isinstance(value, str) and value.strip():
                 candidates.add(value.strip().lower())
     return bool(candidates & readme_names)
-
 _BOOTSTRAP_CACHE = {}
 
 def _bootstrap_module(root):

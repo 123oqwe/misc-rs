@@ -32,7 +32,7 @@ for _name in ("SYSTEMS", "BENIGN", "VIOLATION", "TRACKED_JOBS", "STAGE_RANK", "G
               "_nonneg_int", "_conclusion_ok", "_status_ok", "_section", "_find_entry",
               "_entry_commit_ok", "_verdict_word", "_request_line", "_check_review_item",
               "_job_conclusion", "_job_key", "_is_success", "_merge_job_value", "_review_item_errors",
-              "_nightly_review_items", "_nightly_jobs", "_need_walk", "_run_jobs_by_key",
+              "_nightly_review_items", "_nightly_jobs", "_need_walk", "_run_jobs_by_key", "MissingVerdict",
               "_run_is_green", "_last_green_run", "_manifest_jobs_errors", "_check_nightly_run",
               "nightly_errors", "_nightly_from_disk"):
     globals()[_name] = getattr(_N, _name)
@@ -271,6 +271,31 @@ def load_verdicts(root, stage_dir, stage):
             return doc, f"{path.name}: missing commit"
         return doc, ""
     return {}, ""
+
+def cheap_stage_candidate(stage_dir):
+    from gate_plan import _meta_load, _commit_of, _load_result
+    for mpath in sorted(stage_dir.glob("step1-*.meta.json")):
+        meta = _meta_load(mpath)
+        if isinstance(meta, dict) and _commit_of(meta):
+            return _commit_of(meta)
+    for name in ("linux.json", "macos.json", "windows.json"):
+        if (stage_dir / name).is_file():
+            doc, _ = _load_result(stage_dir / name)
+            if isinstance(doc, dict) and _commit_of(doc):
+                return _commit_of(doc)
+    return ""
+
+def cheap_step4_errors(root, stage_dir, stage, candidate, audit_doc):
+    errs = step4_errors(root, stage_dir, stage, candidate, audit_doc)[0]
+    out, skipped = [], 0
+    for msg in errs:
+        if isinstance(msg, MissingVerdict):
+            skipped += 1
+            continue
+        out.append(msg if msg.startswith("step ") else f"step 4: {msg}")
+    if skipped:
+        print(f"提醒：便宜检查有 {skipped} 条缺结论，不算不过；最终 gate 仍要求写结论")
+    return out
 
 def step4_errors(root, stage_dir, stage, candidate, audit_doc=None):
     if audit_doc is None:
@@ -560,7 +585,18 @@ def _fetch_runs(root, repo, allowed=None):
     runs.sort(key=lambda r: str(r.get("created_at") or r.get("updated_at") or ""))
     return runs, ""
 
-def _run_jobs_full(root, repo, run_id):
+def _system_from_job_name(name):
+    low = str(name or "").lower()
+    if "linux" in low or "ubuntu" in low:
+        return "linux"
+    if "macos" in low or "darwin" in low or "osx" in low:
+        return "macos"
+    if "windows" in low:
+        return "windows"
+    return ""
+
+
+def _run_jobs_full(root, repo, run_id, system_jobs_out=None):
     rows = []
     total = None
     page = 1
@@ -591,6 +627,7 @@ def _run_jobs_full(root, repo, run_id):
             return None, None, f"nightly: run {run_id} jobs: got {len(rows)} of {total}"
     jobs = {}
     attempts = {}
+    latest_by_name = {}
     for idx, row in enumerate(rows, 1):
         if not isinstance(row, dict) or not isinstance(row.get("name"), str) or not row["name"].strip():
             return None, None, f"nightly: run {run_id} jobs: bad job row {idx}"
@@ -610,8 +647,19 @@ def _run_jobs_full(root, repo, run_id):
         value = _job_conclusion(status if conclusion is None else conclusion)
         key = _job_key(name)
         jobs[key] = value if key not in jobs else _merge_job_value(jobs[key], value)
+        latest = latest_by_name.get(name)
+        if latest is None or attempt > latest[0]:
+            latest_by_name[name] = (attempt, value)
+        elif attempt == latest[0]:
+            latest_by_name[name] = (attempt, _merge_job_value(latest[1], value))
         per = attempts.setdefault(attempt, {})
         per[key] = value if key not in per else _merge_job_value(per[key], value)
+    if system_jobs_out is not None:
+        for name, (_attempt, value) in latest_by_name.items():
+            sysname = _system_from_job_name(name)
+            if sysname:
+                system_jobs_out[sysname] = (value if sysname not in system_jobs_out
+                                            else _merge_job_value(system_jobs_out[sysname], value))
     return jobs, [{"attempt": n, "jobs": attempts[n]} for n in sorted(attempts)], ""
 
 def _run_jobs(root, repo, run_id):
@@ -669,8 +717,10 @@ def _log_line(line):
 
 def _picker_skip(root, repo, run_id):
     data, err = _gh_bytes(root, repo, f"actions/runs/{run_id}/logs")
-    if err or not data:
-        return False
+    if err:
+        return False, err
+    if not data:
+        return False, f"nightly: run {run_id} logs: empty response"
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             files = [info for info in archive.infolist() if not info.is_dir()]
@@ -690,12 +740,12 @@ def _picker_skip(root, repo, run_id):
                 end = next((j for j in range(start + 1, len(lines))
                             if lines[j].startswith("##[group]Run")), len(lines))
                 if any(x == "skip" for x in lines[start + 1:end]):
-                    return True
+                    return True, ""
     except (OSError, RuntimeError, zipfile.BadZipFile):
-        return False
-    return False
+        return False, ""
+    return False, ""
 
-def _run_reviews(root, repo, run_id, require_systems=True):
+def _run_reviews(root, repo, run_id, require_systems=True, missing_out=None):
     data, err = _gh_json(root, repo, f"actions/runs/{run_id}/artifacts?per_page=100")
     if err:
         return None, err
@@ -725,10 +775,13 @@ def _run_reviews(root, repo, run_id, require_systems=True):
     if require_systems:
         missing = [system for system in SYSTEMS if system not in seen_systems]
         if missing:
-            return None, f"nightly: run {run_id}: missing audit for {', '.join(missing)}"
+            if missing_out is not None:
+                missing_out.extend(missing)
+            else:
+                return None, f"nightly: run {run_id}: missing audit for {', '.join(missing)}"
     return reviews, ""
 
-def _nightly_run_row(root, repo, raw):
+def _nightly_run_row(root, repo, raw, allow_missing_audit=False):
     raw_id = raw.get("id") if raw.get("id") is not None else raw.get("run_number")
     if not _pos_int(raw_id):
         return None, f"nightly: run {raw_id} has no id or bad id"
@@ -737,19 +790,32 @@ def _nightly_run_row(root, repo, raw):
     if not isinstance(sha, str) or not _commit_id(sha.strip()):
         return None, f"nightly: run {rid} has no head_sha or bad head_sha"
     sha = sha.strip()
-    jobs, attempts, jerr = _run_jobs_full(root, repo, rid)
+    system_jobs = {}
+    jobs, attempts, jerr = _run_jobs_full(root, repo, rid, system_jobs_out=system_jobs)
     if jerr:
         return None, jerr
     conclusions = [jobs[key] for key in TRACKED_JOBS if key in jobs]
     all_skipped = bool(conclusions) and all(c.strip().lower() in ("skipped", "neutral", "") for c in conclusions)
-    picker = "skip" if all_skipped and _picker_skip(root, repo, rid) else "run"
+    picker = "run"
+    if all_skipped:
+        is_skip, perr = _picker_skip(root, repo, rid)
+        if perr:
+            return None, perr
+        picker = "skip" if is_skip else "run"
     skipped = picker == "skip"
-    reviews, rerr = _run_reviews(root, repo, rid, require_systems=not skipped)
+    missing_audits = [] if allow_missing_audit else None
+    reviews, rerr = _run_reviews(root, repo, rid, require_systems=not skipped,
+                                 missing_out=missing_audits)
     if rerr:
         return None, rerr
-    return {"run": raw_id, "commit": sha, "created_at": str(raw.get("created_at") or ""),
-            "conclusion": str(raw.get("conclusion") or ""), "skip": skipped, "picker": picker,
-            "jobs": jobs, "attempts": attempts, "needs_review": reviews}, ""
+    row = {"run": raw_id, "commit": sha, "created_at": str(raw.get("created_at") or ""),
+           "conclusion": str(raw.get("conclusion") or ""), "skip": skipped, "picker": picker,
+           "jobs": jobs, "attempts": attempts, "needs_review": reviews}
+    if missing_audits:
+        row["missing_audits"] = missing_audits
+    if system_jobs:
+        row["system_jobs"] = system_jobs
+    return row, ""
 
 def build_nightly(root, stage, commit, base, repo):
     if not base:
@@ -782,7 +848,7 @@ def build_nightly(root, stage, commit, base, repo):
     rows = []
     s20 = _card_commit(root, "P15-S20")
     for raw in selected:
-        row, rerr = _nightly_run_row(root, repo, raw)
+        row, rerr = _nightly_run_row(root, repo, raw, allow_missing_audit=True)
         if rerr:
             return None, rerr
         row["walk_due"] = bool(s20 and _is_ancestor(root, s20, row.get("commit") or ""))

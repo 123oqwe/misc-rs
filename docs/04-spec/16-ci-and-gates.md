@@ -1943,8 +1943,8 @@ import sys
 os_out, test_out = sys.argv[1], sys.argv[2]
 root = pathlib.Path.cwd()
 cfg_re = re.compile(
-    r"(?:#\s*!?\s*\[\s*cfg(?:_attr)?\s*\(|"
-    r"(?<![A-Za-z0-9_])cfg(?:_attr)?\s*!\s*\()")
+    r"(?:#\s*!?\s*\[\s*(?:r#)?cfg(?:_attr)?\s*\(|"
+    r"(?<![A-Za-z0-9_])(?:r#)?cfg(?:_attr)?\s*!\s*\()")
 kw_re = re.compile(r"(?<![A-Za-z0-9_])(windows|unix|target_os|target_family)(?![A-Za-z0-9_])")
 test_re = re.compile(r"(?<![A-Za-z0-9_])test(?=\s*[,)])")
 raw_re = re.compile(r'(?:br|cr|r)(#*)"')
