@@ -219,8 +219,8 @@
           "then": "好产品 20 遍全绿，中间那轮的比值小于 3.0；弄坏的红在原来那条比值断言上，断言和 3.0 一个字没动"
         }
       ],
-      "red_cmd": "OA_PERF=quick cargo nextest run --release --locked -p agent-std --test perf -E 'test(=store_list_vs_log_size)'",
-      "green_cmd": "OA_PERF=quick cargo nextest run --release --locked -p agent-std --test perf -E 'test(=store_list_vs_log_size)'",
+      "red_cmd": "OA_PERF=quick cargo nextest run --release --locked -p agent-std --features testkit --test perf -E 'test(=store_list_vs_log_size)'",
+      "green_cmd": "OA_PERF=quick cargo nextest run --release --locked -p agent-std --features testkit --test perf -E 'test(=store_list_vs_log_size)'",
       "how": {
         "say": "照 `store_put_blob_vs_count` 现在的写法，外面套三轮，按比值排序取中间那轮，再断言。",
         "use": [],
