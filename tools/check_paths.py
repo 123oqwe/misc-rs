@@ -488,105 +488,433 @@ def _switched_off_base(path, text):  # 一上来就把测试关掉的写法，�
 def _switched_off(path, text):
     return _switched_off_base(path, text) | _switched_off_more(path, text)
 
-# 长：主干漏的写法集中在这里补
-def _switched_off_more(path, text):  # 只多抓主干基线漏的写法；对外取并集
-    import shlex
-    lines = text.splitlines()
-    off = set()
+def _switched_off_more(path, text):
     if path.endswith(".sh"):
-        def split_cmds(t):
-            out, buf, quote, op, i = [], [], None, ";", 0
-            def flush(next_op):
-                nonlocal buf, op
-                cmd = "".join(buf).strip()
-                if cmd:
-                    out.append((op, cmd))
-                buf, op = [], next_op
-            while i < len(t):
-                c = t[i]
-                if quote:
-                    buf.append(c)
-                    if c == "\\" and quote == '"' and i + 1 < len(t):
-                        buf.append(t[i + 1]); i += 2; continue
-                    if c == quote:
-                        quote = None
-                    i += 1; continue
-                if c in "'\"":
-                    quote = c; buf.append(c); i += 1; continue
-                if c == "\\" and i + 1 < len(t):
-                    buf += [c, t[i + 1]]; i += 2; continue
-                if c == "#" and (i == 0 or t[i - 1].isspace() or t[i - 1] in ";|&()<>{}"):
-                    j = t.find("\n", i)
-                    i = len(t) if j < 0 else j
-                    continue
-                if t.startswith(("&&", "||"), i):
-                    flush(t[i:i + 2]); i += 2; continue
-                if c in ";\n":
-                    flush(";"); i += 1; continue
-                buf.append(c); i += 1
+        return _switched_off_shell(text)
+    return _switched_off_python(path, text)
+
+
+def _shell_split_cmds(t):
+    out, buf, quote, op, i = [], [], None, ";", 0
+    def flush(next_op):
+        nonlocal buf, op
+        cmd = "".join(buf).strip()
+        if cmd:
+            out.append((op, cmd))
+        buf, op = [], next_op
+    while i < len(t):
+        c = t[i]
+        if quote:
+            buf.append(c)
+            if c == "\\" and quote == '"' and i + 1 < len(t):
+                buf.append(t[i + 1])
+                i += 2
+                continue
+            if c == quote:
+                quote = None
+            i += 1
+            continue
+        if c in "'\"":
+            quote = c
+            buf.append(c)
+            i += 1
+            continue
+        if c == "\\" and i + 1 < len(t):
+            buf += [c, t[i + 1]]
+            i += 2
+            continue
+        if c == "#" and (i == 0 or t[i - 1].isspace() or t[i - 1] in ";|&()<>{}"):
+            j = t.find("\n", i)
+            i = len(t) if j < 0 else j
+            continue
+        if t.startswith(("&&", "||"), i):
+            flush(t[i:i + 2])
+            i += 2
+            continue
+        if c in ";\n":
             flush(";")
-            return out
-        def first_real(t):
-            parts = [(op, cmd) for op, cmd in split_cmds(t)
-                     if cmd and not re.match(r"^set\s+[-+]", cmd)]
-            while len(parts) > 1 and parts[0][1] in ("false", "! true") and parts[1][0] == "||":
-                parts = parts[1:]
-            return parts[0][1] if parts else ""
-        def exit_stmt(cmd):
-            try:
-                t = shlex.split(cmd, posix=True, comments=True)
-            except ValueError:
-                return False
-            if not t or t[0] != "exit":
-                return False
-            if len(t) == 1:
-                return True
-            if t[1] != "0":
-                return False
-            return all(re.match(r"^\d*[<>]", x) for x in t[2:])
-        i = 0
-        while i < len(lines):
-            s0 = lines[i].strip()
-            if not s0 or s0.startswith("#"):
-                i += 1; continue
-            m = re.match(r"^if\s+(true|:)\s*;\s*then\b(.*)$", s0)
-            if m:
-                rest = m.group(2)
-                first = first_real(rest) if rest.strip() else ""
-                j = i + 1
-                if not rest.strip():
-                    while j < len(lines):
-                        t = lines[j].strip()
-                        if not t or t.startswith("#"):
-                            j += 1; continue
-                        if re.match(r"^(?:fi\b|else\b|elif\b)", t):
-                            break
-                        first = first_real(t); break
-                if first and exit_stmt(first):
-                    return {i}
-                if re.search(r"\bfi\b", rest):
-                    i += 1; continue
-                while j < len(lines) and not re.search(r"\bfi\b", lines[j]):
-                    j += 1
-                i = j + 1; continue
-            cmd = first_real(s0)
-            return {i} if cmd and exit_stmt(cmd) else set()
+            i += 1
+            continue
+        buf.append(c)
+        i += 1
+    flush(";")
+    return out
+
+
+def _shell_first_real(t):
+    parts = [(op, cmd) for op, cmd in _shell_split_cmds(t)
+             if cmd and not re.match(r"^set\s+[-+]", cmd)]
+    while len(parts) > 1 and parts[0][1] in ("false", "! true") and parts[1][0] == "||":
+        parts = parts[1:]
+    return parts[0][1] if parts else ""
+
+
+def _shell_exit_stmt(cmd):
+    try:
+        t = shlex.split(cmd, posix=True, comments=True)
+    except ValueError:
+        return False
+    if not t or t[0] != "exit":
+        return False
+    if len(t) == 1:
+        return True
+    if t[1] != "0":
+        return False
+    return all(re.match(r"^\d*[<>]", x) for x in t[2:])
+
+
+def _switched_off_shell(text):
+    lines = text.splitlines()
+    i = 0
+    while i < len(lines):
+        s0 = lines[i].strip()
+        if not s0 or s0.startswith("#"):
+            i += 1
+            continue
+        m = re.match(r"^if\s+(true|:)\s*;\s*then\b(.*)$", s0)
+        if m:
+            rest = m.group(2)
+            first = _shell_first_real(rest) if rest.strip() else ""
+            j = i + 1
+            if not rest.strip():
+                while j < len(lines):
+                    t = lines[j].strip()
+                    if not t or t.startswith("#"):
+                        j += 1
+                        continue
+                    if re.match(r"^(?:fi\b|else\b|elif\b)", t):
+                        break
+                    first = _shell_first_real(t)
+                    break
+            if first and _shell_exit_stmt(first):
+                return {i}
+            if re.search(r"\bfi\b", rest):
+                i += 1
+                continue
+            while j < len(lines) and not re.search(r"\bfi\b", lines[j]):
+                j += 1
+            i = j + 1
+            continue
+        cmd = _shell_first_real(s0)
+        return {i} if cmd and _shell_exit_stmt(cmd) else set()
+    return set()
+
+def _py_scope_parts(stmts):
+    imports, assigns = [], []
+    def go(ss, uncertain):
+        for st in ss:
+            if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            if isinstance(st, (ast.Import, ast.ImportFrom)):
+                imports.append(st)
+            elif isinstance(st, ast.Assign):
+                for t in st.targets:
+                    if isinstance(t, ast.Name):
+                        assigns.append((st, t.id, uncertain))
+            elif isinstance(st, ast.AnnAssign) and isinstance(st.target, ast.Name) and st.value is not None:
+                assigns.append((st, st.target.id, uncertain))
+            else:
+                for field, val in ast.iter_fields(st):
+                    if isinstance(val, list) and val and all(isinstance(x, ast.stmt) for x in val):
+                        go(val, True)
+                    elif isinstance(val, ast.stmt):
+                        go([val], True)
+    go(stmts, False)
+    return imports, assigns
+
+
+def _py_resolve(node, env):
+    if isinstance(node, ast.Call):
+        return _py_resolve(node.func, env)
+    if isinstance(node, ast.Name):
+        return set(env.get(node.id, {node.id}))
+    if isinstance(node, ast.Attribute):
+        return {f"{base}.{node.attr}" for base in _py_resolve(node.value, env)}
+    try:
+        text_n = ast.unparse(node)
+    except Exception:
         return set()
+    root, _, rest = text_n.partition(".")
+    bases = env.get(root, {root})
+    return {b + "." + rest if rest else b for b in bases}
+
+
+def _py_build_env(stmts, parent, state):
+    alias_values = state["alias_values"]
+    env = dict(parent)
+    imports, assigns = _py_scope_parts(stmts)
+    for n in imports:
+        if isinstance(n, ast.Import):
+            for a in n.names:
+                root = a.name.split(".")[0]
+                key = a.asname or root
+                vals = {a.name if a.asname else root} & alias_values
+                if vals:
+                    env[key] = vals
+                elif root in alias_values:
+                    env[key] = {root}
+        else:
+            for a in n.names:
+                full = f"{n.module}.{a.name}" if n.module else a.name
+                if full in alias_values:
+                    env[a.asname or a.name] = {full}
+                elif n.module == "unittest" and a.name == "case":
+                    env[a.asname or a.name] = {"unittest.case"}
+    prev = None
+    for _ in range(len(assigns) + 3):
+        for node, target, uncertain in assigns:
+            vals = {v for v in _py_resolve(node.value, env) if v in alias_values}
+            env[target] = (set(env.get(target, set())) | vals) if uncertain else vals
+        state_key = tuple((k, tuple(sorted(v))) for k, v in sorted(env.items()))
+        if state_key == prev:
+            break
+        prev = state_key
+    return env
+
+
+def _py_zero_args(expr):
+    if not isinstance(expr, ast.Call):
+        return True
+    if not expr.args and not expr.keywords:
+        return True
+    if (len(expr.args) == 1 and not expr.keywords and isinstance(expr.args[0], ast.Constant)
+            and expr.args[0].value in (0, None, False)):
+        return True
+    if (not expr.args and len(expr.keywords) == 1 and expr.keywords[0].arg in ("code", "status")
+            and isinstance(expr.keywords[0].value, ast.Constant)
+            and expr.keywords[0].value.value in (0, None, False)):
+        return True
+    return False
+
+
+def _py_is_exit_name(fn, exit_calls):
+    return fn in exit_calls or fn.rsplit(".", 1)[-1] == "SystemExit"
+
+
+def _py_is_zero_exit(expr, env, exit_calls):
+    names = _py_resolve(expr.func if isinstance(expr, ast.Call) else expr, env)
+    if not any(_py_is_exit_name(fn, exit_calls) for fn in names):
+        return False
+    return _py_zero_args(expr) if isinstance(expr, ast.Call) else True
+
+
+def _py_in_test_function(node, parents):
+    cur = parents.get(node)
+    while cur is not None:
+        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)) and cur.name.startswith("test_"):
+            return True
+        cur = parents.get(cur)
+    return False
+
+
+def _py_catches_system_exit(expr, env):
+    if expr is None:
+        return True
+    if isinstance(expr, ast.Tuple):
+        return any(_py_catches_system_exit(x, env) for x in expr.elts)
+    return any(fn.rsplit(".", 1)[-1] in ("SystemExit", "BaseException") for fn in _py_resolve(expr, env))
+
+
+def _py_caught(node, env, parents):
+    child, cur = node, parents.get(node)
+    while cur is not None:
+        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)) and child in cur.body:
+            return False
+        if isinstance(cur, (ast.With, ast.AsyncWith)):
+            for item in cur.items:
+                ce = item.context_expr
+                if isinstance(ce, ast.Call) and any(
+                        fn.rsplit(".", 1)[-1] in ("assertRaises", "assertRaisesRegex", "raises")
+                        for fn in _py_resolve(ce.func, env)) and any(
+                            _py_catches_system_exit(a, env) for a in ce.args):
+                    return True
+        elif isinstance(cur, (ast.Try, getattr(ast, "TryStar", ast.Try))):
+            if child in cur.body and any(_py_catches_system_exit(h.type, env) for h in cur.handlers):
+                return True
+        child, cur = cur, parents.get(cur)
+    return False
+
+
+def _py_const_bool(n):
+    if isinstance(n, ast.Constant):
+        return bool(n.value)
+    if isinstance(n, ast.Name) and n.id in ("True", "False", "None"):
+        return n.id == "True"
+    if isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.Not):
+        v = _py_const_bool(n.operand)
+        return None if v is None else not v
+    if isinstance(n, ast.BoolOp):
+        vals = [_py_const_bool(x) for x in n.values]
+        if isinstance(n.op, ast.And):
+            return False if False in vals else (True if all(v is True for v in vals) else None)
+        if isinstance(n.op, ast.Or):
+            return True if True in vals else (False if all(v is False for v in vals) else None)
+    return None
+
+
+def _py_call_name(n):
+    if isinstance(n, ast.Name):
+        return n.id
+    if isinstance(n, ast.Attribute):
+        base = _py_call_name(n.value)
+        return f"{base}.{n.attr}" if base else n.attr
+    return ""
+
+
+def _py_disables(body):
+    for st in body:
+        for x in ast.walk(st):
+            if isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef)) and x.name.startswith("test_"):
+                return True
+            if isinstance(x, ast.ClassDef):
+                if any(m.name.startswith("test_") for m in x.body
+                       if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef))):
+                    return True
+                if any(_py_call_name(b).split(".")[-1] == "TestCase" for b in x.bases):
+                    return True
+    return False
+
+
+def _py_owner_fn(node, parents):
+    cur = parents.get(node)
+    while cur is not None:
+        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            return cur
+        cur = parents.get(cur)
+    return None
+
+
+def _py_direct_top_call(node, parents, tree):
+    p = parents.get(node)
+    return isinstance(p, ast.Expr) and p in tree.body
+
+
+def _py_matches_skip(fn, skip_names):
+    if fn == "unittest.skipTest":
+        return False
+    return fn.startswith(skip_names) or fn == "self.skipTest"
+
+
+def _py_is_decorator(n, parents):
+    p = parents.get(n)
+    return isinstance(p, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n in p.decorator_list
+
+
+def _py_marker_in(node, env, skip_names):
+    if isinstance(node, ast.Call) and any(_py_matches_skip(fn, skip_names) for fn in _py_resolve(node.func, env)):
+        return True
+    if isinstance(node, (ast.Name, ast.Attribute)) and any(
+            _py_matches_skip(fn, skip_names) for fn in _py_resolve(node, env)):
+        return True
+    return any(_py_marker_in(c, env, skip_names) for c in ast.iter_child_nodes(node))
+
+
+def _py_effective_name(node, name, parents):
+    cur, fn = parents.get(node), None
+    while cur is not None:
+        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            fn = cur
+            break
+        if isinstance(cur, ast.ClassDef):
+            return True
+        cur = parents.get(cur)
+    if fn is None:
+        return True
+    stack = list(fn.body)
+    while stack:
+        x = stack.pop()
+        if isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        if isinstance(x, ast.Global) and name in x.names:
+            return True
+        stack.extend(ast.iter_child_nodes(x))
+    return False
+
+
+def _py_analyze(n, env, state):
+    parents, tree, path, off = state["parents"], state["tree"], state["path"], state["off"]
+    skip_names, exit_calls = state["skip_names"], state["exit_calls"]
+    if isinstance(n, ast.If):
+        if (_py_owner_fn(n, parents) is None and _py_const_bool(n.test) is False
+                and _py_disables(n.body)):
+            off.add(n.lineno - 1)
+    elif isinstance(n, ast.Assign):
+        names = [t.id for t in n.targets if isinstance(t, ast.Name)]
+        if "__test__" in names and _py_const_bool(n.value) is False \
+                and _py_effective_name(n, "__test__", parents):
+            off.add(n.lineno - 1)
+        if path.endswith("conftest.py") and any(
+                x in names for x in ("collect_ignore", "collect_ignore_glob")):
+            v = n.value
+            if (any(_py_effective_name(n, x, parents) for x in names
+                    if x in ("collect_ignore", "collect_ignore_glob"))
+                    and not ((isinstance(v, (ast.List, ast.Tuple, ast.Set)) and not v.elts)
+                             or (isinstance(v, ast.Constant) and not v.value))):
+                off.add(n.lineno - 1)
+        if "pytestmark" in names and _py_marker_in(n.value, env, skip_names):
+            off.add(n.lineno - 1)
+    elif isinstance(n, ast.AugAssign):
+        if isinstance(n.target, ast.Name) and n.target.id == "pytestmark" \
+                and _py_marker_in(n.value, env, skip_names):
+            off.add(n.lineno - 1)
+    elif isinstance(n, ast.Call):
+        names = _py_resolve(n.func, env)
+        if any(fn == "os._exit" for fn in names):
+            if _py_is_zero_exit(n, env, exit_calls):
+                off.add(n.lineno - 1)
+        elif any(fn in exit_calls for fn in names):
+            if not _py_direct_top_call(n, parents, tree) \
+                    and _py_is_zero_exit(n, env, exit_calls) \
+                    and not _py_in_test_function(n, parents) and not _py_caught(n, env, parents):
+                off.add(n.lineno - 1)
+        elif any(_py_matches_skip(fn, skip_names) for fn in names):
+            off.add(n.lineno - 1)
+    elif isinstance(n, ast.Attribute):
+        if _py_is_decorator(n, parents) and any(
+                _py_matches_skip(fn, skip_names) for fn in _py_resolve(n, env)):
+            off.add(n.lineno - 1)
+    elif isinstance(n, ast.Name):
+        if _py_is_decorator(n, parents) and any(
+                _py_matches_skip(fn, skip_names) for fn in _py_resolve(n, env)):
+            off.add(n.lineno - 1)
+    elif isinstance(n, ast.Raise) and n.exc is not None:
+        names = _py_resolve(n.exc.func if isinstance(n.exc, ast.Call) else n.exc, env)
+        if any(_py_is_exit_name(fn, exit_calls) for fn in names):
+            if (not (n in tree.body) and _py_is_zero_exit(n.exc, env, exit_calls)
+                    and not _py_in_test_function(n, parents) and not _py_caught(n, env, parents)):
+                off.add(n.lineno - 1)
+        elif any(_py_matches_skip(fn, skip_names) for fn in names):
+            off.add(n.lineno - 1)
+
+
+def _py_visit(n, env, state):
+    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        for d in n.decorator_list:
+            _py_visit(d, env, state)
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for d in list(n.args.defaults) + [x for x in n.args.kw_defaults if x is not None]:
+                _py_visit(d, env, state)
+        if isinstance(n, ast.ClassDef):
+            for b in n.bases:
+                _py_visit(b, env, state)
+        local = _py_build_env(n.body, env, state)
+        for st in n.body:
+            _py_visit(st, local, state)
+        return
+    _py_analyze(n, env, state)
+    for c in ast.iter_child_nodes(n):
+        _py_visit(c, env, state)
+
+
+def _switched_off_python(path, text):
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
-        return off
+        return set()
     parents = {}
     for p in ast.walk(tree):
         for c in ast.iter_child_nodes(p):
             parents[c] = p
-    def owner_fn(node):
-        cur = parents.get(node)
-        while cur is not None:
-            if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                return cur
-            cur = parents.get(cur)
-        return None
     skip_names = ("pytest.skip", "pytest.exit", "pytest.importorskip", "pytest.mark.skip",
                   "pytest.mark.skipif", "pytest.mark.xfail", "unittest.skip", "unittest.skipIf",
                   "unittest.skipUnless", "unittest.SkipTest", "unittest.case.SkipTest",
@@ -595,257 +923,13 @@ def _switched_off_more(path, text):  # 只多抓主干基线漏的写法；对�
     alias_values = set(roots) | set(skip_names) | {
         "sys.exit", "os._exit", "builtins.exit", "builtins.quit", "pytest.mark",
         "unittest.case", "self.skipTest"}
-    EXIT_CALLS = ("sys.exit", "os._exit", "exit", "quit", "builtins.exit", "builtins.quit")
-    def resolve(node, env):
-        if isinstance(node, ast.Call):
-            return resolve(node.func, env)
-        if isinstance(node, ast.Name):
-            return set(env.get(node.id, {node.id}))
-        if isinstance(node, ast.Attribute):
-            return {f"{base}.{node.attr}" for base in resolve(node.value, env)}
-        try:
-            text_n = ast.unparse(node)
-        except Exception:
-            return set()
-        root, _, rest = text_n.partition(".")
-        bases = env.get(root, {root})
-        return {b + "." + rest if rest else b for b in bases}
-    def scope_parts(stmts):
-        imports, assigns = [], []
-        def go(ss, uncertain):
-            for st in ss:
-                if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                    continue
-                if isinstance(st, (ast.Import, ast.ImportFrom)):
-                    imports.append(st)
-                elif isinstance(st, ast.Assign):
-                    for t in st.targets:
-                        if isinstance(t, ast.Name):
-                            assigns.append((st, t.id, uncertain))
-                elif isinstance(st, ast.AnnAssign) and isinstance(st.target, ast.Name) and st.value is not None:
-                    assigns.append((st, st.target.id, uncertain))
-                else:
-                    for field, val in ast.iter_fields(st):
-                        if isinstance(val, list) and val and all(isinstance(x, ast.stmt) for x in val):
-                            go(val, True)
-                        elif isinstance(val, ast.stmt):
-                            go([val], True)
-        go(stmts, False)
-        return imports, assigns
-    def build_env(stmts, parent):
-        env = dict(parent)
-        imports, assigns = scope_parts(stmts)
-        for n in imports:
-            if isinstance(n, ast.Import):
-                for a in n.names:
-                    root = a.name.split(".")[0]
-                    key = a.asname or root
-                    vals = {a.name if a.asname else root} & alias_values
-                    if vals:
-                        env[key] = vals
-                    elif root in alias_values:
-                        env[key] = {root}
-            else:
-                for a in n.names:
-                    full = f"{n.module}.{a.name}" if n.module else a.name
-                    if full in alias_values:
-                        env[a.asname or a.name] = {full}
-                    elif n.module == "unittest" and a.name == "case":
-                        env[a.asname or a.name] = {"unittest.case"}
-        prev = None
-        for _ in range(len(assigns) + 3):
-            for node, target, uncertain in assigns:
-                vals = {v for v in resolve(node.value, env) if v in alias_values}
-                env[target] = (set(env.get(target, set())) | vals) if uncertain else vals
-            state = tuple((k, tuple(sorted(v))) for k, v in sorted(env.items()))
-            if state == prev:
-                break
-            prev = state
-        return env
-    def zero_args(expr):
-        if not isinstance(expr, ast.Call):
-            return True
-        if not expr.args and not expr.keywords:
-            return True
-        if (len(expr.args) == 1 and not expr.keywords and isinstance(expr.args[0], ast.Constant)
-                and expr.args[0].value in (0, None, False)):
-            return True
-        if (not expr.args and len(expr.keywords) == 1 and expr.keywords[0].arg in ("code", "status")
-                and isinstance(expr.keywords[0].value, ast.Constant)
-                and expr.keywords[0].value.value in (0, None, False)):
-            return True
-        return False
-    def is_exit_name(fn):
-        return fn in EXIT_CALLS or fn.rsplit(".", 1)[-1] == "SystemExit"
-    def is_zero_exit(expr, env):
-        names = resolve(expr.func if isinstance(expr, ast.Call) else expr, env)
-        if not any(is_exit_name(fn) for fn in names):
-            return False
-        return zero_args(expr) if isinstance(expr, ast.Call) else True
-    def in_test_function(node):
-        cur = parents.get(node)
-        while cur is not None:
-            if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)) and cur.name.startswith("test_"):
-                return True
-            cur = parents.get(cur)
-        return False
-    def catches_system_exit(expr, env):
-        if expr is None:
-            return True
-        if isinstance(expr, ast.Tuple):
-            return any(catches_system_exit(x, env) for x in expr.elts)
-        return any(fn.rsplit(".", 1)[-1] in ("SystemExit", "BaseException") for fn in resolve(expr, env))
-    def caught(node, env):
-        child, cur = node, parents.get(node)
-        while cur is not None:
-            if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)) and child in cur.body:
-                return False
-            if isinstance(cur, (ast.With, ast.AsyncWith)):
-                for item in cur.items:
-                    ce = item.context_expr
-                    if isinstance(ce, ast.Call) and any(
-                            fn.rsplit(".", 1)[-1] in ("assertRaises", "assertRaisesRegex", "raises")
-                            for fn in resolve(ce.func, env)) and any(catches_system_exit(a, env) for a in ce.args):
-                        return True
-            elif isinstance(cur, (ast.Try, getattr(ast, "TryStar", ast.Try))):
-                if child in cur.body and any(catches_system_exit(h.type, env) for h in cur.handlers):
-                    return True
-            child, cur = cur, parents.get(cur)
-        return False
-    def const_bool(n):
-        if isinstance(n, ast.Constant):
-            return bool(n.value)
-        if isinstance(n, ast.Name) and n.id in ("True", "False", "None"):
-            return n.id == "True"
-        if isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.Not):
-            v = const_bool(n.operand)
-            return None if v is None else not v
-        if isinstance(n, ast.BoolOp):
-            vals = [const_bool(x) for x in n.values]
-            if isinstance(n.op, ast.And):
-                return False if False in vals else (True if all(v is True for v in vals) else None)
-            if isinstance(n.op, ast.Or):
-                return True if True in vals else (False if all(v is False for v in vals) else None)
-        return None
-    def call_name(n):
-        if isinstance(n, ast.Name):
-            return n.id
-        if isinstance(n, ast.Attribute):
-            base = call_name(n.value)
-            return f"{base}.{n.attr}" if base else n.attr
-        return ""
-    def disables(body):
-        for st in body:
-            for x in ast.walk(st):
-                if isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef)) and x.name.startswith("test_"):
-                    return True
-                if isinstance(x, ast.ClassDef):
-                    if any(m.name.startswith("test_") for m in x.body
-                           if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef))):
-                        return True
-                    if any(call_name(b).split(".")[-1] == "TestCase" for b in x.bases):
-                        return True
-        return False
-    def direct_top_call(node):
-        p = parents.get(node)
-        return isinstance(p, ast.Expr) and p in tree.body
-    def direct_top_raise(node):
-        return node in tree.body
-    def matches_skip(fn):
-        if fn == "unittest.skipTest":
-            return False
-        return fn.startswith(skip_names) or fn == "self.skipTest"
-    def is_decorator(n):
-        p = parents.get(n)
-        return isinstance(p, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n in p.decorator_list
-    def marker_in(node, env):
-        if isinstance(node, ast.Call) and any(matches_skip(fn) for fn in resolve(node.func, env)):
-            return True
-        if isinstance(node, (ast.Name, ast.Attribute)) and any(matches_skip(fn) for fn in resolve(node, env)):
-            return True
-        return any(marker_in(c, env) for c in ast.iter_child_nodes(node))
-    def effective_name(node, name):
-        cur, fn = parents.get(node), None
-        while cur is not None:
-            if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                fn = cur; break
-            if isinstance(cur, ast.ClassDef):
-                return True
-            cur = parents.get(cur)
-        if fn is None:
-            return True
-        stack = list(fn.body)
-        while stack:
-            x = stack.pop()
-            if isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                continue
-            if isinstance(x, ast.Global) and name in x.names:
-                return True
-            stack.extend(ast.iter_child_nodes(x))
-        return False
-    def analyze(n, env):
-        if isinstance(n, ast.If):
-            if owner_fn(n) is None and const_bool(n.test) is False and disables(n.body):
-                off.add(n.lineno - 1)
-        elif isinstance(n, ast.Assign):
-            names = [t.id for t in n.targets if isinstance(t, ast.Name)]
-            if "__test__" in names and const_bool(n.value) is False and effective_name(n, "__test__"):
-                off.add(n.lineno - 1)
-            if path.endswith("conftest.py") and any(x in names for x in ("collect_ignore", "collect_ignore_glob")):
-                v = n.value
-                if (any(effective_name(n, x) for x in names if x in ("collect_ignore", "collect_ignore_glob"))
-                        and not ((isinstance(v, (ast.List, ast.Tuple, ast.Set)) and not v.elts)
-                                 or (isinstance(v, ast.Constant) and not v.value))):
-                    off.add(n.lineno - 1)
-            if "pytestmark" in names and marker_in(n.value, env):
-                off.add(n.lineno - 1)
-        elif isinstance(n, ast.AugAssign):
-            if isinstance(n.target, ast.Name) and n.target.id == "pytestmark" and marker_in(n.value, env):
-                off.add(n.lineno - 1)
-        elif isinstance(n, ast.Call):
-            names = resolve(n.func, env)
-            if any(fn == "os._exit" for fn in names):
-                if is_zero_exit(n, env):
-                    off.add(n.lineno - 1)
-            elif any(fn in EXIT_CALLS for fn in names):
-                if not direct_top_call(n) and is_zero_exit(n, env) and not in_test_function(n) and not caught(n, env):
-                    off.add(n.lineno - 1)
-            elif any(matches_skip(fn) for fn in names):
-                off.add(n.lineno - 1)
-        elif isinstance(n, ast.Attribute):
-            if is_decorator(n) and any(matches_skip(fn) for fn in resolve(n, env)):
-                off.add(n.lineno - 1)
-        elif isinstance(n, ast.Name):
-            if is_decorator(n) and any(matches_skip(fn) for fn in resolve(n, env)):
-                off.add(n.lineno - 1)
-        elif isinstance(n, ast.Raise) and n.exc is not None:
-            names = resolve(n.exc.func if isinstance(n.exc, ast.Call) else n.exc, env)
-            if any(is_exit_name(fn) for fn in names):
-                if (not direct_top_raise(n) and is_zero_exit(n.exc, env)
-                        and not in_test_function(n) and not caught(n, env)):
-                    off.add(n.lineno - 1)
-            elif any(matches_skip(fn) for fn in names):
-                off.add(n.lineno - 1)
+    exit_calls = ("sys.exit", "os._exit", "exit", "quit", "builtins.exit", "builtins.quit")
+    state = {"path": path, "parents": parents, "tree": tree, "off": set(),
+             "skip_names": skip_names, "alias_values": alias_values,
+             "exit_calls": exit_calls}
     init_env = {r: {r} for r in roots}
-    def visit(n, env):
-        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            for d in n.decorator_list:
-                visit(d, env)
-            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                for d in list(n.args.defaults) + [x for x in n.args.kw_defaults if x is not None]:
-                    visit(d, env)
-            if isinstance(n, ast.ClassDef):
-                for b in n.bases:
-                    visit(b, env)
-            local = build_env(n.body, env)
-            for st in n.body:
-                visit(st, local)
-            return
-        analyze(n, env)
-        for c in ast.iter_child_nodes(n):
-            visit(c, env)
-    visit(tree, build_env(tree.body, init_env))
-    return off
+    _py_visit(tree, _py_build_env(tree.body, init_env, state), state)
+    return state["off"]
 
 SPECIAL_LABELS = ("golden-ok", "rule-change-ok", "test-change-ok", "fix-main")
 def git(root, *args):
@@ -1033,160 +1117,209 @@ def scaffold_for(card, path):  # 卡的 `how.change` 在这个文件里点了名
                     out.add(m[1])
     return out
 
-# 长：#413/#482 帮手值只多抓的检查
-def _helper_issues_more(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaffold):
-    issues = []
-    # 帮手函数直接返回的值（#389）：谁在叫它，按名字往上找到测试。一个函数记成 (站在哪几层, 名字)
-    kind = lambda scope: (re.findall(r"\bimpl\b(?:<[^{}]*?>)?\s+(?:[^{}]*?\bfor\s+)?&?(\w+)", scope) or [None])[-1]
-    noise = re.compile(r"""/\*.*?\*/|//[^\n]*|b?"(?:\\.|[^"\\])*"|b?'(?:\\[^']{1,8}|[^'\\])'""", re.S)
-    def uses(text):  # 点到的函数和类型，还有 `.x`、`::x` 点到的方法；和帮手同名的局部变量、字段名不算
-        owpat = (r"\blet\s+(?:mut\s+)?(\w+)|\blet\s*\(([^)]*)\)|"
-                 r"\|([^|\n]*)\|" "|" r"\bfor\s+(\w+)\s+in\b")
-        own = " ".join(a or b or c or d for a, b, c, d in re.findall(owpat, text))
-        own = set(re.findall(r"\w+", own)) | set(re.findall(r"(\w+)\s*:(?!:)", text.partition("{")[0]))
-        free = {w for w, end in re.findall(
-            r"(?:(?<![\w.:])|(?<=\.\.))([A-Za-z_]\w*)\b(?!\s*:(?!:))\s*(\(|::)?", text)
-            if end or w not in own}
-        free |= set(re.findall(r"(?<![\w:])((?:[A-Za-z_]\w*::)+[A-Za-z_]\w*)", text))
-        return free, set(re.findall(r"(?:\.|::)\s*(\w+)", text))
-    def near(blocks, where, stop=()):  # 每条测试 -> 它一路叫到的函数；`stop` 里的不往下找
-        words, tests, named = collections.defaultdict(lambda: (set(), set())), set(), collections.defaultdict(set)
-        for name, segs in blocks.items():
-            for n, ls, tested in segs:
-                f = (where[n][0], name)
-                for have, new in zip(words[f], uses(noise.sub(" ", "\n".join(ls)).partition("fn " + name)[2])):
-                    have |= new
-                named[kind(f[0]) or name].add(f)
-                if f[0]:
-                    short = re.sub(r"(^|::)mod ", r"\1", f[0])
-                    named[f"{short}::{name}"].add(f)
-                if tested:
-                    tests.add(f)
-        def reach(t):  # 用了一个假东西，就算叫了它照接口写的方法；它自己的方法要点到名字
-            seen, free, dot, more = {t}, set(), set(), [t]
-            while more:
-                for f in more:
-                    if f[1] not in stop:
-                        free |= words[f][0]; dot |= words[f][1]
-                more = [f for f in {f for w in free & named.keys() for f in named[w]} - seen
-                        if not kind(f[0]) or " for " in f[0] or f[1] in dot]
-                seen |= set(more)
-            return seen - {t}
-        return {t: reach(t) for t in tests}
-    near_old, near_new, direct = near(ob, mods_old), near(nb, mods_new), near(ob, mods_old, scaffold)
-    tests = {t: t if t in near_new else next((x for x in near_new if x[1] == t[1]), None)
-             for t in near_old}  # 搬了家的测试按名字认
-    users = {(mods_old[n][0], name): set() for name, segs in ob.items() for n, _, _ in segs}
-    for t, seen in near_old.items():
-        for f in seen if t[1] not in allow_funcs else ():
-            users[f].add(t)
-    def helpers(blocks, where):  # 每个系统编出来的帮手：(哪几层, 名字) -> 写死的值
-        out = {o: collections.defaultdict(list) for o in (*OSES, "")}
-        for name, segs in blocks.items():
-            for n, ls, tested in segs:
-                vals = _words(ls)
-                for o in () if tested else (*_on(where[n][1]), ""):
-                    out[o][(where[n][0], name)] += vals
-        return out
-    given_old, given_new = helpers(ob, mods_old), helpers(nb, mods_new)
+def _helper_kind(scope):
+    return (re.findall(r"\bimpl\b(?:<[^{}]*?>)?\s+(?:[^{}]*?\bfor\s+)?&?(\w+)", scope)
+            or [None])[-1]
+
+
+def _helper_uses(text):
+    owpat = (r"\blet\s+(?:mut\s+)?(\w+)|\blet\s*\(([^)]*)\)|"
+             r"\|([^|\n]*)\|" "|" r"\bfor\s+(\w+)\s+in\b")
+    own = " ".join(a or b or c or d for a, b, c, d in re.findall(owpat, text))
+    own = set(re.findall(r"\w+", own)) | set(re.findall(r"(\w+)\s*:(?!:)", text.partition("{")[0]))
+    free = {w for w, end in re.findall(
+        r"(?:(?<![\w.:])|(?<=\.\.))([A-Za-z_]\w*)\b(?!\s*:(?!:))\s*(\(|::)?", text)
+        if end or w not in own}
+    free |= set(re.findall(r"(?<![\w:])((?:[A-Za-z_]\w*::)+[A-Za-z_]\w*)", text))
+    return free, set(re.findall(r"(?:\.|::)\s*(\w+)", text))
+
+
+def _helper_near(blocks, where, noise, stop=()):
+    words, tests, named = collections.defaultdict(lambda: (set(), set())), set(), collections.defaultdict(set)
+    for name, segs in blocks.items():
+        for n, ls, tested in segs:
+            f = (where[n][0], name)
+            for have, new in zip(words[f], _helper_uses(
+                    noise.sub(" ", "\n".join(ls)).partition("fn " + name)[2])):
+                have |= new
+            named[_helper_kind(f[0]) or name].add(f)
+            if f[0]:
+                short = re.sub(r"(^|::)mod ", r"\1", f[0])
+                named[f"{short}::{name}"].add(f)
+            if tested:
+                tests.add(f)
+    def reach(t):
+        seen, free, dot, more = {t}, set(), set(), [t]
+        while more:
+            for f in more:
+                if f[1] not in stop:
+                    free |= words[f][0]
+                    dot |= words[f][1]
+            more = [f for f in {f for w in free & named.keys() for f in named[w]} - seen
+                    if not _helper_kind(f[0]) or " for " in f[0] or f[1] in dot]
+            seen |= set(more)
+        return seen - {t}
+    return {t: reach(t) for t in tests}
+
+
+def _helper_given(blocks, where):
+    out = {o: collections.defaultdict(list) for o in (*OSES, "")}
+    for name, segs in blocks.items():
+        for n, ls, tested in segs:
+            vals = _words(ls)
+            for o in () if tested else (*_on(where[n][1]), ""):
+                out[o][(where[n][0], name)] += vals
+    return out
+
+
+def _helper_outer(bl, ob, ranges_old, noise):
     inside = {n for a, z, _ in ranges_old for n in range(a, z)}
     top = noise.sub(" ", "\n".join(l for n, l in enumerate(bl) if n not in inside))
-    outer = set()  # 顶上的 `const`、宏里叫的，连同它们叫的；注释、字段名不算
+    outer = set()
     for m in re.finditer(r"\b\w+!\s*\w*\s*[({\[]|\b(?:const|static)\s+(?:mut\s+)?\w+\s*:[^=]*=", top):
         deep, k, ends = int(m[0][-1] != "="), m.end(), ")}]" if m[0][-1] != "=" else ""
         while k < len(top) and (deep if ends else deep or top[k] != ";"):
-            deep += (top[k] in "({[") - (top[k] in ")}]"); k += 1
+            deep += (top[k] in "({[") - (top[k] in ")}]")
+            k += 1
         outer |= set(re.findall(r"\w+", top[m.end():k]))
     more = set(outer)
     while more:
         more = {w for n in more & ob.keys() for _, ls, _ in ob[n]
                 for w in re.findall(r"\w+", noise.sub(" ", "\n".join(ls)))} - outer
         outer |= more
+    return outer
+
+
+def _helper_more_state(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaffold):
+    noise = re.compile(r"""/\*.*?\*/|//[^\n]*|b?"(?:\\.|[^"\\])*"|b?'(?:\\[^']{1,8}|[^'\\])'""", re.S)
+    near_old, near_new, direct = (_helper_near(ob, mods_old, noise),
+                                  _helper_near(nb, mods_new, noise),
+                                  _helper_near(ob, mods_old, noise, scaffold))
+    tests = {t: t if t in near_new else next((x for x in near_new if x[1] == t[1]), None)
+             for t in near_old}
+    users = {(mods_old[n][0], name): set() for name, segs in ob.items() for n, _, _ in segs}
+    for t, seen in near_old.items():
+        for f in seen if t[1] not in allow_funcs else ():
+            users[f].add(t)
+    given_old, given_new = _helper_given(ob, mods_old), _helper_given(nb, mods_new)
+    outer = _helper_outer(bl, ob, ranges_old, noise)
     fresh_fns = [n for n, segs in nb.items() if n not in ob and not any(t for _, _, t in segs)]
-    said_new = given_new[""]
+    return {"noise": noise, "ob": ob, "nb": nb, "mods_old": mods_old, "mods_new": mods_new,
+            "allow_funcs": allow_funcs, "scaffold": scaffold, "near_old": near_old,
+            "near_new": near_new, "direct": direct, "tests": tests, "users": users,
+            "given_old": given_old, "given_new": given_new, "outer": outer,
+            "fresh_fns": fresh_fns, "said_new": given_new[""]}
+
+
+def _helper_extra_bad(p_extra, v_extra, old_same, used, st):
+    if p_extra[0].strip().startswith("impl "):
+        return False
+    for t, nt in st["tests"].items():
+        if nt is None or nt[0] == t[0] or t not in used:
+            continue
+        if p_extra in st["near_new"].get(nt, set()):
+            return not any(_holds(v_extra, w) for w in old_same)
+    return False
+
+
+def _helper_got(name, place, o, want, ls, used, st):
+    given_old, given_new, nb = st["given_old"], st["given_new"], st["nb"]
+    def body(c):
+        return [x for _, l, t in nb[c] if not t for x in _words(l)]
+    if place in given_new[o]:
+        own = given_new[o][place]
+        old_same = [v for p, v in given_old[o].items() if p[1] == name]
+        extras = [(p, v) for p, v in given_new[o].items() if p[1] == name and p not in given_old[o]]
+        inner = ({f[1] for t in st["near_new"] for f in st["near_new"][t]} & set(st["fresh_fns"])
+                 & set(re.findall(r"\w+", " ".join(x for _, l, _ in nb[name] for x in l))))
+        got = [] if any(_helper_extra_bad(p, v, old_same, used, st) for p, v in extras) else [own]
+        if got:
+            for c in inner:
+                pat = rf"\b{c}\s*\((?:[^()]|\([^()]*\))*\)"
+                rest = _words([re.sub(pat, "", "\n".join(l)) for _, l, _ in nb[name]])
+                got += [body(c) + rest, rest + body(c)]
+    elif name in nb:
+        gone = [p for p in given_old[o] if p[1] == name and p not in given_new[o]]
+        gone_wants = [given_old[o][p] for p in gone]
+        fresh = [v for p, v in given_new[o].items() if p[1] == name and p not in given_old[o]] \
+            or [v for p, v in given_new[o].items() if p[1] == name]
+        ok_fresh = (bool(fresh)
+                    and all(any(_holds(v, w) for w in gone_wants) for v in fresh)
+                    and all(any(_holds(v, w) for v in fresh) for w in gone_wants))
+        got = [want] if ok_fresh else []
+    elif used:
+        got = [want]
+    else:
+        tail = lambda l: re.sub(r"\s+", "", " ".join(l).partition("{")[0].rpartition("->")[2])
+        got = [body(c) for c in st["fresh_fns"]
+               if any(tail(l) == tail(ls) for _, l, _ in nb[c])] or [want]
+    return got
+
+
+def _helper_used_got(name, place, want, got, used, st):
+    ob, nb = st["ob"], st["nb"]
+    mods_old, mods_new = st["mods_old"], st["mods_new"]
+    tests, near_new, direct = st["tests"], st["near_new"], st["direct"]
+    def mine(blocks, where, at):
+        return [x for m, l, _ in blocks[at[1]] if where[m][0] == at[0]
+                for x in _values(_words(l))]
+    for t in used if got and set(_values(want)) - {"None", "Some", "Ok", "Err"} else ():
+        now = tests[t] and near_new[tests[t]]
+        if (now is None or place in now or place not in direct[t]
+                or " for " in place[0] and not any(f[1] == name for f in now)):
+            continue
+        was = collections.Counter(mine(ob, mods_old, t))
+        now_own = collections.Counter(mine(nb, mods_new, tests[t]))
+        if (not any(_holds(st["said_new"][f], want) for f in now)
+                and collections.Counter(_values(want)) - (now_own - was)):
+            got = []
+    return got
+
+
+def _helper_segment(name, n, ls, tested, st, issues):
+    place = (st["mods_old"][n][0], name)
+    used = st["users"][place]
+    if st["near_old"] and not (name in st["outer"]
+            and (_helper_kind(place[0]) or name) in st["outer"]) \
+            and not used and not re.match(r"\s*pub\b", ls[0]):
+        return
+    clean = lambda lines: st["noise"].sub(" ", "\n".join(lines))
+    has_assert = lambda text: bool(re.search(r"\b(?:debug_|prop_)?assert(?:_eq|_ne|_matches)?!|\bpanic!", text))
+    blocked_named = name in st["scaffold"] and (
+        has_assert(clean(ls)) or any(has_assert(clean(nl)) for _, nl, _ in st["nb"].get(name, [])))
+    if tested or not _gives_value(ls):
+        return
+    if name in st["scaffold"] and not blocked_named:
+        old_lets = [l for l in ls if re.match(r"\s*let\b", l)]
+        new_lets = [l for _, nl, _ in st["nb"].get(name, []) for l in nl if re.match(r"\s*let\b", l)]
+        kept = collections.Counter(_values(_words(["fn x() {"] + new_lets + ["}"])))
+        gone = collections.Counter(_values(_words(["fn x() {"] + old_lets + ["}"]))) - kept
+        issues += [f"line {n + 1}: let literal changed or removed: {k}" for k in gone]
+        return
+    for o in _on(st["mods_old"][n][1]) or [""]:
+        want = st["given_old"][o][place]
+        if not _values(want) and not _values(st["given_new"][o].get(place, [])):
+            continue
+        got = _helper_got(name, place, o, want, ls, used, st)
+        got = _helper_used_got(name, place, want, got, used, st)
+        if not any(_holds(v, want) for v in got):
+            if blocked_named:
+                issues.append(f"line {n + 1}: 点了名也不行：这个帮手里有断言或 `panic!`，改它走 owner 准许")
+            else:
+                issues.append(
+                    f"line {n + 1}: helper value changed or removed in {name}"
+                    "（没点名的帮手只许给结构体加新字段、在 match 最后加新分支；要改别的，先写进卡的 how.change）")
+            break
+
+
+def _helper_issues_more(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaffold):
+    st = _helper_more_state(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaffold)
+    issues = []
     for name, segs in ob.items():
         if name in allow_funcs:
             continue
         for n, ls, tested in segs:
-            place = (mods_old[n][0], name); used = users[place]
-            if near_old and not (name in outer and (kind(place[0]) or name) in outer) \
-                    and not used and not re.match(r"\s*pub\b", ls[0]):  # `pub` 的，别的文件会叫
-                continue
-            clean = lambda lines: noise.sub(" ", "\n".join(lines))
-            has_assert = lambda text: bool(re.search(r"\b(?:debug_|prop_)?assert(?:_eq|_ne|_matches)?!|\bpanic!", text))
-            blocked_named = name in scaffold and (has_assert(clean(ls))
-                                                 or any(has_assert(clean(nl)) for _, nl, _ in nb.get(name, [])))
-            if tested or not _gives_value(ls):
-                continue
-            if name in scaffold and not blocked_named:  # 点了名的能改，`let` 里写死的数字和文字照旧不许动
-                old_lets = [l for l in ls if re.match(r"\s*let\b", l)]
-                new_lets = [l for _, nl, _ in nb.get(name, []) for l in nl if re.match(r"\s*let\b", l)]
-                kept = collections.Counter(_values(_words(["fn x() {"] + new_lets + ["}"])))
-                gone = collections.Counter(_values(_words(["fn x() {"] + old_lets + ["}"]))) - kept
-                issues += [f"line {n + 1}: let literal changed or removed: {k}" for k in gone]
-                continue
-            for o in _on(mods_old[n][1]) or [""]:
-                want, body = given_old[o][place], lambda c: [x for _, l, t in nb[c] if not t for x in _words(l)]
-                if not _values(want) and not _values(given_new[o].get(place, [])):  # 本来就没有写死的值，搬走、改名都不管；还在原处的，不许变出值来
-                    continue
-                if place in given_new[o]:
-                    own = given_new[o][place]
-                    old_same = [v for p, v in given_old[o].items() if p[1] == name]
-                    extras = [(p, v) for p, v in given_new[o].items() if p[1] == name and p not in given_old[o]]
-                    def extra_bad(p_extra, v_extra):
-                        if p_extra[0].strip().startswith("impl "):
-                            return False
-                        for t, nt in tests.items():
-                            if nt is None or nt[0] == t[0] or t not in used:
-                                continue
-                            if p_extra in near_new.get(nt, set()):
-                                return not any(_holds(v_extra, w) for w in old_same)
-                        return False
-                    inner = ({f[1] for t in near_new for f in near_new[t]} & set(fresh_fns)
-                             & set(re.findall(r"\w+", " ".join(x for _, l, _ in nb[name] for x in l))))
-                    got = [] if any(extra_bad(p, v) for p, v in extras) else [own]
-                    if got:
-                        for c in inner:  # 函数体挪进了新帮手：外壳里除了叫它的那句，别的值照样要对得上
-                            pat = rf"\b{c}\s*\((?:[^()]|\([^()]*\))*\)"
-                            rest = _words([re.sub(pat, "", "\n".join(l)) for _, l, _ in nb[name]])
-                            got += [body(c) + rest, rest + body(c)]
-                elif name in nb:  # 搬走了：新冒出来的同名的，每一份都要含老值，有一份不含就报
-                    gone = [p for p in given_old[o] if p[1] == name and p not in given_new[o]]
-                    gone_wants = [given_old[o][p] for p in gone]
-                    fresh = [v for p, v in given_new[o].items() if p[1] == name and p not in given_old[o]] \
-                        or [v for p, v in given_new[o].items() if p[1] == name]
-                    ok_fresh = (bool(fresh)
-                                and all(any(_holds(v, w) for w in gone_wants) for v in fresh)
-                                and all(any(_holds(v, w) for v in fresh) for w in gone_wants))
-                    got = [want] if ok_fresh else []
-                elif used:  # 换了名字，看下面那条
-                    got = [want]
-                else:  # `common/` 里的、顶上的 `const` 叫的：有返回值一样的新帮手，就当是它换了名；没有就是删了
-                    tail = lambda l: re.sub(r"\s+", "", " ".join(l).partition("{")[0].rpartition("->")[2])
-                    got = [body(c) for c in fresh_fns if any(tail(l) == tail(ls) for _, l, _ in nb[c])] or [want]
-                for t in used if got and set(_values(want)) - {"None", "Some", "Ok", "Err"} else ():
-                    # 每条不再叫它的测试，新叫的帮手里、或者自己新写的值里，要有原来的
-                    now = tests[t] and near_new[tests[t]]
-                    if (now is None or place in now or place not in direct[t]
-                            or " for " in place[0] and not any(f[1] == name for f in now)):
-                        # 整个假东西都不用了，不算
-                        continue
-                    mine = lambda blocks, where, at: [
-                        x for m, l, _ in blocks[at[1]] if where[m][0] == at[0]
-                        for x in _values(_words(l))]
-                    was = collections.Counter(mine(ob, mods_old, t))
-                    now_own = collections.Counter(mine(nb, mods_new, tests[t]))
-                    if (not any(_holds(said_new[f], want) for f in now)
-                            and collections.Counter(_values(want)) - (now_own - was)):
-                        got = []
-                if not any(_holds(v, want) for v in got):
-                    if blocked_named:
-                        issues.append(f"line {n + 1}: 点了名也不行：这个帮手里有断言或 `panic!`，改它走 owner 准许")
-                    else:
-                        issues.append(
-                            f"line {n + 1}: helper value changed or removed in {name}"
-                            "（没点名的帮手只许给结构体加新字段、在 match 最后加新分支；要改别的，先写进卡的 how.change）")
-                    break
+            _helper_segment(name, n, ls, tested, st, issues)
     return issues
 
 def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaffold):
@@ -1312,7 +1445,8 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
     return issues
 
 # 长：主干 growth_issues 原样搬回
-def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pythonish=False, strict_new=False, path="", skeleton=False, scaffold=()):
+def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pythonish=False,
+                        strict_new=False, path="", skeleton=False, scaffold=()):
     issues = []
     os_file = path.rsplit("/", 1)[-1] == "os.rs" or path.rsplit("/", 1)[-1].startswith("os_")
     bl, al = before.splitlines(), after.splitlines()
@@ -1760,113 +1894,139 @@ def _external_mod_issues(before, after):
             for (layers, path, name), cnt in old.items()
             for _ in range(max(0, cnt - new.get((layers, path, name), 0)))]
 
-# 长：顶层/模块里宏调用少一句或换参数
-def _macro_call_issues(before, after):
-    def norm_macro(t):
-        out, i, n = [], 0, len(t)
-        while i < n:
-            c = t[i]
-            if c.isspace():
-                i += 1; continue
-            if c in "\"'" or (c == "r" and i + 1 < n and t[i + 1] in "\"#") or (
-                    c == "b" and i + 1 < n and (t[i + 1] in "\"'" or
-                    (t[i + 1] == "r" and i + 2 < n and t[i + 2] in "\"#"))):
-                j = _skip_lit(t, i)
-                if j <= i:
-                    j = i + 1
-                out.append(t[i:j]); i = j; continue
-            out.append(c); i += 1
-        return "".join(out)
-    def calls(text):
-        code = _rust_strip_comments(text)
-        n = len(code)
-        def is_lit(j):
-            c = code[j]
-            return c in "\"'" or (c == "r" and j + 1 < n and code[j + 1] in "\"#") or (
-                c == "b" and j + 1 < n and (code[j + 1] in "\"'" or
-                (code[j + 1] == "r" and j + 2 < n and code[j + 2] in "\"#")))
-        def skip_str(j):
-            k = _skip_lit(code, j)
-            return k if k > j else j + 1
-        def ws(i, end):
-            while i < end and code[i].isspace():
-                i += 1
-            return i
-        def match_pair(pos, end):
-            opener = code[pos]
-            closer = {"(": ")", "[": "]", "{": "}"}[opener]
-            depth, i = 0, pos
-            while i < end:
-                if is_lit(i):
-                    i = skip_str(i); continue
-                if code[i] == opener:
+def _macro_norm(t):
+    out, i, n = [], 0, len(t)
+    while i < n:
+        c = t[i]
+        if c.isspace():
+            i += 1
+            continue
+        if c in "\"'" or (c == "r" and i + 1 < n and t[i + 1] in "\"#") or (
+                c == "b" and i + 1 < n and (t[i + 1] in "\"'" or
+                (t[i + 1] == "r" and i + 2 < n and t[i + 2] in "\"#"))):
+            j = _skip_lit(t, i)
+            if j <= i:
+                j = i + 1
+            out.append(t[i:j])
+            i = j
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def _macro_is_lit(code, j):
+    n = len(code)
+    c = code[j]
+    return c in "\"'" or (c == "r" and j + 1 < n and code[j + 1] in "\"#") or (
+        c == "b" and j + 1 < n and (code[j + 1] in "\"'" or
+        (code[j + 1] == "r" and j + 2 < n and code[j + 2] in "\"#")))
+
+
+def _macro_skip_str(code, j):
+    k = _skip_lit(code, j)
+    return k if k > j else j + 1
+
+
+def _macro_ws(code, i, end):
+    while i < end and code[i].isspace():
+        i += 1
+    return i
+
+
+def _macro_match_pair(code, pos, end):
+    opener = code[pos]
+    closer = {"(": ")", "[": "]", "{": "}"}[opener]
+    depth, i = 0, pos
+    while i < end:
+        if _macro_is_lit(code, i):
+            i = _macro_skip_str(code, i)
+            continue
+        if code[i] == opener:
+            depth += 1
+        elif code[i] == closer:
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return None
+
+
+def _macro_scan(code, start, end, out):
+    i = start
+    while i < end:
+        i = _macro_ws(code, i, end)
+        if i >= end:
+            break
+        if code.startswith(("#[", "#!["), i):
+            j = i + (3 if code.startswith("#![", i) else 2)
+            depth = 1
+            while j < end and depth:
+                if _macro_is_lit(code, j):
+                    j = _macro_skip_str(code, j)
+                    continue
+                if code[j] == "[":
                     depth += 1
-                elif code[i] == closer:
+                elif code[j] == "]":
                     depth -= 1
-                    if depth == 0:
-                        return i
-                i += 1
-            return None
-        out = []
-        def scan(start, end):
-            i = start
-            while i < end:
-                i = ws(i, end)
-                if i >= end:
-                    break
-                if code.startswith(("#[", "#!["), i):
-                    j = i + (3 if code.startswith("#![", i) else 2)
-                    depth = 1
-                    while j < end and depth:
-                        if is_lit(j):
-                            j = skip_str(j); continue
-                        if code[j] == "[":
-                            depth += 1
-                        elif code[j] == "]":
-                            depth -= 1
-                        j += 1
-                    i = j if j > i else i + 1; continue
-                m = re.match(r"(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+[A-Za-z_]\w*\s*\{", code[i:end])
-                if m:
-                    brace = i + m.end() - 1
-                    close = match_pair(brace, end)
-                    if close is None:
-                        return
-                    scan(brace + 1, close)
-                    i = close + 1; continue
-                m = re.match(r"([A-Za-z_]\w*)\s*!", code[i:end])
-                if m and m.group(1) != "macro_rules":
-                    pos = ws(i + m.end(), end)
-                    if pos < end and code[pos] in "([{":
-                        close = match_pair(pos, end)
-                        if close is None:
-                            return
-                        call = norm_macro(code[i:close + 1])
-                        nxt = ws(close + 1, end)
-                        if nxt < end and code[nxt] == ";":
-                            call += ";"; close = nxt
-                        out.append(call); i = close + 1; continue
-                j = i
-                while j < end:
-                    if is_lit(j):
-                        j = skip_str(j); continue
-                    c = code[j]
-                    if c == "{":
-                        close = match_pair(j, end)
-                        j = end if close is None else close + 1
-                        k = ws(j, end)
-                        if k < end and code[k] == ";":
-                            j = k + 1
-                        break
-                    if c == ";":
-                        j += 1; break
-                    j += 1
-                if j <= i:
-                    j = i + 1
-                i = j
-        scan(0, n)
-        return collections.Counter(out)
-    oldc, newc = calls(before), calls(after)
+                j += 1
+            i = j if j > i else i + 1
+            continue
+        m = re.match(r"(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+[A-Za-z_]\w*\s*\{", code[i:end])
+        if m:
+            brace = i + m.end() - 1
+            close = _macro_match_pair(code, brace, end)
+            if close is None:
+                return
+            _macro_scan(code, brace + 1, close, out)
+            i = close + 1
+            continue
+        m = re.match(r"([A-Za-z_]\w*)\s*!", code[i:end])
+        if m and m.group(1) != "macro_rules":
+            pos = _macro_ws(code, i + m.end(), end)
+            if pos < end and code[pos] in "([{":
+                close = _macro_match_pair(code, pos, end)
+                if close is None:
+                    return
+                call = _macro_norm(code[i:close + 1])
+                nxt = _macro_ws(code, close + 1, end)
+                if nxt < end and code[nxt] == ";":
+                    call += ";"
+                    close = nxt
+                out.append(call)
+                i = close + 1
+                continue
+        j = i
+        while j < end:
+            if _macro_is_lit(code, j):
+                j = _macro_skip_str(code, j)
+                continue
+            c = code[j]
+            if c == "{":
+                close = _macro_match_pair(code, j, end)
+                j = end if close is None else close + 1
+                k = _macro_ws(code, j, end)
+                if k < end and code[k] == ";":
+                    j = k + 1
+                break
+            if c == ";":
+                j += 1
+                break
+            j += 1
+        if j <= i:
+            j = i + 1
+        i = j
+
+
+def _macro_calls(text):
+    code = _rust_strip_comments(text)
+    out = []
+    _macro_scan(code, 0, len(code), out)
+    return collections.Counter(out)
+
+
+def _macro_call_issues(before, after):
+    oldc, newc = _macro_calls(before), _macro_calls(after)
     issues = []
     for call, cnt in oldc.items():
         if newc[call] < cnt:
