@@ -2,6 +2,8 @@
 
 > 1.5 起的流程唯一正文是 `docs/proposals/p15/06-workflow.md`（短版《06》）；以《06》为准。本手册保留一期教训和已核实记录，不复制会漂移的规则。新卡识别 `P15-` 和 `P1-` 全号；阶段验收只保留 `docs/prompts/accept.md`。
 
+> Cubic 12-29 停用；下文凡写 Cubic、`cubic-review` 的，审查一律照 1.1.2，机器人换成 CodeRabbit、Codex，检查名换成 `bot-review`；`lane.sh` 是一期老工具，不跟着改。
+
 结论先说：
 - 一张卡 = 一条跑道跑一次 `tools/lane.sh <卡 id>`，十步，从建工作树到合并、清理。
 - 成败只看命令的退出码和 `git diff --name-only`，不看模型自己怎么说。
@@ -41,7 +43,7 @@
 | 8 | `CODEOWNERS`（`.github/CODEOWNERS`，P0-G05 建） | 只管测试数据：`/crates/*/tests/data/` 归 owner 的 GitHub 账号。别的冻结文件靠冻结清单和 CI 的 `check_paths.py` 拦，不加进来，免得每个主干 PR 都要等 owner 批 | 文件里一行：`/crates/*/tests/data/ <owner 的 GitHub 用户名前面加 @>` |
 | 9 | CI 的触发 | `.github/workflows/ci.yml` 的 `on:` 里有 `pull_request:` 和 `push:`（只 `main`）。`push:` 是乐观合并的兜底，不能删（`lane.sh` 第 1、7、9 步靠它看 main 是不是红的） | 归 `16-ci-and-gates.md`；查：`grep -n -e 'pull_request:' -e 'push:' .github/workflows/ci.yml` |
 | 10 | 标签 | 建 `blocked` | `gh label create blocked --color B60205 --description "跑道停下了，等强模型或 owner 处理"` |
-| 11 | 审查机器人 | 安装 CodeRabbit GitHub App（https://github.com/apps/coderabbitai）和 Codex connector（https://github.com/apps/chatgpt-codex-connector）到本仓库；CodeRabbit 推上去自动审，Codex 等 12 项非 review checks 和 `bot-review` 都绿后 `oa.py ask` 叫（见 1.1.2）；不勾自动修 | GitHub Apps/控制台 |
+| 11 | 审查机器人 | 安装 CodeRabbit GitHub App（https://github.com/apps/coderabbitai）和 Codex connector（https://github.com/apps/chatgpt-codex-connector）到本仓库；CodeRabbit 推上去自动审，12 项非 review checks 全绿、CodeRabbit 审完这一版且它的意见都处理完，再用 `oa.py ask` 叫 Codex 做最后一审（见 1.1.2）；不勾自动修 | GitHub Apps/控制台 |
 | 12 | 机器账号 | 一个专用的 GitHub 用户（不是 owner 本人），对本仓库有 write 权限。细粒度令牌只给本仓库：Contents 读写、Pull requests 读写、Issues 读写（加标签用）、Actions 读写（main 红了让失败的作业重跑一次，第 5 节）、Workflows 读写（推 `.github/workflows/` 下的文件，1.3）、Checks 只读 | owner 在 GitHub 上建 |
 | 13 | Actions 的密钥 | PR 的 CI 不需要任何密钥（用假模型服务器）。需要密钥的只有调真模型的手动/夜间作业。**原仓库不存任何 API key**；谁要跑就用谁的 key：本地直接设环境变量（`DEEPSEEK_API_KEY=<自己的 key> ANTHROPIC_API_KEY=<自己的 key> cargo test -p agent-std --features testkit --test provider_live -- --ignored --nocapture`；成绩表用 `cargo build --locked -p agent-cli && DEEPSEEK_API_KEY=<自己的 key> EVAL_LIVE=1 OPENAGENT="$PWD/target/debug/openagent" sh evals/run.sh basic`）；要在 GitHub Actions 跑就 fork，在自己的 fork 的 Actions secrets 里放自己的 key：repo secret `DEEPSEEK_API_KEY`（nightly 的 `a1-live`/`evals`），并在自己的 fork 建 `g1-manual` environment，放 `G1_ANTHROPIC_API_KEY`、`G1_DEEPSEEK_API_KEY`（建议给该 environment 设 Required reviewers）给 `manual.yml` 的 `provider-live` 用；`NIGHTLY_LIVE` 只在自己的 fork 设成 `true`，原仓库不设（两个 nightly 真模型作业默认不跑）。`manual.yml` 只能手动触发（输入 `job` 选 `provider-live`、`rails-g1`、`evals-scenarios` 或 `both`）；`provider-live` 和 `evals-scenarios` 花的是跑的人自己的模型额度 | 仓库 Settings → Secrets and variables → Actions（以及 Environments → `g1-manual`） |
 

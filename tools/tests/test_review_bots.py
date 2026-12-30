@@ -764,12 +764,22 @@ class ReviewDocsChecks(unittest.TestCase):
         self.assertIn("Codex", row)
         self.assertNotIn("cubic-dev-ai", row)
         self.assertNotIn("@cubic", row)
+        self.assertIn("12 项非 review checks 全绿、CodeRabbit 审完这一版且它的意见都处理完", row)
+        self.assertNotIn("和 `bot-review` 都绿", row)
 
     def test_runbook_ask_prereqs_and_rerun_codex_review(self):
         text = (ROOT / "docs/05-runbook.md").read_text(encoding="utf-8")
         self.assertIn("等 12 项非 review checks 全绿、CodeRabbit 审完这一版且它的意见都处理完", text)
         self.assertIn("重跑 `bot-review` 作业", text)
         self.assertNotIn("检查全绿、CodeRabbit 审完这一版、它的意见都处理完，才跑", text)
+
+    def test_authoritative_workflow_uses_coderabbit_then_codex(self):
+        text = (ROOT / "docs/proposals/p15/06-workflow.md").read_text(encoding="utf-8")
+        self.assertIn("CodeRabbit 推上去就审；它的意见改完、别的检查全绿，再请 Codex 做最后一审；两家都没有真的了，重跑 bot-review", text)
+        self.assertIn("CodeRabbit 与 Codex 审查及合后主干失败阻断", text)
+        self.assertIn("请 CodeRabbit、Codex 审查", text)
+        self.assertNotIn("再请一次 Cubic", text)
+        self.assertNotIn("按一期仅重跑 cubic-review", text)
 
 
 if __name__ == "__main__":
