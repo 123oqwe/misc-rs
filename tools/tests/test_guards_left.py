@@ -915,6 +915,14 @@ class GuardsLeft3Checks(unittest.TestCase):
         new_fn = '#!/bin/sh\nz() {\n  echo new\n}\ntest "$(f)" = 1\n'
         self.assertTrue(g(old_fn, new_fn, pythonish=True, path=path))
 
+    def test_497_multiline_generic_assertion_collected(self):
+        g = mod("check_paths.py")["growth_issues"]
+        old = ("#[test]\nfn t() {\n    assert_sorted::<\n        Vec<Vec<u8>>,\n"
+               "    >(g(1));\n}\n")
+        self.assertTrue(g(old, old.replace("g(1)", "g(2)"), path="crates/a/tests/x.rs"))
+        self.assertTrue(g(old, "#[test]\nfn t() {\n}\n", path="crates/a/tests/x.rs"))
+        self.assertEqual(g(old, old, path="crates/a/tests/x.rs"), [])
+
 
 if __name__ == "__main__":
     unittest.main()

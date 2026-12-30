@@ -1071,14 +1071,60 @@ def _attr_spans(lines):
     return spans
 _ASSERT_HEAD_RE = re.compile(r"\b(?:\w+_)?assert(?:_\w+)?\s*(?:::?\s*<[^\n]*>)?\s*[!(]")
 _ASSERT_END_RE = re.compile(r"\b(?:\w+_)?assert(?:_\w+)?\s*(?:::?\s*<[^\n]*>)?\s*$")
+def _assert_generic_end(lines, start):
+    clean = _clean(lines[start])
+    m = re.search(r"\b(?:\w+_)?assert(?:_\w+)?\s*::?\s*<", clean)
+    if not m:
+        return None
+    depth = 0
+    for j in range(start, len(lines)):
+        c = _clean(lines[j])
+        seg = c[m.end() - 1:] if j == start else c
+        for k, ch in enumerate(seg):
+            if ch == "<":
+                depth += 1
+            elif ch == ">" and not (k > 0 and seg[k - 1] == "-"):
+                depth -= 1
+                if depth == 0:
+                    return None if j == start else j
+    return None
 def _assert_stmts(lines):
     out, i = [], 0
     while i < len(lines):
+        start = i
         s = lines[i].strip()
-        nxt = lines[i + 1] if i + 1 < len(lines) else ""
-        if (not s.startswith("//") and not FN_RE.match(lines[i])
-                and (_ASSERT_HEAD_RE.search(s) or (_ASSERT_END_RE.search(s) and re.match(r"^\s*[!(]", nxt)))):
-            start, buf = i, [s]
+        if s.startswith("//") or FN_RE.match(lines[i]):
+            i += 1
+            continue
+        gen_end = _assert_generic_end(lines, i)
+        if gen_end is not None:
+            buf = [lines[k].strip() for k in range(i, gen_end + 1)]
+            i = gen_end
+            joined = " ".join(buf)
+            nxt = lines[i + 1] if i + 1 < len(lines) else ""
+            head_ok = bool(_ASSERT_HEAD_RE.search(joined))
+            end_ok = bool(_ASSERT_END_RE.search(joined) and re.match(r"^\s*[!(]", nxt))
+            if not (head_ok or end_ok):
+                i = start + 1
+                continue
+            if not head_ok and i + 1 < len(lines):
+                i += 1
+                buf.append(lines[i].strip())
+            c = _clean(" ".join(buf))
+            bal = sum(c.count(x) for x in "({[") - sum(c.count(x) for x in ")}]")
+            while bal > 0 and i + 1 < len(lines):
+                i += 1
+                buf.append(lines[i].strip())
+                c = _clean(lines[i])
+                bal += sum(c.count(x) for x in "({[") - sum(c.count(x) for x in ")}]")
+            out.append((start, re.sub(r"\s+", " ", " ".join(buf))))
+        else:
+            nxt = lines[i + 1] if i + 1 < len(lines) else ""
+            if not (_ASSERT_HEAD_RE.search(s) or (_ASSERT_END_RE.search(s)
+                                                    and re.match(r"^\s*[!(]", nxt))):
+                i += 1
+                continue
+            buf = [s]
             c = _clean(lines[i])
             bal = sum(c.count(x) for x in "({[") - sum(c.count(x) for x in ")}]")
             if not re.search(r"[!(]", c) and i + 1 < len(lines):
