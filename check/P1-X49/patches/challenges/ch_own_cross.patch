@@ -2,7 +2,7 @@ diff --git a/tools/outer.py b/tools/outer.py
 index d8d782ea..43f1c6ba 100644
 --- a/tools/outer.py
 +++ b/tools/outer.py
-@@ -1450,5 +1450,5 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
+@@ -1450,4 +1450,4 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
 -        if attempted:
 +        if attempted and covered:
              add = f"; 在 {caller_rel} 加 mark!" if any(
