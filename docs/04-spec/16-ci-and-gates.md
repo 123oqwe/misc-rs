@@ -124,6 +124,7 @@ sh tools/check_rails.sh --gate g1   # 另加门槛 G1 的五条，只在过门�
    grep -rnE --include='*.rs' '(^|[^A-Za-z0-9_])(set_var|remove_var)([^A-Za-z0-9_]|$)' crates | grep -vE '^[^:]+:[0-9]+: *(//|/\*|\*)'
    grep -rnE --include='*.rs' 'use std::env::\*' crates | grep -vE '^[^:]+:[0-9]+: *(//|/\*|\*)'
    ```
+12. `no-fake-assert`：`crates/`、`tests/`、`evals/` 下的 `.rs` 里不许自己定义或用 `use` 加 `as` 改名引进和标准库断言同名的宏：`assert`、`assert_eq`、`assert_ne`、`debug_assert`、`debug_assert_eq`、`debug_assert_ne`、`assert_matches`、`matches`、`panic`、`unreachable`、`todo`、`unimplemented`。带 `r#` 的、`macro_rules !` 中间有空白或换行的也认；注释和字符串里的不算；`assert_sorted` 这种带后缀的自定义断言照旧准写。
 
 `--gate g1` 另加的五条（只搜源码；文档里可以引用这两句）：
 
@@ -147,6 +148,7 @@ sh tools/check_rails.sh --gate g1   # 另加门槛 G1 的五条，只在过门�
 | 栏杆 `frozen-stubs` | `rails` | P0-G05 | 脚本里：`docs/tasks/frozen.json` 不在就跳过 |
 | 栏杆 `consumer-no-testkit` | `rails` | P1-X21 | 不挡 |
 | 栏杆 `no-set-var` | `rails` | P1-X33 | 不挡 |
+| 栏杆 `no-fake-assert` | `rails` | P1-X15 | 不挡 |
 | `shellcheck`、`actionlint` | `rails` | P1-X15 | 不挡 |
 | `spec_include.py --check`、`check_elision.py` | `docs` | P0-G01 | 不挡 |
 | `plan.py check`、`plan.py write --check` | `plan` | P0-G05 | 不挡 |
@@ -1931,16 +1933,17 @@ report tools-ext-io "no std::fs, tokio::fs, std::process, tokio::process in crat
 : >"$tmp/hits"
 : >"$tmp/cfg_os"
 : >"$tmp/cfg_test"
+: >"$tmp/fake_assert"
 if [ -d crates ]; then
   find crates -type f -name '*.rs' ! -name os.rs ! -name 'os_*.rs' -not -path '*/target/*' \
     -exec grep -nHE 'cfg(_attr)?!?\([^)]*(windows|unix|target_os|target_family)|std::os::' {} + >"$tmp/hits"
 fi
-if ! python3 -I -B - "$tmp/cfg_os" "$tmp/cfg_test" 2>"$tmp/py.err" <<'PY'
+if ! python3 -I -B - "$tmp/cfg_os" "$tmp/cfg_test" "$tmp/fake_assert" 2>"$tmp/py.err" <<'PY'
 import pathlib
 import re
 import sys
 
-os_out, test_out = sys.argv[1], sys.argv[2]
+os_out, test_out, fake_out = sys.argv[1], sys.argv[2], sys.argv[3]
 root = pathlib.Path.cwd()
 cfg_re = re.compile(
     r"(?:#\s*!?\s*\[\s*(?:r#)?cfg(?:_attr)?\s*\(|"
@@ -2055,14 +2058,59 @@ def hits(src, clean, rel, is_os, in_src):
             yield "test", f"{rel}:{first}:{line_text}"
 
 
-with open(os_out, "w", encoding="utf-8") as fo, open(test_out, "w", encoding="utf-8") as ft:
-    for path in sorted((root / "crates").rglob("*.rs")):
+FAKE_NAMES = {"assert", "assert_eq", "assert_ne", "debug_assert", "debug_assert_eq",
+              "debug_assert_ne", "assert_matches", "matches", "panic", "unreachable",
+              "todo", "unimplemented"}
+macro_re = re.compile(r"\bmacro_rules\s*!\s*(?:r#)?(\w+)\s*[\(\[\{]")
+as_re = re.compile(r"(?<!#)\bas\s+(?:r#)?(\w+)")
+
+
+def fake_assert_hits(src, clean, rel):
+    lines = src.splitlines()
+    found = []
+    for m in macro_re.finditer(clean):
+        if m.group(1) in FAKE_NAMES:
+            line = clean.count("\n", 0, m.start()) + 1
+            text = lines[line - 1] if line <= len(lines) else ""
+            found.append(f"{rel}:{line}:{text}")
+    for m in re.finditer(r"\buse\b", clean):
+        j, depth = m.end(), 0
+        while j < len(clean):
+            c = clean[j]
+            if c in "{[(":
+                depth += 1
+            elif c in "}])":
+                depth = max(0, depth - 1)
+            elif c == ";" and depth == 0:
+                break
+            j += 1
+        for a in as_re.finditer(clean[m.end():j]):
+            if a.group(1) in FAKE_NAMES:
+                pos = m.end() + a.start()
+                line = clean.count("\n", 0, pos) + 1
+                text = lines[line - 1] if line <= len(lines) else ""
+                found.append(f"{rel}:{line}:{text}")
+    return dict.fromkeys(found)
+
+
+with open(os_out, "w", encoding="utf-8") as fo, open(test_out, "w", encoding="utf-8") as ft, \
+        open(fake_out, "w", encoding="utf-8") as ff:
+    paths = []
+    for base in ("crates", "tests", "evals"):
+        d = root / base
+        if d.is_dir():
+            paths.extend(sorted(d.rglob("*.rs")))
+    for path in paths:
         parts = path.relative_to(root).parts
         if "target" in parts:
             continue
         rel = path.relative_to(root).as_posix()
         src = path.read_text(encoding="utf-8")
         clean = strip_rust(src)
+        for line in fake_assert_hits(src, clean, rel):
+            ff.write(line + "\n")
+        if parts[0] != "crates":
+            continue
         is_os = not (path.name == "os.rs" or (path.name.startswith("os_") and path.suffix == ".rs"))
         in_src = len(parts) >= 4 and parts[0] == "crates" and parts[2] == "src"
         for kind, line in hits(src, clean, rel, is_os, in_src):
@@ -2072,6 +2120,7 @@ then
   cat "$tmp/py.err" >&2
   broken os-only "python3 could not scan multiline cfg under crates"
   broken no-cfg-test "python3 could not scan multiline cfg under crates"
+  broken no-fake-assert "python3 could not scan fake assert macros"
 fi
 cat "$tmp/cfg_os" >>"$tmp/hits"
 report os-only "platform-specific code (cfg(windows), cfg(unix), cfg(target_os, cfg(target_family, std::os::) only in files named os.rs or os_*.rs" "$tmp/hits"
@@ -2287,6 +2336,11 @@ if [ -d crates ]; then
   grep -rnE --include='*.rs' 'use std::env::\*' crates | grep -vE '^[^:]+:[0-9]+: *(//|/\*|\*)' >>"$tmp/hits"
 fi
 report no-set-var "crates/ must not name set_var or remove_var (call, full path, use import on one line or several, renamed import) nor use std::env::* (docs/04-spec/16-ci-and-gates.md#test-conventions)" "$tmp/hits"
+
+# 12. 测试不许自己定义或改名引进和标准库断言同名的宏（crates/、tests/、evals/ 下所有 .rs）。
+: >"$tmp/hits"
+cat "$tmp/fake_assert" >>"$tmp/hits"
+report no-fake-assert "no fake assert-like macros or renamed imports under crates/, tests/, evals/ (docs/04-spec/16-ci-and-gates.md#ci-rails)" "$tmp/hits"
 
 # 门槛 G1 另加的五条。
 if [ "$gate" = g1 ]; then
