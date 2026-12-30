@@ -1,20 +1,11 @@
-import argparse
-import collections
-import datetime
 import hashlib
-import importlib.util
-import io
-import json
-import os
 import pathlib
 import re
-import runpy
 import subprocess
-import sys
-import tempfile
-import threading
-import tomllib
-import zipfile
+from gate_ci import (EXCLUDED_FILES, EXCLUDED_PREFIXES, _toml
+)
+from gate_plan import (_gh_api, _gh_api_result, _repo_name, report_step_errors
+)
 
 def _git(root, *args, timeout=30):
     try:
@@ -216,117 +207,8 @@ def gate_passed_errors(root, stage, commit, repo=None):
         for path in changed:
             errors.append(f"changed after the gate: {path}")
     return errors
-def release_errors(root, tag, commit, repo=None):
-    root = pathlib.Path(root)
-    repo = repo or _repo_name(root)
-    errors = []
-    parsed = _parse_tag(tag)
-    if parsed is None:
-        return [f"bad tag {tag}"]
-    major, minor, patch = parsed
-    version = f"{major}.{minor}.{patch}"
-    stage = gate_stage_for_tag(tag)
-    if stage is None:
-        if (major, minor) in ((0, 0), (0, 1)):
-            return errors
-        errors.append(f"unknown version {version}: no batch gate mapping")
-        return errors
-    for path in sorted((root / "docs" / "gates").glob(f"{stage}-review-*.md")):
-        errors.extend(_review_file_errors(path))
-    if patch > 0:
-        branch = f"release/{major}.{minor}"
-        on_branch = _branch_contains(root, repo, branch, commit)
-        on_main = _branch_contains(root, repo, "main", commit)
-        if not on_branch or on_main:
-            errors.append((f"{version} must come from release/{major}.{minor}: main already has half of the next version"))
-    gate_errs = gate_passed_errors(root, stage, commit, repo)
-    if patch == 0:
-        errors.extend(gate_errs)
-    else:
-        errors.extend(e for e in gate_errs if not e.startswith("changed after the gate: ") and not e.startswith("cannot fetch candidate ")
-                      and not e.startswith("cannot compare "))
-    cand, _ = _gate_candidate(root, stage)
-    if not cand:
-        return errors
-    reviews = sorted((root / "docs" / "gates").glob(f"{stage}-review-*.md"))
-    parsed = [_parse_review(_read_acceptance(p)[0] or "", p) for p in reviews]
-    rel_errors, _section_errors = _acceptance_errors(root, stage, cand, parsed, False)
-    errors.extend(rel_errors)
-    _real_clock_ok(root, commit, cand, version, patch, major, minor, errors)
-    return errors
 DRILL_FILES = { "1": ("P15-X27", "tests/consumer/tests/doors.rs"), "2A": ("P15-B29", "tests/consumer/tests/extra.rs"),
     "2B": ("P15-X28", "tests/consumer/tests/files_2b.rs"),
     "3": ("P15-X29", "tests/consumer/tests/outside_3.rs"),
     "4": ("P15-X30", "tests/consumer/tests/channel_4.rs"),
 }
-
-def _acceptance_errors(root, stage, candidate, reviews, batch_mode):
-    out = []
-    missing = f"no acceptance for batch {stage}" if batch_mode else "no acceptance for this commit"
-    if not reviews:
-        return [missing], []
-    issue, issue_err = _issue_lookup(root, stage, candidate)
-    if issue_err:
-        return [issue_err], []
-    if issue is None:
-        return [f"no acceptance issue for batch {stage}" if batch_mode else missing], []
-    expected_round = issue.get("round") if isinstance(issue, dict) else None
-    expected_token = (issue.get("token") if isinstance(issue, dict) else "") or ""
-    if expected_round is None:
-        out.append("acceptance issue has no round")
-    if not expected_token:
-        out.append("acceptance issue has no token")
-    if expected_round is None or not expected_token:
-        return out, []
-    same = [r for r in reviews if r["commit"] and candidate and (candidate.startswith(r["commit"]) or r["commit"] == candidate)]
-    if not same:
-        return out + ["acceptance is for another commit" if batch_mode else missing], []
-    current = []
-    round_matches = []
-    report_errors = []
-    token_bad = False
-    for r in same:
-        if not r.get("round_explicit"):
-            out.append(f"{r.get('path_str', 'review')}: acceptance review has no round")
-        if r["round"] != expected_round:
-            continue
-        round_matches.append(r)
-        for e in report_step_errors(r["text"], r.get("path_str", "review")):
-            if e not in report_errors:
-                report_errors.append(e)
-        if not r["token"] or r["token"] != expected_token:
-            token_bad = True
-            continue
-        current.append(r)
-    if token_bad:
-        out.append("token does not match the issue")
-    if not round_matches or not current:
-        if not report_errors:
-            out.append(missing)
-        return out + report_errors, []
-    verdicts = {r["result"] for r in current}
-    if len(current) > 1 and (len(verdicts) > 1 or "fix-first" in verdicts):
-        out.append("two verdicts for one commit: the worst counts")
-    elif any(r["result"] == "fix-first" or r["result"] not in ("pass",) for r in current):
-        if batch_mode:
-            out.append("acceptance says fix-first")
-        elif "fix-first" in verdicts:
-            out.append(missing)
-        else:
-            non = [r["result"] for r in current if r["result"] != "pass"]
-            out.append(f"acceptance says {non[0] or 'missing'}")
-    else:
-        failed = []
-        for r in current:
-            checks = _sections_ok(r["text"], root=root, stage=stage, candidate=candidate)
-            failed.extend(name for name, ok in checks.items() if not ok)
-        if batch_mode:
-            return out + report_errors, failed
-        if failed:
-            out.append(missing)
-    return out + report_errors, []
-from gate_ci import BIG, B_ONLY_SCENES, EXCLUDED_FILES, EXCLUDED_PREFIXES, GATE_SELFTEST_CLASSES, GATE_STAGE_BY_VERSION, JOBS_PARITY, J_DUE_COUNTS, PACKAGES, PROGRESSIVE_ROWS, REAL_EVIDENCE_FILES, RESULT_LABELS, SKIP_PARITY, SMALL, STAGES_ORDER, STAGE_FILES, STAGE_RANK, UX_BY_STAGE, _AUDIT_MOD, _audit_mod, _display_name, _eval_runner, _github_expressions, _has_secret_usage, _if_value, _job_blocks, _job_matrix_oses, _job_parts, _live_guard, _main_guarded, _nightly_jobs, _parity_inspect, _parse_tag, _parse_yaml_list, _run_contains, _secret_names, _steps, _strip_yaml_comments, _toml, assign_slots, check_jobs_run, ci_jobs, compare_exports, compare_hosted, feature_tree, main_proof_errors, nextest_fail_fast_errors, normalize_ci, provenance_errors, requeue_after_removal, route_table, run_nextest, secrets_reachable, testkit_errors, unchanged_errors, watch_offline
-from gate_plan import JUDGE_V1_SAMPLE, _BOOTSTRAP_CACHE, _REPO_OVERRIDE, _artifact_id, _bootstrap_module, _ca_manifest, _commit_of, _due, _due_scenes, _field_valid, _fn_matches, _gh, _gh_api, _gh_api_result, _gh_bytes, _is_pass, _issue_lookup, _items_of, _jobs_due, _judge_due, _load_artifacts_mapping, _load_result, _meta_common, _meta_json_text, _meta_load, _meta_raw_text, _model_recorded, _normalize_model, _parse_review, _parse_slowdown, _prog_matches, _progressive_due, _read_acceptance, _repo_name, _review_file_errors, _section_value, _sections_ok, _session_record_for, _stage_index, _stage_review_cards, _step_for_name, _task_cards, _validate_jobs, _validate_jobs_rows, _validate_judge, gate_stage_for_tag, job_manifest, progressive_manifest, report_step_errors, set_repo_override
-from gate_steps1 import _ca_marker_states, _entries_state, _ev_step1, _ev_step2, _ev_step3, _ev_step4, _ev_step5, _ev_step6, _ev_step7, _parse_test_log, _parse_test_log_entries, _progressive_raw_states, _raw_stage_evidence, _raw_text_status, _scene_due_cases
-from gate_steps2 import _disclosed_suites, _ev_pending_gate, _ev_step9, _mutant_critical, _mutant_verdict_errors, _no_mutants_messages, _not_run_disclosure, _parse_finish_runs, _raw_row_passed, _verdicts_doc, _verdicts_entries, _verdicts_map, fin_run_pass
-from gate_cli import _expand_tokens, _last_nightly_segment, _parse_duration_seconds, _print_errors, _record_not_run, _record_note_value, _record_notes, _run_recorded, _utc_now, artifact_id_command, cheap_steps_errors, due_python_command, main, outer_eval_lines, record_command, selftest_command, session_record_command

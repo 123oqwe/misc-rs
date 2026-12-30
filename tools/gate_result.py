@@ -1,51 +1,16 @@
-import argparse
-import collections
-import datetime
 import hashlib
-import importlib.util
 import io
 import json
-import os
 import pathlib
 import re
-import runpy
-import subprocess
-import sys
-import tempfile
-import threading
-import tomllib
 import zipfile
-def _stage_sources(root, stage, stage_dir, add):
-    repo = _repo_name(root)
-    if not repo:
-        add(0, "github repository is not configured (GH_REPO/GITHUB_REPOSITORY)")
-    candidate = ""
-    cand_doc, _ = _load_result(stage_dir / "candidate.json")
-    if cand_doc:
-        candidate = _commit_of(cand_doc)
-    loaded = {}
-    for sysname in ("linux", "macos", "windows"):
-        path = stage_dir / f"{sysname}.json"
-        doc, text = _load_result(path)
-        loaded[path.name] = (doc, text)
-        if not candidate and doc:
-            candidate = _commit_of(doc)
-    if not candidate:
-        for path in sorted(stage_dir.glob("*.meta.json")):
-            doc = _meta_load(path) if "_meta_load" in globals() else None
-            if doc and _commit_of(doc):
-                candidate = _commit_of(doc)
-                break
-    if not candidate:
-        for path in sorted(stage_dir.glob("*")):
-            if path.is_file() and path.suffix in (".json", ".txt"):
-                doc, _ = _load_result(path)
-                if doc and _commit_of(doc):
-                    candidate = _commit_of(doc)
-                    break
-    due_scenes = _due_scenes(root, stage)
-    raw_docs, raw_errors, raw_not_due, raw_test_status = _raw_stage_evidence(root, stage_dir, stage, candidate)
-    return repo, candidate, loaded, due_scenes, raw_docs, raw_errors, raw_not_due, raw_test_status
+from gate_ci import (RESULT_LABELS, STAGE_FILES, UX_BY_STAGE, _audit_mod
+)
+from gate_plan import (_artifact_id, _commit_of, _due, _gh_api_result, _gh_bytes, _is_pass, _items_of,
+    _load_artifacts_mapping, _load_result, _meta_load, _parse_slowdown, _step_for_name, _validate_judge
+)
+from gate_steps2 import (_mutant_verdict_errors
+)
 
 def _stage_merge_raw(stage_dir, candidate, loaded, due_scenes, raw_docs, raw_errors, raw_not_due, add, not_due_lines):
     for raw_step, raw_msg in raw_errors:
@@ -358,48 +323,6 @@ def _stage_judge_check(stage_dir, stage, candidate, root, raw_docs, loaded, add)
             add(9, e)
     return judge_doc
 
-def _stage_jobs_check(stage_dir, stage, candidate, root, raw_docs, loaded, judge_doc, add):
-    jobs_doc = None
-    jobs_path = stage_dir / "jobs.json"
-    jobs_summary = None
-    raw_jobs = "jobs.json" in raw_docs
-    if raw_jobs:
-        jobs_doc, _ = raw_docs["jobs.json"]
-        loaded["jobs.json"] = (jobs_doc, "")
-        if jobs_path.is_file():
-            jobs_summary, _ = _load_result(jobs_path)
-    elif jobs_path.is_file():
-        jobs_doc, _ = _load_result(jobs_path)
-        loaded["jobs.json"] = (jobs_doc, "")
-        if jobs_doc is None:
-            add(9, "jobs: no result")
-    elif isinstance(judge_doc, dict) and isinstance(judge_doc.get("jobs"), list):
-        jobs_doc = {"commit": candidate, "package": judge_doc.get("package") or "pkg", "criteria": judge_doc.get("criteria") or "criteria", "jobs": judge_doc.get("jobs")}
-    if jobs_doc is not None:
-        jerrs, due_lines, pending_lines, pkg, crit = _validate_jobs(jobs_doc, stage, candidate, root)
-        for e in jerrs:
-            add(9, e)
-        if raw_jobs and isinstance(jobs_summary, dict) and jerrs:
-            srows = jobs_summary.get("jobs") if isinstance(jobs_summary.get("jobs"), list) else []
-            spass = (_is_pass(jobs_summary.get("result")) if "result" in jobs_summary
-                     else bool(srows) and all(isinstance(x, dict) and _is_pass(x.get("status")) for x in srows))
-            if spass:
-                add(9, "jobs: summary JSON says pass but raw output failed")
-                add(9, "jobs.json: summary disagrees with raw log")
-            elif isinstance(jobs_summary, dict) and "result" in jobs_summary and not _is_pass(jobs_summary.get("result")) and not jerrs:
-                add(9, "jobs.json: summary disagrees with raw log")
-        if isinstance(judge_doc, dict):
-            jpkg = str(judge_doc.get("package") or "")
-            jcrit = str(judge_doc.get("criteria") or "")
-            if jpkg and pkg and jpkg != pkg:
-                add(9, "jobs: package differs from judge-all")
-            if jcrit and crit and jcrit != crit:
-                add(9, "jobs: criteria differs from judge-all")
-    else:
-        due_lines, pending_lines, pkg, crit = [], [], "", ""
-        if stage != "0":
-            add(9, "jobs: no result")
-    return due_lines, pending_lines, pkg, crit
 
 def _stage_artifacts_map(stage_dir, add):
     artifacts_map = stage_dir / "artifacts.json"
@@ -569,21 +492,6 @@ def _stage_nightly_check(root, repo, candidate, add):
             elif str(cand_completed[0].get("conclusion") or "").strip().lower() != "success":
                 add(1, f"nightly is red since {str(cand_completed[0].get('head_sha') or candidate)[:7]}")
 
-def _stage_reviews(root, stage, docs_dir, candidate, add):
-    reviews = []
-    if docs_dir.is_dir():
-        for path in sorted(docs_dir.glob(f"{stage}-review-*.md")):
-            for e in _review_file_errors(path):
-                add(10, e)
-            text, rerr = _read_acceptance(path)
-            rev = _parse_review(text or "", path)
-            rev["path_str"] = str(path.relative_to(root))
-            reviews.append(rev)
-    review_errors, section_errors = _acceptance_errors(root, stage, candidate, reviews, True)
-    for name in section_errors:
-        add(8, f"{name}: no result")
-    for msg in review_errors:
-        add(10, msg)
 
 def _real_commit(value, candidate, commits, add):
     if not value:
@@ -694,33 +602,6 @@ def _stage_real_models(stage_dir, candidate, real_verified, add):
             real_line = "real models: not verified"
     return real_line
 
-def _stage_result_errors(root, stage):
-    root = pathlib.Path(root)
-    stage_dir = root / "target" / "gate" / stage
-    docs_dir = root / "docs" / "gates"
-    errors = []
-    errors_by_step = collections.defaultdict(list)
-    not_due_lines = []
-    def add(step, msg):
-        if msg and msg not in errors_by_step[step]:
-            errors_by_step[step].append(msg)
-    repo, candidate, loaded, due_scenes, raw_docs, raw_errors, raw_not_due, _raw_test_status = _stage_sources(root, stage, stage_dir, add)
-    _stage_merge_raw(stage_dir, candidate, loaded, due_scenes, raw_docs, raw_errors, raw_not_due, add, not_due_lines)
-    _stage_validate_steps(root, stage, stage_dir, raw_docs, loaded, candidate, add, not_due_lines)
-    _stage_finish_check(stage_dir, stage, candidate, raw_docs, loaded, add)
-    judge_doc = _stage_judge_check(stage_dir, stage, candidate, root, raw_docs, loaded, add)
-    due_lines, pending_lines, pkg, crit = _stage_jobs_check(
-        stage_dir, stage, candidate, root, raw_docs, loaded, judge_doc, add)
-    artifacts_mapping = _stage_artifacts_map(stage_dir, add)
-    real_verified = _stage_evidence_verify(root, stage_dir, stage, repo, candidate, loaded, artifacts_mapping, add)
-    _stage_nightly_check(root, repo, candidate, add)
-    _stage_reviews(root, stage, docs_dir, candidate, add)
-    real_line = _stage_real_models(stage_dir, candidate, real_verified, add)
-    ordered = []
-    for step in sorted(errors_by_step):
-        for msg in errors_by_step[step]:
-            ordered.append(f"step {step}: {msg}")
-    return ordered, candidate, pkg, crit, due_lines, pending_lines, not_due_lines, real_line, loaded, stage_dir
 
 def _stage_report_tail(lines, root, stage, stage_dir, candidate, pkg, crit, due_lines, pending_lines, not_due_lines, real_line, loaded):
     lines.append(real_line)
@@ -784,61 +665,3 @@ def _stage_report_tail(lines, root, stage, stage_dir, candidate, pkg, crit, due_
             if isinstance(status, dict) and str(status.get("status") or "").strip().lower() in ("not run", "not_run"):
                 add_not_run(str(sid), status.get("authorized", False), status.get("disclosed", False))
     return lines
-
-
-def stage_report(root, stage):
-    root = pathlib.Path(root)
-    errors, candidate, pkg, crit, due_lines, pending_lines, not_due_lines, real_line, loaded, stage_dir = _stage_result_errors(root, stage)
-    if errors:
-        return errors, None
-    lines = [ "Result: pass", f"Commit: {candidate}", f"Candidate: {candidate}", f"Batch: {stage}", f"Package: {pkg}", f"Criteria: {crit}", ]
-    for step in range(1, 11):
-        parts = []
-        if step == 1:
-            names = ["linux.json", "macos.json", "windows.json"]
-        elif step in STAGE_FILES:
-            names = list(STAGE_FILES[step])
-            if step == 3 and _due(stage, "2A"):
-                names.append("daily.json")
-        elif step == 8:
-            names = []
-        elif step == 9:
-            names = [f"finish-{stage}.json", "judge-all.json"]
-            if (stage_dir / "jobs.json").is_file():
-                names.append("jobs.json")
-        elif step == 10:
-            names = []
-        else:
-            names = []
-        for name in names:
-            path = stage_dir / name
-            if not path.is_file() and name not in loaded:
-                continue
-            doc, _ = loaded.get(name, _load_result(path))
-            run = ""
-            art = ""
-            if isinstance(doc, dict):
-                run = str(doc.get("run") or doc.get("run_id") or "")
-                if run:
-                    run = f" run {run}"
-                if doc.get("artifact"):
-                    art = f" artifact {doc.get('artifact')}"
-            parts.append(f"{name}{run}{art}")
-        if step in (8, 10):
-            reviews = sorted((root / "docs" / "gates").glob(f"{stage}-review-*.md"))
-            for p in reviews:
-                parts.append(str(p.relative_to(root)))
-        if parts:
-            lines.append(f"step {step}: " + "; ".join(parts))
-    lines = _stage_report_tail(lines, root, stage, stage_dir, candidate, pkg, crit, due_lines, pending_lines, not_due_lines, real_line, loaded)
-    out = root / "docs" / "gates" / f"{stage}.md"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return [], out
-
-from gate_release import DRILL_FILES, _acceptance_errors, _accepted_status, _branch_contains, _ensure_commit, _expected_gate_app, _gate_candidate, _git, _git_text, _has_commit, _real_clock_ok, digest_lines, gate_passed_errors, packaged_paths, release_errors, tree_digest
-from gate_ci import BIG, B_ONLY_SCENES, EXCLUDED_FILES, EXCLUDED_PREFIXES, GATE_SELFTEST_CLASSES, GATE_STAGE_BY_VERSION, JOBS_PARITY, J_DUE_COUNTS, PACKAGES, PROGRESSIVE_ROWS, REAL_EVIDENCE_FILES, RESULT_LABELS, SKIP_PARITY, SMALL, STAGES_ORDER, STAGE_FILES, STAGE_RANK, UX_BY_STAGE, _AUDIT_MOD, _audit_mod, _display_name, _eval_runner, _github_expressions, _has_secret_usage, _if_value, _job_blocks, _job_matrix_oses, _job_parts, _live_guard, _main_guarded, _nightly_jobs, _parity_inspect, _parse_tag, _parse_yaml_list, _run_contains, _secret_names, _steps, _strip_yaml_comments, _toml, assign_slots, check_jobs_run, ci_jobs, compare_exports, compare_hosted, feature_tree, main_proof_errors, nextest_fail_fast_errors, normalize_ci, provenance_errors, requeue_after_removal, route_table, run_nextest, secrets_reachable, testkit_errors, unchanged_errors, watch_offline
-from gate_plan import JUDGE_V1_SAMPLE, _BOOTSTRAP_CACHE, _REPO_OVERRIDE, _artifact_id, _bootstrap_module, _ca_manifest, _commit_of, _due, _due_scenes, _field_valid, _fn_matches, _gh, _gh_api, _gh_api_result, _gh_bytes, _is_pass, _issue_lookup, _items_of, _jobs_due, _judge_due, _load_artifacts_mapping, _load_result, _meta_common, _meta_json_text, _meta_load, _meta_raw_text, _model_recorded, _normalize_model, _parse_review, _parse_slowdown, _prog_matches, _progressive_due, _read_acceptance, _repo_name, _review_file_errors, _section_value, _sections_ok, _session_record_for, _stage_index, _stage_review_cards, _step_for_name, _task_cards, _validate_jobs, _validate_jobs_rows, _validate_judge, gate_stage_for_tag, job_manifest, progressive_manifest, report_step_errors, set_repo_override
-from gate_steps1 import _ca_marker_states, _entries_state, _ev_step1, _ev_step2, _ev_step3, _ev_step4, _ev_step5, _ev_step6, _ev_step7, _parse_test_log, _parse_test_log_entries, _progressive_raw_states, _raw_stage_evidence, _raw_text_status, _scene_due_cases
-from gate_steps2 import _disclosed_suites, _ev_pending_gate, _ev_step9, _mutant_critical, _mutant_verdict_errors, _no_mutants_messages, _not_run_disclosure, _parse_finish_runs, _raw_row_passed, _verdicts_doc, _verdicts_entries, _verdicts_map, fin_run_pass
-from gate_cli import _expand_tokens, _last_nightly_segment, _parse_duration_seconds, _print_errors, _record_not_run, _record_note_value, _record_notes, _run_recorded, _utc_now, artifact_id_command, cheap_steps_errors, due_python_command, main, outer_eval_lines, record_command, selftest_command, session_record_command

@@ -1,20 +1,11 @@
-import argparse
-import collections
-import datetime
-import hashlib
 import importlib.util
-import io
 import json
-import os
 import pathlib
 import re
-import runpy
-import subprocess
-import sys
-import tempfile
-import threading
-import tomllib
-import zipfile
+from gate_plan import (_commit_of, _disclosed_suites, _meta_common, _meta_load, _meta_raw_text,
+    _not_run_disclosure, _raw_text_status, _stage_index, _task_cards
+)
+
 def _step9_finish(stage_dir, stage, candidate, errors, docs):
     if stage not in ("A", "B"):
         single_finish = stage_dir / f"step9-finish-{stage}.meta.json"
@@ -310,99 +301,8 @@ def _step9_j14_row(parts, candidate, package, criteria, test_status):
     ux_state = _job_combined_state(test_status, [(ux_sel, next((r.get("systems") or [] for r in parts if str(r.get("part")) == "UX04"), ["linux"]))])
     return {"id": "J14", "groups": ["UX04"], "full_load": ux_state == "pass", "status": status, "authorized": True, "disclosed": False}
 
-def _step9_jobs_rows(root, stage, stage_dir, candidate, ctx, judge_doc, errors, disclosed, docs):
-    test_status = ctx["test_status"]
-    prog_status, ca_marker = ctx["prog"], ctx["ca"]
-    any_tests = any(test_status.get(s) for s in ("linux", "macos", "windows"))
-    if not (any_tests or any((stage_dir / n).is_file() for n in ("step9-j16.meta.json",))):
-        return
-    jobs_rows = []
-    package = ""
-    criteria = ""
-    if isinstance(judge_doc, dict):
-        package = str(judge_doc.get("package") or "")
-        criteria = str(judge_doc.get("criteria") or "")
-    rows_manifest = job_manifest(root) or []
-    by_id = {}
-    for row in rows_manifest:
-        by_id.setdefault(str(row.get("id") or ""), []).append(row)
-    for jid, _kind in _jobs_due(stage, root):
-        if jid.startswith("CA"):
-            jobs_rows.append(_step9_ca_row(jid, candidate, package, criteria, ca_marker, test_status))
-            continue
-        parts = by_id.get(jid) or []
-        if jid == "J16":
-            row = _step9_j16_row(root, stage_dir, candidate, errors, disclosed)
-        elif jid == "J14":
-            row = _step9_j14_row(parts, candidate, package, criteria, test_status)
-        else:
-            row = _step9_regular_row(jid, parts, candidate, package, criteria, test_status)
-        row.update({"commit": candidate, "package": package, "criteria": criteria, "step": "9"})
-        if jid != "J16":
-            row.setdefault("authorized", True)
-            row.setdefault("disclosed", False)
-        jobs_rows.append(row)
-    if isinstance(judge_doc, dict):
-        for row in judge_doc.get("jobs", []) if isinstance(judge_doc.get("jobs"), list) else []:
-            if isinstance(row, dict) and row.get("id") in [r.get("id") for r in jobs_rows]:
-                continue
-            if isinstance(row, dict):
-                jobs_rows.append(row)
-    due_prog = _progressive_due(stage, root)
-    for selector, path, sysname, group in due_prog:
-        states = prog_status.get(sysname, {})
-        if (selector, group) not in states:
-            continue
-        status = states[(selector, group)]
-        jobs_rows.append({"kind": "progressive", "selector": selector, "file": path, "system": sysname, "group": group, "status": status,
-                          "commit": candidate, "package": package, "criteria": criteria, "step": "9"})
-    docs["jobs.json"] = ({"commit": candidate, "package": package, "criteria": criteria, "jobs": jobs_rows}, "")
 
-def _ev_step9(root, stage, stage_dir, candidate, ctx):
-    docs, errors = ctx["docs"], ctx["errors"]
-    # step 9 finish, judge-all, regression, jobs from raw step1 tests
-    _step9_finish(stage_dir, stage, candidate, errors, docs)
-    judge_doc = _step9_judge(stage_dir, stage, candidate, errors)
-    if judge_doc is not None:
-        docs["judge-all.json"] = (judge_doc, "")
-    reg_rows, reg_present, reg_ok, reg_not_run = _step9_reg_rows(root, stage_dir, candidate, judge_doc, errors)
-    _step9_reg_suites(root, stage_dir, candidate, judge_doc, docs, reg_rows, reg_present, reg_ok, reg_not_run)
-    disclosed = _disclosed_suites(root)
-    _step9_jobs_rows(root, stage, stage_dir, candidate, ctx, judge_doc, errors, disclosed, docs)
 
-def _ev_pending_gate(stage, ctx):
-    docs, errors = ctx["docs"], ctx["errors"]
-    pending_gate = ctx["pending_gate"]
-    if pending_gate and isinstance(docs.get("linux.json"), tuple):
-        linux_doc = docs["linux.json"][0]
-        scenes = linux_doc.setdefault("scenes", {})
-        base_step1 = linux_doc.get("result") == "pass"
-        def step_result(num):
-            if num == 1:
-                present = [docs.get(f"{s}.json", (None, ""))[0] for s in ("linux", "macos", "windows")]
-                present = [d for d in present if isinstance(d, dict) and d]
-                if present:
-                    return "pass" if all(d.get("result") == "pass" for d in present) else "fail"
-                return "pass" if base_step1 else "fail"
-            if num == 9:
-                f = docs.get(f"finish-{stage}.json", ({}, ""))[0]
-                j = docs.get("judge-all.json", ({}, ""))[0]
-                fin_ok = stage in ("A", "B") or (isinstance(f, dict) and f.get("result") == "pass")
-                return "pass" if (fin_ok and isinstance(j, dict) and j.get("result") == "pass") else "fail"
-            mapping = {2: "drill.json", 3: "usability.json", 4: "audit.json", 5: "coverage.json", 6: "mutants.json", 7: "perf.json"}
-            name = mapping.get(num)
-            d = docs.get(name, ({}, ""))[0] if name else None
-            return "pass" if isinstance(d, dict) and d.get("result") == "pass" else "fail"
-        for sid, _fn, where in pending_gate:
-            try:
-                num = int(where.split(":", 1)[1])
-            except ValueError:
-                num = 0
-            state = step_result(num)
-            scenes[sid] = state
-            if state != "pass":
-                linux_doc["result"] = "fail"
-                errors.append((1, f"{sid}: gate:{num} is not pass"))
 def _raw_row_passed(row):
     if "schema" in row or any(key in row for key in ("grader", "task_version", "mode", "tools", "budget")):
         if "schema" not in row:
@@ -450,33 +350,6 @@ def fin_run_pass(text):
     if re.search(r"(?<![a-z0-9_])(fail|failed|failure)(?![a-z0-9_])", low):
         return False
     return bool(re.search(r"(?<![a-z0-9_])(pass|passed|ok|success)(?![a-z0-9_])", low))
-def _disclosed_suites(root):
-    out = set()
-    readme = pathlib.Path(root) / "README.md"
-    if not readme.is_file():
-        return out
-    try:
-        text = readme.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return out
-    for line in text.splitlines():
-        if "Not checked with real models:" in line:
-            for item in line.split(":", 1)[1].replace(".", ",").split(","):
-                if item.strip():
-                    out.add(item.strip())
-    return out
-def _not_run_disclosure(root, meta, names=()):
-    """README `Not checked with real models:` must name the suite; a record flag alone is not disclosure."""
-    if isinstance(meta, dict) and meta.get("disclosed") is False:
-        return False
-    readme_names = {str(x).strip().strip("`\"'。,").lower() for x in _disclosed_suites(root)}
-    candidates = {str(n).strip().lower() for n in names if str(n).strip()}
-    if isinstance(meta, dict):
-        for key in ("suite", "suite_name"):
-            value = meta.get(key)
-            if isinstance(value, str) and value.strip():
-                candidates.add(value.strip().lower())
-    return bool(candidates & readme_names)
 def _no_mutants_messages():
     candidates = [pathlib.Path(__file__).with_name("break.py")]
     repo_root = pathlib.Path(__file__).resolve().parent.parent
@@ -574,9 +447,3 @@ def _mutant_verdict_errors(root, stage, survivors):
             elif _stage_index(stage) >= _stage_index("A"):
                 errors.append(f"mutants: {sid}: 真缺口 at batch {stage}")
     return errors
-
-from gate_ci import BIG, B_ONLY_SCENES, EXCLUDED_FILES, EXCLUDED_PREFIXES, GATE_SELFTEST_CLASSES, GATE_STAGE_BY_VERSION, JOBS_PARITY, J_DUE_COUNTS, PACKAGES, PROGRESSIVE_ROWS, REAL_EVIDENCE_FILES, RESULT_LABELS, SKIP_PARITY, SMALL, STAGES_ORDER, STAGE_FILES, STAGE_RANK, UX_BY_STAGE, _AUDIT_MOD, _audit_mod, _display_name, _eval_runner, _github_expressions, _has_secret_usage, _if_value, _job_blocks, _job_matrix_oses, _job_parts, _live_guard, _main_guarded, _nightly_jobs, _parity_inspect, _parse_tag, _parse_yaml_list, _run_contains, _secret_names, _steps, _strip_yaml_comments, _toml, assign_slots, check_jobs_run, ci_jobs, compare_exports, compare_hosted, feature_tree, main_proof_errors, nextest_fail_fast_errors, normalize_ci, provenance_errors, requeue_after_removal, route_table, run_nextest, secrets_reachable, testkit_errors, unchanged_errors, watch_offline
-from gate_plan import JUDGE_V1_SAMPLE, _BOOTSTRAP_CACHE, _REPO_OVERRIDE, _artifact_id, _bootstrap_module, _ca_manifest, _commit_of, _due, _due_scenes, _field_valid, _fn_matches, _gh, _gh_api, _gh_api_result, _gh_bytes, _is_pass, _issue_lookup, _items_of, _jobs_due, _judge_due, _load_artifacts_mapping, _load_result, _meta_common, _meta_json_text, _meta_load, _meta_raw_text, _model_recorded, _normalize_model, _parse_review, _parse_slowdown, _prog_matches, _progressive_due, _read_acceptance, _repo_name, _review_file_errors, _section_value, _sections_ok, _session_record_for, _stage_index, _stage_review_cards, _step_for_name, _task_cards, _validate_jobs, _validate_jobs_rows, _validate_judge, gate_stage_for_tag, job_manifest, progressive_manifest, report_step_errors, set_repo_override
-from gate_steps1 import _ca_marker_states, _entries_state, _ev_step1, _ev_step2, _ev_step3, _ev_step4, _ev_step5, _ev_step6, _ev_step7, _parse_test_log, _parse_test_log_entries, _progressive_raw_states, _raw_stage_evidence, _raw_text_status, _scene_due_cases
-from gate_result import DRILL_FILES, _accepted_status, _branch_contains, _ensure_commit, _expected_gate_app, _gate_candidate, _git, _git_text, _has_commit, _real_clock_ok, _stage_report_tail, _stage_result_errors, digest_lines, gate_passed_errors, packaged_paths, release_errors, stage_report, tree_digest
-from gate_cli import _expand_tokens, _last_nightly_segment, _parse_duration_seconds, _print_errors, _record_not_run, _record_note_value, _record_notes, _run_recorded, _utc_now, artifact_id_command, cheap_steps_errors, due_python_command, main, outer_eval_lines, record_command, selftest_command, session_record_command

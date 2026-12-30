@@ -1,3 +1,11 @@
+import importlib.util
+import collections
+import hashlib
+import json
+import pathlib
+import re
+import tomllib
+
 #!/usr/bin/env python3
 """CI 结果核验、执行机路由、批门核验和发版检查（归 P1-X45，X56 扩展）。
 用法:
@@ -16,23 +24,6 @@
 前几条只读文件；--stage、release-check 和 fetch-candidate 会调用 gh 接口核对
 产物、夜间结果、验收 issue 和台架状态，--stage 全过时写出 docs/gates/<批>.md。
 """
-import argparse
-import collections
-import datetime
-import hashlib
-import importlib.util
-import io
-import json
-import os
-import os
-import pathlib
-import re
-import runpy
-import subprocess
-import sys
-import threading
-import tomllib
-import zipfile
 PACKAGES = ("agent-cli", "agent-std", "agent-runtime")
 BIG = {"offline", "clippy", "mutants", "test ubuntu-24.04"}
 SMALL = {"fmt", "deny", "rails", "docs", "plan", "model", "changes", "cubic-review", "task-branch"}
@@ -967,14 +958,7 @@ EXCLUDED_FILES = ("README.md", "README.txt", "README.rst")
 STAGE_RANK = {"0": 0, "1": 1, "2A": 2, "2B": 3, "3": 4, "4": 5, "A": 6, "5": 7, "B": 8}
 B_ONLY_SCENES = frozenset({"PT21", "PT22", "PT23", "PT24"})
 REAL_EVIDENCE_FILES = frozenset({"real.json", "real.jsonl", "real.txt"})
-GATE_STAGE_BY_VERSION = { (0, 2): "1", (0, 3): "2B", (0, 4): "3", (0, 5): "4", (1, 0): "A", }
 GATE_SELFTEST_CLASSES = ("GateAndBreakChecks", "X45FixForwardChecks", "X45ReviewFixChecks", "X56BatchGateChecks")
 def _parse_tag(tag):
     m = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)(?:-.*)?", tag or "")
     return tuple(int(x) for x in m.groups()) if m else None
-
-from gate_plan import JUDGE_V1_SAMPLE, _BOOTSTRAP_CACHE, _REPO_OVERRIDE, _artifact_id, _bootstrap_module, _ca_manifest, _commit_of, _due, _due_scenes, _field_valid, _fn_matches, _gh, _gh_api, _gh_api_result, _gh_bytes, _is_pass, _issue_lookup, _items_of, _jobs_due, _judge_due, _load_artifacts_mapping, _load_result, _meta_common, _meta_json_text, _meta_load, _meta_raw_text, _model_recorded, _normalize_model, _parse_review, _parse_slowdown, _prog_matches, _progressive_due, _read_acceptance, _repo_name, _review_file_errors, _section_value, _sections_ok, _session_record_for, _stage_index, _stage_review_cards, _step_for_name, _task_cards, _validate_jobs, _validate_jobs_rows, _validate_judge, gate_stage_for_tag, job_manifest, progressive_manifest, report_step_errors, set_repo_override
-from gate_steps1 import _ca_marker_states, _entries_state, _ev_step1, _ev_step2, _ev_step3, _ev_step4, _ev_step5, _ev_step6, _ev_step7, _parse_test_log, _parse_test_log_entries, _progressive_raw_states, _raw_stage_evidence, _raw_text_status, _scene_due_cases
-from gate_steps2 import _disclosed_suites, _ev_pending_gate, _ev_step9, _mutant_critical, _mutant_verdict_errors, _no_mutants_messages, _not_run_disclosure, _parse_finish_runs, _raw_row_passed, _verdicts_doc, _verdicts_entries, _verdicts_map, fin_run_pass
-from gate_result import DRILL_FILES, _accepted_status, _branch_contains, _ensure_commit, _expected_gate_app, _gate_candidate, _git, _git_text, _has_commit, _real_clock_ok, _stage_report_tail, _stage_result_errors, digest_lines, gate_passed_errors, packaged_paths, release_errors, stage_report, tree_digest
-from gate_cli import _expand_tokens, _last_nightly_segment, _parse_duration_seconds, _print_errors, _record_not_run, _record_note_value, _record_notes, _run_recorded, _utc_now, artifact_id_command, cheap_steps_errors, due_python_command, main, outer_eval_lines, record_command, selftest_command, session_record_command
