@@ -68,9 +68,12 @@ def expand(text: str, name: str, owned: set, errors: list, kept: list) -> str:
         # 紧跟着的旧代码块：先找出它的范围
         start = i
         if i < len(lines) and lines[i].startswith("```"):
-            fence = lines[i][: len(lines[i]) - len(lines[i].lstrip("`"))]
+            fence_len = len(lines[i]) - len(lines[i].lstrip("`"))
             i += 1
-            while i < len(lines) and not lines[i].startswith(fence):
+            close_re = re.compile(r"^ {0,3}`{%d,}[ \t]*$" % fence_len)
+            while i < len(lines):
+                if close_re.match(lines[i].rstrip("\r")):
+                    break
                 i += 1
             i += 1
         if not src.is_file():
@@ -82,7 +85,8 @@ def expand(text: str, name: str, owned: set, errors: list, kept: list) -> str:
             kept.append(f"{name}: {rel}")
             continue
         body = src.read_text(encoding="utf-8").rstrip("\n")
-        fence = "````" if "```" in body else "```"
+        longest = max((len(run) for run in re.findall(r"`+", body)), default=0)
+        fence = "`" * max(3, longest + 1)
         out.append(f"{fence}{LANG.get(src.suffix, '')}")
         out.extend(body.split("\n"))
         out.append(fence)
