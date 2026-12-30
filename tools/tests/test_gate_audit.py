@@ -457,6 +457,13 @@ class GateAuditChecks(unittest.TestCase):
         errors, _lines = self.errors(root, stage_dir, "1", audit)
         self.assertEqual(errors, [], errors)
 
+    def test_manual_drill_step_has_audit_env_and_artifact(self):
+        manual = (TOOLS.parent / ".github/workflows/manual.yml").read_text(encoding="utf-8")
+        block = manual.split("      - name: step 2 extension drill", 1)[1].split("      - name: step 3 usability gate", 1)[0]
+        self.assertIn("OA_AUDIT_DIR: ${{ github.workspace }}/target/audit/${{ inputs.batch }}/linux", block)
+        self.assertIn("gate-${{ inputs.batch }}-audit-drill", block)
+        self.assertIn('path: "target/audit/${{ inputs.batch }}"', block)
+
     def test_manual_and_nightly_workflows_are_wired(self):
         manual = (TOOLS.parent / ".github/workflows/manual.yml").read_text(encoding="utf-8")
         nightly = (TOOLS.parent / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
