@@ -1912,14 +1912,26 @@ def cmd_proof(a, root):
             breaks = json.loads(bp.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             breaks = {}
-    if a.breaks and isinstance(breaks, dict):
-        if breaks.get("head") not in (None, git_head(root)):
-            print("breaks are for another head")
+    if a.breaks:
+        if not isinstance(breaks, dict):
+            print("breaks missing head")
             return 1
-        for rec in breaks.get("results") or []:
-            if isinstance(rec, dict) and rec.get("commit") not in (None, git_head(root)):
-                print("break record is for another commit")
+        if not (set(breaks) <= {"skip"} and "skip" in breaks):
+            if not breaks.get("head"):
+                print("breaks missing head")
                 return 1
+            if breaks.get("head") != git_head(root):
+                print("breaks are for another head")
+                return 1
+            for rec in breaks.get("results") or []:
+                if not isinstance(rec, dict):
+                    continue
+                if not rec.get("commit"):
+                    print("break record missing commit")
+                    return 1
+                if rec.get("commit") != git_head(root):
+                    print("break record is for another commit")
+                    return 1
     red_after = set()
     break_cases = {}
     for rec in (breaks.get("results") or []) if isinstance(breaks, dict) else []:
