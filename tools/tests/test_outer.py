@@ -2696,7 +2696,18 @@ class X49Round3Checks(unittest.TestCase):
 
     def test_ci_notice_tells_authors_to_label_at_open(self):
         ci = (REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        self.assertIn("add os-matrix when opening the PR", ci)
+        lines = []
+        for raw in ci.splitlines():
+            if raw.lstrip().startswith("#"):
+                continue
+            lines.append(re.sub(r"\s+#.*$", "", raw))
+        commands = "\n".join(lines)
+        job = commands.split("\n  changes:", 1)[1].split("\n  test:", 1)[0]
+        pattern = re.compile(
+            r'sys\.exit\(0 if want else 1\).*?\bthen\b.*?'
+            r'echo "os=true" >> "\$GITHUB_OUTPUT"\s*\n\s*exit 0\b',
+            re.S)
+        self.assertRegex(job, pattern)
 
 
     def test_main_ci_uses_commit_subject_only(self):

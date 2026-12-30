@@ -354,7 +354,6 @@ def _never_built(lines):  # os_*.rs：哪个系统都不编的测试；一个测
                  l for l, w in zip(lines, where) if not w[0]), re.S)))
 
 SKIPS = r"(?:unittest\.skip|unittest\.SkipTest|pytest\.mark\.skip|self\.skipTest\b|expectedFailure)"
-# 长：主干原样搬回，判法一个字不改
 def _switched_off_base(path, text):  # 一上来就把测试关掉的写法，交回行号（从 0 数）
     lines = text.splitlines()
     if path.endswith(".sh"):  # 头一句真的命令就是 exit 0
@@ -970,13 +969,55 @@ def cards_at(root, rev):
         for t in data.get("tasks", []) if isinstance(data, dict) else []:
             if isinstance(t, dict) and isinstance(t.get("id"), str): out[t["id"]] = t
     return out
+_RUST_RAW_RE = re.compile(r'(?:b|c)?r(#*)"')
+_RUST_CHAR_RE = re.compile(r"'(?:\\(?:x..|u\{[^}]*\}|.)|[^\\'\n])'")
+def _rust_blank(text):
+    return "".join("\n" if c == "\n" else " " for c in text)
+def _rust_strip_lines(lines):
+    if not lines:
+        return []
+    s = "\n".join(lines)
+    out, i, n = [], 0, len(s)
+    while i < n:
+        if s.startswith("//", i):
+            j = s.find("\n", i)
+            if j < 0:
+                j = n
+            out.append(" " * (j - i)); i = j; continue
+        if s.startswith("/*", i):
+            depth, j = 1, i + 2
+            while j < n and depth:
+                if s.startswith("/*", j):
+                    depth += 1; j += 2
+                elif s.startswith("*/", j):
+                    depth -= 1; j += 2
+                else:
+                    j += 1
+            out.append(_rust_blank(s[i:j])); i = j; continue
+        m = _RUST_RAW_RE.match(s, i)
+        if m and not (i and (s[i - 1].isalnum() or s[i - 1] == "_")):
+            close = '"' + m.group(1)
+            j = s.find(close, m.end())
+            j = n if j < 0 else j + len(close)
+            out.append(_rust_blank(s[i:j])); i = j; continue
+        if s[i] == '"':
+            j = i + 1
+            while j < n and s[j] != '"':
+                j += 2 if s[j] == "\\" else 1
+            j = min(j + 1, n)
+            out.append(_rust_blank(s[i:j])); i = j; continue
+        m = _RUST_CHAR_RE.match(s, i)
+        if m:
+            out.append(" " * len(m.group(0))); i = m.end(); continue
+        out.append(s[i]); i += 1
+    return "".join(out).split("\n")
 def _clean(line):
-    line = re.sub(r'(?<![A-Za-z0-9_])r(#*)".*?"\1', '""', line)
+    line = re.sub(r'(?<![A-Za-z0-9_])(?:b|c)?r(#*)".*?"\1', '""', line)
     line = re.sub(r'"(?:\\.|[^"\\])*"', '""', line)
     line = re.sub(r"'(?:\\.|[^'\\])'", "''", line)
     return line.split("//", 1)[0]
 def _fn_blocks(lines):
-    blocks, n = {}, 0
+    blocks, clean, n = {}, _rust_strip_lines(lines), 0
     while n < len(lines):
         m = FN_RE.match(lines[n])
         if not m:
@@ -984,7 +1025,7 @@ def _fn_blocks(lines):
             continue
         j, depth, saw = n, 0, False
         while j < len(lines):
-            c = _clean(lines[j])
+            c = clean[j]
             if not saw and ";" in re.sub(r"\[[^\]]*\]|<[^>]*>|\([^)]*\)", "", c):
                 break
             depth += c.count("{") - c.count("}")
@@ -1558,7 +1599,6 @@ def _sh_top_level_missing(bl, al):
     return None
 
 
-# 长：主干 growth_issues 原样搬回
 def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pythonish=False,
                         strict_new=False, path="", skeleton=False, scaffold=()):
     issues = []

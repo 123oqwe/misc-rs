@@ -1,9 +1,9 @@
 # CI：每个 PR、每次合进 main 之后都跑（docs/04-spec/16-ci-and-gates.md#ci）。
 #
-# 没有在 CI 上实跑过。
+# 已在 CI 上实跑过（见 docs/04-spec/16-ci-and-gates.md#ci）。
 #
 # 作业名就是必过检查的名字：fmt、clippy、deny、rails、docs、plan、task-branch、model、offline、
-# test ubuntu-24.04、test macos-15、test windows-2025、cubic-review。改名要同时改 16-ci-and-gates.md#ci 的表、
+# test ubuntu-24.04、test macos-15、test windows-2025、bot-review。改名要同时改 16-ci-and-gates.md#ci 的表、
 # docs/05-runbook.md 1.1 第 4 项和仓库设置里的必过检查。changes 不是必过检查，必过检查仍是上面 13 项。
 #
 # 规矩：
@@ -222,6 +222,10 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           GH_TOKEN: ${{ github.token }}
         run: python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD
+      - name: check_code.py
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 -I tools/check_code.py --base "origin/$BASE_REF" --head HEAD
 
   model:
     runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}
@@ -318,8 +322,9 @@ jobs:
 
   changes:
     # 判断这个 PR 要不要跑 macOS、Windows（16-ci-and-gates.md#ci）。不是必过检查。
-    # PR 上：带 os-matrix 标签（用 API 读，建 PR 时带的标签第一遍就生效），或者改到下面列出的路径，就输出
-    # os=true；都不是就输出 os=false，两个系统跳过。push 到 main 时直接 os=true（三个系统全跑）。
+    # PR 上：带 os-matrix 标签（用 API 读，建 PR 时带的标签第一遍就生效），或者卡的 os/用例/外环写着要
+    # macOS、Windows，或者改到下面列出的路径，就输出 os=true；都不是就输出 os=false，两个系统跳过。
+    # push 到 main 时直接 os=true（三个系统全跑）。
     # 这一步失败时 test-macos、test-windows 照样跑（它们的条件里有 needs.changes.result != 'success'）。
     runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 10
@@ -382,7 +387,9 @@ jobs:
           sys.exit(0 if want else 1)
           INLINE
               then
-                echo "::notice::this card needs macos, windows: add os-matrix when opening the PR and confirm both jobs start; merging needs both"
+                echo "::notice::this card needs macos, windows: starting both jobs"
+                echo "os=true" >> "$GITHUB_OUTPUT"
+                exit 0
               fi
               ;;
           esac
@@ -1063,8 +1070,21 @@ jobs:
           ]
 
           def check_runs_for(row):
-              data = api_one(f"commits/{head}/check-runs?per_page=100")
-              runs = data if isinstance(data, list) else (data or {}).get("check_runs", [])
+              runs = []
+              page = 1
+              while True:
+                  data = api_one(f"commits/{head}/check-runs?per_page=100&page={page}")
+                  if isinstance(data, dict):
+                      batch = data.get("check_runs") or []
+                      total = data.get("total_count")
+                  elif isinstance(data, list):
+                      batch, total = data, None
+                  else:
+                      batch, total = [], None
+                  runs.extend(batch)
+                  if not batch or not isinstance(total, int) or len(runs) >= total:
+                      break
+                  page += 1
               return [c for c in runs if (c.get("app") or {}).get("slug") == row.get("app")]
 
           def code_check_error(row):

@@ -26,10 +26,10 @@
 | `rails` | 每个 PR 都跑 | `ubuntu-24.04` | `sh tools/check_rails.sh`；`sh tools/rails_selftest.sh`；`git ls-files '*.sh' 'tools/lane_sim/*' \| xargs shellcheck -S warning`；`"$RUNNER_TEMP/actionlint/actionlint"` | 输出里 `violation [<规则名>]` 那一条，规则见 {#ci-rails}。`error [<规则名>]` 是检查自己跑不起来（例如 `cargo tree` 失败），退出码 2；`rails_selftest.sh` 报 `FAIL <用例>` 是栏杆本身抓不到该抓的违规；`shellcheck` 报的是仓库里 shell 脚本的告警（`-S warning` 起），`actionlint` 报工作流文件或 `run:` 里脚本的问题 |
 | `docs` | 每个 PR 都跑 | `ubuntu-24.04` | `python3 -I tools/spec_include.py --check`；`python3 -I tools/check_elision.py` | 指向冻结文件的 include 代码块和源码不一致（骨架卡、主干卡里跑不带参数的那条重写）。指向归卡文件（某张卡 `owns` 里的文件）的代码块是骨架那一刻的桩，实现合进来之后不跟着变，`--check` 只查文件在、代码块在，不比内容，最后打一行跳过了几个（`docs/04-spec/00-readme.md` 的 include 规矩）；`docs/`、`crates/` 下的 `.md`、`.rs`、tasks 目录内 JSON 或第 0 批权威卡有省略写法。合法 JSON 逐字符串解码，每行最多报一次，混合转义不改变“等待补件”判据。读取或枚举出错退 2 |
 | `plan` | 每个 PR 都跑 | `ubuntu-24.04` | `python3 -I tools/plan.py check`；`python3 -I tools/plan.py write --check`；`sh tools/selftest.sh` | 任务卡、冻结清单、文件归属对不上（X18：每个文件有且只有一张卡管，plan.py check 查（没人管 0 个））。`docs/06-topology.md` 里的生成块过期：跑 `python3 -I tools/plan.py write` 重新生成，它只生成这一个文件里的生成块。生成块只由任务卡和冻结清单算出，不看工作树里有哪些文件，所以只有改了卡或冻结清单的 PR 会让它过期，加测试文件的任务 PR 不会；“文件归属：共 <n> 个文件，冻结 <n> 个，归卡 <n> 个，没人管 <n> 个”那行只在 `plan.py check` 的输出里 |
-| `task-branch` | 每个 PR 都跑（`push` 到 `main` 时整个作业跳过，算通过） | `ubuntu-24.04` | `python3 -I tools/check_paths.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD`；`python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD`。`TASK` 由 `sh tools/card_id.sh "$HEAD_REF" "$PR_TITLE"` 算出：分支名是 `task/<id>` 就取 `<id>`；PR 标题（`github.event.pull_request.title`）以 `[P<n>-<X><nn>]`（卡号末尾可带一个小写后缀，`[a-z]?`，如 `[P1-S29a]`）开头而分支不是 `task/<该卡号>` 时这一步失败；两边都没有卡号的 PR 只跑 `python3 -I tools/check_paths.py --no-card --base "origin/$BASE_REF" --head HEAD`（改动里任何一个文件在 `crates/` 下就逐个打印并以 1 退出：没有卡号的 PR 不许改 `crates/`，发版改版本号也要有卡；不按分支名前缀做白名单）。`BASE_REF` 是 PR 的目标分支 | 改了这张卡管不到的文件；不是“第一个提交只改测试、之后不改测试”的两次提交（骨架卡、集成卡、主干卡的规矩见 `docs/tasks/SCHEMA.md` 第 4 节）；没有卡号的 PR 改了 `crates/` |
+| `task-branch` | 每个 PR 都跑（`push` 到 `main` 时整个作业跳过，算通过） | `ubuntu-24.04` | `python3 -I tools/check_paths.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD`；`python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD`；`python3 -I tools/check_code.py --base "origin/$BASE_REF" --head HEAD`。`TASK` 由 `sh tools/card_id.sh "$HEAD_REF" "$PR_TITLE"` 算出：分支名是 `task/<id>` 就取 `<id>`；PR 标题（`github.event.pull_request.title`）以 `[P<n>-<X><nn>]`（卡号末尾可带一个小写后缀，`[a-z]?`，如 `[P1-S29a]`）开头而分支不是 `task/<该卡号>` 时这一步失败；两边都没有卡号的 PR 只跑 `python3 -I tools/check_paths.py --no-card --base "origin/$BASE_REF" --head HEAD` 和 `python3 -I tools/check_code.py --base "origin/$BASE_REF" --head HEAD`（前者：改动里任何一个文件在 `crates/` 下就逐个打印并以 1 退出：没有卡号的 PR 不许改 `crates/`，发版改版本号也要有卡；不按分支名前缀做白名单。后者按写代码规矩检查新增改动）。`BASE_REF` 是 PR 的目标分支 | 改了这张卡管不到的文件；不是“第一个提交只改测试、之后不改测试”的两次提交（骨架卡、集成卡、主干卡的规矩见 `docs/tasks/SCHEMA.md` 第 4 节）；没有卡号的 PR 改了 `crates/`；`check_code.py` 发现本次新加或改过的代码违反写代码规矩，或把现有超标名单的数改大 |
 | `model` | 每个 PR 都跑 | `ubuntu-24.04` | 在 `model/` 里：`python3 -I -B explore.py --quick --json "$RUNNER_TEMP/explore_quick.json"`；`python3 -I -B gen_vectors.py`；`python3 -I -B gen_tables.py`；`python3 -I -B gen_golden.py`。回到仓库根：`git status --porcelain -- crates/agent-kernel/tests/data docs/04-spec/_generated` 必须没有输出 | 参考模型穷举出违规或卡死（`explore.py` 退出码 1）；向量覆盖不全（`gen_vectors.py` 退出码 1）；向量、golden 日志、两张表和仓库里的不一样，或者多出了没提交的文件 |
 | `offline` | 每个 PR 都跑 | `ubuntu-24.04` | 先清理 runner 上不用的预装目录（`free disk space` 一步：`/usr/local/lib/android`、`/usr/share/dotnet`，实测清理后剩 29G 到 33G，要求至少 20G；跑完测试后剩 26G）；`cargo fetch --locked` 后 `python3 -I tools/outer.py filter --on linux --not-due --config-blocking-out "$RUNNER_TEMP/nextest-offline.toml" > /dev/null` 生成配置；然后 `sudo unshare -n -- sh -c 'ip link set lo up && runuser -u "$1" -- env PATH="$2" HOME="$3" CARGO_HOME="$4" RUSTUP_HOME="$5" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo nextest run --workspace --all-targets --locked --offline --no-tests=fail --profile ci --config-file "$6" && runuser -u "$1" -- env PATH="$2" HOME="$3" CARGO_HOME="$4" RUSTUP_HOME="$5" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo test --workspace --doc --locked --offline' sh "$(id -un)" "$PATH" "$HOME" "${CARGO_HOME:-$HOME/.cargo}" "${RUSTUP_HOME:-$HOME/.rustup}" "$RUNNER_TEMP/nextest-offline.toml"`（`CARGO_PROFILE_DEV_DEBUG=0`、`CARGO_PROFILE_TEST_DEBUG=0` 不生成调试信息，test 档也关，target 小得多）；最后一步 `disk after tests` 打印 `df -h /`（`if: always()`）；换带过滤 nextest 是因《06》第 66 行要求未到期预期红单列，过滤只去掉未到期检查，其余测试一条不少，文档测试另行跑 | 没有网时测试失败：测试或代码偷偷联网（假模型服务器之外），或者有依赖不在锁文件里；链接器 bus error 或 `No space left on device` 是 runner 盘满 |
-| `changes` | PR 上每次都跑（`push` 到 `main` 时也跑）；不是必过检查 | `ubuntu-24.04` | 内联脚本：`push` 到 `main` 时输出 `os=true`；PR 上用 `gh pr view` 读标签，有 `os-matrix` 就输出 `os=true`，否则 `git diff --name-only HEAD^1 HEAD --` 对 15 条 glob 路径（`crates/*/src/**/os.rs`、`crates/*/src/**/os_*.rs`、`crates/*/tests/os_*.rs`、`crates/*/tests/*/os_*.rs`、`tests/*/tests/os_*.rs`、`crates/agent-std/src/env/**`、`crates/agent-std/src/store/**`、`crates/agent-std/src/ext/mcp/**`、`crates/agent-cli/src/os_signals.rs`、`install/**`、`tools/package.sh`、`.github/workflows/**`、`.cargo/config.toml`、`rust-toolchain.toml`、`Cargo.lock`），命中就输出 `os=true` 并把命中的文件打印到日志，否则 `os=false` | 这一步失败不算红（不是必过检查）；`test-macos`、`test-windows` 的条件里有 `needs.changes.result != 'success'`，所以它失败时两个系统照样跑 |
+| `changes` | PR 上每次都跑（`push` 到 `main` 时也跑）；不是必过检查 | `ubuntu-24.04` | 内联脚本：`push` 到 `main` 时输出 `os=true`；PR 上用 `gh pr view` 读标签，有 `os-matrix`、或者卡的 `os`/用例/外环写着要 macOS、Windows 就输出 `os=true`，否则 `git diff --name-only HEAD^1 HEAD --` 对 15 条 glob 路径（`crates/*/src/**/os.rs`、`crates/*/src/**/os_*.rs`、`crates/*/tests/os_*.rs`、`crates/*/tests/*/os_*.rs`、`tests/*/tests/os_*.rs`、`crates/agent-std/src/env/**`、`crates/agent-std/src/store/**`、`crates/agent-std/src/ext/mcp/**`、`crates/agent-cli/src/os_signals.rs`、`install/**`、`tools/package.sh`、`.github/workflows/**`、`.cargo/config.toml`、`rust-toolchain.toml`、`Cargo.lock`），命中就输出 `os=true` 并把命中的文件打印到日志，否则 `os=false` | 这一步失败不算红（不是必过检查）；`test-macos`、`test-windows` 的条件里有 `needs.changes.result != 'success'`，所以它失败时两个系统照样跑 |
 | `test ubuntu-24.04` | 每个 PR 都跑 | `ubuntu-24.04` | 见下面“`test` 作业的步骤” | 见下面 |
 | `test macos-15` | `push` 到 `main`/`release/**` 时跑；PR 上改到 `changes` 列出的路径、或者带 `os-matrix` 标签时跑，否则跳过（跳过算通过）。花费见 {#ci-cost} | `macos-15` | 见下面“`test` 作业的步骤” | 见下面 |
 | `test windows-2025` | `push` 到 `main`/`release/**` 时跑；PR 上改到 `changes` 列出的路径、或者带 `os-matrix` 标签时跑，否则跳过（跳过算通过） | `windows-2025` | 见下面“`test` 作业的步骤” | 见下面 |
@@ -154,6 +154,7 @@ sh tools/check_rails.sh --gate g1   # 另加门槛 G1 的五条，只在过门�
 | `plan.py check`、`plan.py write --check` | `plan` | P0-G05 | 不挡 |
 | `check_paths.py` | `task-branch` | P0-G05 | 不挡；`push` 到 `main` 时整个作业跳过；`tools/card_id.sh` 算不出卡号（既不是 `task/<id>` 分支，标题也不带 `[P<n>-<X><nn>]` 卡号，可带一个小写后缀）时不跳过，改跑 `check_paths.py --no-card`（E） |
 | `check_tdd.py` | `task-branch` | P0-G05 | 不挡；`push` 到 `main` 时整个作业跳过；`tools/card_id.sh` 算不出卡号（既不是 `task/<id>` 分支，标题也不带 `[P<n>-<X><nn>]` 卡号，可带一个小写后缀）时这一步跳过 |
+| `check_code.py` | `task-branch` | 本次 | 不挡；`push` 到 `main` 时整个作业跳过；按 PR 相对目标分支新增或改过的代码查写代码规矩，现有超标项登记在 `docs/proposals/p15/12-coding-baseline.json`，名单里的数只许减、不许加 |
 | 参考模型三步 | `model` | P0-G05 | 不挡 |
 | 断网测试 | `offline` | P0-G01 | 不挡 |
 | `cargo nextest`、`cargo test --doc` | `test`（三个系统） | P0-G01 | 不挡 |
@@ -282,7 +283,7 @@ P0-G01 合并后，四个包只有占位（`lib.rs` 是一行 `//! 占位：真�
 
 ### 1.12 配置文件原文 {#ci-files}
 
-三个文件都已在 CI 上实跑过（2026-12-27 时 800 多遍）。注：`.github/workflows/ci.yml` 里的旧注释（如 P0-G01 最终内容、没有在 CI 上实跑过）是历史记录，不改；以本节和 CI 实际结果为准。`clippy.toml` 没有建：现在没有要配的项（lint 的开关在根 `Cargo.toml` 的 `[workspace.lints]` 和内核的 `lib.rs` 里），没有要配的就不建这个文件。
+三个文件都已在 CI 上实跑过（2026-12-27 时 800 多遍）。注：`.github/workflows/ci.yml` 里的旧注释（如 P0-G01 最终内容）是历史记录，不改；以本节和 CI 实际结果为准。`clippy.toml` 没有建：现在没有要配的项（lint 的开关在根 `Cargo.toml` 的 `[workspace.lints]` 和内核的 `lib.rs` 里），没有要配的就不建这个文件。
 
 `.github/workflows/ci.yml`：
 
@@ -290,10 +291,10 @@ P0-G01 合并后，四个包只有占位（`lib.rs` 是一行 `//! 占位：真�
 ````yaml
 # CI：每个 PR、每次合进 main 之后都跑（docs/04-spec/16-ci-and-gates.md#ci）。
 #
-# 没有在 CI 上实跑过。
+# 已在 CI 上实跑过（见 docs/04-spec/16-ci-and-gates.md#ci）。
 #
 # 作业名就是必过检查的名字：fmt、clippy、deny、rails、docs、plan、task-branch、model、offline、
-# test ubuntu-24.04、test macos-15、test windows-2025、cubic-review。改名要同时改 16-ci-and-gates.md#ci 的表、
+# test ubuntu-24.04、test macos-15、test windows-2025、bot-review。改名要同时改 16-ci-and-gates.md#ci 的表、
 # docs/05-runbook.md 1.1 第 4 项和仓库设置里的必过检查。changes 不是必过检查，必过检查仍是上面 13 项。
 #
 # 规矩：
@@ -512,6 +513,10 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           GH_TOKEN: ${{ github.token }}
         run: python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD
+      - name: check_code.py
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 -I tools/check_code.py --base "origin/$BASE_REF" --head HEAD
 
   model:
     runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}
@@ -608,8 +613,9 @@ jobs:
 
   changes:
     # 判断这个 PR 要不要跑 macOS、Windows（16-ci-and-gates.md#ci）。不是必过检查。
-    # PR 上：带 os-matrix 标签（用 API 读，建 PR 时带的标签第一遍就生效），或者改到下面列出的路径，就输出
-    # os=true；都不是就输出 os=false，两个系统跳过。push 到 main 时直接 os=true（三个系统全跑）。
+    # PR 上：带 os-matrix 标签（用 API 读，建 PR 时带的标签第一遍就生效），或者卡的 os/用例/外环写着要
+    # macOS、Windows，或者改到下面列出的路径，就输出 os=true；都不是就输出 os=false，两个系统跳过。
+    # push 到 main 时直接 os=true（三个系统全跑）。
     # 这一步失败时 test-macos、test-windows 照样跑（它们的条件里有 needs.changes.result != 'success'）。
     runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 10
@@ -672,7 +678,9 @@ jobs:
           sys.exit(0 if want else 1)
           INLINE
               then
-                echo "::notice::this card needs macos, windows: add os-matrix when opening the PR and confirm both jobs start; merging needs both"
+                echo "::notice::this card needs macos, windows: starting both jobs"
+                echo "os=true" >> "$GITHUB_OUTPUT"
+                exit 0
               fi
               ;;
           esac
@@ -1353,8 +1361,21 @@ jobs:
           ]
 
           def check_runs_for(row):
-              data = api_one(f"commits/{head}/check-runs?per_page=100")
-              runs = data if isinstance(data, list) else (data or {}).get("check_runs", [])
+              runs = []
+              page = 1
+              while True:
+                  data = api_one(f"commits/{head}/check-runs?per_page=100&page={page}")
+                  if isinstance(data, dict):
+                      batch = data.get("check_runs") or []
+                      total = data.get("total_count")
+                  elif isinstance(data, list):
+                      batch, total = data, None
+                  else:
+                      batch, total = [], None
+                  runs.extend(batch)
+                  if not batch or not isinstance(total, int) or len(runs) >= total:
+                      break
+                  page += 1
               return [c for c in runs if (c.get("app") or {}).get("slug") == row.get("app")]
 
           def code_check_error(row):

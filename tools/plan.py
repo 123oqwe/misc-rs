@@ -1655,10 +1655,155 @@ def _find_cycle(cards, deps, remaining):
     return None
 
 
+RULES_DOC = "docs/proposals/p15/12-coding.md"
+AREA_RULES = {
+    "kernel": {"agent-kernel"}, "runtime": {"agent-runtime"}, "cli": {"agent-cli"},
+    "std-providers": {"provider"}, "std-ext": {"ext"}, "std-io": {"env", "tools", "store"},
+    "base": {"config", "base"}, "box": {"env", "box"}, "tools": {"tools"},
+    "connect": {"ext", "connect"}, "act": {"act"}, "flow": {"flow"}, "runner": {"runner"},
+    "ledger": {"ledger"}, "route": {"route"}, "team": {"team"}, "find": {"find"},
+    "memory": {"find", "memory"}, "auto": {"auto"}, "verify": {"verify"},
+    "gateway": {"gateway"},
+}
+
+
+def _coding_rules(root):
+    try:
+        text = (root / RULES_DOC).read_text(encoding="utf-8")
+    except OSError:
+        return None
+    sections, cur = {}, None
+    for line in text.splitlines():
+        m = re.match(r"^##\s+(.*)$", line)
+        if m:
+            cur = m.group(1).strip()
+            sections[cur] = []
+        elif cur is not None:
+            sections[cur].append(line)
+    gen_key = next((k for k in sections if "通用" in k), None)
+    if gen_key is None:
+        return None
+    generic = [ln.strip() for ln in sections[gen_key] if ln.strip()]
+    modules = []
+    for key, lines in sections.items():
+        if "产品源码" not in key:
+            continue
+        for ln in lines:
+            if not ln.strip().startswith("|"):
+                continue
+            parts = [p.strip() for p in ln.strip().strip("|").split("|")]
+            if len(parts) < 2 or parts[0] == "模块" or set(parts[0]) <= {"-", ":"}:
+                continue
+            toks = re.findall(r"`([^`]+)`", parts[0])
+            if toks and parts[1]:
+                modules.append((parts[0], parts[1], toks))
+    extras = {}
+    for key, lines in sections.items():
+        for tag, word in (("tests", "产品测试"), ("evals", "评测"), ("tools", "检查脚本")):
+            if key.startswith(word):
+                extras[tag] = [ln.strip() for ln in lines if ln.strip()]
+    return {"generic": generic, "modules": modules, "extras": extras}
+
+
+def _path_rule_tokens(path):
+    toks = set()
+    if not path.startswith("crates/"):
+        return toks
+    parts = path.split("/")
+    if len(parts) < 4:
+        return toks
+    pkg = parts[1]
+    toks.add(pkg)
+    toks.update({"agent-flow": {"flow"}, "agent-runner": {"runner"},
+                 "agent-gateway": {"gateway"}}.get(pkg, set()))
+    joined = "/".join(parts[2:])
+    for seg in parts[2:]:
+        toks.add(seg[:-3] if seg.endswith(".rs") else seg)
+    if pkg == "agent-runner":
+        if any(x in joined for x in ("budget/", "approve/", "action/", "stop/", "artifact/store.rs")):
+            toks.add("ledger")
+        if any(x in joined for x in ("agent/", "message/", "tools/agent.rs", "tools/org.rs", "tools/message.rs")):
+            toks.add("team")
+        if "route/" in joined:
+            toks.add("route")
+        if any(x in joined for x in ("trigger/", "wait/", "flow_file/")):
+            toks.add("auto")
+        if "verify/" in joined:
+            toks.add("verify")
+        if any(x in joined for x in ("memory/", "project/")):
+            toks.add("memory")
+        if any(x in joined for x in ("find/", "tools/lookup.rs")):
+            toks.add("find")
+        if any(x in joined for x in ("connect/", "channel/")):
+            toks.add("connect")
+        if any(x in joined for x in ("ops/", "trace/")) or joined == "rights.rs":
+            toks.add("gateway")
+    if pkg == "agent-std":
+        if joined.startswith("src/provider/"):
+            toks.add("provider")
+        if joined.startswith("src/env/"):
+            toks.add("env")
+        if joined.startswith("src/tools/"):
+            toks.add("tools")
+        if joined.startswith("src/store/"):
+            toks.add("store")
+        if joined.startswith("src/ext/"):
+            toks.add("ext")
+        if joined.startswith("src/config/") or joined.startswith("src/setup/"):
+            toks |= {"config", "base"}
+        if joined.startswith("src/compact/"):
+            toks.add("route")
+        if joined.startswith("src/save/"):
+            toks.add("act")
+    if pkg == "agent-client" and "node.rs" in joined:
+        toks.add("connect")
+    if any(seg.startswith("os_box") for seg in parts[2:]):
+        toks.add("box")
+    return toks
+
+
+def _card_rule_keys(card, cid):
+    area = card.get("_area")
+    keys = set(AREA_RULES[area]) if area in AREA_RULES else set()
+    for k in ("owns", "edits", "tests", "creates", "fixtures"):
+        for p in card.get(k) or []:
+            if isinstance(p, str):
+                keys |= _path_rule_tokens(p)
+    return keys
+
+
+def _card_rules_block(P, card, cid):
+    rules = _coding_rules(P.root)
+    if not rules:
+        return []
+    keys = _card_rule_keys(card, cid)
+    out = ["## 写代码的规矩", "", *rules["generic"]]
+    matched = [(label, text) for label, text, toks in rules["modules"] if keys & set(toks)]
+    if matched:
+        out += ["", "### 这个模块的规矩", ""]
+        out += [f"- {label}：{text}" for label, text in matched]
+    paths = [p for k in ("owns", "edits", "tests", "creates", "fixtures")
+             for p in (card.get(k) or []) if isinstance(p, str)]
+    want = []
+    if any("/tests/" in p or p.startswith("tests/") for p in paths):
+        want.append(("tests", "产品测试"))
+    if any(p.startswith("evals/") for p in paths):
+        want.append(("evals", "评测"))
+    if any(p.startswith("tools/") or p.startswith("evals/") for p in paths):
+        want.append(("tools", "检查脚本"))
+    for tag, title in want:
+        if tag in rules["extras"]:
+            out += ["", f"### {title}", "", *rules["extras"][tag]]
+    return out
+
+
 def render_p15_card(P, i):
     c = P.p15_all[i]
+    rules = _card_rules_block(P, c, i)
     out = [f"# {i}：{c.get('title', '')}", "", f"## stage\n{c.get('stage', '')}", "", f"## kind\n{c.get('kind', '')}", "", f"## what\n{c.get('what', '')}", "",
            f"## red_cmd\n{c.get('red_cmd', '')}", "", f"## green_cmd\n{c.get('green_cmd', '')}", "", f"## max_lines\n{c.get('max_lines', {'S': 200, 'M': 400, 'L': 600}.get(c.get('size')))}", ""]
+    if rules:
+        out[1:1] = rules + [""]
     for k in ("contract", "how", "speed"):
         if k in c:
             if k == "how":
@@ -2116,7 +2261,9 @@ class Plan:
                     raise ValueError("可改范围或施工单为空")
             except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
                 return f"{i} 暂停派发，权威卡读取失败 {exc}\n", [str(exc)]
-            out = [f"# {i}：{task['title']}", "", "## 批 0 可改范围", *bullets(sorted(set(existing))),
+            rules = _card_rules_block(self, task, i)
+            out = [f"# {i}：{task['title']}", "", *rules, *([""] if rules else []),
+                   "## 批 0 可改范围", *bullets(sorted(set(existing))),
                    "按《06》先纯测试逐例分类，独立复核写 check/ 分支后推实现。卡住标 blocked。"]
             if i == "P1-X44":
                 out.append("另准 how.rename_pairs 中逐对纯改名，内容、模式不变，必须独立提交。")
@@ -2124,7 +2271,9 @@ class Plan:
                     "", "## 批 0 权威卡", json.dumps(task, ensure_ascii=False, indent=2)]
             return "\n".join(out) + "\n", []
 
-        out = [f"# {i}：{t['title']}", "", *([f"交付：{'、'.join(t['reqs'])}", ""] if t.get("reqs") else []),
+        rules = _card_rules_block(self, t, i)
+        out = [f"# {i}：{t['title']}", "", *rules, *([""] if rules else []),
+               *([f"交付：{'、'.join(t['reqs'])}", ""] if t.get("reqs") else []),
                "## 你只许改这些文件", *bullets(t["owns"]), "",
                "## 你只许新建这些测试文件", *bullets(t["tests"]), "",
                *(["## 这个 PR 新建的文件（creates）", *bullets(t.get("creates", [])), ""] if is_g(i) else []),
