@@ -2,6 +2,8 @@
 
 > 1.5 起的流程唯一正文是 `docs/proposals/p15/06-workflow.md`（短版《06》）；以《06》为准。本手册保留一期教训和已核实记录，不复制会漂移的规则。新卡识别 `P15-` 和 `P1-` 全号；阶段验收只保留 `docs/prompts/accept.md`。
 
+> Cubic 12-29 停用；下文凡写 Cubic、`cubic-review` 的，审查一律照 1.1.2，机器人换成 CodeRabbit、Codex，检查名换成 `bot-review`；`lane.sh` 是一期老工具，不跟着改。
+
 结论先说：
 - 一张卡 = 一条跑道跑一次 `tools/lane.sh <卡 id>`，十步，从建工作树到合并、清理。
 - 成败只看命令的退出码和 `git diff --name-only`，不看模型自己怎么说。
@@ -34,18 +36,39 @@
 | 1 | 仓库放哪 | GitHub。私有的 Free 套餐没有分支保护，不支持（上表） | owner 建仓库（`docs/02-architecture.md` 文末给 owner 的问题 1） |
 | 2 | 合并方式 | 只留 squash；squash 提交的标题用 PR 标题；合并后自动删分支 | `gh api -X PATCH 'repos/{owner}/{repo}' -F allow_squash_merge=true -F allow_merge_commit=false -F allow_rebase_merge=false -F delete_branch_on_merge=true -f squash_merge_commit_title=PR_TITLE -f squash_merge_commit_message=COMMIT_MESSAGES` |
 | 3 | `main` 的分支保护（规则集或分支保护规则都行） | 必须走 PR；禁止直接推送、强推、删除 | 仓库 Settings → Rules（或 Branches） |
-| 4 | 必过的检查 | `docs/04-spec/16-ci-and-gates.md#ci` 表里“每个 PR 都跑”的全部 job 名（一共 13 个，清单在那一节开头），逐字抄。每晚跑的不算。Cubic 自己的检查项 `cubic · AI code reviewer` 不设必过；`cubic-review` 必过（作业名保留），它要求这一版有真正的 `cubic-dev-ai[bot]` 审查（`commit_id == head`）、每条行内发现都有线内回复（修或不修的理由） | 仓库 Settings → Rules（或 Branches）里的 Require status checks to pass |
+| 4 | 必过的检查 | `docs/04-spec/16-ci-and-gates.md#ci` 表里“每个 PR 都跑”的全部 job 名（一共 13 个，清单在那一节开头），逐字抄。每晚跑的不算。Cubic 自己的检查项 `cubic · AI code reviewer` 不设必过；`cubic-review`（显示名 `bot-review`）必过，它要求 CodeRabbit 和 Codex 都审过这一版（Cursor Bugbot 可有可无，见 1.1.1）、所有机器人在代码旁边的根评论都有非机器人线内回复（修或不修的理由） | 仓库 Settings → Rules（或 Branches）里的 Require status checks to pass |
 | 5 | “合并前分支必须是最新的” | 不勾。勾上它每合一个别的 PR 都得重跑一遍 CI，又回到一个一个合；靠合并之后 main 上的那遍 CI 兜底（第 9 项、第 5 节） | 仓库 Settings → Rules（或 Branches） |
 | 6 | 人工批准 | 要求的批准数 = 0；勾“需要 Code Owners 批准”（只对改了第 8 项路径的 PR 生效） | 仓库 Settings → Rules（或 Branches）里的 Require a pull request before merging |
 | 7 | merge queue | 不开（乐观合并用不上；个人名下的仓库也没有这一项） | — |
 | 8 | `CODEOWNERS`（`.github/CODEOWNERS`，P0-G05 建） | 只管测试数据：`/crates/*/tests/data/` 归 owner 的 GitHub 账号。别的冻结文件靠冻结清单和 CI 的 `check_paths.py` 拦，不加进来，免得每个主干 PR 都要等 owner 批 | 文件里一行：`/crates/*/tests/data/ <owner 的 GitHub 用户名前面加 @>` |
 | 9 | CI 的触发 | `.github/workflows/ci.yml` 的 `on:` 里有 `pull_request:` 和 `push:`（只 `main`）。`push:` 是乐观合并的兜底，不能删（`lane.sh` 第 1、7、9 步靠它看 main 是不是红的） | 归 `16-ci-and-gates.md`；查：`grep -n -e 'pull_request:' -e 'push:' .github/workflows/ci.yml` |
 | 10 | 标签 | 建 `blocked` | `gh label create blocked --color B60205 --description "跑道停下了，等强模型或 owner 处理"` |
-| 11 | Cubic 审查 | 安装 https://github.com/apps/cubic-dev-ai 到本仓库；私有仓库 Starter 免费约 20 PR reviews/月/org（超出会停，先问 Harry）；`cubic.yaml`（默认分支根）关闭自动审查（`reviews.enabled: false`）、增量审查、draft 审查、自动 approve、ultrareview、PR 描述；`custom_instructions` 放 `.cursor/BUGBOT.md` 的规则（Cubic 读 AGENTS.md，不读 `.cursor/BUGBOT.md`）；PR 的 12 项非 review checks 全绿后人工评论一次 `@cubic-dev-ai review this PR`，只重跑 `cubic-review` job | Cubic 控制台/App + `cubic.yaml` |
+| 11 | 审查机器人 | 安装 CodeRabbit GitHub App（https://github.com/apps/coderabbitai）和 Codex connector（https://github.com/apps/chatgpt-codex-connector）到本仓库；CodeRabbit 推上去自动审，12 项非 review checks 全绿、CodeRabbit 审完这一版且它的意见都处理完，再用 `oa.py ask` 叫 Codex 做最后一审（见 1.1.2）；不勾自动修 | GitHub Apps/控制台 |
 | 12 | 机器账号 | 一个专用的 GitHub 用户（不是 owner 本人），对本仓库有 write 权限。细粒度令牌只给本仓库：Contents 读写、Pull requests 读写、Issues 读写（加标签用）、Actions 读写（main 红了让失败的作业重跑一次，第 5 节）、Workflows 读写（推 `.github/workflows/` 下的文件，1.3）、Checks 只读 | owner 在 GitHub 上建 |
 | 13 | Actions 的密钥 | PR 的 CI 不需要任何密钥（用假模型服务器）。需要密钥的只有调真模型的手动/夜间作业。**原仓库不存任何 API key**；谁要跑就用谁的 key：本地直接设环境变量（`DEEPSEEK_API_KEY=<自己的 key> ANTHROPIC_API_KEY=<自己的 key> cargo test -p agent-std --features testkit --test provider_live -- --ignored --nocapture`；成绩表用 `cargo build --locked -p agent-cli && DEEPSEEK_API_KEY=<自己的 key> EVAL_LIVE=1 OPENAGENT="$PWD/target/debug/openagent" sh evals/run.sh basic`）；要在 GitHub Actions 跑就 fork，在自己的 fork 的 Actions secrets 里放自己的 key：repo secret `DEEPSEEK_API_KEY`（nightly 的 `a1-live`/`evals`），并在自己的 fork 建 `g1-manual` environment，放 `G1_ANTHROPIC_API_KEY`、`G1_DEEPSEEK_API_KEY`（建议给该 environment 设 Required reviewers）给 `manual.yml` 的 `provider-live` 用；`NIGHTLY_LIVE` 只在自己的 fork 设成 `true`，原仓库不设（两个 nightly 真模型作业默认不跑）。`manual.yml` 只能手动触发（输入 `job` 选 `provider-live`、`rails-g1`、`evals-scenarios` 或 `both`）；`provider-live` 和 `evals-scenarios` 花的是跑的人自己的模型额度 | 仓库 Settings → Secrets and variables → Actions（以及 Environments → `g1-manual`） |
 
 真模型成绩表怎么跑（用已经发布的二进制，不用在本机编译；原仓库不存 key，用自己的 `DEEPSEEK_API_KEY`）：先 `gh release download v0.1.0 -R 123oqwe/misc-rs -p 'openagent-<目标>.tar.gz' -p SHA256SUMS -D <目录>`，再 `sh install/install.sh --from <目录>` 装好 v0.1.0（仓库里的 `install.sh` 下载地址是占位符，直接从源码跑不会下载；装完按脚本提示把 `~/.local/bin` 加进 `PATH`，或设 `OPENAGENT=<装好的 openagent 路径>`），设 `DEEPSEEK_API_KEY` 并置 `EVAL_LIVE=1`，先 `EVAL_AGENT=openagent sh evals/run.sh basic`，再 `EVAL_AGENT=pi sh evals/run.sh basic`（pi 用夜间作业里固定的版本 1.9.0），或者一次 `EVAL_AGENT="openagent pi" sh evals/run.sh basic`；结果行在 `evals-results.jsonl`（可用 `EVAL_OUT` 换文件名），`python3 -I evals/report.py evals-results.jsonl` 出表。`EVAL_OUT` 是追加写，每次跑之前换一个新文件名或先删掉旧文件：同一 task、agent、run 出现两行时 `report.py` 会退出 2 并写 `has 2 rows: rerun it`。也可以在 Actions 里跑：`gh workflow run manual.yml --repo <自己的 fork> --ref <分支或 tag> -f job=evals-scenarios`（原仓库不存 key，要在自己 fork 的 `g1-manual` environment 里放 `G1_DEEPSEEK_API_KEY`），一次只跑一遍（`EVAL_RUNS=1`，`EVAL_AGENT="openagent pi"`），成绩表写进该次运行的 Summary，`evals-scenarios` 这个 artifact 里有结果 JSONL，以及 openagent 没过的题留下的工作目录和全局目录（`EVAL_KEEP`；pi 的不留，它的命令能看到密钥）；上传前会扫描有没有密钥原文，有就不上传并失败。`scenarios` 里 `multi-turn-constraint` 那题跳过 pi，所以一次应当有 23 行结果（12 题里 pi 少 1 行）。只对可信的分支或 tag 触发这个作业：那个 ref 里的代码会在能拿到 `G1_DEEPSEEK_API_KEY` 的 runner 上跑。
+
+### 1.1.1 加一家审查机器人 {#add-review-bot}
+
+必过检查 `bot-review` 的脚本里有一张 `BOTS` 表（显示名、登录名、应用名、判法）。加一家：
+
+1. 在 `bot-review` 的 `BOTS` 表里加一行（写 `required`；只有 CodeRabbit、Codex 为真，Cursor Bugbot 和以后加的是可有可无），并在脚本里写它这一版怎么算审过；已登记的三家各按自己的标记，全部对上头的完整 sha。
+2. 在 `tools/tests/test_review_bots.py` 配三份真样本：没意见、有意见、额度用完或没跑成；三份都判对才许加。样本只留用得到的字段，不抄别人仓库的名字和内容。
+
+### 1.1.2 什么时候叫审查机器人、怎么叫 {#call-review-bots}
+
+Cubic 不用了。**两家按顺序审：CodeRabbit 先，Codex 做最后一审。** Codex 已装好；合并命令会查它审没审完最后那一版。`cubic.yaml` 先留着不删，等 Cubic App 卸掉再说。
+
+1. 推上去：检查和 CodeRabbit 同时开始。CodeRabbit 一两分钟还没开始（`paused`、`skipped`、`rate limited`），就留言 `@coderabbitai review`；同一版一直 `Review cancelled`，重叫没用，停下，写进给 Claude 的交接；`@coderabbitai ignore` 作废，PR 正文里有就删掉。
+2. 等检查和 CodeRabbit 都出来，每条意见真跑一遍判真假，真的一起改完，只推一次；推了就回到第 1 步。
+3. 等 12 项非 review checks 全绿、CodeRabbit 审完这一版且它的意见都处理完，才跑 `oa.py ask <PR 号>` 叫 Codex 做最后一审（`bot-review` 这时还红是等 Codex；`oa.py ask` 不会因为 `bot-review` 红就拒绝）。顺序不到命令不会叫它；别自己手动留言 `@codex review`。
+4. Codex 审完先逐条真跑判真假：有真的就改、推、回到第 1 步两家按顺序重审；都不是真的就逐条回清楚，回清楚以后再重跑 `bot-review` 作业（它只在推的时候跑，不随评论重跑），绿了进第 5 步；没有意见就直接重跑。
+5. 一条真的都没有了，再决定这个 PR 怎么办：合（`oa.py merge`）；不该要了就关掉并写清为什么；走不下去就另开分支，在老 PR 里写上新的在哪。
+6. 意见在两个地方都要看：代码旁边的行内评论；只写在审查正文里的（“Outside diff”，带 `cr-comment:v1:<24 位编号>`）。真的不分大小都改，每条配一个“没改时红、改完绿”的用例，在那条下面回提交号；假的回 `不改：不是问题，<跑了什么、看到什么>`。只在正文里的在 PR 里留言回，整个标记都要写，后面跟处理结果。不许只读代码就判；两家提同一件事两条都要回。
+7. 合的时候命令会查：检查全绿；最后那一版 CodeRabbit 和 Codex 都审完；每条都回了。老的 PR 没用上新检查的，关掉再打开一次（只做一次，别人做过的别再做）。
+8. 哪家说额度用完了：停下，写进给 Claude 的交接，别绕过去。
+9. 不用它们的自动修：不勾“Ask CodeRabbit to fix”，不留 `@codex fix`。
 
 ### 1.2 第一次的先后 {#bootstrap}
 
