@@ -25,34 +25,41 @@ def selftest_command(argv):
 if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "--selftest":
     sys.exit(selftest_command(sys.argv[2:]))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from gate_ci import (J_DUE_COUNTS, PROGRESSIVE_ROWS, STAGES_ORDER, STAGE_FILES, STAGE_RANK,
+from gate_ci import (J_DUE_COUNTS, JOBS_PARITY, PROGRESSIVE_ROWS, STAGES_ORDER, STAGE_FILES, STAGE_RANK,
     _audit_mod, _parity_inspect, _parse_tag, _run_contains, _strip_yaml_comments, assign_slots, check_jobs_run, ci_jobs,
     compare_exports, compare_hosted, feature_tree, main_proof_errors, nextest_fail_fast_errors, provenance_errors,
     requeue_after_removal, route_table, run_nextest, secrets_reachable, testkit_errors, unchanged_errors,
-    watch_offline
+    watch_offline, PACKAGES, BIG, SMALL, SKIP_PARITY, _AUDIT_MOD, _toml, _job_blocks, normalize_ci,
+    _eval_runner, _display_name, _nightly_jobs, _steps, _job_parts, _github_expressions, _if_value,
+    _live_guard, _main_guarded, _has_secret_usage, _secret_names, _parse_yaml_list, _job_matrix_oses,
+    UX_BY_STAGE, RESULT_LABELS, EXCLUDED_PREFIXES, EXCLUDED_FILES, B_ONLY_SCENES, REAL_EVIDENCE_FILES
 )
 from gate_plan import (JUDGE_V1_SAMPLE, _commit_of, _disclosed_suites, _due, _due_scenes, _gh_api_result, _is_pass,
     _issue_lookup, _load_result, _meta_json_text, _meta_load, _parse_review, _read_acceptance, _repo_name,
     _review_file_errors, _scene_due_cases, _sections_ok, _stage_index, _validate_jobs_rows, report_step_errors,
-    set_repo_override
+    set_repo_override, _items_of, _gh, _gh_bytes, _REPO_OVERRIDE, _gh_api, _load_artifacts_mapping,
+    _artifact_id, _step_for_name, _task_cards, _stage_review_cards, _section_value, _field_valid,
+    _normalize_model, _model_recorded, _session_record_for, _judge_due, _validate_judge, _parse_slowdown,
+    _meta_common, _meta_raw_text, _prog_matches, _fn_matches, _raw_text_status, _not_run_disclosure
 )
-from gate_release import (DRILL_FILES, _branch_contains, _ensure_commit, _gate_candidate, _real_clock_ok,
-    gate_passed_errors
+from gate_release import (DRILL_FILES, _branch_contains, _ensure_commit, _gate_candidate,
+    _git, _git_text, packaged_paths, tree_digest, digest_lines, _has_commit, _expected_gate_app, _accepted_status
 )
 from gate_steps2 import (_mutant_verdict_errors, _step9_ca_row, _step9_finish, _step9_j14_row, _step9_j16_row,
     _step9_judge, _step9_reg_rows, _step9_reg_suites, _step9_regular_row, _verdicts_doc, _verdicts_map,
-    fin_run_pass
+    fin_run_pass, _raw_row_passed, _parse_finish_runs, _mutant_critical
 )
 from gate_steps1 import (_entries_state, _ev_step1, _ev_step2, _ev_step3, _ev_step4, _ev_step5, _parse_test_log,
     _parse_test_log_entries, _progressive_raw_states, _step6_collect, _step7_baseline_toml, _step7_collect_runs,
-    _step7_ux
+    _step7_ux, _ca_marker_states, _no_mutants_messages, _verdicts_entries
 )
 from gate_result import (_stage_artifacts_map, _stage_evidence_verify, _stage_finish_check, _stage_judge_check,
-    _stage_merge_raw, _stage_nightly_check, _stage_real_models, _stage_report_tail, _stage_validate_steps
+    _stage_merge_raw, _stage_real_models, _stage_report_tail, _stage_validate_steps
 )
 from gate_cli import (_build_parser, _cheap_steps_report, _dispatch_other, _expand_tokens, _last_nightly_file,
     _parse_duration_seconds, _print_errors, _record_last_segment, _record_not_run, _record_note_value,
-    _record_notes, _utc_now
+    _record_notes, _utc_now, outer_eval_lines, due_python_command, session_record_command,
+    _run_recorded, _last_nightly_segment
 )
 
 GATE_STAGE_BY_VERSION = { (0, 2): "1", (0, 3): "2B", (0, 4): "3", (0, 5): "4", (1, 0): "A", }
@@ -204,7 +211,8 @@ def _validate_jobs(jobs_doc, stage, candidate, root=None):
     if len(raw_jobs) == 0:
         errors.append("jobs: 0 rows")
         return errors, due_lines, pending_lines, expected_pkg, expected_crit
-    errors, _due, _pending, expected_pkg, expected_crit, jobs, packages, criteria, seen = _validate_jobs_rows(raw_jobs, candidate, expected_pkg, expected_crit, stage, root)
+    row_errors, _due, _pending, expected_pkg, expected_crit, jobs, packages, criteria, seen = _validate_jobs_rows(raw_jobs, candidate, expected_pkg, expected_crit, stage, root)
+    errors.extend(row_errors)
     due_lines.extend(_due); pending_lines.extend(_pending)
     if len(packages) > 1:
         errors.append("same commit with another package")
@@ -353,6 +361,95 @@ def release_errors(root, tag, commit, repo=None):
     errors.extend(rel_errors)
     _real_clock_ok(root, commit, cand, version, patch, major, minor, errors)
     return errors
+
+def _real_clock_ok(root, commit, gate_cand, version, patch, major, minor, errors):
+    require_clock = False
+    if (major, minor) == (0, 4):
+        releases, rerr = _gh_api_result(root, "releases?per_page=100")
+        tags = []
+        if isinstance(releases, list):
+            for rel in releases:
+                if isinstance(rel, dict) and rel.get("tag_name"):
+                    tags.append(str(rel.get("tag_name")))
+        if version == "0.4.0":
+            require_clock = True
+        else:
+            lower = []
+            for t in tags:
+                mm = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", t)
+                if mm and (int(mm.group(1)), int(mm.group(2))) == (0, 4):
+                    lower.append(int(mm.group(3)))
+            if not lower or all(x >= patch for x in lower):
+                require_clock = True
+    if not require_clock:
+        return
+    status_commit = gate_cand if version == "0.4.0" else commit
+    statuses, serr = _gh_api_result(root, f"commits/{status_commit}/statuses?per_page=100")
+    if serr:
+        errors.append("no two real days on this build yet")
+        return
+    expected_app = _expected_gate_app(root)
+    latest = None
+    if isinstance(statuses, list):
+        items = [x for x in statuses if isinstance(x, dict) and x.get("context") == "gate/real-clock"]
+        if any(x.get("created_at") for x in items):
+            items.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
+        if items:
+            latest = items[0]
+    if latest is None or not _accepted_status(latest, expected_app):
+        errors.append("no two real days on this build yet")
+
+def gate_passed_errors(root, stage, commit, repo=None):
+    root = pathlib.Path(root)
+    repo = repo or _repo_name(root)
+    errors = []
+    gate_doc = root / "docs" / "gates" / f"{stage}.md"
+    if not gate_doc.is_file():
+        errors.append(f"no docs/gates/{stage}.md")
+        return errors
+    text = gate_doc.read_text(encoding="utf-8", errors="replace")
+    cand, _ = _gate_candidate(root, stage)
+    if not cand:
+        errors.append(f"no candidate in docs/gates/{stage}.md")
+        return errors
+    result_m = re.search(r"(?m)^\s*Result\s*:\s*(\S+)\s*$", text)
+    result_val = result_m.group(1).strip().lower() if result_m else ""
+    if result_val != "pass":
+        errors.append(f"docs/gates/{stage}.md: result is {result_val or 'missing'}")
+        return errors
+    batch_m = re.search(r"(?m)^\s*Batch\s*:\s*(\S+)\s*$", text)
+    if batch_m and batch_m.group(1).strip() != stage:
+        errors.append(f"docs/gates/{stage}.md: batch is {batch_m.group(1).strip()}")
+        return errors
+    for e in report_step_errors(text, f"docs/gates/{stage}.md"):
+        errors.append(e)
+    ok_fetch, fetch_reason = _ensure_commit(root, repo, cand)
+    if not ok_fetch:
+        errors.append(f"cannot fetch candidate {cand}: {fetch_reason}")
+    before = tree_digest(root, cand) if ok_fetch else None
+    after = tree_digest(root, commit)
+    if before is None or after is None:
+        errors.append(f"cannot compare {cand} with {commit}")
+    else:
+        changed = sorted(set(before) ^ set(after) | {p for p in set(before) & set(after) if before[p] != after[p]})
+        for path in changed:
+            errors.append(f"changed after the gate: {path}")
+    return errors
+
+def _stage_nightly_check(root, repo, candidate, add):
+    if repo:
+        data, nerr = _gh_api_result(root, "actions/workflows/nightly.yml/runs?per_page=100")
+        if nerr: add(1, f"nightly: query failed: {nerr}")
+        elif not isinstance(data, dict) or not isinstance(data.get("workflow_runs"), list) or not data.get("workflow_runs"):
+            add(1, "nightly: no result")
+        else:
+            runs = [r for r in data["workflow_runs"] if isinstance(r, dict)]
+            completed = [r for r in runs if str(r.get("status") or "completed").strip().lower() == "completed" and str(r.get("conclusion") or "").strip()]
+            candidate_runs = [r for r in runs if candidate and str(r.get("head_sha") or "") == candidate]
+            cand_completed = sorted([r for r in candidate_runs if r in completed], key=lambda r: str(r.get("updated_at") or r.get("created_at") or ""), reverse=True)
+            if not candidate_runs or not cand_completed: add(1, f"nightly has not run on {candidate[:7] or candidate}")
+            elif str(cand_completed[0].get("conclusion") or "").strip().lower() != "success":
+                add(1, f"nightly is red since {str(cand_completed[0].get('head_sha') or candidate)[:7]}")
 
 def _stage_jobs_check(stage_dir, stage, candidate, root, raw_docs, loaded, judge_doc, add):
     jobs_doc = None
@@ -812,109 +909,6 @@ def artifact_id_command(args):
             mapping[str(path.relative_to(stage_dir)).replace("\\", "/")] = aid
     (stage_dir / "artifacts.json").write_text( json.dumps(mapping, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return 0
-
-def _run_recorded(argv, stage_dir, base_name, step, commit, run_id, timeout_seconds,
-                  notes, token_map, split=False):
-    raw_name = base_name + ".raw.log"
-    meta_name = base_name + ".meta.json"
-    expanded = _expand_tokens(argv, token_map)
-    start = _utc_now()
-    timed_out = False
-    out = b""
-    combined = b""
-    rc = 127
-    try:
-        if split:
-            proc = subprocess.Popen(expanded, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, start_new_session=True)
-            out_chunks, err_chunks, merged = [], [], []
-            lock = threading.Lock()
-            def pump(stream, dest):
-                while True:
-                    chunk = os.read(stream.fileno(), 4096)
-                    if not chunk:
-                        break
-                    with lock:
-                        dest.append(chunk)
-                        merged.append(chunk)
-            threads = [threading.Thread(target=pump, args=(proc.stdout, out_chunks), daemon=True),
-                       threading.Thread(target=pump, args=(proc.stderr, err_chunks), daemon=True)]
-        else:
-            proc = subprocess.Popen(expanded, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
-            out_chunks = []
-            def pump(stream, dest):
-                while True:
-                    chunk = stream.read(4096)
-                    if not chunk:
-                        break
-                    dest.append(chunk)
-            threads = [threading.Thread(target=pump, args=(proc.stdout, out_chunks), daemon=True)]
-        for t in threads:
-            t.start()
-        try:
-            rc = proc.wait(timeout=timeout_seconds)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            try:
-                os.killpg(proc.pid, 15)
-            except Exception:
-                pass
-            try:
-                proc.wait(timeout=5)
-            except Exception:
-                try:
-                    os.killpg(proc.pid, 9)
-                except Exception:
-                    pass
-                proc.wait()
-            rc = 124
-        for t in threads:
-            t.join(timeout=2)
-        out = b"".join(out_chunks)
-        combined = b"".join(merged) if split else out
-    except OSError as exc:
-        combined = str(exc).encode("utf-8", "replace")
-        rc = 127
-    end = _utc_now()
-    stage_dir.mkdir(parents=True, exist_ok=True)
-    stdout_name = base_name + ".stdout.log"
-    (stage_dir / raw_name).write_bytes(combined)
-    doc = { "commit": commit, "run": run_id, "step": step, "start": start, "end": end, "exit_code": rc, "command": " ".join(expanded), "raw": raw_name, "log": raw_name, }
-    if split:
-        (stage_dir / stdout_name).write_bytes(out)
-        doc["stdout"] = stdout_name
-    if timed_out:
-        doc["timed_out"] = True
-    for key, val in notes:
-        key = str(key).replace("{" + "i" + "}", str(token_map.get("i", "")))
-        key = key.replace("{" + "shard" + "}", str(token_map.get("shard", "")))
-        value = str(val).replace("{" + "i" + "}", str(token_map.get("i", "")))
-        value = value.replace("{" + "shard" + "}", str(token_map.get("shard", "")))
-        value = value.replace("{" + "dir" + "}", str(token_map.get("dir", "")))
-        doc[key] = _record_note_value(value)
-    (stage_dir / meta_name).write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    return doc
-
-def _last_nightly_segment(root, target):
-    root = pathlib.Path(root)
-    found, end = _last_nightly_file(root)
-    if found:
-        return (end, "") if end else (None, "no earlier segment")
-    rev = subprocess.run(["git", "rev-list", "--topo-order", "--max-count=50", target], cwd=str(root), capture_output=True, text=True)
-    if rev.returncode != 0 or not rev.stdout.strip():
-        return None, "no earlier segment"
-    for sha in rev.stdout.splitlines():
-        sha = sha.strip()
-        if not sha:
-            continue
-        data, err = _gh_api_result(root, f"commits/{sha}/statuses?per_page=100")
-        if err:
-            return None, "no earlier segment"
-        if not isinstance(data, list):
-            continue
-        for item in data:
-            if (isinstance(item, dict) and item.get("context") == "mutants/rolled" and str(item.get("state") or "").strip().lower() == "success"):
-                return sha, ""
-    return None, "no earlier segment"
 
 def _dispatch_command(a):
     if a.cmd == "record":

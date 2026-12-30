@@ -477,22 +477,6 @@ def _stage_evidence_verify(root, stage_dir, stage, repo, candidate, loaded, arti
             real_verified.add(rel)
     return real_verified
 
-def _stage_nightly_check(root, repo, candidate, add):
-    if repo:
-        data, nerr = _gh_api_result(root, "actions/workflows/nightly.yml/runs?per_page=100")
-        if nerr: add(1, f"nightly: query failed: {nerr}")
-        elif not isinstance(data, dict) or not isinstance(data.get("workflow_runs"), list) or not data.get("workflow_runs"):
-            add(1, "nightly: no result")
-        else:
-            runs = [r for r in data["workflow_runs"] if isinstance(r, dict)]
-            completed = [r for r in runs if str(r.get("status") or "completed").strip().lower() == "completed" and str(r.get("conclusion") or "").strip()]
-            candidate_runs = [r for r in runs if candidate and str(r.get("head_sha") or "") == candidate]
-            cand_completed = sorted([r for r in candidate_runs if r in completed], key=lambda r: str(r.get("updated_at") or r.get("created_at") or ""), reverse=True)
-            if not candidate_runs or not cand_completed: add(1, f"nightly has not run on {candidate[:7] or candidate}")
-            elif str(cand_completed[0].get("conclusion") or "").strip().lower() != "success":
-                add(1, f"nightly is red since {str(cand_completed[0].get('head_sha') or candidate)[:7]}")
-
-
 def _real_commit(value, candidate, commits, add):
     if not value:
         add(9, "real models: missing commit")
