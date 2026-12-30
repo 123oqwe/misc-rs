@@ -827,6 +827,34 @@
   {
    "glob": "tools/trial/sessions.sh",
    "by": "P0-G05"
+  },
+  {
+   "glob": "tools/gate_ci.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/gate_plan.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/gate_steps1.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/gate_steps2.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/gate_result.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/gate_cli.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/gate_release.py",
+   "by": "P0-G05"
   }
  ]
 }
