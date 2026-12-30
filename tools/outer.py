@@ -302,7 +302,7 @@ def eval_lines(root, merged=None):
                 continue
         out.append(f"judged at the batch gate: {e.get('name')} (real model)")
     return out
-def load_results(path, root):
+def load_results(path, root, validate_meta=True):
     p = pathlib.Path(path)
     if not p.is_absolute():
         p = root / p
@@ -322,12 +322,12 @@ def load_results(path, root):
                     if miss:
                         return None, f"results file {cp.name} has no {miss}"
                     h, t = git_head(root), git_tree(root)
-                    if h and rawd.get("commit") != h:
+                    if validate_meta and h and rawd.get("commit") != h:
                         return None, f"results file {cp.name} is for another commit"
-                    if t and rawd.get("tree") != t:
+                    if validate_meta and t and rawd.get("tree") != t:
                         return None, f"results file {cp.name} is from a different tree"
                     systems.add(str(rawd.get("system")))
-            d, err = load_results(cp, root)
+            d, err = load_results(cp, root, validate_meta)
             if err:
                 return None, err
             if d:
@@ -1864,7 +1864,7 @@ def cmd_proof(a, root):
         first_dir = pathlib.Path(a.first)
         if not first_dir.is_absolute():
             first_dir = root / first_dir
-        fdata, _ = load_results(first_dir, root)
+        fdata, _ = load_results(first_dir, root, validate_meta=False)
         first_tests = (fdata or {}).get("tests") or []
         head = git_head(root) or ""
         if not first_tests:
