@@ -366,23 +366,23 @@ class SpecIncludeUnclosedLeft2Checks(unittest.TestCase):
         import subprocess
         with tempfile.TemporaryDirectory() as tmp:
             root = self._repo(tmp)
-            bad = "<!-- include: note.md -->\n```\nold\n"
-            good = "<!-- include: note2.md -->\n```\nold2\n```\n"
-            (root / "docs" / "04-spec" / "doc.md").write_text(bad, encoding="utf-8")
-            (root / "docs" / "04-spec" / "other.md").write_text(good, encoding="utf-8")
+            good = "<!-- include: note.md -->\n```\nold\n```\n"
+            bad = "<!-- include: note2.md -->\n```\nold2\n"
+            (root / "docs" / "04-spec" / "a.md").write_text(good, encoding="utf-8")
+            (root / "docs" / "04-spec" / "b.md").write_text(bad, encoding="utf-8")
             r = subprocess.run([sys.executable, "-I", str(root / "tools" / "spec_include.py")],
                                cwd=root, capture_output=True, text=True)
             self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
             out = r.stdout + r.stderr
-            self.assertIn("doc.md:1", out)
+            self.assertIn("b.md:1", out)
             self.assertIn("找不到收尾围栏", out)
             self.assertNotIn("updated", out)
-            self.assertEqual((root / "docs" / "04-spec" / "doc.md").read_text(encoding="utf-8"), bad)
-            self.assertEqual((root / "docs" / "04-spec" / "other.md").read_text(encoding="utf-8"), good)
+            self.assertEqual((root / "docs" / "04-spec" / "a.md").read_text(encoding="utf-8"), good)
+            self.assertEqual((root / "docs" / "04-spec" / "b.md").read_text(encoding="utf-8"), bad)
             c = subprocess.run([sys.executable, "-I", str(root / "tools" / "spec_include.py"), "--check"],
                                cwd=root, capture_output=True, text=True)
             self.assertNotEqual(c.returncode, 0, c.stdout + c.stderr)
-            self.assertIn("doc.md", c.stdout + c.stderr)
+            self.assertIn("找不到收尾围栏", c.stdout + c.stderr)
 
 
 if __name__ == "__main__":

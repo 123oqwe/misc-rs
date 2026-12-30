@@ -709,7 +709,7 @@ def _fn_body_open(text, start):
     for i, ch in enumerate(text[start:], start):
         if skip: skip = False; continue
         if brace: brace += (ch == "{") - (ch == "}"); continue
-        if text[i:i + 2] in ("->", "=>", "<<") or (text[i:i + 2] == ">>" and not angle):
+        if text[i:i + 2] in ("->", "=>") or text[i - 1:i + 3] in (" << ", " >> "):
             skip = True; continue
         if ch in "([<": paren += ch == "("; bracket += ch == "["; angle += ch == "<"
         elif ch in ")]>":

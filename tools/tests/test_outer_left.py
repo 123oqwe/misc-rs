@@ -234,6 +234,9 @@ class Tail475OuterChecks(unittest.TestCase):
             "fn f(a: [u8; 1 << 4]) {",
             "fn f<T>() where T: Into<Vec<u8>> {",
             "fn f(a: [u8; 1 >> 4]) {",
+            "fn f<T: X>() -> Foo<<T as X>::Assoc, {4}> {",
+            "fn f() -> <<T as A>::B as C>::D {",
+            "fn f(a: Foo<[u8; 8 >> 1]>, b: [u8; {1 >> 2}]) {",
         ]
         for text in cases:
             with self.subTest(text=text):
