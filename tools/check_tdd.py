@@ -169,18 +169,87 @@ def _bad_py_calls(src, old_test_classes=None):
             parents[c] = p
     imports, assigned = set(), set()
     imported_modules, imported_from = set(), {}
+    top_ids = {id(n) for n in tree.body}
+    bindings = collections.defaultdict(list)
+    import_star = False
+    def add_binding(name, node):
+        if not name:
+            return
+        bindings[name].append((id(node) in top_ids and isinstance(node, (ast.Import, ast.ImportFrom)), node))
+    def args_bind(fn):
+        for a in list(getattr(fn.args, "posonlyargs", [])) + list(fn.args.args) + \
+                 list(fn.args.kwonlyargs) + [fn.args.vararg, fn.args.kwarg]:
+            if a is not None:
+                add_binding(a.arg, a)
     for n in ast.walk(tree):
         if isinstance(n, ast.Import):
             for a in n.names:
                 key = a.asname or a.name.split(".")[0]
                 imports.add(key)
                 imported_modules.add(key)
+                add_binding(key, n)
         elif isinstance(n, ast.ImportFrom):
             for a in n.names:
-                if a.name != "*":
-                    imports.add(a.asname or a.name)
-                    imported_from[a.asname or a.name] = n.module or ""
-        elif isinstance(n, ast.Assign):
+                if a.name == "*":
+                    import_star = True
+                else:
+                    key = a.asname or a.name
+                    imports.add(key)
+                    imported_from[key] = n.module or ""
+                    add_binding(key, n)
+        elif isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
+            add_binding(n.id, n)
+        elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            add_binding(n.name, n)
+            args_bind(n)
+        elif isinstance(n, ast.Lambda):
+            args_bind(n)
+        elif isinstance(n, ast.ClassDef):
+            add_binding(n.name, n)
+        elif isinstance(n, ast.ExceptHandler) and n.name:
+            add_binding(n.name, n)
+    def import_source(node, name):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                if (a.asname or a.name.split(".")[0]) == name:
+                    return a.name if a.asname else a.name.split(".")[0]
+        elif isinstance(node, ast.ImportFrom):
+            for a in node.names:
+                if (a.asname or a.name) == name:
+                    return f"{node.module or ''}.{a.name}"
+        return ""
+    def safe_name(name, expected=None):
+        if import_star:
+            return False
+        bs = bindings.get(name, [])
+        if name == "object":
+            return not bs
+        if len(bs) != 1 or not bs[0][0]:
+            return False
+        src = import_source(bs[0][1], name)
+        if expected is not None:
+            return src in expected
+        root = src.split(".")[0]
+        return bool(root) and root not in ("unittest", "pytest", "_pytest", "__main__",
+                                           "types", "os", "sys", "helpers", "mock")
+    mock_aliases = {"mock"}
+    for name, bs in bindings.items():
+        for is_top, node in bs:
+            if isinstance(node, (ast.Import, ast.ImportFrom)) and \
+                    import_source(node, name) in ("mock", "unittest.mock"):
+                mock_aliases.add(name)
+    changed = True
+    while changed:
+        changed = False
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
+                val = n.value
+                if (isinstance(val, ast.Name) and val.id in mock_aliases) or \
+                        (isinstance(val, ast.Attribute) and _py_call_name(val) == "unittest.mock"):
+                    if n.targets[0].id not in mock_aliases:
+                        mock_aliases.add(n.targets[0].id); changed = True
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Assign):
             for t in n.targets:
                 assigned.update(x.id for x in ast.walk(t) if isinstance(x, ast.Name))
         elif isinstance(n, (ast.AnnAssign, ast.AugAssign)) and isinstance(n.target, ast.Name):
@@ -282,14 +351,23 @@ def _bad_py_calls(src, old_test_classes=None):
         return out
     def own_rhs_ok(expr):
         fn = _py_call_name(expr.func)
-        if fn in ("object", "SimpleNamespace", "types.SimpleNamespace",
-                  "mock.Mock", "mock.MagicMock", "unittest.mock.Mock", "unittest.mock.MagicMock"):
-            return True
+        if fn == "object":
+            return safe_name("object")
+        if fn == "SimpleNamespace":
+            return safe_name("SimpleNamespace", {"types.SimpleNamespace"})
+        if fn in ("Mock", "MagicMock"):
+            return safe_name(fn, {f"unittest.mock.{fn}", f"mock.{fn}"})
+        if fn == "types.SimpleNamespace":
+            return safe_name("types", {"types"})
+        if fn in ("mock.Mock", "mock.MagicMock"):
+            return safe_name("mock", {"unittest.mock", "mock"})
+        if fn in ("unittest.mock.Mock", "unittest.mock.MagicMock"):
+            return safe_name("unittest", {"unittest"})
         parts = fn.split(".")
-        if len(parts) == 1 and fn in imported_from and fn[:1].isupper():
-            return imported_from[fn] not in ("unittest", "pytest", "_pytest", "__main__", "mock", "types")
-        if len(parts) == 2 and parts[0] in imported_modules and parts[1][:1].isupper():
-            return parts[0] not in ("unittest", "pytest", "_pytest", "__main__", "mock", "os", "sys", "types")
+        if len(parts) == 1 and fn[:1].isupper():
+            return safe_name(fn)
+        if len(parts) == 2 and parts[1][:1].isupper():
+            return safe_name(parts[0])
         return False
     def own_var_ok(fn, call, var):
         if any(a.arg == var for a in list(fn.args.args) + list(fn.args.kwonlyargs) +
@@ -309,14 +387,14 @@ def _bad_py_calls(src, old_test_classes=None):
             return False
         return True
     def patch_object_ok(call):
-        if call.keywords or len(call.args) != 2:
+        if call.keywords or len(call.args) < 2:
             return False
-        target, attr = call.args
+        target, attr = call.args[0], call.args[1]
         if not isinstance(target, ast.Name) or target.id not in imports:
             return False
         if target.id in ("unittest", "pytest", "_pytest", "__main__", "mock"):
             return False
-        if target.id in assigned:
+        if target.id in assigned or not (safe_name(target.id, {"os"}) or safe_name(target.id)):
             return False
         name = attr.value if isinstance(attr, ast.Constant) and isinstance(attr.value, str) else None
         return attr_ok(name)
@@ -328,18 +406,38 @@ def _bad_py_calls(src, old_test_classes=None):
         if chained_start(call):
             return False
         if fn in ("patch", "mock.patch"):
+            if import_star:
+                return False
+            if fn == "patch" and not safe_name("patch", {"unittest.mock.patch", "mock.patch"}):
+                return False
+            if fn == "mock.patch" and not safe_name("mock", {"unittest.mock", "mock"}):
+                return False
             if not (in_with(call) or is_decorator(call)):
                 return False
-            if call.keywords or len(call.args) != 1:
+            if call.keywords or len(call.args) < 1:
                 return False
             arg = call.args[0]
             return isinstance(arg, ast.Constant) and isinstance(arg.value, str) and path_ok(arg.value)
         if fn in ("mock.patch.object", "patch.object"):
+            if import_star:
+                return False
+            if fn == "mock.patch.object" and not safe_name("mock", {"unittest.mock", "mock"}):
+                return False
+            if fn == "patch.object" and not safe_name("patch", {"unittest.mock.patch", "mock.patch"}):
+                return False
             return (in_with(call) or is_decorator(call)) and patch_object_ok(call)
         if fn in ("mock.patch.dict", "patch.dict"):
+            if import_star:
+                return False
+            if fn == "mock.patch.dict" and not safe_name("mock", {"unittest.mock", "mock"}):
+                return False
+            if fn == "patch.dict" and not safe_name("patch", {"unittest.mock.patch", "mock.patch"}):
+                return False
             if not (in_with(call) or is_decorator(call)):
                 return False
             if not call.args or _py_call_name(call.args[0]) != "os.environ":
+                return False
+            if not safe_name("os", {"os"}):
                 return False
             return not call.keywords and len(call.args) >= 1
         if fn == "setattr":
@@ -354,11 +452,11 @@ def _bad_py_calls(src, old_test_classes=None):
                 return False
             return own_var_ok(fn_ctx, call, target.id)
         if "patch" in parts and parts[-1] == "patch":
-            if chained_start(call) or enclosing_fn(call) is None:
+            if import_star or chained_start(call) or enclosing_fn(call) is None:
                 return False
             if not call.args or call.keywords:
                 return False
-            if any(part == "mock" for part in parts[:-1]):
+            if any(part in mock_aliases for part in parts[:-1]):
                 return False
             arg = call.args[0]
             return isinstance(arg, ast.Constant) and isinstance(arg.value, str) and arg.value.startswith("/")

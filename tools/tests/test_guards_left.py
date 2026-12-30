@@ -198,13 +198,13 @@ class GuardsLeftChecks(unittest.TestCase):
             ("patch string test attr", "\ndef test_z():\n    mock.patch('test_x.T.test_a').start()\n", 1),
             ("patch string hook", "\ndef test_z():\n    mock.patch('test_x.T.setUp').start()\n", 1),
             ("patch string product",
-             "\ndef test_z(self):\n    with mock.patch('os.getcwd'):\n        pass\n"
+             "\nfrom unittest import mock\ndef test_z(self):\n    with mock.patch('os.getcwd'):\n        pass\n"
              "    self.assertEqual(1, 1)\n", 0),
             ("patch.object class", "\ndef test_z():\n    mock.patch.object(T, 'x')\n", 1),
             ("patch.object object test attr",
              "\ndef test_z():\n    mock.patch.object(o, 'test_a')\n", 1),
             ("patch.object imported normal attr",
-             "\nimport product\ndef test_z(self):\n"
+             "\nimport product\nfrom unittest import mock\ndef test_z(self):\n"
              "    with mock.patch.object(product, 'v'):\n        pass\n"
              "    self.assertEqual(1, 1)\n", 0),
             ("patch.multiple class", "\ndef test_z():\n    mock.patch.multiple(T, v=1)\n", 1),
@@ -386,7 +386,7 @@ class GuardsLeftChecks(unittest.TestCase):
                "        setup_new();\n        assert_eq!(got(), w);\n    }\n}\n")
         self.assertEqual(g(old, new, path="crates/a/tests/x.rs"), [])
         M = mod("check_tdd.py")
-        base = ("import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n"
+        base = ("import unittest\nfrom unittest import mock\nclass T(unittest.TestCase):\n    def test_a(self):\n"
                 "        self.assertEqual(1, 1)\n")
         for addition in (
             "\nclass B(setattr(T, 'test_a', lambda self: None) or unittest.TestCase):\n    pass\n",
@@ -669,6 +669,92 @@ class GuardsLeft2Checks(unittest.TestCase):
         self.assertTrue(g(old, bad, path="crates/a/tests/x.rs"))
         bad_attr = old.replace("mod a {", "#[allow(dead_code)]\nmod a {")
         self.assertTrue(g(old, bad_attr, path="crates/a/tests/x.rs"))
+
+
+class GuardsLeft3Checks(unittest.TestCase):
+    def test_485e_constructor_names_need_single_top_import_binding(self):
+        M = mod("check_tdd.py")
+        H = ("import os\nimport unittest\nimport product\nfrom product import Thing\n"
+             "from types import SimpleNamespace\nfrom unittest import mock\n"
+             "from unittest.mock import patch\n")
+        base = (H + "class T(unittest.TestCase):\n    expected = 1\n    def test_a(self):\n"
+                "        self.assertEqual(2, self.expected)\n")
+        ok_use = {
+            "object": "o = object()\nsetattr(o, 'expected', 2)\n",
+            "SimpleNamespace": "o = SimpleNamespace()\nsetattr(o, 'expected', 2)\n",
+            "mock": "o = mock.Mock()\nsetattr(o, 'expected', 2)\n",
+            "Thing": "o = Thing()\nsetattr(o, 'expected', 2)\n",
+            "product": "with mock.patch.object(product, 'expected', 2):\n    pass\n",
+            "os": "with mock.patch.object(os, 'expected', 2):\n    pass\n",
+            "patch": "with mock.patch('product.expected', 2):\n    pass\n",
+            "client": "client.patch('/x')\n",
+        }
+        ind = lambda lines: "".join("        " + l + "\n" for l in lines.splitlines())
+        for name, use in ok_use.items():
+            src = base + "    def test_0(self):\n" + ind(use)
+            self.assertEqual(M["_late_py"](base, src, set(), False, True), [], name)
+        # A binding anywhere in the file shadows the name: deny.
+        for name in ("object", "SimpleNamespace", "mock", "Thing", "product", "os"):
+            for top, body in (
+                ("", f"{name} = lambda *a, **k: T\n"),
+                ("", f"{name} = T\n"),
+                ("", f"def {name}(*a):\n    return T\n"),
+                ("", f"class {name}:\n    pass\n"),
+                ("", f"for {name} in (T,):\n    pass\n"),
+                ("", f"with cm(T) as {name}:\n    pass\n"),
+                ("", f"({name} := T)\n"),
+                ("", f"{name}, z = T, 1\n"),
+                ("", f"import helpers as {name}\n"),
+                ("", f"{name}: object = T\n"),
+                ("", f"try:\n    pass\nexcept E as {name}:\n    pass\n"),
+                (f"{name} = None\n", f"global {name}\n{name} = T\n"),
+                ("", f"def test_0(self, {name}=T):\n{ind(ok_use.get(name, 'client.patch(\"/x\")\\n'))}"),
+            ):
+                if name == "object" and f"{name} = lambda" in body:
+                    pass
+                use = ok_use.get(name, "client.patch('/x')\n")
+                if body.startswith("def test_0"):
+                    src = base + top + body
+                else:
+                    src = base + top + "    def test_0(self):\n" + ind(body + use)
+                try:
+                    compile(src, "x", "exec")
+                except SyntaxError:
+                    continue
+                if name == "client":
+                    continue
+                self.assertTrue(M["_late_py"](base, src, set(), False, True),
+                                (name, body))
+        # import * disables every name-based allowance; client mock alias blocked.
+        star = "from helpers import *\n" + base + "    def test_0(self):\n" + ind("o = object()\nsetattr(o, 'expected', 2)\n")
+        self.assertTrue(M["_late_py"](base, star, set(), False, True))
+        alias = base.replace("class T", "client = mock\nclass T") + "    def test_0(self):\n        client.patch('/x')\n"
+        self.assertTrue(M["_late_py"](base, alias, set(), False, True))
+
+    def test_485f_exact_rename_preserves_string_char_raw_bytes(self):
+        g = mod("check_paths.py")["growth_issues"]
+        old = ("mod a {\n    const W: &str = \"a b\";\n    fn want() -> &'static str { \"a b\" }\n"
+               "    #[test]\n    fn t() {\n        assert_eq!(f(), \"a b\");\n"
+               "        assert_eq!(h(), b\"a b\");\n        assert_eq!(k(), 'a');\n"
+               "        assert_eq!(r(), r#\"a b\"#);\n    }\n}\n")
+        for new_body in (
+            old.replace("\"a b\"", "\"ab\"", 1),
+            old.replace("b\"a b\"", "b\"ab\""),
+            old.replace("'a'", "'b'"),
+            old.replace(r'r#"a b"#', r'r#"ab"#'),
+        ):
+            self.assertTrue(g(old, new_body.replace("mod a", "mod m"),
+                              pythonish=False, path="crates/a/tests/x.rs"))
+        fmt = old.replace("mod a", "mod m").replace("\n    fn want", "\n\n    fn want")
+        self.assertEqual(g(old, fmt, pythonish=False, path="crates/a/tests/x.rs"), [])
+
+    def test_485f_macro_include_inside_visible_module(self):
+        g = mod("check_paths.py")["growth_issues"]
+        keep = "#[test]\nfn keep() {\n    assert!(ok());\n}\n"
+        old = keep + 'include!("cases.rs");\n'
+        for vis in ("", "pub ", "pub(crate) "):
+            new = keep + vis + 'mod grouped {\n    include!("cases.rs");\n}\n'
+            self.assertEqual(g(old, new, pythonish=False, path="crates/a/tests/x.rs"), [], vis)
 
 
 if __name__ == "__main__":

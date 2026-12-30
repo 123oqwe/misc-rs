@@ -1735,6 +1735,24 @@ def _rust_strip_comments(text):
         out.append(c); i += 1
     return "".join(out)
 
+def _rust_norm_ws(text):
+    out, i, n = [], 0, len(text)
+    while i < n:
+        c = text[i]
+        if c.isspace():
+            if (i and text[i - 1] == "'") or (i + 1 < n and text[i + 1] == "'"):
+                out.append(c); i += 1; continue
+            i += 1; continue
+        if c in "\"'" or (c == "r" and i + 1 < n and text[i + 1] in "\"#") or (
+                c == "b" and i + 1 < n and (text[i + 1] in "\"'" or
+                (text[i + 1] == "r" and i + 2 < n and text[i + 2] in "\"#"))):
+            j = _skip_lit(text, i)
+            if j <= i:
+                j = i + 1
+            out.append(text[i:j]); i = j; continue
+        out.append(c); i += 1
+    return "".join(out)
+
 def _rust_module_tree(text):
     code = _rust_strip_comments(text)
     n = len(code)
@@ -1762,7 +1780,7 @@ def _rust_module_tree(text):
             elif code[i] == "]":
                 depth -= 1
             i += 1
-        return i, re.sub(r"\s+", "", code[start:i])
+        return i, _rust_norm_ws(code[start:i])
     def match_brace(pos, end):
         depth, i = 0, pos
         while i < end:
@@ -1775,7 +1793,7 @@ def _rust_module_tree(text):
                 if depth == 0:
                     return i
             i += 1
-        return end - 1
+        return None
     root = {"children": [], "region_start": 0, "region_end": n}
     def parse_region(start, end, parent):
         i, attrs, item_start = start, [], None
@@ -1796,8 +1814,10 @@ def _rust_module_tree(text):
                 name_end = i + m.end(2)
                 brace = i + m.end() - 1
                 close = match_brace(brace, end)
-                node = {"name": m.group(2), "attrs": tuple(attrs), "vis": re.sub(r"\s+", "", m.group(1)),
-                        "body": re.sub(r"\s+", "", code[brace + 1:close]),
+                if close is None:
+                    break
+                node = {"name": m.group(2), "attrs": tuple(attrs), "vis": _rust_norm_ws(m.group(1)),
+                        "body": _rust_norm_ws(code[brace + 1:close]),
                         "name_start": name_start, "name_end": name_end, "pos": item_start,
                         "start": item_start, "end": close + 1,
                         "region_start": brace + 1, "region_end": close, "children": []}
@@ -1811,7 +1831,7 @@ def _rust_module_tree(text):
                 c = code[j]
                 if c == "{":
                     close = match_brace(j, end)
-                    j = close + 1
+                    j = end if close is None else close + 1
                     k = ws(j, end)
                     if k < end and code[k] == ";":
                         j = k + 1
@@ -1839,7 +1859,7 @@ def _undo_renames(before, after):
             text.append(code[pos:ch["start"]])
             pos = ch["end"]
         text.append(code[pos:container["region_end"]])
-        return re.sub(r"\s+", "", "".join(text))
+        return _rust_norm_ws("".join(text))
     def walk(oc, nc):
         olds, news = oc["children"], nc["children"]
         old_by = {m["name"]: m for m in olds}
@@ -1932,7 +1952,7 @@ def _macro_call_issues(before, after):
                     if depth == 0:
                         return i
                 i += 1
-            return end - 1
+            return None
         out = []
         def scan(start, end):
             i = start
@@ -1952,10 +1972,12 @@ def _macro_call_issues(before, after):
                             depth -= 1
                         j += 1
                     i = j if j > i else i + 1; continue
-                m = re.match(r"mod\s+([A-Za-z_]\w*)\s*\{", code[i:end])
+                m = re.match(r"(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+[A-Za-z_]\w*\s*\{", code[i:end])
                 if m:
                     brace = i + m.end() - 1
                     close = match_pair(brace, end)
+                    if close is None:
+                        return
                     scan(brace + 1, close)
                     i = close + 1; continue
                 m = re.match(r"([A-Za-z_]\w*)\s*!", code[i:end])
@@ -1963,6 +1985,8 @@ def _macro_call_issues(before, after):
                     pos = ws(i + m.end(), end)
                     if pos < end and code[pos] in "([{":
                         close = match_pair(pos, end)
+                        if close is None:
+                            return
                         call = norm_macro(code[i:close + 1])
                         nxt = ws(close + 1, end)
                         if nxt < end and code[nxt] == ";":
@@ -1975,7 +1999,7 @@ def _macro_call_issues(before, after):
                     c = code[j]
                     if c == "{":
                         close = match_pair(j, end)
-                        j = close + 1
+                        j = end if close is None else close + 1
                         k = ws(j, end)
                         if k < end and code[k] == ";":
                             j = k + 1
