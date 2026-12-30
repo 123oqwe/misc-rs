@@ -554,7 +554,10 @@ def _validate_judge(doc, stage, candidate, label, root=None):
     if doc.get("result") is not None and not _is_pass(doc.get("result")):
         errors.append(f"{label}: {doc.get('message') or doc.get('result')}")
     allowed_stage = {str(stage)} | ({"5"} if stage in ("A", "B") else set())
-    if doc.get("stage") and str(doc.get("stage")) not in allowed_stage:
+    raw_stage = doc.get("stage")
+    if raw_stage is None or (isinstance(raw_stage, str) and not raw_stage.strip()):
+        errors.append(f"{label}: missing stage")
+    elif str(raw_stage).strip() not in allowed_stage:
         errors.append(f"{label}: result is for another batch")
     if not str(doc.get("package") or "").strip():
         errors.append(f"{label}: missing package")
@@ -743,7 +746,6 @@ def _prog_matches(prog, path):
             tail = p.split(mark, 1)[1]
             cands.add(tail)
             cands.add(tail.rsplit(".", 1)[0])
-            cands.add(tail.split("/", 1)[0].rsplit(".", 1)[0])
             if p.startswith("crates/") and mark == "/tests/":
                 pkg = p.split("/", 1)[1].split("/", 1)[0]
                 first = tail.split("/", 1)[0].rsplit(".", 1)[0]

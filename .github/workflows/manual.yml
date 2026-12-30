@@ -518,9 +518,7 @@ jobs:
     needs: [batch-systems, batch-cheap, batch-mutants]
     runs-on: ubuntu-24.04
     timeout-minutes: 300
-    permissions:
-      contents: read
-      actions: read
+    permissions: { contents: read, actions: read, issues: read }
     env:
       BATCH: ${{ inputs.batch }}
     steps:

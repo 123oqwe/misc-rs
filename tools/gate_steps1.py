@@ -73,7 +73,7 @@ def _parse_test_log_entries(text):
             continue
         m = re.match(r"^(\S+\.py)::([\w.\[\]:-]+)\s+(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)\b", line)
         if m:
-            tail = m.group(2).rsplit("::", 1)[-1]
+            tail = re.sub(r"\[[^\]]*\]$", "", m.group(2).rsplit("::", 1)[-1])
             state = {"PASSED": "pass", "XFAIL": "pass", "FAILED": "fail", "ERROR": "fail", "XPASS": "fail", "SKIPPED": "skipped"}[m.group(3)]
             record(m.group(1), tail, state)
             last = [(m.group(1), tail)]
@@ -81,7 +81,7 @@ def _parse_test_log_entries(text):
             continue
         m = re.match(r"^FAILED\s+(\S+\.py)::([\w.\[\]:-]+)\b", line)
         if m:
-            tail = m.group(2).rsplit("::", 1)[-1]
+            tail = re.sub(r"\[[^\]]*\]$", "", m.group(2).rsplit("::", 1)[-1])
             record(m.group(1), tail, "fail")
             last = [(m.group(1), tail)]
             current = []
@@ -106,7 +106,8 @@ def _parse_test_log(text):
 def _entries_state(entries, fn, paths=None):
     states = []
     for prog, name, state in entries:
-        if not _fn_matches(name, fn):
+        clean = re.sub(r"\[[^\]]*\]$", "", str(name))
+        if not _fn_matches(clean, fn):
             continue
         if paths and not any(_prog_matches(prog, path) for path in paths):
             continue
@@ -503,6 +504,7 @@ def _step7_collect_runs(stage_dir, candidate, errors):
     perf_msg = []
     perf_logs = []
     perf_run_ids = []
+    indexed_metrics = []
     perf_metas = [stage_dir / f"step7-perf-{i}.meta.json" for i in range(1, 4)]
     for i, mpath in enumerate(perf_metas, 1):
         if not mpath.is_file():
@@ -538,6 +540,13 @@ def _step7_collect_runs(stage_dir, candidate, errors):
             perf_msg.append(f"run {i}: cannot read PERF values")
             continue
         perf_runs.append(metrics)
+        indexed_metrics.append((i, metrics))
+    if indexed_metrics:
+        all_keys = set().union(*(d.keys() for _i, d in indexed_metrics))
+        for run_no, metrics in indexed_metrics:
+            for key in sorted(all_keys - set(metrics)):
+                perf_ok = False
+                perf_msg.append(f"run {run_no}: missing {key}")
     return perf_runs, perf_ok, perf_msg, perf_logs, perf_run_ids
 
 
