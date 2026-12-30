@@ -211,3 +211,60 @@ jobs:
           else
             grep -q 'exec returns within 5 seconds' out.txt || { echo '::error::wrong failure line'; exit 1; }
           fi
+
+  selfstop:
+    name: selfstop-${{ matrix.variant }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ["10", "5"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          if [ -z "$channel" ]; then
+            echo "::error::no channel found in rust-toolchain.toml"
+            exit 1
+          fi
+          rustup toolchain install "$channel" --profile minimal
+          rustup run "$channel" rustc --version
+      - name: python
+        run: python3 --version || python --version
+      - name: free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet
+          df -h /
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: apply third mutation
+        run: |
+          git apply .github/try-460-mut-selfstop.patch
+          git diff --stat
+      - name: run third mutation
+        run: |
+          testname=cancel_kills_new
+          if [ "${{ matrix.variant }}" = "5" ]; then testname=cancel_kills_new5; fi
+          set +e
+          cargo nextest run --locked -p agent-std --features testkit --test env_local --no-capture --no-fail-fast --no-tests=fail -E "test(=$testname)" > out.txt 2>&1
+          rc=$?
+          set -e
+          cat out.txt
+          echo "variant=${{ matrix.variant }} rc=$rc"
+          if grep -q '^error\[' out.txt; then echo '::error::compile error'; exit 1; fi
+          if [ "${{ matrix.variant }}" = "10" ]; then
+            if [ "$rc" -eq 0 ]; then echo '::error::still green for selfstop10'; exit 1; fi
+            grep -q 'exec returns within 5 seconds' out.txt || { echo '::error::wrong failure line'; exit 1; }
+          else
+            if [ "$rc" -eq 0 ]; then echo 'SELFSTOP5_GREEN'; else echo 'SELFSTOP5_RED'; grep -E 'exec returns within 5 seconds|assertion|FAIL' out.txt || true; fi
+          fi

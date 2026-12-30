@@ -1,0 +1,26 @@
+diff --git a/crates/agent-std/src/env/local_exec.rs b/crates/agent-std/src/env/local_exec.rs
+--- a/crates/agent-std/src/env/local_exec.rs
++++ b/crates/agent-std/src/env/local_exec.rs
+@@ -194,19 +194,14 @@
+             }
+             cancelled = cancel_now;
+             timed_out = timeout_now;
+-            tree.kill_tree();
+             break;
+         }
+     }
+ 
+-    tree.kill_tree();
+     if exit_status.is_none() && wait_error.is_none() {
+-        let limit = Duration::from_millis(KILL_WAIT_MS);
+-        if let Ok(result) = tokio::time::timeout(limit, tree.wait_leader()).await {
+-            match result {
+-                Ok(status) => exit_status = Some(status),
+-                Err(error) => wait_error = Some(error),
+-            }
++        match tree.wait_leader().await {
++            Ok(status) => exit_status = Some(status),
++            Err(error) => wait_error = Some(error),
+         }
+     }
+     if timed_out || cancelled {
