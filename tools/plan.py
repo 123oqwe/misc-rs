@@ -977,7 +977,11 @@ def p15_custom_errors(P, cards, deps, infos):
                 existing_testers[p].append(i)
     for p, ids in sorted(existing_testers.items()):
         if len(ids) > 1:
-            errors.append(f"tests 重名：{p} 出现在 {', '.join(sorted(ids))}")
+            uniq = sorted(set(ids))
+            if len(uniq) == 1:
+                errors.append(f"tests 重名：{p} 在 {uniq[0]} 这张卡里写了两遍")
+            else:
+                errors.append(f"tests 重名：{p} 出现在 {', '.join(uniq)}")
     return errors
 
 
@@ -1934,13 +1938,14 @@ class Plan:
         def fixture_hit(path):
             return any(path == f or path.startswith(f.rstrip("/") + "/") for f in p15_fixtures)
         p15_tests = set(p15_testers)
-        for p, ids in sorted(p15_testers.items()):
-            if len(ids) > 1 and not p.endswith("/main.rs") and "/common/" not in p:
-                uniq = sorted(set(ids))
-                if len(uniq) == 1:
-                    err(f"tests 重名：{p} 在 {uniq[0]} 这张卡里写了两遍")
-                else:
-                    err(f"tests 重名：{p} 出现在 {', '.join(uniq)}")
+        for p in sorted(p for p in p15_testers if p not in self.files):
+            if len(p15_testers[p]) > 1 and not p.endswith("/main.rs") and "/common/" not in p:
+                if any(rx.fullmatch(p) for rx, i in self.creates if i.startswith("P15-G")):
+                    uniq = sorted(set(p15_testers[p]))
+                    if len(uniq) == 1:
+                        err(f"tests 重名：{p} 在 {uniq[0]} 这张卡里写了两遍")
+                    else:
+                        err(f"tests 重名：{p} 出现在 {', '.join(uniq)}")
         p15_skeleton_files = [rx for rx, i in self.creates if i.startswith("P15-G")]
         for p in sorted(self.files | self.owners.keys() | self.testers.keys() | p15_owners.keys() | p15_tests):
             own_set = set(self.owners.get(p, [])) | set(p15_owners.get(p, []))
@@ -2219,20 +2224,20 @@ def _creates_match_infos(P, cards, infos):
 def cmd_check(P, a):
     errors = list(P.errors)
     infos = []
-    basic_bad = bool(getattr(P, "p15_basic_errors", []))
-    if P.p15_all and P.errors and not basic_bad:
+    safe = True
+    if P.p15_all and P.errors:
         safe = all(isinstance(c.get("cases"), list)
                    and all(isinstance(x, dict) and isinstance(x.get("name"), str) for x in c["cases"])
                    and all(isinstance(c.get(k), list) and all(isinstance(v, str) for v in c[k])
                            for k in ("owns", "edits", "tests", "after"))
                    and all(isinstance(c.get(k, []), list) and all(isinstance(v, str) for v in c.get(k, []))
-                           for k in ("creates", "fixtures"))
+                           for k in ("by", "creates", "fixtures"))
                    and isinstance(c.get("because", {}), dict)
                    and all(isinstance(v, str) for v in (c.get("because") or {}).values())
                    for c in P.p15_all.values())
         if safe:
             errors += p15_how_errors(P, P.p15_all, P.p15_deps or {})
-    if load_blocks(P.root) is not None and not basic_bad:
+    if load_blocks(P.root) is not None and (not P.errors or safe):
         errors += blocks_errors(P.root, P.p15_all or {}, P.p15_deps or {})
         if P.p15_all:
             errors += blocks_scope_errors(P.root, P.p15_all or {})
