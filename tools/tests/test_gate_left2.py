@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from test_gate_left import SHA, TOOLS, clean_audit, load_tool_module, nightly_doc, write_json
+from test_gate_left import OTHER, SHA, TOOLS, clean_audit, load_tool_module, nightly_doc, write_json
 
 
 class CheapStepsLeft2Checks(unittest.TestCase):
@@ -99,6 +99,32 @@ class PytestOutcomeLeft2Checks(unittest.TestCase):
             status, entries = mod._parse_test_log_entries(text)
             self.assertEqual(status.get(name), state, (text, entries))
             self.assertFalse(any(n == "__unrecognized__" for _, n, _ in entries), entries)
+
+
+class NightlyMissingAuditLeft2Checks(unittest.TestCase):
+    def test_red_before_audit_kept_with_missing_systems_and_needs_verdict(self):
+        mod = load_tool_module("gate_audit")
+        ng = load_tool_module("gate_nightly")
+        oj, ob = mod._run_jobs_full, mod._gh_bytes
+        mod._run_jobs_full = lambda *a, **k: (
+            {"scenarios": "failure", "crash": "failure", "faults": "failure"},
+            [{"attempt": 1, "jobs": {}}], "")
+        mod._gh_bytes = lambda *a, **k: (b"", "")
+        orig_json = mod._gh_json
+        mod._gh_json = lambda *a, **k: ({"artifacts": []}, "")
+        try:
+            row, err = mod._nightly_run_row("", "o/r", {
+                "id": 9001, "head_sha": SHA, "conclusion": "failure",
+                "created_at": "2026-01-01T00:00:00Z"})
+        finally:
+            mod._run_jobs_full, mod._gh_bytes, mod._gh_json = oj, ob, orig_json
+        self.assertEqual(err, "")
+        self.assertEqual(row.get("missing_audits"), ["linux", "macos", "windows"])
+        doc = {"commit": SHA, "from": OTHER, "last_green": "", "runs": [row]}
+        errors, _ = ng.nightly_errors(doc, {"commit": SHA}, "4", SHA)
+        joined = "\n".join(errors)
+        self.assertIn("audit/linux", joined)
+        self.assertIn("missing audit has no verdict", joined)
 
 
 if __name__ == "__main__":

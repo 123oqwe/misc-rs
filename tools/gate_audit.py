@@ -697,7 +697,7 @@ def _picker_skip(root, repo, run_id):
         return False, ""
     return False, ""
 
-def _run_reviews(root, repo, run_id, require_systems=True):
+def _run_reviews(root, repo, run_id, require_systems=True, missing_out=None):
     data, err = _gh_json(root, repo, f"actions/runs/{run_id}/artifacts?per_page=100")
     if err:
         return None, err
@@ -727,7 +727,10 @@ def _run_reviews(root, repo, run_id, require_systems=True):
     if require_systems:
         missing = [system for system in SYSTEMS if system not in seen_systems]
         if missing:
-            return None, f"nightly: run {run_id}: missing audit for {', '.join(missing)}"
+            if missing_out is not None:
+                missing_out.extend(missing)
+            else:
+                return None, f"nightly: run {run_id}: missing audit for {', '.join(missing)}"
     return reviews, ""
 
 def _nightly_run_row(root, repo, raw):
@@ -751,12 +754,17 @@ def _nightly_run_row(root, repo, raw):
             return None, perr
         picker = "skip" if is_skip else "run"
     skipped = picker == "skip"
-    reviews, rerr = _run_reviews(root, repo, rid, require_systems=not skipped)
+    missing_audits = []
+    reviews, rerr = _run_reviews(root, repo, rid, require_systems=not skipped,
+                                 missing_out=missing_audits)
     if rerr:
         return None, rerr
-    return {"run": raw_id, "commit": sha, "created_at": str(raw.get("created_at") or ""),
-            "conclusion": str(raw.get("conclusion") or ""), "skip": skipped, "picker": picker,
-            "jobs": jobs, "attempts": attempts, "needs_review": reviews}, ""
+    row = {"run": raw_id, "commit": sha, "created_at": str(raw.get("created_at") or ""),
+           "conclusion": str(raw.get("conclusion") or ""), "skip": skipped, "picker": picker,
+           "jobs": jobs, "attempts": attempts, "needs_review": reviews}
+    if missing_audits:
+        row["missing_audits"] = missing_audits
+    return row, ""
 
 def build_nightly(root, stage, commit, base, repo):
     if not base:

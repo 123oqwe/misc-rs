@@ -366,6 +366,11 @@ def _check_nightly_run(run, idx, verdicts, top_commit, candidate, stage, last_gr
         errors.append(f"nightly.json: run {rid} walk_due is not a boolean")
     if "created_at" in run and not _ts(run.get("created_at")):
         errors.append(f"nightly.json: run {rid} created_at is not a timestamp")
+    missing_audits = run.get("missing_audits", [])
+    if not isinstance(missing_audits, list) or any(
+            not isinstance(x, str) or x not in SYSTEMS for x in missing_audits):
+        errors.append(f"nightly.json: run {rid} missing_audits is bad")
+        missing_audits = []
     concl = run.get("conclusion")
     if "conclusion" in run and (not isinstance(concl, str) or not _conclusion_ok(concl)):
         errors.append(f"nightly.json: run {rid} conclusion is not a run conclusion")
@@ -399,6 +404,19 @@ def _check_nightly_run(run, idx, verdicts, top_commit, candidate, stage, last_gr
                 errors.append(f"nightly: run {rid} {job}: {conclusion} has no verdict")
                 continue
             lines.append(f"step 4: nightly {rid}/{job}: {conclusion} {ok}")
+    for system in missing_audits:
+        key = f"{rid}/{system}/audit"
+        section = _section(verdicts, "nightly")
+        entry = _find_entry(section, [key, f"{rid}/audit:{system}",
+                                      f"{rid}/audit/{system}", f"{rid}/audit {system}"])
+        ok = _nightly_verdict_ok(entry, top_commit, candidate, later_green,
+                                 str(run.get("commit") or ""), green_commits, root)
+        if ok == FIX_MISSING:
+            errors.append(f"nightly: run {rid} audit/{system}: 找不到这个提交，要写合进 `main` 的那个，不是分支上的")
+        elif not ok:
+            errors.append(f"nightly: run {rid} audit/{system}: missing audit has no verdict")
+        else:
+            lines.append(f"step 4: nightly {rid}/audit/{system}: missing audit {ok}")
     for ident, system, item in _nightly_review_items(run):
         key = f"{rid}/{system}/{ident}"
         errs, line = _check_review_item(key, item, verdicts, top_commit, candidate)
