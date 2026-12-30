@@ -1,6 +1,6 @@
 {"status": "proposed",
  "baseline": "e0562671a6d7af73dcbc477547bf53ee9fbbdb30",
- "cards": 590,
+ "cards": 592,
  "checks": 706,
  "untested": {
   "B-149": "要花钱的真模型基线，属于评测的先后安排，代码里没有行为",

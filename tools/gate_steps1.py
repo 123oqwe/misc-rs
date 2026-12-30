@@ -1,6 +1,7 @@
 import json
 import pathlib
 import re
+import runpy
 from gate_ci import (UX_BY_STAGE, _audit_mod, _toml
 )
 from gate_plan import (_due, _fn_matches, _meta_common, _meta_json_text, _meta_load, _meta_raw_text,
@@ -134,12 +135,12 @@ def _ca_marker_states(text):
             if out.get(m.group(1)) != "fail":
                 out[m.group(1)] = state
     return out
-def _step1_scene_states(root, scene_info, sysname, statuses, entries, python_entries, python_status, errors, not_due, pending_gate):
+def _step1_scene_states(root, stage, candidate, scene_info, sysname, statuses, entries, python_entries, python_status, errors, not_due, pending_gate):
     scenes = {}
     not_run_entries = []
     scene_pass = True
     if scene_info is not None:
-        real_set = scene_info.get("real_model", {}).get(sysname, set())
+        real_set = scene_info.get("real_model", {}).get(sysname, set()); outer_mod = runpy.run_path(str(pathlib.Path(__file__).resolve().with_name("outer.py")))
         for sid in sorted({sid for sid, _fn in scene_info["due"].get(sysname, [])}):
             fns = sorted({fn for s, fn in scene_info["due"].get(sysname, []) if s == sid})
             states = []
@@ -151,7 +152,8 @@ def _step1_scene_states(root, scene_info, sysname, statuses, entries, python_ent
                     pending_gate.append((sid, fn, where))
                     continue
                 state = None
-                if not where.startswith("batch:"):
+                if (sid, fn) in real_set and (bs := outer_mod["batch_real_state"](root, stage, candidate, fn)) in ("pass", "fail"): state = bs
+                if state is None and not where.startswith("batch:"):
                     paths = cm.get("tests") or []
                     py_paths = [p for p in paths if p.endswith(".py")] or None
                     if cm.get("python"):
@@ -263,7 +265,7 @@ def _ev_step1(root, stage_dir, stage, candidate, ctx):
             docs[f"{sysname}.json"] = ({"commit": candidate, "run": meta.get("run"), "result": "fail", "message": f"{sysname}: cannot read raw test output",
                                        "scenes": {}}, "")
             continue
-        scenes, not_run_entries, scene_pass = _step1_scene_states(root, scene_info, sysname, statuses, entries, python_entries, python_status, errors, not_due, pending_gate)
+        scenes, not_run_entries, scene_pass = _step1_scene_states(root, stage, candidate, scene_info, sysname, statuses, entries, python_entries, python_status, errors, not_due, pending_gate)
         exit_ok = meta.get("exit_code") == 0
         result = "pass" if exit_ok and scene_pass and scenes else "fail"
         msg = ""
@@ -384,7 +386,7 @@ def _ev_step3(stage, stage_dir, candidate, ctx):
             }, "")
 def _ev_step4(stage_dir, candidate, ctx):
     docs, errors = ctx["docs"], ctx["errors"]
-    audit_meta_path = stage_dir / "step4-audit.meta.json"
+    audit_meta_path = next(iter(sorted(stage_dir.glob("step4-audit*.meta.json"))), stage_dir / "step4-audit.meta.json")
     inject_meta_path = stage_dir / "step4-inject.meta.json"
     if not (audit_meta_path.is_file() or inject_meta_path.is_file()): return
     audit_meta = _meta_load(audit_meta_path) if audit_meta_path.is_file() else None

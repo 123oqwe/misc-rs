@@ -26,7 +26,7 @@ if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "--selftest":
     sys.exit(selftest_command(sys.argv[2:]))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from gate_ci import (J_DUE_COUNTS, PROGRESSIVE_ROWS, STAGES_ORDER, STAGE_FILES, STAGE_RANK,
-    _audit_mod, _parse_tag, _run_contains, _strip_yaml_comments, assign_slots, check_jobs_run, ci_jobs,
+    _audit_mod, _parity_inspect, _parse_tag, _run_contains, _strip_yaml_comments, assign_slots, check_jobs_run, ci_jobs,
     compare_exports, compare_hosted, feature_tree, main_proof_errors, nextest_fail_fast_errors, provenance_errors,
     requeue_after_removal, route_table, run_nextest, secrets_reachable, testkit_errors, unchanged_errors,
     watch_offline
@@ -747,9 +747,9 @@ def record_command(args):
                 print(f"没有 {relfile}，等 {card}")
                 return 0
             tests.append(pathlib.Path(relfile).stem)
-        command = ["cargo", "nextest", "run", "--manifest-path", "tests/consumer/Cargo.toml"]
-        for test in tests:
-            command += ["--test", test]
+        command = [sys.executable, "-I", str(pathlib.Path(__file__).with_name("gate_audit.py")),
+                   "run-drill", "--", "cargo", "nextest", "run", "--manifest-path", "tests/consumer/Cargo.toml"]
+        command += [x for t in tests for x in ("--test", t)]
     if args.last_segment:
         rc = _record_last_segment(stage_dir, args, commit, _last_nightly_segment)
         if rc is not None:
@@ -952,7 +952,7 @@ def _dispatch_command(a):
 
 def main(argv=None):
     raw = list(sys.argv[1:] if argv is None else argv)
-    if raw and raw[0] in ("nightly", "audit-merge"):
+    if raw and raw[0] in ("nightly", "audit-merge", "audit-systems"):
         ga = _audit_mod()
         return ga.cli_command(raw[0], raw[1:]) if ga else 2
     if raw and (raw[0] == "--stage" or raw[0] == "stage"):

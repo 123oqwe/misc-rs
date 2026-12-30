@@ -1,4 +1,6 @@
 //! 本地 Env 起进程（STD2、G11、D5、D12、G14）：`08-std-store-env.md#env-exec` 的用例。
+//! `cancel_kills` 的命令在 bash 自己里面等 10 秒（`SECONDS` 自停），不另起 `sleep`；
+//! 杀进程时不会撞上子程序正起步，Windows 不会多印一句 `Permission denied`。
 
 use std::fs;
 use std::path::PathBuf;
@@ -210,7 +212,7 @@ async fn cancel_kills() {
     let env = layout.env(1048576, 1048576);
     let (sink, mut rx) = OutputSink::channel(64);
     let source = CancelSource::new();
-    let spec = shell_spec("sleep 5 & echo start; wait");
+    let spec = shell_spec("echo start; while [ ${SECONDS:-0} -lt 10 ]; do :; done");
     let (result, chunks) = tokio::time::timeout(Duration::from_secs(5), async move {
         let exec = env.exec(spec, sink, source.token());
         let reader = async {

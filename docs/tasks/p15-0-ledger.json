@@ -173,6 +173,156 @@
       },
       "evidence": ["三条用例的红绿结果；真拨钟测试件的运行链接"],
       "notes": "改 crates/agent-runtime/src/seam.rs 的 wait_until_impl；测试写在现有 seam 测试旁。别把集合改回只存有没有；先写用例看它红。"
+    },
+    {
+      "id": "P15-L94",
+      "title": "修 #451：store_list_vs_log_size 量三轮取中间",
+      "stage": "0",
+      "kind": "fix",
+      "tier": "light",
+      "size": "S",
+      "what": "修 #451：`store_list_vs_log_size` 改成整段量三轮，每轮大小两组日志都量，取三个比值的中间那轮；断言、报错的话和 3.0 一个字不动。",
+      "owns": [],
+      "edits": [
+        "crates/agent-std/tests/perf.rs"
+      ],
+      "tests": [],
+      "os": [
+        "linux"
+      ],
+      "read": [
+        "06-5"
+      ],
+      "after": [],
+      "covers": [],
+      "contract": {
+        "accept": "好产品设 `OA_PERF` 连跑 20 遍全绿；`list` 弄成读完整份日志就红在原来那条断言上",
+        "reject": "放宽 3.0、改断言或报错的话、去掉一组日志、靠反复重跑遮住偶发红",
+        "groups": [
+          [
+            1
+          ]
+        ],
+        "bad_samples": []
+      },
+      "cases": [
+        {
+          "name": "store_list_vs_log_size",
+          "kind": "ok",
+          "expect": "pass",
+          "rule": [
+            "06-5"
+          ],
+          "where": "test:crates/agent-std/tests/perf.rs",
+          "given": "100 个会话，一组每个 10 条事件，一组每个 2000 条；另弄坏产品处：`read_first_line` 找到第一行以后接着把整份文件读完",
+          "when": "设 `OA_PERF=quick`，量三轮，每轮两组都量；好产品连跑 20 遍，弄坏的跑一遍",
+          "then": "好产品 20 遍全绿，中间那轮的比值小于 3.0；弄坏的红在原来那条比值断言上，断言和 3.0 一个字没动"
+        }
+      ],
+      "red_cmd": "OA_PERF=quick cargo nextest run --release --locked -p agent-std --features testkit --test perf -E 'test(=store_list_vs_log_size)'",
+      "green_cmd": "OA_PERF=quick cargo nextest run --release --locked -p agent-std --features testkit --test perf -E 'test(=store_list_vs_log_size)'",
+      "how": {
+        "say": "照 `store_put_blob_vs_count` 现在的写法，外面套三轮，按比值排序取中间那轮，再断言。",
+        "use": [],
+        "change": [
+          {
+            "file": "crates/agent-std/tests/perf.rs",
+            "at": "store_list_vs_log_size",
+            "to": "整段套进三轮，每轮大小两组都量；按比值排序取中间那轮，`PERF` 两行只印中间那轮；断言和 3.0 不动"
+          }
+        ],
+        "write": [],
+        "steps": [
+          {
+            "do": "改 `crates/agent-std/tests/perf.rs` 里 `store_list_vs_log_size` 这一条的量法，别的测试不动。",
+            "green": [
+              "store_list_vs_log_size"
+            ]
+          }
+        ],
+        "red": "先看它红的是 `store_list_vs_log_size`：让 `read_first_line` 读完整份日志，它要红在原来的断言上。"
+      },
+      "evidence": [
+        "Linux 上设 `OA_PERF` 连跑 20 遍全绿的运行链接",
+        "把 `list` 弄成读完整份日志以后变红的运行链接"
+      ],
+      "notes": "owner 12-29 23:30 点头：只准改 `store_list_vs_log_size` 这一条老测试的量法，断言和 3.0 一个字不动。没有产品代码要改。没设 `OA_PERF` 时它马上通过，所以红绿命令都带着。"
+    },
+    {
+      "id": "P15-L95",
+      "title": "修 #460：cancel_kills 命令不另起程序",
+      "stage": "0",
+      "kind": "fix",
+      "tier": "light",
+      "size": "S",
+      "what": "修 #460：`cancel_kills` 的命令改成 `echo start; while [ ${SECONDS:-0} -lt 10 ]; do :; done`，只改这一句命令，断言一个字不动。",
+      "owns": [],
+      "edits": [
+        "crates/agent-std/tests/env_local.rs"
+      ],
+      "tests": [],
+      "os": [
+        "linux",
+        "macos",
+        "windows"
+      ],
+      "read": [
+        "06-5"
+      ],
+      "after": [],
+      "covers": [],
+      "contract": {
+        "accept": "好产品 Windows 3 台各 100 遍、Linux 与 macOS 各 20 遍全绿；`cancelled` 不置真、取消时不处理（`if cancel_now || timeout_now` 改成 `if timeout_now`）、取消时照样置 `cancelled` 但不杀进程等它自己结束（两处 `tree.kill_tree()` 都不调、等领头进程去掉 1 秒限期）三处弄坏都红在原断言上",
+        "reject": "滤掉错误输出再比、放宽断言、改期望值、靠反复重跑遮住偶发红",
+        "groups": [
+          [
+            1
+          ]
+        ],
+        "bad_samples": []
+      },
+      "cases": [
+        {
+          "name": "cancel_kills",
+          "kind": "ok",
+          "expect": "pass",
+          "rule": [
+            "06-5"
+          ],
+          "where": "test:crates/agent-std/tests/env_local.rs",
+          "given": "命令 `echo start; while [ ${SECONDS:-0} -lt 10 ]; do :; done`；另弄坏三处：`local_exec.rs` 里 `cancelled = cancel_now;` 改成不置真、`if cancel_now || timeout_now` 改成 `if timeout_now`、取消时照样置 `cancelled` 但不杀进程等它自己结束（两处 `tree.kill_tree()` 都不调、等领头进程去掉 1 秒限期）",
+          "when": "好产品 Windows 3 台各 100 遍、Linux 与 macOS 各 20 遍；三处弄坏的各跑一遍，第三处再用 `-lt 5` 在三个 CI 系统的 bash 下跑一遍对照",
+          "then": "好产品全绿；`cancelled` 不置真红在 `assert!(status.cancelled)`，取消时不处理红在 5 秒那句，取消时不杀进程红在 `exec returns within 5 seconds`；断言一个字没动"
+        }
+      ],
+      "red_cmd": "cargo nextest run --locked -p agent-std --features testkit --test env_local -E 'test(=cancel_kills)'",
+      "green_cmd": "cargo nextest run --locked -p agent-std --features testkit --test env_local -E 'test(=cancel_kills)'",
+      "how": {
+        "say": "把 `cancel_kills` 的命令换成在 bash 自己里面等 10 秒的循环，不再另起 `sleep`，断言不动。",
+        "use": [],
+        "change": [
+          {
+            "file": "crates/agent-std/tests/env_local.rs",
+            "at": "cancel_kills",
+            "to": "只把命令改为 echo start; while [ ${SECONDS:-0} -lt 10 ]; do :; done，不再另起程序；断言一个字不动（owner 已点头）"
+          }
+        ],
+        "write": [],
+        "steps": [
+          {
+            "do": "改 `crates/agent-std/tests/env_local.rs` 的 `cancel_kills` 命令，别的测试不动。",
+            "green": [
+              "cancel_kills"
+            ]
+          }
+        ],
+        "red": "先看它红的是 `cancel_kills`：把 `local_exec.rs` 里 `cancelled = cancel_now;` 改成不置真，它要红在原来的 `assert!(status.cancelled)` 上。"
+      },
+      "evidence": [
+        "Windows 3 台各 100 遍、Linux 与 macOS 各 20 遍全绿的运行链接",
+        "三处弄坏（cancelled 不置真、`if cancel_now || timeout_now` 改成 `if timeout_now`、取消时不杀进程等它自己结束）各红在原断言上的运行链接，第三处 `-lt 5` 对照结果"
+      ],
+      "notes": "owner 12-30 01:28 交给 Claude 定、12-31 11:20 定稿：只准改 `cancel_kills` 这一句命令，断言一个字不动；命令是 echo start; while [ ${SECONDS:-0} -lt 10 ]; do :; done。为什么是 10：bash `SECONDS` 只数整秒，`-lt 5` 实测 4.2–4.7 秒就自己停，赶在测试 5 秒限期前；`-lt 10` 实测 9.8 秒，一定超过限期；`SECONDS` 要 bash 才有，三个 CI 系统都走 bash，对照那遍也注明用 bash。没有产品代码要改。第二处弄坏指取消时不判取消（`if cancel_now || timeout_now` 改成 `if timeout_now`）；第三处弄坏是取消时照样置 `cancelled` 但不杀进程、等它自己结束（两处 `tree.kill_tree()` 都不调、等领头进程去掉 1 秒限期）；只删部分 kill 后面的 kill 和 Drop 会兜住，那样不算第三处。"
     }
   ]
 }
