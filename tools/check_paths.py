@@ -843,7 +843,7 @@ def _py_analyze(n, env, state):
         if "__test__" in names and _py_const_bool(n.value) is False \
                 and _py_effective_name(n, "__test__", parents):
             off.add(n.lineno - 1)
-        if path.endswith("conftest.py") and any(
+        if path.rsplit("/", 1)[-1] == "conftest.py" and any(
                 x in names for x in ("collect_ignore", "collect_ignore_glob")):
             v = n.value
             if (any(_py_effective_name(n, x, parents) for x in names
@@ -1069,8 +1069,8 @@ def _attr_spans(lines):
         else:
             i += 1
     return spans
-_ASSERT_HEAD_RE = re.compile(r"\b(?:\w+_)?assert(?:_\w+)?\s*(?:::?\s*<[^>\n]*>)?\s*[!(]")
-_ASSERT_END_RE = re.compile(r"\b(?:\w+_)?assert(?:_\w+)?\s*(?:::?\s*<[^>\n]*>)?\s*$")
+_ASSERT_HEAD_RE = re.compile(r"\b(?:\w+_)?assert(?:_\w+)?\s*(?:::?\s*<[^\n]*>)?\s*[!(]")
+_ASSERT_END_RE = re.compile(r"\b(?:\w+_)?assert(?:_\w+)?\s*(?:::?\s*<[^\n]*>)?\s*$")
 def _assert_stmts(lines):
     out, i = [], 0
     while i < len(lines):
@@ -1195,7 +1195,7 @@ def _helper_more_state(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, 
     near_old, near_new, direct = (_helper_near(ob, mods_old, noise),
                                   _helper_near(nb, mods_new, noise),
                                   _helper_near(ob, mods_old, noise, scaffold))
-    tests = {t: t if t in near_new else next((x for x in near_new if x[1] == t[1]), None)
+    tests = {t: [t] if t in near_new else sorted(x for x in near_new if x[1] == t[1])
              for t in near_old}
     users = {(mods_old[n][0], name): set() for name, segs in ob.items() for n, _, _ in segs}
     for t, seen in near_old.items():
@@ -1214,11 +1214,15 @@ def _helper_more_state(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, 
 def _helper_extra_bad(p_extra, v_extra, old_same, used, st):
     if p_extra[0].strip().startswith("impl "):
         return False
-    for t, nt in st["tests"].items():
-        if nt is None or nt[0] == t[0] or t not in used:
+    for t, nts in st["tests"].items():
+        if t not in used:
             continue
-        if p_extra in st["near_new"].get(nt, set()):
-            return not any(_holds(v_extra, w) for w in old_same)
+        for nt in nts:
+            if nt[0] == t[0]:
+                continue
+            if p_extra in st["near_new"].get(nt, set()):
+                if not any(_holds(v_extra, w) for w in old_same):
+                    return True
     return False
 
 
@@ -1264,15 +1268,16 @@ def _helper_used_got(name, place, want, got, used, st):
         return [x for m, l, _ in blocks[at[1]] if where[m][0] == at[0]
                 for x in _values(_words(l))]
     for t in used if got and set(_values(want)) - {"None", "Some", "Ok", "Err"} else ():
-        now = tests[t] and near_new[tests[t]]
-        if (now is None or place in now or place not in direct[t]
-                or " for " in place[0] and not any(f[1] == name for f in now)):
-            continue
-        was = collections.Counter(mine(ob, mods_old, t))
-        now_own = collections.Counter(mine(nb, mods_new, tests[t]))
-        if (not any(_holds(st["said_new"][f], want) for f in now)
-                and collections.Counter(_values(want)) - (now_own - was)):
-            got = []
+        for nt in tests[t]:
+            now = near_new[nt]
+            if (place in now or place not in direct[t]
+                    or " for " in place[0] and not any(f[1] == name for f in now)):
+                continue
+            was = collections.Counter(mine(ob, mods_old, t))
+            now_own = collections.Counter(mine(nb, mods_new, nt))
+            if (not any(_holds(st["said_new"][f], want) for f in now)
+                    and collections.Counter(_values(want)) - (now_own - was)):
+                got = []
     return got
 
 
@@ -1899,7 +1904,14 @@ def _macro_norm(t):
     while i < n:
         c = t[i]
         if c.isspace():
-            i += 1
+            j = i
+            while j < n and t[j].isspace():
+                j += 1
+            prev = out[-1][-1] if out else ""
+            nxt = t[j] if j < n else ""
+            if prev and nxt and bool(re.match(r"\w", prev)) == bool(re.match(r"\w", nxt)):
+                out.append(" ")
+            i = j
             continue
         if c in "\"'" or (c == "r" and i + 1 < n and t[i + 1] in "\"#") or (
                 c == "b" and i + 1 < n and (t[i + 1] in "\"'" or
@@ -1981,7 +1993,7 @@ def _macro_scan(code, start, end, out):
             _macro_scan(code, brace + 1, close, out)
             i = close + 1
             continue
-        m = re.match(r"([A-Za-z_]\w*)\s*!", code[i:end])
+        m = re.match(r"((?:::)?[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)\s*!", code[i:end])
         if m and m.group(1) != "macro_rules":
             pos = _macro_ws(code, i + m.end(), end)
             if pos < end and code[pos] in "([{":
