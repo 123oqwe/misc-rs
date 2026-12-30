@@ -57,6 +57,7 @@ on:
         description: 'Generate and upload sqlite Cargo.lock'
         type: boolean
         default: false
+
 permissions:
   contents: read
 env:
@@ -65,6 +66,7 @@ defaults:
   run:
     shell: bash
 jobs:
+
   provider-live:
     if: ${{ (inputs.job == 'both' || inputs.job == 'provider-live') && (inputs.batch == '' || inputs.batch == 'none') && github.ref == 'refs/heads/main' }}
     environment: g1-manual
@@ -106,6 +108,7 @@ jobs:
           path: crates/agent-std/tests/data/sse/
           if-no-files-found: warn
           retention-days: 14
+
   evals-scenarios:
     if: ${{ inputs.job == 'evals-scenarios' && (inputs.batch == '' || inputs.batch == 'none') && github.ref == 'refs/heads/main' }}
     environment: g1-manual
@@ -167,6 +170,7 @@ jobs:
           import os
           import pathlib
           import sys
+
           key = os.environ.get("DEEPSEEK_API_KEY", "").encode()
           if not key:
               sys.exit(0)
@@ -206,6 +210,7 @@ jobs:
             ${{ runner.temp }}/evals-trace/
           if-no-files-found: warn
           retention-days: 14
+
   compat-gen:
     if: ${{ inputs.job == 'compat-gen' && (inputs.batch == '' || inputs.batch == 'none') }}
     runs-on: ubuntu-24.04
@@ -240,6 +245,7 @@ jobs:
           name: compat-v0.1.0
           path: out/
           if-no-files-found: error
+
   perf-full:
     if: ${{ inputs.job == 'perf-full' && (inputs.batch == '' || inputs.batch == 'none') }}
     runs-on: ubuntu-24.04
@@ -269,6 +275,7 @@ jobs:
         if: always()
         run: |
           { echo '```'; grep -E '^PERF' perf.txt || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
   rails-g1:
     if: ${{ (inputs.job == 'both' || inputs.job == 'rails-g1') && (inputs.batch == '' || inputs.batch == 'none') }}
     runs-on: ubuntu-24.04
@@ -289,6 +296,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: check_rails.sh --gate g1
         run: sh tools/check_rails.sh --gate g1
+
   nightly-list:
     if: ${{ !cancelled() && inputs.batch != '' && inputs.batch != 'none' && (inputs.job == '' || inputs.job == 'none' || inputs.job == 'batch' || inputs.job == 'both') }}
     runs-on: ubuntu-24.04
@@ -299,7 +307,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, fetch-depth: 0 }
       - { name: list nightly runs, run: 'python3 -I tools/gate.py nightly --stage "$BATCH" --commit "$GITHUB_SHA" --out nightly.json' }
-      - { name: upload nightly manifest, if: always(), uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02, with: { name: nightly.json, path: nightly.json, if-no-files-found: warn, retention-days: "30" } }
+      - { name: upload nightly manifest, if: always(), uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02, with: { name: "gate-${{ inputs.batch }}-step4-nightly", path: nightly.json, if-no-files-found: warn, retention-days: "30" } }
+
   batch-input:
     if: ${{ always() && ((inputs.job == 'batch' && (inputs.batch == '' || inputs.batch == 'none')) || (inputs.batch != '' && inputs.batch != 'none' && inputs.job != '' && inputs.job != 'none' && inputs.job != 'batch' && inputs.job != 'both')) }}
     runs-on: ubuntu-24.04
@@ -317,6 +326,7 @@ jobs:
             echo "::error::batch=$BATCH cannot run with job=$JOB: choose job=batch (or job=none) for a batch gate; single jobs need batch=none"
           fi
           exit 1
+
   batch-systems:
     if: ${{ !cancelled() && inputs.batch != '' && inputs.batch != 'none' && (inputs.job == '' || inputs.job == 'none' || inputs.job == 'batch' || inputs.job == 'both') }}
     runs-on: ${{ matrix.os }}
@@ -369,6 +379,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with: { name: "gate-${{ inputs.batch }}-audit-${{ matrix.system }}", path: "target/audit/${{ inputs.batch }}", if-no-files-found: warn, retention-days: 30 }
+
   batch-cheap:
     if: ${{ !cancelled() && inputs.batch != '' && inputs.batch != 'none' && (inputs.job == '' || inputs.job == 'none' || inputs.job == 'batch' || inputs.job == 'both') }}
     needs: [batch-systems, nightly-list]
@@ -377,7 +388,8 @@ jobs:
     permissions:
       contents: read
       statuses: read
-    env: { BATCH: "${{ inputs.batch }}", OA_AUDIT_DIR: "${{ github.workspace }}/target/audit/${{ inputs.batch }}/linux" }
+    env:
+      BATCH: ${{ inputs.batch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -455,6 +467,7 @@ jobs:
       - name: cheap steps check
         if: always()
         run: python3 -I tools/gate.py cheap-steps --stage "$BATCH"
+
   batch-mutants:
     if: ${{ !cancelled() && needs.batch-cheap.result == 'success' && inputs.batch != '' && inputs.batch != 'none' && (inputs.job == '' || inputs.job == 'none' || inputs.job == 'batch' || inputs.job == 'both') }}
     needs: [batch-systems, batch-cheap]
@@ -499,12 +512,15 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with: { name: "gate-${{ inputs.batch }}-mutants-${{ matrix.i }}", path: "target/gate/${{ inputs.batch }}/step6.diff\ntarget/gate/${{ inputs.batch }}/step6-shard-*\ntarget/gate/${{ inputs.batch }}/mutants-shard-*/mutants.out/outcomes.json", if-no-files-found: warn, retention-days: 30 }
+
   batch:
     if: ${{ !cancelled() && needs.batch-cheap.result == 'success' && inputs.batch != '' && inputs.batch != 'none' && (inputs.job == '' || inputs.job == 'none' || inputs.job == 'batch' || inputs.job == 'both') }}
     needs: [batch-systems, batch-cheap, batch-mutants]
     runs-on: ubuntu-24.04
     timeout-minutes: 300
-    permissions: { contents: read, actions: read }
+    permissions:
+      contents: read
+      actions: read
     env:
       BATCH: ${{ inputs.batch }}
     steps:
@@ -526,10 +542,6 @@ jobs:
         with: { pattern: "gate-${{ inputs.batch }}-step*", path: "target/gate/${{ inputs.batch }}", merge-multiple: true, if-no-files-found: warn }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { pattern: "gate-${{ inputs.batch }}-mutants-*", path: "target/gate/${{ inputs.batch }}", merge-multiple: true, if-no-files-found: warn }
-      - name: download nightly manifest
-        if: always()
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: "nightly.json", path: "target/gate/${{ inputs.batch }}", if-no-files-found: warn }
       - name: step 7 perf three runs
         if: always()
         timeout-minutes: 150
@@ -576,6 +588,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: "gate-${{ inputs.batch }}-artifacts", path: "target/gate/${{ inputs.batch }}/artifacts.json", if-no-files-found: warn, retention-days: 30 }
+
   trial:
     if: ${{ inputs.job == 'trial' && (inputs.batch == '' || inputs.batch == 'none') }}
     uses: ./.github/workflows/trial.yml
