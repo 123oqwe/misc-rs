@@ -3611,6 +3611,38 @@ class SelfCheckL3(unittest.TestCase):
             r = run_outer(root, "report", "--dry-run", "--results", str(d), "--sha", head(root))
             self.assertIn("block/books-1 success 1 of 1", r.stdout + r.stderr)
 
+    def test_filter_blocking_out_keeps_only_due(self):
+        entries = [
+            entry("a_due", on=["linux"], by=["P15-L08"]),
+            entry("b_notdue", on=["linux"], by=["P15-L09"]),
+            entry("c_macos", on=["macos"], by=["P15-L08"]),
+            entry("d_nightly", on=["nightly"], by=["P15-L08"]),
+            entry("e_nightly_notdue", on=["nightly"], by=["P15-L09"]),
+            entry("f_hand", on=["hand"], by=["P15-L08"]),
+            entry("g_real", level="eval", by=["P15-L08"]),
+            entry("h_all", on=["linux", "macos", "windows"], by=["P15-L08"]),
+        ]
+        cards = outer_cards() + [mkcard("P15-L08", stage="1"), mkcard("P15-L09", stage="1"),
+                                 mkcard("P15-X33", stage="1", kind="outer")]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = outer_repo(tmp, entries, cards, merged=["P15-L08", "P15-X33"],
+                              files={".config/nextest.toml": "[profile.ci]\n"})
+            for system, expected in (("linux", {"a_due", "h_all"}),
+                                     ("macos", {"c_macos", "h_all"}),
+                                     ("nightly", {"a_due", "d_nightly", "h_all"})):
+                cfg = root / f"target/block-{system}.toml"
+                args = ["filter", "--on", system, "--not-due", "--merged", "P15-L08",
+                        "--config-blocking-out", str(cfg)]
+                if system == "nightly":
+                    args += ["--runner-os", "linux"]
+                r = run_outer(root, *args)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                m = re.search(r'^default-filter = "(.+)"$', cfg.read_text(encoding="utf-8"), re.M)
+                self.assertIsNotNone(m, cfg.read_text(encoding="utf-8"))
+                expr = m.group(1)
+                allowed = {e["name"] for e in entries if f"test(/(^|::){e['name']}$/)" not in expr}
+                self.assertEqual(allowed, expected, (system, expr))
+
 
 if __name__ == "__main__":
     unittest.main()
