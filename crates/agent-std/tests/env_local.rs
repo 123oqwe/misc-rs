@@ -1,4 +1,6 @@
 //! 本地 Env 起进程（STD2、G11、D5、D12、G14）：`08-std-store-env.md#env-exec` 的用例。
+//! `cancel_kills` 的命令在 bash 自己里面等 10 秒（`SECONDS` 自停），不另起 `sleep`；
+//! 杀进程时不会撞上子程序正起步，Windows 不会多印一句 `Permission denied`。
 
 use std::fs;
 use std::path::PathBuf;
