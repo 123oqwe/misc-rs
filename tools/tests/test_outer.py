@@ -2143,7 +2143,6 @@ class X49ReviewFollowupTests(unittest.TestCase):
             return "\n".join(out)
         suite = script("three-system full suite", True)
         gate = script("outer.py gate (nightly)").replace("${{ matrix.os }}", "ubuntu-24.04")
-        guard = script("check full-suite failure")
         self.assertIn("OA_SUITE_RED=yes", suite)
         for s_rc, g_rc, ok in ((1, 0, False), (0, 1, False), (1, 1, False), (0, 0, True)):
             with tempfile.TemporaryDirectory() as tmp:
@@ -2161,8 +2160,6 @@ class X49ReviewFollowupTests(unittest.TestCase):
                     if envf.is_file():
                         env2["OA_SUITE_RED"] = "yes" if "OA_SUITE_RED=yes" in envf.read_text() else "no"
                     r = subprocess.run(["bash", "-eo", "pipefail", "-c", gate], cwd=root, env=env2, capture_output=True, text=True)
-                    if r.returncode == 0:
-                        r = subprocess.run(["bash", "-eo", "pipefail", "-c", guard], cwd=root, env=env2, capture_output=True, text=True)
                 self.assertEqual(r.returncode == 0, ok, (s_rc, g_rc, r.stdout, r.stderr, text))
                 self.assertTrue((root / "gate_ran").exists() if s_rc else True)
                 if s_rc:
@@ -2891,6 +2888,25 @@ class X49Round3Checks(unittest.TestCase):
             self.assertGreater(len(mod["provenance_errors"](text, release)), len(orig), bad_line)
         commented = nightly.replace(real, real + ' # propagate full suite failure', 1)
         self.assertEqual(len(mod["provenance_errors"](commented, release)), len(orig))
+
+
+    def test_nightly_gate_command_bypasses_rejected(self):
+        mod = _load(GATE)
+        nightly = NIGHTLY.read_text(encoding="utf-8")
+        release = (REPO / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        orig = mod["provenance_errors"](nightly, release)
+        cmd = '          python3 -I tools/outer.py gate --on nightly --runner-os "$sys" --results "$RUNNER_TEMP/junit-nightly" --seam-log "$OA_SEAM_LOG"'
+        variants = [
+            nightly.replace(cmd, cmd + ' || true', 1),
+            nightly.replace(cmd, cmd + ' &', 1),
+            nightly.replace(cmd, "          echo " + cmd.strip(), 1),
+            nightly.replace(cmd + '\n', '', 1),
+            nightly.replace(cmd, cmd.replace('--on nightly', '--on pr'), 1),
+            nightly.replace('      - name: outer.py gate (nightly)\n        run:', '      - name: outer.py gate (nightly)\n        continue-on-error: true\n        run:', 1),
+        ]
+        for text in variants:
+            self.assertNotEqual(text, nightly)
+            self.assertGreater(len(mod["provenance_errors"](text, release)), len(orig))
 
 if __name__ == "__main__":
     unittest.main()

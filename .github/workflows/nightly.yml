@@ -98,8 +98,6 @@ jobs:
         run: |
           if [ "${{ matrix.os }}" = "macos-15" ]; then sys=macos; elif [ "${{ matrix.os }}" = "windows-2025" ]; then sys=windows; else sys=linux; fi
           python3 -I tools/outer.py gate --on nightly --runner-os "$sys" --results "$RUNNER_TEMP/junit-nightly" --seam-log "$OA_SEAM_LOG"
-      - name: check full-suite failure
-        run: |
           [ "${OA_SUITE_RED:-no}" = no ]
       - name: doc tests
         run: cargo test --workspace --doc --locked
