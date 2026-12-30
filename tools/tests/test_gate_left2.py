@@ -351,5 +351,39 @@ class FindEntryNullLeft2Checks(unittest.TestCase):
         self.assertIn("verdict rejected", out[0])
 
 
+class SpecIncludeUnclosedLeft2Checks(unittest.TestCase):
+    def _repo(self, tmp):
+        import shutil
+        root = pathlib.Path(tmp)
+        (root / "tools").mkdir()
+        shutil.copy(TOOLS / "spec_include.py", root / "tools" / "spec_include.py")
+        (root / "docs" / "04-spec").mkdir(parents=True)
+        (root / "note.md").write_text("new\n", encoding="utf-8")
+        (root / "note2.md").write_text("new2\n", encoding="utf-8")
+        return root
+
+    def test_unclosed_fence_errors_names_file_line_and_writes_nothing(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._repo(tmp)
+            good = "<!-- include: note.md -->\n```\nold\n```\n"
+            bad = "<!-- include: note2.md -->\n```\nold2\n"
+            (root / "docs" / "04-spec" / "a.md").write_text(good, encoding="utf-8")
+            (root / "docs" / "04-spec" / "b.md").write_text(bad, encoding="utf-8")
+            r = subprocess.run([sys.executable, "-I", str(root / "tools" / "spec_include.py")],
+                               cwd=root, capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+            out = r.stdout + r.stderr
+            self.assertIn("b.md:1", out)
+            self.assertIn("找不到收尾围栏", out)
+            self.assertNotIn("updated", out)
+            self.assertEqual((root / "docs" / "04-spec" / "a.md").read_text(encoding="utf-8"), good)
+            self.assertEqual((root / "docs" / "04-spec" / "b.md").read_text(encoding="utf-8"), bad)
+            c = subprocess.run([sys.executable, "-I", str(root / "tools" / "spec_include.py"), "--check"],
+                               cwd=root, capture_output=True, text=True)
+            self.assertNotEqual(c.returncode, 0, c.stdout + c.stderr)
+            self.assertIn("找不到收尾围栏", c.stdout + c.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -55,6 +55,7 @@ def expand(text: str, name: str, owned: set, errors: list, kept: list) -> str:
     lines = text.split("\n")
     out, i = [], 0
     while i < len(lines):
+        line_no = i + 1
         line = lines[i]
         m = DIRECTIVE.match(line)
         if not m:
@@ -69,12 +70,19 @@ def expand(text: str, name: str, owned: set, errors: list, kept: list) -> str:
         start = i
         if i < len(lines) and lines[i].startswith("```"):
             fence_len = len(lines[i]) - len(lines[i].lstrip("`"))
+            fence_line = i + 1
             i += 1
             close_re = re.compile(r"^ {0,3}`{%d,}[ \t]*$" % fence_len)
+            closed = False
             while i < len(lines):
                 if close_re.match(lines[i].rstrip("\r")):
+                    closed = True
                     break
                 i += 1
+            if not closed:
+                errors.append(f"{name}:{line_no}: include {rel}: 找不到收尾围栏（围栏第 {fence_line} 行）")
+                i = len(lines)
+                continue
             i += 1
         if not src.is_file():
             errors.append(f"{name}: include 指向的文件不存在: {rel}")
@@ -106,17 +114,22 @@ def main() -> int:
         for e in errors:
             print("ERROR", e)
         return 1
+    expanded = []
     for md in sorted(SPEC.glob("*.md")):
         old = md.read_text(encoding="utf-8")
         new = expand(old, md.name, owned, errors, kept)
+        expanded.append((md, old, new))
+    for e in errors:
+        print("ERROR", e)
+    if errors:
+        return 1
+    for md, old, new in expanded:
         if new != old:
             if check:
                 stale.append(md.name)
             else:
                 md.write_text(new, encoding="utf-8")
                 print(f"updated {md.name}")
-    for e in errors:
-        print("ERROR", e)
     for s in stale:
         print("STALE", s)
     if check:
