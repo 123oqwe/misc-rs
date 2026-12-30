@@ -2714,10 +2714,16 @@ class X49Round3Checks(unittest.TestCase):
                         return Fake.R()
                     return orig.run(args, **kw)
             mod["subprocess"] = Fake
+            old_env = os.environ.get("GITHUB_REPOSITORY")
+            os.environ["GITHUB_REPOSITORY"] = "o/r"
             try:
                 ok = mod["_main_ci_green"](root, {"id": "P15-X06"})
             finally:
                 mod["subprocess"] = orig
+                if old_env is None:
+                    os.environ.pop("GITHUB_REPOSITORY", None)
+                else:
+                    os.environ["GITHUB_REPOSITORY"] = old_env
             self.assertTrue(ok)
             self.assertEqual(seen, [good])
 
