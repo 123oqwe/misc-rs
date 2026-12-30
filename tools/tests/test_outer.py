@@ -3043,7 +3043,11 @@ class X49Round3Checks(unittest.TestCase):
                 write_results(root, "target/outer/results-linux.json", results(root, [{"name": "a", "status": "passed", "output": ""}]))
                 seam_file(root, "a", seam)
                 r = run_outer(root, "gate", "--results", str(root / "target/outer/results-linux.json"), "--seam-log", str(root / "target/seam"))
-                self.assertEqual(r.returncode == 0, want, r.stdout + r.stderr)
+                out = r.stdout + r.stderr
+                self.assertEqual(r.returncode == 0, want, out)
+                if msg:
+                    self.assertIn(msg, out)
+                    self.assertNotIn("no test named", out)
                 if not want and "replaced" not in (r.stdout + r.stderr):
                     self.assertIn("加 mark!", r.stdout + r.stderr)
         go(["fn budget::close real ?"] * 3, P, False)
@@ -3068,9 +3072,9 @@ class X49Round3Checks(unittest.TestCase):
             cases = [
                 ("6 passed", [sys.executable, "-I", "-c", "print('====== 6 passed in 0.01s ======')"], "passed"),
                 ("warning", [sys.executable, "-I", "-c", "print('====== 1 passed, 1 warning in 0.01s ======')"], "passed"),
-                ("skipped", [sys.executable, "-I", "-c", "print('====== 1 passed, 1 skipped in 0.01s ======')"], "failed"),
-                ("xfailed", [sys.executable, "-I", "-c", "print('====== 1 passed, 1 xfailed in 0.01s ======')"], "failed"),
-                ("xpassed", [sys.executable, "-I", "-c", "print('====== 1 passed, 1 xpassed in 0.01s ======')"], "failed"),
+                ("skipped", [sys.executable, "-I", "-c", "print('====== 1 passed, 1 skipped in 0.01s ======')"], "error"),
+                ("xfailed", [sys.executable, "-I", "-c", "print('====== 1 passed, 1 xfailed in 0.01s ======')"], "error"),
+                ("xpassed", [sys.executable, "-I", "-c", "print('====== 1 passed, 1 xpassed in 0.01s ======')"], "error"),
                 ("failed", [sys.executable, "-I", "-c", "print('====== 1 failed in 0.01s ======'); raise SystemExit(1)"], "failed"),
             ]
             try:
@@ -3126,6 +3130,8 @@ class X49Round3Checks(unittest.TestCase):
         py_warn = R(0, "1 passed, 1 warning in 0.01s\n", "")
         py_fail = R(1, "FAILED tests/a.py::test_a\n1 failed in 0.04s\n", "")
         py_skip = R(4, "1 skipped in 0.01s\n", "")
+        py_skip_mixed = R(1, "1 passed, 1 skipped in 0.03s\n", "")
+        py_red_skip = R(1, "1 passed, 1 failed, 1 skipped in 0.03s\n", "")
         py_xfail = R(0, "1 xfailed in 0.02s\n", "")
         py_xpass = R(0, "1 xpassed in 0.02s\n", "")
         py_err = R(2, "ERROR collecting tests/a.py\n1 error in 0.03s\n", "")
@@ -3134,7 +3140,8 @@ class X49Round3Checks(unittest.TestCase):
                  (ut_skip, "T", "error"), (ut_loader, "T", "error"), (ut_zero, "T", "error"),
                  (ut_syntax, "T", "error"), (ut_ghost, "T", "error"), (py_pass, None, "passed"),
                  (py_param, None, "passed"), (py_warn, None, "passed"), (py_fail, None, "failed"),
-                 (py_skip, None, "error"), (py_xfail, None, "failed"), (py_xpass, None, "error"),
+                 (py_skip, None, "error"), (py_skip_mixed, None, "error"), (py_red_skip, None, "failed"),
+                 (py_xfail, None, "error"), (py_xpass, None, "error"),
                  (py_err, None, "error"), (py_none, None, "error")]
         real_run = g["subprocess"].run
         with tempfile.TemporaryDirectory() as tmp:
@@ -3212,7 +3219,7 @@ class X49Round3Checks(unittest.TestCase):
 
     def test_waiting_check_unrun_results_are_red(self):
         g = _load(OUTER); h = OuterCrossCases20To30("test_own_tests_do_not_count_as_a_crossing")
-        def go(rows, want, body=False, py=None):
+        def go(rows, want, body=False, py=None, msg=None):
             with tempfile.TemporaryDirectory() as tmp:
                 cards = outer_cards() + [mkcard("P15-R01", stage="1", owns=["crates/agent-runner/src/db/end.rs"]),
                                           mkcard("P15-L03", stage="1", owns=["crates/agent-runner/src/budget/close.rs"])]
@@ -3241,7 +3248,7 @@ class X49Round3Checks(unittest.TestCase):
         go([{"name": "b", "status": "passed", "output": ""}], True, py=red_py)
         skip_py = 'import unittest\nclass T(unittest.TestCase):\n    @unittest.skip("no")\n    def test_a(self): self.assertEqual(1, 1)\nif __name__ == "__main__": unittest.main()\n'
         go([{"name": "b", "status": "passed", "output": ""}], False, py=skip_py)
-        go([{"name": "b", "status": "passed", "output": ""}], False, py='import missing_module\n')
+        go([{"name": "b", "status": "passed", "output": ""}], False, py='import missing_module\ndef test_a(): assert False\n', msg='"a" did not run')
 
 if __name__ == "__main__":
     unittest.main()

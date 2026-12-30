@@ -1188,7 +1188,7 @@ def run_python_test(root, path, cls, func, system, name=None):
     else:
         selected_ran = bool(re.search(r"(?m)(?:^|=+\s*)[1-9]\d* passed(?:, \d+ warnings?)?(?: in |\s*$)", (r.stdout or "") + "\n"))
     ok = r.returncode == 0 and not no_tests and not skipped and selected_ran
-    ran = not re.search(r"_FailedTest|(?m:^OK \(skipped=)", out) and re.search(r"(?m)^Ran 1 test in |\b[1-9]\d* (?:passed|failed|xfailed)\b", out)
+    ran = not re.search(r"_FailedTest|(?m:^OK \(skipped=)", out) and re.search(r"(?m)^Ran 1 test in |\b[1-9]\d* failed\b", out)
     return {"name": name or func, "status": "passed" if ok else "failed" if ran else "error", "output": out}, None
 def _file_has_via_async(root, rel, target):
     if not rel:
