@@ -67,6 +67,27 @@ WORD_RE = re.compile(r"""//[^\n]*|/\*.*?\*/|b?"(?:\\.|[^"\\])*"|b?'(?:\\[^']{1,8
 VALUE_RE = re.compile(r"""b?["']|\d|[A-Z]|(?:true|false|null)$""")
 UNIT_IDS = itertools.count()
 
+def _is_struct_brace(words, k):
+    if not k:
+        return False
+    prev = words[k - 1]
+    before = words[k - 2] if k >= 2 else ""
+    ctl = {"!", "=>", "=", "|", ",", ";", "{", "}", "(", ")", "[", "]", ":",
+           "if", "else", "while", "for", "loop", "match", "fn", "unsafe",
+           "const", "async", "move", "return"}
+    if prev in ctl or not (prev == ">" or prev.isidentifier()):
+        return False
+    if before in ("if", "while", "for", "in", "impl", "trait", "mod", "struct",
+                  "enum", "union", "fn", "match"):
+        return False
+    j = k - 2
+    while j >= 0 and words[j] not in (";", "{", "}", "=>"):
+        if words[j] in ("if", "while", "for", "match", "else", "loop"):
+            return False
+        j -= 1
+    return True
+
+
 def _words(lines):
     """函数体拆成一个个词，注释、换行、行尾逗号、`expect` 的说明不算。每个词带着它在哪几个“能整个新加”的东西里。
     能整个新加的只有两样：结构体里的新字段（同一层没有同名的、也没有 `..`），`match` 最后面的新分支。"""
@@ -98,7 +119,13 @@ def _words(lines):
             pending = len(stack)
         elif w in "([{":
             arms = w == "{" and pending == len(stack)
-            stack.append(["match" if arms else w, None, {}, [], w == "{" and k > 0 and words[k - 1] == "!"])
+            if arms:
+                kind = "match"
+            elif w == "{":
+                kind = "{" if _is_struct_brace(words, k) else "block"
+            else:
+                kind = w
+            stack.append([kind, None, {}, [], False])
             pending = 0 if arms else pending
         elif w == "}" and top[0] == "match":  # `=> { … }` 后面可以没有逗号
             top[1] = None

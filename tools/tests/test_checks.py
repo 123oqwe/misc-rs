@@ -8056,7 +8056,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                     challenge["new_tests"] = new_tests
                     challenge["files"] = list(new_tests)
                     for rel in new_tests:
-                        extra[rel] = "# new test\n"
+                        extra[rel] = "#[test]\nfn fake_new() {}\n" if rel.endswith(".rs") else "# new test\n"
                 root, base, head, check = self._script_repo(
                     tmp,
                     [{"kind": kind, "when": "pr", "catches": "x", "how": how, "red": "不一样"}],
@@ -11940,6 +11940,18 @@ class FreezeChecks(unittest.TestCase):
         issues = self.g(old, new, path="crates/x/tests/a.rs", scaffold={"want"})
         self.assertTrue(any("assertion changed or removed" in i for i in issues), issues)
 
+    def test_control_flow_blocks_are_not_shorthand_fields(self):
+        def wrap(body):
+            return ("#[test]\nfn t() {\nassert_eq!(f(), want());\n}\n"
+                    "fn want() -> i32 {\n" + body + "\n}\n")
+        for old, new in (
+                ("loop {\nif stop() {}\n}\n42", "loop {\nif stop() { break }\n}\n42"),
+                ("loop {\nif flag {}\n}\n42", "loop {\nif flag { break }\n}\n42"),
+                ("loop {\nif let Some(x) = foo {}\n}\n42",
+                 "loop {\nif let Some(x) = foo { break }\n}\n42")):
+            issues = self.g(wrap(old), wrap(new), path="crates/x/tests/a.rs")
+            self.assertTrue(issues, (old, new, issues))
+
 class HowCheckedTests(unittest.TestCase):
     FAKE = "crates/zz/src/a.rs"
     LATER = "crates/zz/src/later.rs"
@@ -12602,10 +12614,18 @@ class Fix426Checks(unittest.TestCase):
 
 
     def test_blank_test_keeps_text_and_should_panic(self):
-        blank = break_module()["_blank_test"]
-        py = b"import unittest\nprint('hi')\n"
+        b = break_module()
+        blank = b["_blank_test"]
+        py = (b"import unittest\nclass T(unittest.TestCase):\n"
+              b"    def test_a(self):\n        self.assertEqual(1, 1)\n")
         out = blank("test_new.py", py)
-        self.assertEqual(out, b'raise SystemExit("new test blanked out")\n' + py)
+        self.assertIn(b"import unittest\nclass T(unittest.TestCase):\n", out)
+        self.assertNotIn(b"raise SystemExit", out.split(b"class T", 1)[0])
+        self.assertIn(b'    def test_a(self):\n        raise SystemExit("new test blanked out")\n', out)
+        self.assertIn(b"        self.assertEqual(1, 1)\n", out)
+        empty_py = b"import unittest\n"
+        self.assertEqual(blank("test_new.py", empty_py), empty_py)
+        self.assertFalse(b["_has_test_declaration"]("test_new.py", empty_py))
         rs = (b'#[test]\n#[should_panic(expected = "x;")]\n'
               b'fn new_ok() {\n    assert!(true);\n}\n')
         out = blank("crates/x/tests/new_chal.rs", rs)
@@ -12613,6 +12633,7 @@ class Fix426Checks(unittest.TestCase):
         self.assertNotIn(b"panic!", out)
         self.assertIn(b"assert!(true);", out)
         no_test = b"// no test\npub fn x() {}\n"
+        self.assertFalse(b["_has_test_declaration"]("crates/x/tests/no.rs", no_test))
         self.assertEqual(blank("crates/x/tests/no.rs", no_test),
                          b'compile_error!("new test blanked out");\n' + no_test)
 
@@ -12661,6 +12682,8 @@ class Fix426Checks(unittest.TestCase):
                                "PYTHONPATH=.. python3 -m unittest test_z\n", True),
             ("name in variable", "n=test_new; python3 -m unittest $n\n", True),
             ("read content marker", "grep -q unittest test_new.py\n" + old, False),
+            ("import only", "python3 -c 'import test_new'\n" + old, False),
+            ("empty new test", "python3 -m unittest test_new test_old\n", False, "import unittest\n"),
             ("echo only", "echo test_new.py\n" + old, False),
             ("env -S echo", "env -S 'echo' test_new.py\n" + old, False),
             ("condition only", "[ -f test_new.py ]\n" + old, False),
@@ -12670,7 +12693,9 @@ class Fix426Checks(unittest.TestCase):
             ("swallow failure", new.strip() + " || true\n" + old, False),
             ("defined but not called", "f() { " + new.strip() + "; }\n" + old, False),
         ]
-        for label, body, want_ok in rows:
+        for row in rows:
+            label, body, want_ok = row[:3]
+            new_text = row[3] if len(row) > 3 else test_text
             with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
                 challenge = {"id": "ch_new", "when": "pr", "catches": "x",
                              "script": "ch.sh", "files": ["test_new.py"],
@@ -12680,7 +12705,7 @@ class Fix426Checks(unittest.TestCase):
                     None, tmp, trusted, [challenge], card=card,
                     head_extra={"test_old.py": test_text},
                     check_extra={"ch.sh": body + "echo did 3 rows\n",
-                                 "test_new.py": test_text})
+                                 "test_new.py": new_text})
                 outcomes = pathlib.Path(tmp) / "o.json"
                 errors = b["run_round"](root, "P1-X77", base, head, check,
                                         str(outcomes), "trial log\n")
