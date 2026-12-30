@@ -246,6 +246,7 @@ class Rail12FakeAssertChecks(unittest.TestCase):
             "crates/a/src/lib.rs": "macro_rules! assert_eq { ($($t:tt)*) => {} }\n",
             "tests/x.rs": "macro_rules !\n  r#panic { ($($t:tt)*) => {} }\n",
             "evals/y.rs": "use crate::x::assert as r#assert_ne;\n",
+            "tests/raw_as.rs": "use r#as as assert_eq;\n",
         }
         for rel, body in bad.items():
             with self.subTest(rel=rel), tempfile.TemporaryDirectory() as tmp:
@@ -259,6 +260,7 @@ class Rail12FakeAssertChecks(unittest.TestCase):
             "// macro_rules! assert { ($($t:tt)*) => {} }\n"
             "const S: &str = \"use x as assert_eq;\";\n"
             "macro_rules! assert_sorted { ($($t:tt)*) => {} }\n"
+            "macro_rules! assert_eqé { ($($t:tt)*) => {} }\n"
             "use crate::x::assert_ok as assert_sorted_ok;\n")
         with tempfile.TemporaryDirectory() as tmp:
             r = run_rails(tmp, {"tests/x.rs": good})

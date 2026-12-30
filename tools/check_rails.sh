@@ -241,8 +241,8 @@ def hits(src, clean, rel, is_os, in_src):
 FAKE_NAMES = {"assert", "assert_eq", "assert_ne", "debug_assert", "debug_assert_eq",
               "debug_assert_ne", "assert_matches", "matches", "panic", "unreachable",
               "todo", "unimplemented"}
-macro_re = re.compile(r"\bmacro_rules\s*!\s*(?:r#)?([A-Za-z_][A-Za-z0-9_]*)\s*[\(\[\{]")
-as_re = re.compile(r"\bas\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)")
+macro_re = re.compile(r"\bmacro_rules\s*!\s*(?:r#)?(\w+)\s*[\(\[\{]")
+as_re = re.compile(r"(?<!#)\bas\s+(?:r#)?(\w+)")
 
 
 def fake_assert_hits(src, clean, rel):

@@ -124,7 +124,7 @@ sh tools/check_rails.sh --gate g1   # 另加门槛 G1 的五条，只在过门�
    grep -rnE --include='*.rs' '(^|[^A-Za-z0-9_])(set_var|remove_var)([^A-Za-z0-9_]|$)' crates | grep -vE '^[^:]+:[0-9]+: *(//|/\*|\*)'
    grep -rnE --include='*.rs' 'use std::env::\*' crates | grep -vE '^[^:]+:[0-9]+: *(//|/\*|\*)'
    ```
-12. `no-fake-assert`：`crates/`、`tests/`、`evals/` 下的 `.rs` 里不许自己定义或 `use … as` 改名引进和标准库断言同名的宏：`assert`、`assert_eq`、`assert_ne`、`debug_assert`、`debug_assert_eq`、`debug_assert_ne`、`assert_matches`、`matches`、`panic`、`unreachable`、`todo`、`unimplemented`。带 `r#` 的、`macro_rules !` 中间有空白或换行的也认；注释和字符串里的不算；`assert_sorted` 这种带后缀的自定义断言照旧准写。
+12. `no-fake-assert`：`crates/`、`tests/`、`evals/` 下的 `.rs` 里不许自己定义或用 `use` 加 `as` 改名引进和标准库断言同名的宏：`assert`、`assert_eq`、`assert_ne`、`debug_assert`、`debug_assert_eq`、`debug_assert_ne`、`assert_matches`、`matches`、`panic`、`unreachable`、`todo`、`unimplemented`。带 `r#` 的、`macro_rules !` 中间有空白或换行的也认；注释和字符串里的不算；`assert_sorted` 这种带后缀的自定义断言照旧准写。
 
 `--gate g1` 另加的五条（只搜源码；文档里可以引用这两句）：
 
@@ -2061,8 +2061,8 @@ def hits(src, clean, rel, is_os, in_src):
 FAKE_NAMES = {"assert", "assert_eq", "assert_ne", "debug_assert", "debug_assert_eq",
               "debug_assert_ne", "assert_matches", "matches", "panic", "unreachable",
               "todo", "unimplemented"}
-macro_re = re.compile(r"\bmacro_rules\s*!\s*(?:r#)?([A-Za-z_][A-Za-z0-9_]*)\s*[\(\[\{]")
-as_re = re.compile(r"\bas\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)")
+macro_re = re.compile(r"\bmacro_rules\s*!\s*(?:r#)?(\w+)\s*[\(\[\{]")
+as_re = re.compile(r"(?<!#)\bas\s+(?:r#)?(\w+)")
 
 
 def fake_assert_hits(src, clean, rel):
