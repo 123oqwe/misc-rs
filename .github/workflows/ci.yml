@@ -820,12 +820,14 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps: *test_steps
 
+  # 作业键保留 cubic-review 不改：分支保护、tools/gate.py 和老测试按这个键认；PR 上显示名是 bot-review。
   cubic-review:
-    # 除规划第 3 份（下面核它的 97 个路径）外，这一版必须有真正的 Cubic 审查（cubic-dev-ai[bot]，commit_id == head），
-    # 且这一版上每条 Cubic 行内发现都有线内回复（修了给提交，不修给理由）。
-    # 按需触发：cubic.yaml 关闭自动审查；12 项非 review checks 全绿后人工评论
-    # `@cubic-dev-ai review this PR`，完成后只重跑本 job（不要重跑整套 CI）。
-    # 没有这一版的真实 Cubic 审查 / 额度用完 / 审查失败：都红，不许合并。
+    name: bot-review
+    # 除规划第 3 份（下面核它的 97 个路径）外，这一版至少要有一家机器人审过（BOTS 表：Cubic、CodeRabbit；以后加一家只加一行）；
+    # 这个 PR 上所有机器人（user.type == Bot，不管在不在表里）的行内意见都要有非机器人回复，
+    # CodeRabbit 只在正文的 cr-comment 也要有非机器人 PR 留言处理结果。
+    # 按需触发：cubic.yaml 关闭自动审查；12 项非 review checks 全绿后人工评论请审，完成后只重跑本 job。
+    # 没有任何一家审过这一版 / 有没处理的意见：都红，不许合并。
     if: github.event_name == 'pull_request'
     runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 5
@@ -915,18 +917,30 @@ jobs:
 
           def roots_for():
               inline = api(f"pulls/{pr}/comments?per_page=100")
-              return [c for c in inline if (c.get("user") or {}).get("login") == BOT
-                      and c.get("in_reply_to_id") is None
-                      and (c.get("original_commit_id") == head or c.get("commit_id") == head)]
+              return [c for c in inline if (c.get("user") or {}).get("type") == "Bot"
+                      and c.get("in_reply_to_id") is None]
 
-          def untriaged_for(roots):
-              inline = api(f"pulls/{pr}/comments?per_page=100")
-              bad = []
-              for root in roots:
-                  replies = [c for c in inline if c.get("in_reply_to_id") == root.get("id")]
-                  if not any((x.get("user") or {}).get("login") not in (BOT, "cubic-dev-ai") for x in replies):
-                      bad.append(f"{root.get('path')}:{(root.get('original_line') or root.get('line') or '?')}")
-              return bad
+          def is_bot(user, row):
+              u = user or {}
+              return u.get("login") == row.get("login") and u.get("type") == "Bot"
+
+          def not_bot(comment, rows):
+              u = comment.get("user") or {}
+              return u.get("type") != "Bot" and u.get("login") not in ({r.get("login") for r in rows} | {"coderabbitai"})
+
+          BOTS = [
+              {"name": "Cubic", "login": "cubic-dev-ai[bot]", "app": "cubic-dev-ai", "mode": "cubic"},
+              {"name": "CodeRabbit", "login": "coderabbitai[bot]", "app": "coderabbitai", "mode": "coderabbit"},
+          ]
+
+          def check_runs_for(row):
+              data = api_one(f"commits/{head}/check-runs?per_page=100")
+              runs = data if isinstance(data, list) else (data or {}).get("check_runs", [])
+              return [c for c in runs if (c.get("app") or {}).get("slug") == row.get("app")]
+
+          def latest_check(row):
+              cbs = check_runs_for(row)
+              return max(cbs, key=lambda c: c.get("id", 0)) if cbs else None
 
           def verdict(review):
               # 结论只认正文第一行（先去掉 HTML 注释）。引用、页脚、后文也会写到 usage limits、issues found，都不算。
@@ -938,45 +952,30 @@ jobs:
               m = re.search(r"(\d+) (new )?issues? found", verdict(review))
               return int(m.group(1)) if m else 0
 
-          def find_review():
+          def cubic_review_for(row):
               rev = None
               for r in api(f"pulls/{pr}/reviews?per_page=100"):
-                  u = (r.get("user") or {}).get("login")
                   low = verdict(r)
-                  if u == BOT and r.get("commit_id") == head and low and "couldn't run" not in low and "usage limit" not in low and "failed to run" not in low and "unable to review" not in low:
+                  if is_bot(r.get("user"), row) and r.get("commit_id") == head and low and "couldn't run" not in low and "usage limit" not in low and "failed to run" not in low and "unable to review" not in low:
                       rev = r
               return rev
 
-          CODE_BOT = "coderabbitai[bot]"
-
-          def code_user(user):
-              user = user or {}
-              return user.get("login") == CODE_BOT and user.get("type") == "Bot"
-
-          def code_not_bot(comment):
-              user = comment.get("user") or {}
-              return user.get("type") != "Bot" and user.get("login") not in (CODE_BOT, "coderabbitai")
-
-          def code_check_error():
-              data = api_one(f"commits/{head}/check-runs?per_page=100")
-              runs = data if isinstance(data, list) else (data or {}).get("check_runs", [])
-              cbs = [c for c in runs if (c.get("app") or {}).get("slug") == "coderabbitai"]
+          def code_check_error(row):
+              cbs = check_runs_for(row)
               if not cbs:
-                  return "没有 coderabbitai 的检查"
+                  return f"没有 {row.get('app')} 的检查"
               latest = max(cbs, key=lambda c: c.get("id", 0))
               out = latest.get("output") or {}
               title = out.get("title")
               if latest.get("status") != "completed" or latest.get("conclusion") != "success" or title != "Finished":
-                  return (f"CodeRabbit 检查不是 Finished：status={latest.get('status')} "
+                  return (f"{row.get('name')} 检查不是 Finished：status={latest.get('status')} "
                           f"conclusion={latest.get('conclusion')} title={title!r}")
               return ""
 
-          def code_summary_error(comments=None):
-              if comments is None:
-                  comments = api(f"issues/{pr}/comments?per_page=100")
+          def code_summary_error(row, comments):
               seen = None
               for c in comments:
-                  if not code_user(c.get("user")):
+                  if not is_bot(c.get("user"), row):
                       continue
                   body = c.get("body") or ""
                   for m in re.finditer(r"<!--\s*final_review_risk_coverage:(\{.*?\})\s*-->", body, re.S):
@@ -988,19 +987,10 @@ jobs:
                       if data.get("coveredCommitId") == head and data.get("kind") == "reviewed":
                           return ""
               if seen is None:
-                  return "没有 coderabbitai[bot] 的 final_review_risk_coverage 总结"
+                  return f"没有 {row.get('login')} 的 final_review_risk_coverage 总结"
               if seen.get("coveredCommitId") != head:
-                  return f"CodeRabbit 总结 coveredCommitId={seen.get('coveredCommitId')} 不是 {head}"
-              return f"CodeRabbit 总结 kind={seen.get('kind')!r} 不是 reviewed"
-
-          def code_untriaged(inline):
-              roots = [c for c in inline if code_user(c.get("user")) and c.get("in_reply_to_id") is None]
-              bad = []
-              for root in roots:
-                  replies = [c for c in inline if c.get("in_reply_to_id") == root.get("id")]
-                  if not any(code_not_bot(r) for r in replies):
-                      bad.append(root)
-              return bad
+                  return f"{row.get('name')} 总结 coveredCommitId={seen.get('coveredCommitId')} 不是 {head}"
+              return f"{row.get('name')} 总结 kind={seen.get('kind')!r} 不是 reviewed"
 
           def cr_title(body, pos):
               start = body.rfind("<li>", 0, pos)
@@ -1011,14 +1001,14 @@ jobs:
               text = re.sub(r"<[^>]+>", "", m.group(1))
               return html.unescape(text).strip() or "Outside diff"
 
-          def code_outside(comments, inline):
+          def code_outside(comments, inline, row):
               inline_marks = set()
               for c in inline:
-                  if code_user(c.get("user")) and c.get("in_reply_to_id") is None:
+                  if is_bot(c.get("user"), row) and c.get("in_reply_to_id") is None:
                       inline_marks.update(re.findall(r"cr-comment:v1:([0-9a-f]{24})", c.get("body") or ""))
               outside = {}
               for r in api(f"pulls/{pr}/reviews?per_page=100"):
-                  if not code_user(r.get("user")):
+                  if not is_bot(r.get("user"), row):
                       continue
                   body = r.get("body") or ""
                   for m in re.finditer(r"cr-comment:v1:([0-9a-f]{24})", body):
@@ -1030,7 +1020,7 @@ jobs:
                   marker = f"cr-comment:v1:{cid}"
                   done = False
                   for c in comments:
-                      if not code_not_bot(c):
+                      if not not_bot(c, [row]):
                           continue
                       body = c.get("body") or ""
                       start = 0
@@ -1048,80 +1038,100 @@ jobs:
                       missing.append((cid, outside[cid]))
               return missing
 
-          def code_verdict():
-              reasons = []
-              check_err = code_check_error()
-              if check_err:
-                  reasons.append(check_err)
-              comments = api(f"issues/{pr}/comments?per_page=100")
-              summary_err = code_summary_error(comments)
-              if summary_err:
-                  reasons.append(summary_err)
+          def default_reviewed(row):
+              latest = latest_check(row)
+              if latest is not None and latest.get("status") == "completed" and latest.get("conclusion") == "success":
+                  return True
+              for r in api(f"pulls/{pr}/reviews?per_page=100"):
+                  if not is_bot(r.get("user"), row):
+                      continue
+                  if r.get("commit_id") != head:
+                      continue
+                  body = (r.get("body") or "").strip()
+                  if not body:
+                      continue
+                  low = body.lower()
+                  if any(x in low for x in ("couldn't run", "unable to review", "usage limit", "failed to run", "rate limit")):
+                      continue
+                  return True
+              return False
+
+          def untriaged_bot_inline(rows):
               inline = api(f"pulls/{pr}/comments?per_page=100")
-              bad_inline = code_untriaged(inline)
-              if bad_inline:
-                  names = ", ".join(
-                      f"{r.get('path')}:{(r.get('original_line') or r.get('line') or '?')}"
-                      for r in bad_inline
-                  )
-                  reasons.append("CodeRabbit 行内意见没有别人回复：" + names)
-              missing_outside = code_outside(comments, inline)
-              if missing_outside:
-                  names = ", ".join(f"cr-comment:v1:{cid}（{title}）" for cid, title in missing_outside)
-                  reasons.append("CodeRabbit 只在正文的意见没有留言处理：" + names)
-              reviewed = not check_err and not summary_err
-              outstanding = reviewed and (bool(bad_inline) or bool(missing_outside))
-              return {"ok": not reasons, "reviewed": reviewed, "outstanding": outstanding, "reasons": reasons}
-
-          def cubic_verdict():
-              review = find_review()
-              if review is None:
-                  data = api_one(f"commits/{head}/check-runs?per_page=100")
-                  runs = data if isinstance(data, list) else (data or {}).get("check_runs", [])
-                  latest = None
-                  for c in runs:
-                      if (c.get("app") or {}).get("slug") == "cubic-dev-ai" and c.get("status") == "completed":
-                          if latest is None or c.get("id", 0) > latest.get("id", 0):
-                              latest = c
-                  if latest is not None and latest.get("conclusion") in ("failure", "cancelled", "timed_out"):
-                      out = latest.get("output") or {}
-                      text = (out.get("text") or "") + (out.get("summary") or "")
-                      reason = "Cubic 没有在这一版上完成审查：" + text.strip()
-                  else:
-                      reason = f"这一版（{head}）还没有 Cubic 真实审查"
-                  return {"ok": False, "review": None, "outstanding": False, "reasons": [reason]}
-              expected = found(review)
-              roots = roots_for()
-              untriaged = untriaged_for(roots)
-              missing = max(0, expected - len(roots))
-              reasons = []
-              if missing:
-                  reasons.append(
-                      "Cubic 审查说发现了问题，"
-                      f"但这一版只看到 {expected - missing}/{expected} 条行内评论，继续等或重跑。"
-                  )
-              if untriaged:
-                  reasons.append("这一版上还有没处理的 Cubic 行内评论：" + ", ".join(untriaged))
-              return {"ok": not reasons, "review": review, "outstanding": bool(reasons), "reasons": reasons}
-
-          def decide(cubic, code):
-              if cubic["ok"] and code["outstanding"]:
-                  return False, [
-                      "Cubic 审查通过，但 CodeRabbit 在同一版上还有没处理的意见："
-                      + "；".join(code["reasons"])
-                  ]
-              if code["ok"] and cubic["outstanding"]:
-                  return False, [
-                      "CodeRabbit 审查通过，但 Cubic 在同一版上还有没处理的意见："
-                      + "；".join(cubic["reasons"])
-                  ]
-              if cubic["ok"] or code["ok"]:
-                  return True, []
-              return False, ["Cubic：" + ("；".join(cubic["reasons"]) or "没有通过"),
-                             "CodeRabbit：" + ("；".join(code["reasons"]) or "没有通过")]
+              grouped = {}
+              for root in roots_for():
+                  replies = [c for c in inline if c.get("in_reply_to_id") == root.get("id")]
+                  if any(not_bot(r, rows) for r in replies):
+                      continue
+                  u = root.get("user") or {}
+                  row = next((r for r in rows if r.get("login") == u.get("login")), None)
+                  label = row["name"] if row else (u.get("login") or "未知机器人")
+                  loc = f"{root.get('path')}:{(root.get('original_line') or root.get('line') or '?')}"
+                  grouped.setdefault(label, []).append(loc)
+              return grouped
 
           def evaluate():
-              return decide(cubic_verdict(), code_verdict())
+              rows = [dict(r) for r in BOTS]
+              inline = api(f"pulls/{pr}/comments?per_page=100")
+              comments = api(f"issues/{pr}/comments?per_page=100")
+              reviewed = {}
+              details = []
+              errors = []
+              for row in rows:
+                  mode = row.get("mode") or "default"
+                  if mode == "cubic":
+                      rev = cubic_review_for(row)
+                      reviewed[row["name"]] = rev is not None
+                      if rev is None:
+                          cbs = check_runs_for(row)
+                          latest = None
+                          for c in cbs:
+                              if c.get("status") == "completed" and (latest is None or c.get("id", 0) > latest.get("id", 0)):
+                                  latest = c
+                          if latest is not None and latest.get("conclusion") in ("failure", "cancelled", "timed_out"):
+                              out = latest.get("output") or {}
+                              text = (out.get("text") or "") + (out.get("summary") or "")
+                              details.append("Cubic 没有在这一版上完成审查：" + text.strip())
+                          else:
+                              details.append(f"这一版（{head}）还没有 Cubic 真实审查")
+                      else:
+                          expected = found(rev)
+                          roots = [c for c in inline if is_bot(c.get("user"), row)
+                                   and c.get("in_reply_to_id") is None
+                                   and (c.get("original_commit_id") == head or c.get("commit_id") == head)]
+                          missing = max(0, expected - len(roots))
+                          if missing:
+                              errors.append(
+                                  "Cubic 审查说发现了问题，"
+                                  f"但这一版只看到 {expected - missing}/{expected} 条行内评论，继续等或重跑。"
+                              )
+                  elif mode == "coderabbit":
+                      check_err = code_check_error(row)
+                      summary_err = code_summary_error(row, comments)
+                      reviewed[row["name"]] = not check_err and not summary_err
+                      if check_err:
+                          details.append(check_err)
+                      if summary_err:
+                          details.append(summary_err)
+                  else:
+                      reviewed[row["name"]] = default_reviewed(row)
+                      if not reviewed[row["name"]]:
+                          details.append(f"{row.get('name')} 没有这一版的正式审查或成功检查")
+              for label, locs in sorted(untriaged_bot_inline(rows).items()):
+                  errors.append(f"{label} 行内意见没有别人回复：" + ", ".join(locs))
+              for row in rows:
+                  if (row.get("mode") or "default") == "coderabbit":
+                      missing_outside = code_outside(comments, inline, row)
+                      if missing_outside:
+                          names = ", ".join(f"cr-comment:v1:{cid}（{title}）" for cid, title in missing_outside)
+                          errors.append(f"{row['name']} 只在正文的意见没有留言处理：" + names)
+              if not any(reviewed.values()):
+                  status = "；".join(f"{name} {'审过' if ok else '没审'}" for name, ok in reviewed.items())
+                  return False, details + errors + ["没有机器人审过这一版：" + status]
+              if errors:
+                  status = "审查状态：" + "；".join(f"{name} {'审过' if ok else '没审'}" for name, ok in reviewed.items())
+                  return False, errors + [status]
+              return True, []
 
           deadline = time.time() + 45
           settled_at = None

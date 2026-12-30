@@ -241,7 +241,10 @@ def route_table(ci_text, event, os_true, variables):
             runs = event == "pull_request"
         elif key in ("test-macos", "test-windows"):
             runs = event != "pull_request" or bool(os_true)
-        out[name] = {"key": key, "runner": runner, "runs": runs}
+        info = {"key": key, "runner": runner, "runs": runs}
+        out[name] = info
+        if key == "cubic-review" and name != "cubic-review":
+            out["cubic-review"] = dict(info)
     return out
 def assign_slots(jobs, slots):
     free = [s for s in sorted(slots, key=lambda s: s["name"]) if not s.get("busy")]
@@ -309,6 +312,8 @@ def check_jobs_run(ci_text, event, os_true, sha, results, expected=None, pure_te
     all_os = ["linux", "macos", "windows"]
     for name, info in sorted(table.items()):
         entry = got.get(name)
+        if entry is None and info.get("key") == "cubic-review":
+            entry = got.get("bot-review" if name == "cubic-review" else "cubic-review")
         if entry is None:
             if info["runs"]:
                 errors.append(f"{name}: 缺少这一项")
@@ -820,7 +825,7 @@ def _parity_inspect(root, source_sha, ref, private):
     jobs = doc.get("jobs", [])
     if len(jobs) != doc.get("total_count") or len(jobs) != len(JOBS_PARITY):
         errors.append("jobs.json: 作业数量不对")
-    names = {j.get("name") for j in jobs}
+    names = {"cubic-review" if j.get("name") == "bot-review" else j.get("name") for j in jobs}
     if names != JOBS_PARITY:
         errors.append("jobs.json: 作业名单不对")
     if len({j.get("id") for j in jobs}) != len(jobs):
@@ -828,6 +833,8 @@ def _parity_inspect(root, source_sha, ref, private):
     observed = {}
     for job in jobs:
         name = job.get("name")
+        if name == "bot-review":
+            name = "cubic-review"
         if (job.get("run_id") != run.get("id") or job.get("run_attempt") != run.get("run_attempt") or job.get("head_sha") != ref or job.get("status") != "completed"
                 or type(job.get("id")) is not int):
             errors.append(f"{name}: run 或结果字段不对")
