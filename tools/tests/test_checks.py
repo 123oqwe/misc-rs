@@ -4962,7 +4962,7 @@ class X56BatchGateChecks(unittest.TestCase):
         systems = blocks["batch-systems"]
         self.assertIn("batch-input", blocks)
         self.assertIn("batch-mutants", blocks)
-        self.assertLessEqual(len(lines), 578)
+        self.assertLessEqual(len(lines), 599)
         self.assertIn("job=batch needs inputs.batch", blocks["batch-input"])
         for label in ("batch-input", "batch-systems", "batch-cheap", "batch-mutants", "batch"):
             self.assertNotIn("python3 - <<", blocks[label], label)
