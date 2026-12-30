@@ -933,9 +933,21 @@ def _is_new_test_path(rel):
 
 
 def _script_code_bytes(script_text):
-    text = getattr(script_text, "decode", lambda *_: script_text)("utf-8", "replace") if isinstance(script_text, bytes) else str(script_text or "")
-    keep = [l for l in text.splitlines() if not re.match(r"\s*(?:#|echo\b|printf\b)", l)]
-    return "\n".join(keep).encode("utf-8")
+    text = (script_text.decode("utf-8", "replace") if isinstance(script_text, bytes)
+            else str(script_text or ""))
+    out = []
+    for line in text.splitlines():
+        if line.strip().startswith("#"):
+            continue
+        for part in re.split(r"\|\||&&|[;|]", line):
+            part = part.strip()
+            if not part or part.startswith("#"):
+                continue
+            if re.match(r"^(?:echo|printf)\b", part):
+                out.extend(re.findall(r">>?\s*([^\s;&|]+)", part))
+            else:
+                out.append(part)
+    return "\n".join(out).encode("utf-8")
 
 
 def _script_unused_new_tests(script_text, ch, attached=()):
@@ -1384,8 +1396,6 @@ def _is_bad_patch_file(path, card, challenges=None):
     if re.match(r"^crates/[^/]+/src/testkit(?:/|$)", path):
         return listed(path) and (path in mine or not any(map(ships, mine)))
     if _is_fixture_path(path, card):
-        if any(x.startswith("tests/data/") for x in mine):
-            return True
         ships_f = lambda p: p.startswith(("crates/", "packs/", "install/", "clients/", "tools/", "evals/")) and not re.match(r"^crates/[^/]+/src/testkit(?:/|$)", p) and not _is_test_file(p, card)
         return listed(path) and not any(map(ships_f, mine))
     return ships(path) or listed(path) or _is_mutation_patch_file(path, card, challenges)
