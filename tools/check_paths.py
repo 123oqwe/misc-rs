@@ -1452,6 +1452,62 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
                     break
     return issues
 
+SH_FN_HEAD = re.compile(r"^\s*(?:function\s+[A-Za-z_]\w*(?:\s*\(\s*\))?|[A-Za-z_]\w*\s*\(\s*\))\s*\{")
+
+
+def _sh_brace_delta(line):
+    depth, quote, i = 0, None, 0
+    while i < len(line):
+        c = line[i]
+        if quote:
+            if c == "\\" and quote == '"':
+                i += 2
+                continue
+            if c == quote:
+                quote = None
+        elif c == "\\":
+            i += 2
+            continue
+        elif c in "'\"":
+            quote = c
+        elif c == "#":
+            break
+        elif c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+        i += 1
+    return depth
+
+
+def _sh_top_level_lines(lines):
+    out, depth = [], 0
+    for i, line in enumerate(lines):
+        if depth == 0:
+            out.append((i, line))
+            if SH_FN_HEAD.match(line):
+                depth = max(0, _sh_brace_delta(line))
+            continue
+        depth += _sh_brace_delta(line)
+        if depth <= 0:
+            depth = 0
+            out.append((i, line))
+    return out
+
+
+def _sh_top_level_missing(bl, al):
+    new_top = [line.strip() for _, line in _sh_top_level_lines(al)]
+    pos = 0
+    for i, line in _sh_top_level_lines(bl):
+        target = line.strip()
+        while pos < len(new_top) and new_top[pos] != target:
+            pos += 1
+        if pos == len(new_top):
+            return i
+        pos += 1
+    return None
+
+
 # 长：主干 growth_issues 原样搬回
 def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pythonish=False,
                         strict_new=False, path="", skeleton=False, scaffold=()):
@@ -1493,6 +1549,10 @@ def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pytho
         miss = _subseq(bl, al)
         if miss is not None:
             issues.append(f"line {miss + 1}: test line changed or removed: {bl[miss].strip()}")
+        if path.endswith(".sh"):
+            top_miss = _sh_top_level_missing(bl, al)
+            if top_miss is not None and top_miss != miss:
+                issues.append(f"line {top_miss + 1}: test line changed or removed: {bl[top_miss].strip()}")
         issues.extend(_py_test_function_issues(bl, al))
         sm = difflib.SequenceMatcher(None, [l.strip() for l in bl], [l.strip() for l in al])
         added = set()

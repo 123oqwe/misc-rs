@@ -899,6 +899,22 @@ class GuardsLeft3Checks(unittest.TestCase):
                     path="crates/a/tests/x.rs")
         self.assertEqual(allowed, [])
 
+    def test_482_29_shell_top_level_lines_only_top_level(self):
+        g = mod("check_paths.py")["growth_issues"]
+        old = '#!/bin/sh\nset -e\ntest "$(f)" = 1\n'
+        path = "tests/scripts/x.sh"
+        for fn in ('z() {', 'function z {'):
+            new = old.replace("= 1", "= 2") + fn + '\ntest "$(f)" = 1\n}\n'
+            self.assertTrue(g(old, new, pythonish=True, path=path), fn)
+        nested = old.replace("= 1", "= 2") + 'z() {\n if true; then\n'
+        nested += 'test "$(f)" = 1\n fi\n}\n'
+        self.assertTrue(g(old, nested, pythonish=True, path=path))
+        self.assertEqual(g(old, old + 'z() {\ntest "$(f)" = 1\n}\n',
+                           pythonish=True, path=path), [])
+        old_fn = '#!/bin/sh\nz() {\n  echo old\n}\ntest "$(f)" = 1\n'
+        new_fn = '#!/bin/sh\nz() {\n  echo new\n}\ntest "$(f)" = 1\n'
+        self.assertTrue(g(old_fn, new_fn, pythonish=True, path=path))
+
 
 if __name__ == "__main__":
     unittest.main()
