@@ -290,7 +290,7 @@ def batch_real_state(root, stage, candidate, case_name):
             items = [whole] if isinstance(whole, dict) else whole if isinstance(whole, list) else []
         except ValueError:
             items = []
-            for line in text.splitlines():
+            for line in text.splitlines() if name.endswith(".jsonl") else []:
                 try: items.append(json.loads(line))
                 except ValueError: pass
         rows.extend(x for x in items if isinstance(x, dict))
