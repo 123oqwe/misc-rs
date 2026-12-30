@@ -100,19 +100,22 @@ def _check_review_item(key, item, verdicts, top_commit, candidate):
     section = _section(verdicts, "needs_review")
     entry = _find_entry(section, [key])
     prefix = f"step 4: 1 request needs a verdict: {_request_line(item)}"
-    if not isinstance(entry, dict) or not _entry_commit_ok(entry, top_commit, candidate):
+    if entry is None:
         return [prefix, f"step 4: {key}: needs a verdict"], None
+    if not isinstance(entry, dict):
+        return [prefix, f"step 4: {key}: verdict rejected: entry is not an object"], None
+    if not _entry_commit_ok(entry, top_commit, candidate):
+        return [prefix, f"step 4: {key}: verdict rejected: commit mismatch (needs a verdict)"], None
     original = {k: v for k, v in item.items() if k != "system"} if isinstance(item, dict) else item
     if "item" not in entry or canon(entry.get("item")) not in (canon(item), canon(original)):
-        return [prefix, f"step 4: {key}: needs a verdict"], None
+        return [prefix, f"step 4: {key}: verdict rejected: item mismatch (needs a verdict)"], None
     word = _verdict_word(entry)
     norm = word.strip().lower()
     if norm in VIOLATION:
-        return [f"step 4: {key}: verdict is {word}"], None
+        return [f"step 4: {key}: verdict rejected: verdict is {word}"], None
     if norm not in BENIGN:
-        return [f"step 4: {key}: bad verdict {word or '(missing)'}"], None
+        return [f"step 4: {key}: verdict rejected: bad verdict {word or '(missing)'}"], None
     return [], f"step 4: needs_review {key}: {word}"
-
 def _job_conclusion(value):
     if isinstance(value, dict):
         value = value.get("conclusion", value.get("status", value.get("result")))
@@ -189,13 +192,20 @@ def _fix_in_green(root, fix, green, red=None):
         return True
     return _git_out(root, "merge-base", "--is-ancestor", fix_full, green_full) is not None
 
-def _nightly_verdict_ok(entry, top_commit, candidate, later_green=None,
-                       red_commit="", green_commits=None, root=None):
-    if not isinstance(entry, dict) or not _entry_commit_ok(entry, top_commit, candidate):
-        return None
+def _nightly_verdict_eval(entry, top_commit, candidate, later_green=None,
+                          red_commit="", green_commits=None, root=None):
+    if not isinstance(entry, dict):
+        return None, "entry is not an object"
+    if not top_commit or (candidate and top_commit != candidate):
+        return None, "commit mismatch"
+    ec = str(entry.get("commit") or "").strip()
+    if ec and candidate and ec != candidate:
+        return None, "commit mismatch"
+    if not ec and not top_commit:
+        return None, "missing commit"
     word = _verdict_word(entry)
     if word.strip().lower() in VIOLATION:
-        return None
+        return None, f"verdict is {word}"
     fix = _first_field(entry, ("fixed_by", "fix_commit", "fix", "resolved_by", "fixed_commit"))
     fix_text = fix.strip() if isinstance(fix, str) and _commit_id(fix.strip()) else ""
     reason = _first_field(entry, ("reason", "why", "scaffold", "test_scaffold",
@@ -205,33 +215,39 @@ def _nightly_verdict_ok(entry, top_commit, candidate, later_green=None,
                                  "later_green", "green_run_number"))
     green_id = _green_run_id(green)
     if green_id is None:
-        return None
+        return None, "green_run missing or bad"
     if later_green is not None and green_id not in later_green:
-        return None
+        return None, f"green_run {green_id} is not a later green run"
     if not fix_text and not reason_text:
-        return None
+        return None, "no fix or reason"
     if fix_text and red_commit:
         if root is not None:
             if _same_commit(root, fix_text, red_commit):
-                return None
+                return None, "fix is the red commit"
         elif fix_text.strip().lower() == str(red_commit).strip().lower():
-            return None
+            return None, "fix is the red commit"
     if fix_text and root is not None and _git_out(root, "rev-parse", "--git-dir") is not None:
         fix_full = _resolve_commit(root, fix_text)
         if fix_full is None:
-            return FIX_MISSING
+            return FIX_MISSING, "fix commit not found"
         green_commit = str(green_commits.get(green_id) or "") if green_commits else ""
         if green_commit:
             green_full = _resolve_commit(root, green_commit)
             if green_full is not None and fix_full != green_full and \
                     _git_out(root, "merge-base", "--is-ancestor", fix_full, green_full) is None:
-                return FIX_MISSING
+                return FIX_MISSING, "fix commit is not in the green commit"
     if fix_text and root is not None and green_commits:
         green_commit = str(green_commits.get(green_id) or "")
         if _fix_in_green(root, fix_text, green_commit, red_commit or None) is False:
-            return None
-    return f"{fix_text or reason_text} green_run={green_id}"
+            return None, "fix is not in the green commit"
+    return f"{fix_text or reason_text} green_run={green_id}", ""
 
+
+def _nightly_verdict_ok(entry, top_commit, candidate, later_green=None,
+                       red_commit="", green_commits=None, root=None):
+    ok, _why = _nightly_verdict_eval(entry, top_commit, candidate, later_green,
+                                     red_commit, green_commits, root)
+    return ok
 def _review_item_errors(item, where, need_system):
     if not isinstance(item, dict):
         return [f"{where} is not an object"]
@@ -406,13 +422,16 @@ def _check_nightly_run(run, idx, verdicts, top_commit, candidate, stage, last_gr
                 continue
             section = _section(verdicts, "nightly")
             entry = _find_entry(section, [f"{rid}/{job}", rid])
-            ok = _nightly_verdict_ok(entry, top_commit, candidate, later_green,
-                                     str(run.get("commit") or ""), green_commits, root)
+            if entry is None:
+                errors.append(f"nightly: run {rid} {job}: {conclusion} has no verdict")
+                continue
+            ok, why = _nightly_verdict_eval(entry, top_commit, candidate, later_green,
+                                            str(run.get("commit") or ""), green_commits, root)
             if ok == FIX_MISSING:
-                errors.append(f"nightly: run {rid} {job}: 找不到这个提交，要写合进 `main` 的那个，不是分支上的")
+                errors.append(f"nightly: run {rid} {job}: verdict rejected: 找不到这个提交，要写合进 `main` 的那个，不是分支上的")
                 continue
             if not ok:
-                errors.append(f"nightly: run {rid} {job}: {conclusion} has no verdict")
+                errors.append(f"nightly: run {rid} {job}: verdict rejected: {why}")
                 continue
             lines.append(f"step 4: nightly {rid}/{job}: {conclusion} {ok}")
     for system in missing_audits:
@@ -423,12 +442,15 @@ def _check_nightly_run(run, idx, verdicts, top_commit, candidate, stage, last_gr
         if not _system_job_not_success(run, system):
             errors.append(f"nightly: run {rid} audit/{system}: 作业成功了却没有核账单，写结论也不行")
             continue
-        ok = _nightly_verdict_ok(entry, top_commit, candidate, later_green,
-                                 str(run.get("commit") or ""), green_commits, root)
-        if ok == FIX_MISSING:
-            errors.append(f"nightly: run {rid} audit/{system}: 找不到这个提交，要写合进 `main` 的那个，不是分支上的")
-        elif not ok:
+        if entry is None:
             errors.append(f"nightly: run {rid} audit/{system}: missing audit has no verdict")
+            continue
+        ok, why = _nightly_verdict_eval(entry, top_commit, candidate, later_green,
+                                        str(run.get("commit") or ""), green_commits, root)
+        if ok == FIX_MISSING:
+            errors.append(f"nightly: run {rid} audit/{system}: verdict rejected: 找不到这个提交，要写合进 `main` 的那个，不是分支上的")
+        elif not ok:
+            errors.append(f"nightly: run {rid} audit/{system}: verdict rejected: {why}")
         else:
             lines.append(f"step 4: nightly {rid}/audit/{system}: missing audit {ok}")
     for ident, system, item in _nightly_review_items(run):

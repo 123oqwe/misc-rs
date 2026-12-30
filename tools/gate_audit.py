@@ -289,7 +289,7 @@ def cheap_step4_errors(root, stage_dir, stage, candidate, audit_doc):
     errs = step4_errors(root, stage_dir, stage, candidate, audit_doc)[0]
     out, skipped = [], 0
     for msg in errs:
-        if "needs a verdict" in msg or " has no verdict" in msg:
+        if ("needs a verdict" in msg or " has no verdict" in msg) and "verdict rejected" not in msg:
             skipped += 1
             continue
         out.append(msg if msg.startswith("step ") else f"step 4: {msg}")

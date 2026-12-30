@@ -1,6 +1,7 @@
 """Program/package name matching for gate checks (#490)."""
 import pathlib
 import re
+import tomllib
 
 
 def _repo_root(root):
@@ -19,16 +20,16 @@ def _package_names(path, root=None):
         if not cf.is_file():
             continue
         try:
-            m = re.search(r'(?m)^name\s*=\s*"([^"]+)"',
-                          cf.read_text(encoding="utf-8", errors="replace"))
-            if m:
-                names.add(m.group(1).lower())
-        except OSError:
-            pass
+            with cf.open("rb") as f:
+                data = tomllib.load(f)
+            pkg = data.get("package") if isinstance(data, dict) else None
+            nm = pkg.get("name") if isinstance(pkg, dict) else None
+            if isinstance(nm, str) and nm.strip():
+                names.add(nm.strip().lower())
+        except (OSError, ValueError, tomllib.TOMLDecodeError):
+            return set()
         break
     return names
-
-
 def _prog_matches(prog, path, root=None):
     if not prog:
         return False
@@ -41,9 +42,10 @@ def _prog_matches(prog, path, root=None):
     if "::" in pr:
         pkg_part, target = pr.split("::", 1)
         pkgs = _package_names(path, root)
-        for pref in ("crates/", "tests/"):
-            if p.startswith(pref):
-                pkgs.add(p.split("/", 1)[1].split("/", 1)[0])
+        if pkgs:
+            for pref in ("crates/", "tests/"):
+                if p.startswith(pref):
+                    pkgs.add(p.split("/", 1)[1].split("/", 1)[0])
         if pkg_part not in pkgs:
             return False
         targets = {stem}

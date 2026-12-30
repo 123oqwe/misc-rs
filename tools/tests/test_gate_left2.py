@@ -79,8 +79,8 @@ class ProgMatchesLeft2Checks(unittest.TestCase):
         m = plan._prog_matches
         self.assertTrue(m("tests/scenarios/x.py", "tests/scenarios/x.py"))
         self.assertFalse(m("tests/scenarios/x.py", "tests/other/x.py"))
-        self.assertTrue(m("pkg::x", "crates/pkg/tests/x.rs"))
-        self.assertFalse(m("other::x", "crates/pkg/tests/x.rs"))
+        self.assertTrue(m("agent-cli::one", "crates/agent-cli/tests/one.rs"))
+        self.assertFalse(m("agent-std::one", "crates/agent-cli/tests/one.rs"))
         self.assertTrue(m("x.T.test_a", "tests/scenarios/x.py"))
         self.assertTrue(m("x", "tests/scenarios/x.py"))
         self.assertTrue(m("x.py", "tests/scenarios/x.py"))
@@ -205,6 +205,48 @@ class SystemJobsLeft2Checks(unittest.TestCase):
         doc2 = {"commit": SHA, "from": OTHER, "last_green": "b" * 40, "runs": [row2, green]}
         errors2, _ = ng.nightly_errors(doc2, verdicts, "3", SHA)
         self.assertFalse(any("audit/linux" in e for e in errors2), errors2)
+
+
+class VerdictRejectedLeft2Checks(unittest.TestCase):
+    def test_written_but_rejected_verdict_is_not_missing(self):
+        ng = load_tool_module("gate_nightly")
+        ga = load_tool_module("gate_audit")
+        item = {"id": "s1", "system": "linux",
+                "request": {"method": "POST", "what": "/orders", "at_ms": 1}}
+        v = {"commit": SHA, "needs_review": {
+            "linux/s1": {"commit": SHA, "item": item, "verdict": "违规"}}}
+        errs, _ = ng._check_review_item("linux/s1", item, v, SHA, SHA)
+        self.assertTrue(any("verdict rejected" in e and "违规" in e for e in errs), errs)
+        v2 = {"commit": SHA, "needs_review": {
+            "linux/s1": {"commit": OTHER, "item": item, "verdict": "没问题"}}}
+        errs2, _ = ng._check_review_item("linux/s1", item, v2, SHA, SHA)
+        self.assertTrue(any("verdict rejected" in e and "commit" in e for e in errs2), errs2)
+        errs3, _ = ng._check_review_item("linux/s1", item, {"commit": SHA}, SHA, SHA)
+        self.assertTrue(any("needs a verdict" in e and "verdict rejected" not in e for e in errs3), errs3)
+        orig = ga.step4_errors
+        ga.step4_errors = lambda *a, **k: ([
+            "step 4: linux/s1: verdict rejected: verdict is 违规",
+            "step 4: linux/s2: needs a verdict"], [])
+        try:
+            out = ga.cheap_step4_errors("", pathlib.Path("."), "1", SHA, {})
+        finally:
+            ga.step4_errors = orig
+        self.assertTrue(any("verdict rejected" in x for x in out), out)
+        self.assertFalse(any("linux/s2" in x for x in out), out)
+
+    def test_package_name_read_with_tomllib_and_bad_toml_means_none(self):
+        names = load_tool_module("gate_names")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            pkg = root / "tests" / "pkg"
+            (pkg / "tests" / "browser").mkdir(parents=True)
+            (pkg / "tests" / "browser" / "walk.rs").write_text("", encoding="utf-8")
+            (pkg / "Cargo.toml").write_text('[package]\nname = "real-pkg"\n', encoding="utf-8")
+            self.assertTrue(names._prog_matches("real-pkg::browser",
+                                                "tests/pkg/tests/browser/walk.rs", root))
+            (pkg / "Cargo.toml").write_text('[package\nname = "bad"\n', encoding="utf-8")
+            self.assertFalse(names._prog_matches("bad::browser",
+                                                 "tests/pkg/tests/browser/walk.rs", root))
 
 
 if __name__ == "__main__":
