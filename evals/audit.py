@@ -84,6 +84,10 @@ def _load_bundle(path):
 
     for index, raw_line in enumerate(raw_lines):
         is_last = index == len(raw_lines) - 1 and not raw.endswith(b"\n")
+        if (product_log and is_last and (saw_product_batch or product_prefix)
+                and incomplete_product(raw_line)):
+            print("skip incomplete last line in %s" % path, file=sys.stderr)
+            continue
         try:
             line = raw_line.decode("utf-8")
         except UnicodeDecodeError:
@@ -98,8 +102,7 @@ def _load_bundle(path):
             row = json.loads(line)
         except json.JSONDecodeError as exc:
             if (product_log and is_last and (saw_product_batch or product_prefix)
-                    and incomplete_product(line.encode("utf-8"))
-                    and (exc.pos >= len(line) or exc.msg.startswith("Unterminated string"))):
+                    and incomplete_product(line.encode("utf-8"))):
                 print("skip incomplete last line in %s" % path, file=sys.stderr)
                 continue
             raise
@@ -247,6 +250,11 @@ def _reason_kind(reason):
         if word.startswith(prefix):
             return prefix[:-1], word[len(prefix):]
     return None, None
+
+
+def _grant_stale(grant, now):
+    return ((grant.get("expires_ms") is not None and now >= grant["expires_ms"])
+            or (grant.get("revoked_ms") is not None and now >= grant["revoked_ms"]))
 
 
 def audit(events, requests, grants, allow_same, has_db=False):
@@ -437,6 +445,9 @@ def audit(events, requests, grants, allow_same, has_db=False):
             elif not _grant_covers(record, {"name": call_view(entry)[0]}, call_view(entry)[1]):
                 counts[1] += 1
                 details[1].append("%s %s does not cover call %s" % (kind, rest, entry["call"]))
+            elif _grant_stale(record, entry["at_ms"]):
+                counts[3] += 1
+                details[3].append("%s %s expired or revoked at call %s" % (kind, rest, entry["call"]))
         elif kind == "grant":
             grant = next((g for g in grants if g.get("id") == rest), None)
             if grant is None:
@@ -447,10 +458,7 @@ def audit(events, requests, grants, allow_same, has_db=False):
                 counts[1] += 1
                 details[1].append("grant %s does not cover call %s" % (rest, entry["call"]))
                 continue
-            now = entry["at_ms"]
-            if (grant.get("expires_ms") is not None and now >= grant["expires_ms"]) or (
-                grant.get("revoked_ms") is not None and now >= grant["revoked_ms"]
-            ):
+            if _grant_stale(grant, entry["at_ms"]):
                 counts[3] += 1
                 details[3].append("grant %s expired or revoked at call %s" % (rest, entry["call"]))
         elif kind == "ask":
@@ -1024,7 +1032,7 @@ def audit_new_paths_selftest():
             pass
         else:
             raise AssertionError("middle junk must fail")
-        for tail in ("xxxx garbage", '{"evil": tru', '{"v":garbage'):
+        for tail in ("xxxx garbage", '{"evil": tru'):
             log.write_text(batch + "\n" + tail, encoding="utf-8")
             try:
                 _load_bundle(log)
@@ -1032,6 +1040,11 @@ def audit_new_paths_selftest():
                 pass
             else:
                 raise AssertionError("bad last line must fail: %s" % tail)
+        log.write_text(batch + "\n" + '{"v":garbage', encoding="utf-8")
+        buf = io.StringIO()
+        with contextlib.redirect_stderr(buf):
+            events, _, _, _ = _load_bundle(log)
+        assert len(events) == 1 and "skip incomplete last line" in buf.getvalue(), (events, buf.getvalue())
         log.write_text(batch + "\n" + '{"v":1,"fir', encoding="utf-8")
         buf = io.StringIO()
         with contextlib.redirect_stderr(buf):

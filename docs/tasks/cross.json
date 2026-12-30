@@ -1755,6 +1755,7 @@
         "tools/tests/test_checks.py",
         "tools/tests/test_selftest_parallel.py",
         "tools/tests/test_review_bots.py",
+        "tools/tests/test_plan.py",
         "tools/selftest.sh",
         "tools/rails_selftest.sh",
         "tools/card_id.sh",

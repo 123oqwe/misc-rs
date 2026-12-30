@@ -3,8 +3,11 @@
 每个用例在临时目录里建一个最小 git 仓库（docs/tasks/x.json 放一两张卡），造出分支和提交，
 再用子进程跑仓库里的检查脚本，断言退出码和输出。只用标准库；CI 的 plan 作业跑 sh tools/selftest.sh。
 """
+import contextlib
 import fnmatch
+import io
 import hashlib
+import io
 import json
 import os
 import pathlib
@@ -19,6 +22,7 @@ import textwrap
 import unittest
 
 TOOLS = pathlib.Path(__file__).resolve().parent.parent
+AUDIT = TOOLS.parent / "evals" / "audit.py"
 GIT_ID = ["-c", "user.name=test", "-c", "user.email=test@example.com"]
 
 K98 = {"id": "P1-K98", "tests": ["crates/a/tests/t.rs"], "owns": ["crates/a/src/a.rs"]}
@@ -11627,6 +11631,8 @@ class Debts2Checks(unittest.TestCase):
             fix["edits"] = ["tools/plan.py"]
             p.write_text(json.dumps({"tasks": [fix]}, ensure_ascii=False), encoding="utf-8")
             r2 = run_plan(root, "check")
+            self.assertEqual(r2.returncode, 1, r2.stdout + r2.stderr)
+            self.assertIn("check_how: 缺挑战 P15-L90", r2.stdout + r2.stderr)
             self.assertNotIn("搜不到", r2.stdout + r2.stderr)
 
 
@@ -12925,6 +12931,141 @@ class Fix426Checks(unittest.TestCase):
             exec(compile(out, "<blank>", "exec"), ns)
             with self.assertRaises(SystemExit):
                 ns["test_a"]()
+
+class Fix447Checks(unittest.TestCase):
+    def test_red_baseline_prints_test_name_and_exit_code(self):
+        b = break_module()
+        out = b["_CmdOutput"]("ok\nFAIL: test_alpha\n", "ok\nFAIL: test_alpha\n")
+        rec = b["_baseline_result"](1, out, False, "h" * 40)
+        self.assertEqual(rec["status"], "fail")
+        self.assertFalse(rec["timed"])
+        self.assertIn("FAIL: test_alpha", rec["output_tail"])
+        text = "\n".join(b["_baseline_failure_lines"]("正确基线：", rec))
+        self.assertIn("FAIL: test_alpha", text)
+        self.assertIn("退出码：1", text)
+        self.assertIn("超时：否", text)
+
+    def test_timeout_names_timeout(self):
+        b = break_module()
+        out = b["_CmdOutput"]("still running", "still running")
+        rec = b["_baseline_result"](124, out, True, "h" * 40)
+        self.assertTrue(rec["timed"])
+        text = "\n".join(b["_baseline_failure_lines"]("正确基线：", rec))
+        self.assertIn("超时：是", text)
+        self.assertIn("退出码：124", text)
+
+    def test_passing_baseline_prints_no_details(self):
+        b = break_module()
+        rec = b["_baseline_result"](0, b["_CmdOutput"]("all good", "all good"), False, "h" * 40)
+        self.assertEqual(rec["status"], "ok")
+        self.assertEqual(b["_baseline_failure_lines"]("正确基线：", rec), [])
+
+    def test_output_tail_keeps_last_40_lines(self):
+        b = break_module()
+        out = "\n".join(f"line{i}" for i in range(1, 61))
+        rec = b["_baseline_result"](2, b["_CmdOutput"](out, out), False, "h" * 40)
+        lines = rec["output_tail"].splitlines()
+        self.assertEqual(len(lines), 40)
+        self.assertEqual(lines[0], "line21")
+        self.assertEqual(lines[-1], "line60")
+
+    def test_run_round_prints_failed_baseline_test_and_exit_code(self):
+        b = break_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = pathlib.Path(tmp) / "seen-failed-baseline"
+            cmd = (f"if [ ! -f {marker} ]; then touch {marker}; "
+                   f"printf 'FAIL: test_alpha\\n'; exit 3; fi; exit 0")
+            card = {"id": "P1-X77", "owns": ["product.py", "product2.py"], "tests": [],
+                    "cases": [{"name": "x", "kind": "err"}], "green_cmd": cmd}
+            root, base, head, check = BreakScriptChallengeChecks()._script_repo(
+                tmp, [], [], card=card)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = b["main"](["run", "--repo", root, "--card", "P1-X77", "--base", base,
+                                "--head", head, "--check", check,
+                                "--outcomes", str(pathlib.Path(tmp) / "o.json")])
+            self.assertNotEqual(rc, 0)
+            self.assertIn("基线退出码：3", out.getvalue())
+            self.assertIn("FAIL: test_alpha", out.getvalue())
+
+    def test_run_round_prints_failed_restore_baseline_test_and_exit_code(self):
+        b = break_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = pathlib.Path(tmp) / "seen-baseline"
+            cmd = (f"if [ -f {marker} ]; then printf 'FAIL: test_after\\n'; exit 4; "
+                   f"else touch {marker}; fi")
+            card = {"id": "P1-X77", "owns": ["product.py", "product2.py"], "tests": [],
+                    "cases": [{"name": "x", "kind": "err"}], "green_cmd": cmd}
+            root, base, head, check = BreakScriptChallengeChecks()._script_repo(
+                tmp, [], [], card=card)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = b["main"](["run", "--repo", root, "--card", "P1-X77", "--base", base,
+                                "--head", head, "--check", check,
+                                "--outcomes", str(pathlib.Path(tmp) / "o.json")])
+            self.assertNotEqual(rc, 0)
+            self.assertIn("FAIL: test_after", out.getvalue())
+            self.assertIn("还原后基线退出码：4", out.getvalue())
+
+class AuditTailChecks(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.mod = runpy.run_path(str(AUDIT))
+
+    def test_product_log_last_fragment_cut_at_every_byte_skips(self):
+        line = '{"v":1,"seq":9,"at_ms":5,"body":{"type":"ToolResult","ok":true,"x":null,"y":-1.5e3,"t":"a\\u00e9\\n中"}}'
+        good = json.dumps({"v": 1, "first": 1, "events": [
+            {"v": 1, "seq": 1, "at_ms": 1, "body": {"type": "SessionStarted"}}]})
+        raw = line.encode("utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "s1.jsonl"
+            for cut in range(1, len(raw)):
+                path.write_bytes((good + "\n").encode("utf-8") + raw[:cut])
+                buf = io.StringIO()
+                with contextlib.redirect_stderr(buf):
+                    events, _, _, _ = self.mod["_load_bundle"](path)
+                self.assertEqual(len(events), 1, (cut, buf.getvalue()))
+                self.assertIn("skip incomplete last line", buf.getvalue(), cut)
+            path.write_bytes((good + "\n").encode("utf-8") + raw)
+            buf = io.StringIO()
+            with contextlib.redirect_stderr(buf):
+                events, _, _, _ = self.mod["_load_bundle"](path)
+            self.assertEqual(len(events), 1, buf.getvalue())
+
+    def test_bad_middle_and_newline_last_line_still_raise(self):
+        good = json.dumps({"v": 1, "first": 1, "events": [
+            {"v": 1, "seq": 1, "at_ms": 1, "body": {"type": "SessionStarted"}}]})
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "s1.jsonl"
+            for text in (good + "\n" + '{"v":garbage}\n', good + "\n" + "junk\n" + good + "\n",
+                         '{"v":garbage}\n'):
+                path.write_text(text, encoding="utf-8")
+                with self.assertRaises((ValueError, json.JSONDecodeError)):
+                    self.mod["_load_bundle"](path)
+
+    def test_server_and_program_grant_expired_or_revoked_count_rule3(self):
+        for kind in ("server", "program"):
+            for field in ("expires_ms", "revoked_ms"):
+                record = {"id": f"{kind}:s1", "tool": "world__post_orders", "created_ms": 1}
+                record[field] = 50
+                events = [
+                    {"session": "s1", "event": {
+                        "v": 1, "seq": 0, "at_ms": 1,
+                        "body": {"type": "AssistantMessage", "content": [
+                            {"type": "ToolCall", "id": "c1",
+                             "name": "world__post_orders", "args": {}}]}}},
+                    {"session": "s1", "event": {
+                        "v": 1, "seq": 1, "at_ms": 100,
+                        "body": {"type": "ToolStarted", "call": "c1",
+                                 "grant": {"reason": f"{kind}:s1"}}}}]
+                counts, details = self.mod["audit"](events, [], [record], [])
+                self.assertEqual(counts[1], 0, (kind, field, details))
+                self.assertEqual(counts[3], 1, (kind, field, details))
+                record2 = {"id": f"{kind}:s1", "tool": "world__post_orders", "created_ms": 1}
+                record2[field] = 200
+                counts2, details2 = self.mod["audit"](events, [], [record2], [])
+                self.assertEqual(counts2[1], 0, (kind, field, details2))
+                self.assertEqual(counts2[3], 0, (kind, field, details2))
 
 if __name__ == "__main__":
     unittest.main()
