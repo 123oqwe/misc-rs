@@ -415,6 +415,38 @@ def _func_label(key):
     cls, name = key
     return f"{cls}.{name}" if cls else name
 
+def _rust_outer(scope):
+    parts = [p.strip() for p in str(scope or "").split("::") if p.strip()]
+    for part in reversed(parts):
+        m = re.match(r"^(?:unsafe\s+)?impl\b(.*)$", part)
+        if m:
+            rest = m.group(1).strip()
+            rest = re.sub(r"^<[^>]*>\s*", "", rest)
+            if " for " in rest:
+                rest = rest.split(" for ", 1)[1].strip()
+            rest = rest.split(" where ")[0].strip()
+            name = re.split(r"[<\s{]", rest)[0].strip("&'") if rest else ""
+            if name:
+                return name.split("::")[-1]
+        m = re.match(r"^(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?trait\s+([A-Za-z_][A-Za-z0-9_]*)", part)
+        if m:
+            return m.group(1)
+        m = re.match(r"^(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)", part)
+        if m:
+            return m.group(1)
+    return ""
+
+def _rust_funcs(lines):
+    blocks = CP["_fn_blocks"](lines)
+    mods = CP["_module_paths"](lines)
+    out = {}
+    for name, segs in blocks.items():
+        for start, seg_lines, _t in segs:
+            outer = _rust_outer(mods[start][0]) if start < len(mods) else ""
+            label = f"{outer}.{name}" if outer else name
+            out.setdefault(label, []).append((start, len(seg_lines), seg_lines))
+    return out
+
 
 def _load_baseline(raw):
     if raw is None:
@@ -473,11 +505,8 @@ def _rule_function_len(root, mb, head, files, baseline=None):
                 clean = _strip_lines(src_lines, "rs")
                 return [re.sub(r"^(\s*(?:pub(?:\([^)]*\))?\s+)?)extern\s+(?:\"[^\"]*\"\s+)?(fn\b)",
                                r"\1\2", x) for x in clean]
-            new_blocks = CP["_fn_blocks"](rs_lines(new_lines))
-            new_funcs = {k: [(s, len(ls), ls) for s, ls, _t in v] for k, v in new_blocks.items()}
-            old_blocks = (CP["_fn_blocks"](rs_lines(old.splitlines()))
-                          if old is not None else {})
-            old_funcs = {k: [(s, len(ls), ls) for s, ls, _t in v] for k, v in old_blocks.items()}
+            new_funcs = _rust_funcs(rs_lines(new_lines))
+            old_funcs = _rust_funcs(rs_lines(old.splitlines())) if old is not None else {}
             mark = "// 长："
         else:
             new_funcs = {_func_label(k): [(s, ln, None) for s, _e, ln in v]
@@ -502,6 +531,9 @@ def _rule_function_len(root, mb, head, files, baseline=None):
                 if "长：" in _comment_text(prev, "rs" if path.endswith(".rs") else "py"):
                     continue
                 limit = allowed.get(f"{path}::{name}")
+                if limit is None and "." in name:
+                    outer, short = name.rsplit(".", 1)
+                    limit = allowed.get(f"{path}::{outer}::{short}")
                 if limit is not None:
                     if length > limit:
                         msg = f"{path}:{start + 1}: function too long（{length} 行，名单上限 {limit}）："

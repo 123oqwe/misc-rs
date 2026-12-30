@@ -1709,6 +1709,8 @@ def _path_rule_tokens(path):
         return toks
     pkg = parts[1]
     toks.add(pkg)
+    toks.update({"agent-flow": {"flow"}, "agent-runner": {"runner"},
+                 "agent-gateway": {"gateway"}}.get(pkg, set()))
     joined = "/".join(parts[2:])
     for seg in parts[2:]:
         toks.add(seg[:-3] if seg.endswith(".rs") else seg)
@@ -1757,9 +1759,7 @@ def _path_rule_tokens(path):
 
 def _card_rule_keys(card, cid):
     area = card.get("_area")
-    if area in AREA_RULES:
-        return set(AREA_RULES[area])
-    keys = set()
+    keys = set(AREA_RULES[area]) if area in AREA_RULES else set()
     for k in ("owns", "edits", "tests", "creates", "fixtures"):
         for p in card.get(k) or []:
             if isinstance(p, str):

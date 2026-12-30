@@ -155,6 +155,45 @@ class CodeRulesChecks(unittest.TestCase):
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn("名单只许减", r.stdout)
 
+    def test_new_same_name_in_other_outer_type_does_not_use_baseline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": {"crates/a/src/a.rs::run": 150}})
+            body = ("pub fn run() {\n    let x = 1;\n}\n"
+                    "impl Added {\n    fn run() {\n" + "        let x = 1;\n" * 113 + "    }\n}\n")
+            commit(tmp, "crates/a/src/a.rs", body)
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("function too long", r.stdout)
+            self.assertNotIn("名单上限 150", r.stdout)
+
+    def test_baseline_lookup_uses_outer_type_key(self):
+        for key in ("crates/a/src/a.rs::Added.run", "crates/a/src/a.rs::Added::run"):
+            with self.subTest(key=key), tempfile.TemporaryDirectory() as tmp:
+                make_repo(tmp, {"files": {}, "functions": {key: 120}})
+                body = ("impl Added {\n    fn run() {\n" + "        let x = 1;\n" * 107
+                        + "    }\n}\n")
+                commit(tmp, "crates/a/src/a.rs", body)
+                r = run_check(tmp)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                grow = ("impl Added {\n    fn run() {\n" + "        let x = 1;\n" * 119
+                        + "    }\n}\n")
+                commit(tmp, "crates/a/src/a.rs", grow)
+                r = run_check(tmp)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("名单上限 120", r.stdout)
+
+    def test_card_rules_include_crate_aliases_and_multi_area_paths(self):
+        r = subprocess.run([sys.executable, "-I", str(PLAN), "card", "P15-G01"],
+                           cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for phrase in ("图规则", "运行器", "服务和界面"):
+            self.assertIn(phrase, r.stdout)
+        r = subprocess.run([sys.executable, "-I", str(PLAN), "card", "P15-B01"],
+                           cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for phrase in ("配置", "运行时", "存储"):
+            self.assertIn(phrase, r.stdout)
+
     def test_ci_runs_check_code_on_pr_diff(self):
         ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         tb = ci.split("  task-branch:", 1)[1].split("\n  model:", 1)[0]
