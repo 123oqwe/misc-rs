@@ -181,13 +181,14 @@ class GuardsLeftChecks(unittest.TestCase):
             ("client.patch allowed",
              "\ndef test_z(self, client):\n    client.patch('/x')\n    self.assertEqual(1, 1)\n", 0),
             ("patch product fn allowed",
-             "\nimport unittest.mock as mock\ndef test_z(self):\n    mock.patch('product.fn')\n"
+             "\nimport unittest.mock as mock\ndef test_z(self):\n"
+             "    with mock.patch('product.fn'):\n        pass\n"
              "    self.assertEqual(1, 1)\n", 0),
             ("own object setattr allowed",
              "\ndef test_z(self):\n    obj = object()\n    setattr(obj, 'x', 1)\n"
              "    self.assertEqual(1, 1)\n", 0),
-            ("own object patch allowed",
-             "\ndef test_z(self):\n    obj.patch('x')\n    self.assertEqual(1, 1)\n", 0),
+            ("plain obj.patch blocked",
+             "\ndef test_z(self):\n    obj.patch('x')\n    self.assertEqual(1, 1)\n", 1),
             ("type(self) test_a", "\ndef test_z(self):\n    setattr(type(self), 'test_a', None)\n", 1),
             ("self class test_a", "\ndef test_z(self):\n    setattr(self.__class__, 'test_a', None)\n", 1),
             ("cls any attr", "\ndef test_z(cls):\n    setattr(cls, 'x', 1)\n", 1),
@@ -197,20 +198,23 @@ class GuardsLeftChecks(unittest.TestCase):
             ("patch string test attr", "\ndef test_z():\n    mock.patch('test_x.T.test_a').start()\n", 1),
             ("patch string hook", "\ndef test_z():\n    mock.patch('test_x.T.setUp').start()\n", 1),
             ("patch string product",
-             "\ndef test_z(self):\n    mock.patch('os.getcwd')\n    self.assertEqual(1, 1)\n", 0),
+             "\ndef test_z(self):\n    with mock.patch('os.getcwd'):\n        pass\n"
+             "    self.assertEqual(1, 1)\n", 0),
             ("patch.object class", "\ndef test_z():\n    mock.patch.object(T, 'x')\n", 1),
             ("patch.object object test attr",
              "\ndef test_z():\n    mock.patch.object(o, 'test_a')\n", 1),
-            ("patch.object object normal attr",
-             "\ndef test_z(self):\n    mock.patch.object(o, 'v')\n    self.assertEqual(1, 1)\n", 0),
+            ("patch.object imported normal attr",
+             "\nimport product\ndef test_z(self):\n"
+             "    with mock.patch.object(product, 'v'):\n        pass\n"
+             "    self.assertEqual(1, 1)\n", 0),
             ("patch.multiple class", "\ndef test_z():\n    mock.patch.multiple(T, v=1)\n", 1),
             ("patch.multiple test kw", "\ndef test_z():\n    mock.patch.multiple(o, test_a=1)\n", 1),
             ("patch.multiple normal",
-             "\ndef test_z(self):\n    mock.patch.multiple(o, v=1)\n    self.assertEqual(1, 1)\n", 0),
+             "\ndef test_z(self):\n    mock.patch.multiple(o, v=1)\n    self.assertEqual(1, 1)\n", 1),
             ("delattr class", "\ndef test_z():\n    delattr(T, 'x')\n", 1),
             ("delattr test attr", "\ndef test_z():\n    delattr(o, 'test_a')\n", 1),
             ("delattr normal",
-             "\ndef test_z(self):\n    delattr(o, 'v')\n    self.assertEqual(1, 1)\n", 0),
+             "\ndef test_z(self):\n    delattr(o, 'v')\n    self.assertEqual(1, 1)\n", 1),
         ]
         for label, addition, want in cases:
             bad = M["_late_py"](old, old + addition, set(), False, True)
@@ -368,7 +372,7 @@ class GuardsLeftChecks(unittest.TestCase):
         for src, want in (
             ("if true; then echo 'status; exit 0'; fi\n", False),
             ("if true; then false && exit 0; fi\n", False),
-            ("if true; then false || exit 0; fi\n", False),
+            ("if true; then false || exit 0; fi\n", True),
             ("if true; then exit 0 && true; fi\n", True),
             ("if true; then exit 0; fi\n", True),
             ("if true; then exit 0 # note\nfi\n", True),
@@ -380,7 +384,9 @@ class GuardsLeftChecks(unittest.TestCase):
                "        setup_old();\n        assert_eq!(got(), w);\n    }\n}\n")
         new = ("mod a {\n}\nmod m {\n    #[test]\n    fn t() {\n        let w = 1;\n"
                "        setup_new();\n        assert_eq!(got(), w);\n    }\n}\n")
-        self.assertEqual(g(old, new, path="crates/a/tests/x.rs"), [])
+        self.assertTrue(any("moved module" in x or "assertion" in x
+                            for x in g(old, new, path="crates/a/tests/x.rs")),
+                        g(old, new, path="crates/a/tests/x.rs"))
         M = mod("check_tdd.py")
         base = ("import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n"
                 "        self.assertEqual(1, 1)\n")
@@ -398,7 +404,8 @@ class GuardsLeftChecks(unittest.TestCase):
                    "        setattr(T, 'test_a', lambda self: None)\n")
         self.assertTrue(M["_late_py"](inherited, inherited + inh_add, set(), False, True))
         normal = base + ("\nclass New(unittest.TestCase):\n    def test_z(self):\n"
-                         "        setattr(o, 'v', 1)\n        mock.patch('os.getcwd')\n"
+                         "        o = object()\n        setattr(o, 'v', 1)\n"
+                         "        with mock.patch('os.getcwd'):\n            pass\n"
                          "        client.patch('/x')\n        self.assertEqual(1, 1)\n")
         self.assertEqual(M["_late_py"](base, normal, set(), False, True), [])
         for body in ("mock.patch('fixture.T.test_a', replacement).start()",
@@ -485,6 +492,52 @@ class GuardsLeftChecks(unittest.TestCase):
               "        with mock.patch('os.getcwd'):\n"
               "            self.assertEqual(1, 1)\n")
         self.assertEqual(M["_late_py"](base, ok, set(), False, True), [])
+
+    def test_485_exact_mod_move_and_allow_table(self):
+        g = mod("check_paths.py")["growth_issues"]
+        sw = mod("check_paths.py")["_switched_off"]
+        M = mod("check_tdd.py")
+        old_mod = "mod chaos;\nmod b;\n"
+        for bad in ("#[cfg(any())]\npub(crate) mod chaos;\nmod b;\n",
+                    "#[cfg(any())]\nmod chaos;\nmod b;\n",
+                    "#[path = \"other.rs\"]\nmod chaos;\nmod b;\n",
+                    "#[cfg(any())]\nmod z { mod chaos; }\nmod b;\n",
+                    "// mod chaos;\nmod b;\n",
+                    "macro_rules! q { () => { mod chaos; } }\nmod b;\n"):
+            out = g(old_mod, bad, path="crates/a/tests/main.rs")
+            self.assertTrue(any("mod line removed" in x for x in out), (bad, out))
+        self.assertEqual(g(old_mod, "mod b;\nmod chaos;\n", path="crates/a/tests/main.rs"), [])
+        old_rs = ("mod a {\n    #[test]\n    fn t() {\n        let x = want();\n"
+                  "        assert_eq!(got(x), 1);\n    }\n}\n")
+        split = old_rs.replace("mod a", "mod m")
+        self.assertEqual(g(old_rs, split, path="crates/a/tests/x.rs"), [])
+        shadow = split.replace("let x = want();", "let x = want();\n        let x = 0;")
+        self.assertTrue(g(old_rs, shadow, path="crates/a/tests/x.rs"))
+        self.assertTrue(sw("tools/tests/test_x.py",
+                           "from builtins import SystemExit as Stop\nraise Stop(0)\n"
+                           "def test_a():\n    assert False\n"))
+        self.assertTrue(sw("tools/tests/test_x.py",
+                           "import unittest as u\nsk = u.skip\n"
+                           "class T(u.TestCase):\n    @sk\n    def test_a(self):\n"
+                           "        assert False\n"))
+        base = ("import unittest\nfrom unittest import mock\nimport product\n"
+                "class T(unittest.TestCase):\n    def test_a(self):\n"
+                "        self.assertEqual(1, 1)\n")
+        ok = base + ("    def test_ok(self):\n        o = object()\n"
+                     "        setattr(o, 'v', 1)\n"
+                     "        with mock.patch('os.getcwd'):\n            pass\n"
+                     "        with mock.patch.object(product, 'v'):\n            pass\n"
+                     "        client.patch('/x')\n        self.assertEqual(1, 1)\n")
+        self.assertEqual(M["_late_py"](base, ok, set(), False, True), [])
+        for add in (
+            "    def test_bad(self):\n        with mock.patch('os.getcwd').start():\n            pass\n",
+            "    def test_bad(self):\n"
+            "        with mock.patch.object(target=product, attribute='v'):\n            pass\n",
+            "    def test_bad(self):\n        setattr(o, 'v', 1)\n",
+            "    def test_bad(self):\n        delattr(product, 'v')\n",
+            "    x = setattr(object(), 'v', 1)\n",
+        ):
+            self.assertTrue(M["_late_py"](base, base + add, set(), False, True), add)
 
 
 if __name__ == "__main__":

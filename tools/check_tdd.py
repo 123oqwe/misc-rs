@@ -127,92 +127,238 @@ def _old_test_classes(src):
         return False
     return {n.name for n in classes if has_tests(n, set())}
 
-def _bad_py_calls(src, old_test_classes=None):
+def _bad_py_calls_base(src):
     try:
         tree = ast.parse(src)
     except (SyntaxError, ValueError):
         return set()
-    old_test_classes = _old_test_classes(src) if old_test_classes is None else set(old_test_classes)
-    class_names = {n.name for n in ast.walk(tree) if isinstance(n, ast.ClassDef)} | old_test_classes
-    framework_targets = {"unittest", "TestCase", "pytest"}
-    dunder = re.compile(r"^__[A-Za-z0-9_]+__$")
-    def is_hook(name):
-        return name.startswith("test_") or bool(HOOK.match(name))
-    def dangerous(node):
-        for x in ast.walk(node):
-            if not isinstance(x, ast.Call):
-                continue
-            parts = _py_call_name(x.func).split(".")
-            if parts[-1] in ("setattr", "delattr"):
-                return True
-            if "patch" in parts and parts[-1] in ("patch", "object", "multiple", "dict"):
-                return True
-        return False
-    def dangerous_targets(x):
-        parts = _py_call_name(x.func).split(".")
-        last = parts[-1]
-        if last in ("setattr", "delattr"):
-            values = x.args[:1] + [kw.value for kw in x.keywords if kw.arg in ("object", "obj", "target")]
-        elif "patch" in parts and last in ("patch", "object", "multiple", "dict"):
-            values = x.args[:1] + [kw.value for kw in x.keywords if kw.arg in ("target", "object", "obj")]
-        else:
-            values = []
-        return values
-    def framework_target(expr):
-        if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
-            parts = expr.value.split(".")
-        else:
-            name = _py_call_name(expr)
-            parts = name.split(".") if name else []
-        return any(part in framework_targets for part in parts)
-    def suspicious(node):
-        for x in ast.walk(node):
-            if isinstance(x, ast.Name):
-                if x.id in ("cls", "globals", "vars", "__class__", "__dict__"):
-                    return True
-                if x.id in class_names:
-                    return True
-            elif isinstance(x, ast.Attribute):
-                if x.attr in ("__class__", "__dict__"):
-                    return True
-                full = _py_call_name(x)
-                if full == "sys.modules":
-                    return True
-                if x.attr in class_names:
-                    return True
-            elif isinstance(x, ast.Constant) and isinstance(x.value, str):
-                val = x.value
-                if is_hook(val) or is_hook(val.rsplit(".", 1)[-1]):
-                    return True
-                if dunder.match(val) or dunder.match(val.rsplit(".", 1)[-1]):
-                    return True
-                if any(part in class_names for part in val.split(".")):
-                    return True
-            elif isinstance(x, ast.keyword) and x.arg:
-                if is_hook(x.arg) or dunder.match(x.arg) or x.arg.rsplit(".", 1)[-1] in class_names:
-                    return True
-            elif isinstance(x, ast.Call):
-                full = _py_call_name(x.func)
-                if full.split(".")[-1] in ("type", "globals", "vars"):
-                    return True
-                if full == "sys.modules":
-                    return True
-                if any(framework_target(t) for t in dangerous_targets(x)):
-                    return True
-        return False
-    def bad_node(node):
-        return dangerous(node) and suspicious(node)
     bad = set()
-    def walk_defs(body, scope):
+    def hits(node):
+        for x in ast.walk(node):
+            if isinstance(x, ast.Call):
+                parts = _py_call_name(x.func).split(".")
+                if "setattr" in parts or "patch" in parts:
+                    return True
+        return False
+    def walk(body, scope):
         for n in body:
             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                if bad_node(n):
+                if hits(n):
+                    bad.add((scope, n.name))
+                walk(n.body, scope)
+            elif isinstance(n, ast.ClassDef):
+                if hits(n):
+                    bad.add((scope, n.name))
+                walk(n.body, f"{scope}{n.name}.")
+    walk(tree.body, "")
+    return bad
+
+# 长：#485 放松只走一张准放表，其余照主干拦
+def _bad_py_calls(src, old_test_classes=None):
+    import unittest
+    try:
+        tree = ast.parse(src)
+    except (SyntaxError, ValueError):
+        return set()
+    old_classes = _old_test_classes(src) if old_test_classes is None else set(old_test_classes)
+    class_names = {n.name for n in ast.walk(tree) if isinstance(n, ast.ClassDef)} | old_classes
+    unittest_attrs = set(dir(unittest.TestCase))
+    parents = {}
+    for p in ast.walk(tree):
+        for c in ast.iter_child_nodes(p):
+            parents[c] = p
+    imports, assigned = set(), set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import):
+            for a in n.names:
+                imports.add(a.asname or a.name.split(".")[0])
+        elif isinstance(n, ast.ImportFrom):
+            for a in n.names:
+                if a.name != "*":
+                    imports.add(a.asname or a.name)
+        elif isinstance(n, ast.Assign):
+            for t in n.targets:
+                assigned.update(x.id for x in ast.walk(t) if isinstance(x, ast.Name))
+        elif isinstance(n, (ast.AnnAssign, ast.AugAssign)) and isinstance(n.target, ast.Name):
+            assigned.add(n.target.id)
+        elif isinstance(n, (ast.For, ast.AsyncFor)):
+            assigned.update(x.id for x in ast.walk(n.target) if isinstance(x, ast.Name))
+        elif isinstance(n, ast.withitem) and n.optional_vars is not None:
+            assigned.update(x.id for x in ast.walk(n.optional_vars) if isinstance(x, ast.Name))
+    def dangerous(call):
+        parts = _py_call_name(call.func).split(".")
+        return "setattr" in parts or "delattr" in parts or "patch" in parts
+    def is_decorator(call):
+        child, cur = call, parents.get(call)
+        while cur is not None:
+            if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                return child in cur.decorator_list or (isinstance(child, ast.Call) and child in cur.decorator_list)
+            child, cur = cur, parents.get(cur)
+        return False
+    def enclosing_fn(call):
+        child, cur = call, parents.get(call)
+        while cur is not None:
+            if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                return cur if child in cur.body else None
+            if isinstance(cur, ast.Lambda):
+                return None
+            child, cur = cur, parents.get(cur)
+        return None
+    def in_with(call):
+        p = parents.get(call)
+        return isinstance(p, ast.withitem) and getattr(p, "context_expr", None) is call
+    def chained_start(call):
+        p = parents.get(call)
+        return isinstance(p, ast.Attribute) and p.attr == "start"
+    def attr_ok(name):
+        if not isinstance(name, str) or not name:
+            return False
+        if name.startswith("test_") or name.startswith("assert") or HOOK.match(name):
+            return False
+        if re.fullmatch(r"__[A-Za-z0-9_]+__", name) or name in unittest_attrs or name == "main":
+            return False
+        return True
+    def arg_attr(call, index):
+        if len(call.args) <= index or call.keywords:
+            return None
+        node = call.args[index]
+        return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
+    def path_ok(path):
+        if not isinstance(path, str) or not path:
+            return False
+        for seg in path.split("."):
+            if not seg:
+                return False
+            if seg in ("unittest", "pytest", "_pytest", "__main__", "main"):
+                return False
+            if seg.startswith("test_") or HOOK.match(seg) or re.fullmatch(r"__[A-Za-z0-9_]+__", seg):
+                return False
+            if seg in class_names:
+                return False
+        return True
+    def rhs_bad(expr):
+        for y in ast.walk(expr):
+            if isinstance(y, ast.Name):
+                if y.id in {"self", "cls", "type", "globals", "vars", "getattr", "unittest",
+                            "pytest", "TestCase"} or y.id in class_names:
+                    return True
+            elif isinstance(y, ast.Attribute):
+                full = _py_call_name(y)
+                if (full == "sys.modules" or full.startswith("sys.modules.")
+                        or y.attr in class_names or y.attr == "TestCase"):
+                    return True
+            elif isinstance(y, ast.Call):
+                full = _py_call_name(y.func)
+                if full in {"getattr", "type", "vars", "globals"} or full.startswith("sys.modules"):
+                    return True
+                if any(part in class_names for part in full.split(".")):
+                    return True
+        return False
+    def scope_children(fn):
+        out = []
+        def rec(node):
+            for ch in ast.iter_child_nodes(node):
+                if isinstance(ch, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    continue
+                out.append(ch)
+                rec(ch)
+        for st in fn.body:
+            if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            out.append(st)
+            rec(st)
+        return out
+    def own_var_ok(fn, call, var):
+        if any(a.arg == var for a in list(fn.args.args) + list(fn.args.kwonlyargs) +
+               [fn.args.vararg, fn.args.kwarg] if a is not None):
+            return False
+        nodes = scope_children(fn)
+        stores = [x for x in nodes if isinstance(x, ast.Name) and x.id == var and isinstance(x.ctx, ast.Store)]
+        if len(stores) != 1:
+            return False
+        st = stores[0]
+        p = parents.get(st)
+        if not isinstance(p, ast.Assign) or p.targets != [st] or not isinstance(p.value, ast.Call):
+            return False
+        if p.lineno > call.lineno:
+            return False
+        if rhs_bad(p.value):
+            return False
+        return True
+    def patch_object_ok(call):
+        if call.keywords or len(call.args) != 2:
+            return False
+        target, attr = call.args
+        if not isinstance(target, ast.Name) or target.id not in imports:
+            return False
+        if target.id in ("unittest", "pytest", "_pytest", "__main__", "mock"):
+            return False
+        if target.id in assigned:
+            return False
+        name = attr.value if isinstance(attr, ast.Constant) and isinstance(attr.value, str) else None
+        return attr_ok(name)
+    def call_allowed(call):
+        fn = _py_call_name(call.func)
+        parts = fn.split(".")
+        while len(parts) > 1 and parts[-1] == "start":
+            return False
+        if chained_start(call):
+            return False
+        if fn in ("patch", "mock.patch"):
+            if not (in_with(call) or is_decorator(call)):
+                return False
+            if call.keywords or len(call.args) != 1:
+                return False
+            arg = call.args[0]
+            return isinstance(arg, ast.Constant) and isinstance(arg.value, str) and path_ok(arg.value)
+        if fn in ("mock.patch.object", "patch.object"):
+            return (in_with(call) or is_decorator(call)) and patch_object_ok(call)
+        if fn in ("mock.patch.dict", "patch.dict"):
+            if not (in_with(call) or is_decorator(call)):
+                return False
+            if not call.args or _py_call_name(call.args[0]) != "os.environ":
+                return False
+            return not call.keywords and len(call.args) >= 1
+        if fn == "setattr":
+            fn_ctx = enclosing_fn(call)
+            if fn_ctx is None or call.keywords or len(call.args) != 3:
+                return False
+            target, attr = call.args[0], call.args[1]
+            if not isinstance(target, ast.Name):
+                return False
+            name = attr.value if isinstance(attr, ast.Constant) and isinstance(attr.value, str) else None
+            if not attr_ok(name):
+                return False
+            return own_var_ok(fn_ctx, call, target.id)
+        if "patch" in parts and parts[-1] == "patch":
+            if chained_start(call) or enclosing_fn(call) is None:
+                return False
+            if not call.args or call.keywords:
+                return False
+            if any(part == "mock" for part in parts[:-1]):
+                return False
+            arg = call.args[0]
+            return isinstance(arg, ast.Constant) and isinstance(arg.value, str) and arg.value.startswith("/")
+        return False
+    def all_allowed(node):
+        for x in ast.walk(node):
+            if isinstance(x, ast.Call) and dangerous(x):
+                if not call_allowed(x):
+                    return False
+        return True
+    def has_danger(node):
+        return any(isinstance(x, ast.Call) and dangerous(x) for x in ast.walk(node))
+    bad = set()
+    def walk_scope(body, scope):
+        for n in body:
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if has_danger(n) and not all_allowed(n):
                     bad.add((scope, n.name))
             elif isinstance(n, ast.ClassDef):
-                if bad_node(n) or any(bad_node(m) for m in n.body):
+                if has_danger(n) and not all_allowed(n):
                     bad.add((scope, n.name))
-                walk_defs(n.body, f"{scope}{n.name}.")
-    walk_defs(tree.body, "")
+                walk_scope(n.body, f"{scope}{n.name}.")
+    walk_scope(tree.body, "")
     return bad
 
 def _late_py(before, after, mine, scaffold, add):  # 开始写实现以后，这次改动里不许的名字
