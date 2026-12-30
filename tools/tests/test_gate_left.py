@@ -1,11 +1,13 @@
 import copy
 import importlib.util
+import io
 import json
 import pathlib
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 TOOLS = pathlib.Path(__file__).resolve().parent.parent
 SHA = "a" * 40
@@ -326,13 +328,21 @@ class Issue472Checks(unittest.TestCase):
              "conclusion": "success" if green_later else "failure", "run_attempt": 1},
         ]}
 
+        artifacts = {"artifacts": [
+            {"id": 1, "name": "nightly-audit-ubuntu-24.04"},
+            {"id": 2, "name": "nightly-audit-macos-15"},
+            {"id": 3, "name": "nightly-audit-windows-2025"}]}
+        z = io.BytesIO()
+        with zipfile.ZipFile(z, "w") as archive:
+            archive.writestr("a.json", json.dumps({"needs_review": []}))
+
         def fake(r, repo, ep, timeout=60):
             if ep == "commits/main":
                 return {"sha": main}, ""
             if ep.startswith("actions/workflows/nightly.yml/runs"):
                 return runs, ""
             if "/artifacts" in ep:
-                return {"artifacts": []}, ""
+                return artifacts, ""
             if ep.startswith("actions/runs/9001/jobs"):
                 return {"jobs": [{"name": n, "conclusion": "success"}
                                  for n in ("scenarios", "crash", "faults")]}, ""
@@ -344,6 +354,7 @@ class Issue472Checks(unittest.TestCase):
             return None, "unexpected " + ep
 
         mod._gh_json = fake
+        mod._gh_bytes = lambda *a, **k: (z.getvalue(), "")
 
     def test_batch_b_collects_nightly_runs_after_candidate_to_main(self):
         mod = load_audit_tool()
