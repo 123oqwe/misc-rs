@@ -11,7 +11,7 @@
 ## 1 CI 的作业 {#ci}
 
 - 触发：`pull_request`（每个 PR 每次推送）和 `push` 到 `main`（每次合并之后）。没有定时，不用 merge queue。跑道乐观合并（`docs/05-runbook.md` 第 5 节）：PR 的 CI 全绿就合，不在最新的 main 上再跑一遍；`push` 到 `main` 的那遍是兜底，红了跑道停下等它修好（第 1 步不开工，第 7、9 步等）。`push` 的那遍三个系统照样全跑（只指 `push` 到 `main`；PR 上默认只跑 Linux，见下表 `changes` 一行）；`concurrency` 让 main 上同一时刻最多一遍在跑、一遍在等，连着合几个只测最新的那个。
-- 必过检查：下表“什么时候跑”一栏写“每个 PR 都跑”的全部作业名，逐字抄进仓库设置（`docs/05-runbook.md` 1.1 第 4 项）。一共 13 个：`fmt`、`clippy`、`deny`、`rails`、`docs`、`plan`、`task-branch`、`model`、`offline`、`test ubuntu-24.04`、`test macos-15`、`test windows-2025`、`cubic-review`。每晚和定时跑的（{#ci-nightly}）不算。`changes` 不是必过检查（下表的“什么时候跑”不写“每个 PR 都跑”），必过检查仍是 13 项。Cubic 自己的检查项 `cubic · AI code reviewer` 不设必过；必过的是 `cubic-review`（作业名保留，避免分支保护改名）：它要求这一版有真正的 Cubic 审查（`cubic-dev-ai[bot]` 在 `commit_id == head` 的 review），且这一版上每条 Cubic 行内评论都有线内回复（修或不修的理由）。Cubic 没审、审查失败、额度失败或没有这一版的审查，`cubic-review` 都红，不许合并。按需触发：`cubic.yaml` 关闭自动审查；12 项非 review checks 全绿后人工评论 `@cubic-dev-ai review this PR`，完成后只重跑本 job。分支保护不勾“合并前分支必须是最新的”，不开 merge queue（乐观合并，`docs/05-runbook.md` 1.1 第 5、7、9 项）。私有的 Free 套餐没有分支保护，必过检查拦不住合并，不支持。
+- 必过检查：下表“什么时候跑”一栏写“每个 PR 都跑”的全部作业名，逐字抄进仓库设置（`docs/05-runbook.md` 1.1 第 4 项）。一共 13 个：`fmt`、`clippy`、`deny`、`rails`、`docs`、`plan`、`task-branch`、`model`、`offline`、`test ubuntu-24.04`、`test macos-15`、`test windows-2025`、`cubic-review`。每晚和定时跑的（{#ci-nightly}）不算。`changes` 不是必过检查（下表的“什么时候跑”不写“每个 PR 都跑”），必过检查仍是 13 项。Cubic 自己的检查项 `cubic · AI code reviewer` 不设必过；必过的是 `cubic-review`（作业名保留，避免分支保护改名），Cubic 或 CodeRabbit 两条路有一条过就算过，但一家审过、另一家在同一版上还有没处理的意见就红，不许互相盖过。Cubic 路要求这一版有真正的 Cubic 审查（`cubic-dev-ai[bot]` 在 `commit_id == head` 的 review），且这一版上每条 Cubic 行内评论都有线内回复（修或不修的理由）。CodeRabbit 路要求 `commits/<head>/check-runs` 里 `app.slug == "coderabbitai"` 编号最大的那条是 `completed`、`success`、`output.title == "Finished"`，且 `issues/<PR>/comments` 里 `coderabbitai[bot]` 写的总结带有 `<!-- final_review_risk_coverage:{"coveredCommitId":"<head>","kind":"reviewed"} -->`，里面的 `coveredCommitId == head`、`kind == "reviewed"`；这个 PR 上每条 `coderabbitai[bot]` 行内根评论都要有非机器人线内回复，review 正文里的 `cr-comment:v1:<24 位编号>` 只要不在行内评论里，就要有一条非机器人 PR 留言写着这个编号和后面的处理结果。Cubic 自己的检查红了（比如额度用完）不再直接堵死 CodeRabbit，两条路都不过才红，话里写两边原因；Cubic 没审、审查失败或没有这一版的审查，但这一版没有未处理的 Cubic 行内意见时，CodeRabbit 过了也可合入。CodeRabbit 自己的检查标题不是 Finished 时它那条路不算过，但同一版上已经提出、还没回复的意见仍算该版未处理意见，不能被 Cubic 盖过。按需触发：`cubic.yaml` 关闭自动审查；12 项非 review checks 全绿后人工评论 `@cubic-dev-ai review this PR`，完成后只重跑本 job。分支保护不勾“合并前分支必须是最新的”，不开 merge queue（乐观合并，`docs/05-runbook.md` 1.1 第 5、7、9 项）。私有的 Free 套餐没有分支保护，必过检查拦不住合并，不支持。
 - 跳过的作业、跳过的步骤，GitHub 都算通过：作业整个跳过时状态记成 Success，不挡合并（GitHub 文档 “Using conditions to control job execution”，2026-12-10 查的）。
 - 每个作业的步骤都用 bash（Windows 上是 Git Bash），部署冒烟里 Windows 专用的步骤用 `pwsh`。
 - 工具链：每个跑 cargo 的作业（fmt、clippy、deny、rails、offline 和三个系统的 test；docs、plan、task-branch、model 不用 Rust 工具链）先读 `rust-toolchain.toml` 的 `channel`，`rustup toolchain install "$channel" --profile minimal`（fmt 加 `--component rustfmt`，clippy 加 `--component clippy`）。只在这一个版本上编：根 `Cargo.toml` 的 `rust-version` 是 `1.100`，只承诺仓库钉的 1.100.1，CI 不另在更老的版本上编。理由：原来的 1.95 来由只是本机原来的 rustc 是 1.95，没有任何使用方要它；没人要的兼容承诺会一直卡住内核和运行时能用的写法，还多一个执行模型要过的作业。
@@ -33,7 +33,7 @@
 | `test ubuntu-24.04` | 每个 PR 都跑 | `ubuntu-24.04` | 见下面“`test` 作业的步骤” | 见下面 |
 | `test macos-15` | `push` 到 `main` 时跑；PR 上改到 `changes` 列出的路径、或者带 `os-matrix` 标签时跑，否则跳过（跳过算通过）。花费见 {#ci-cost} | `macos-15` | 见下面“`test` 作业的步骤” | 见下面 |
 | `test windows-2025` | `push` 到 `main` 时跑；PR 上改到 `changes` 列出的路径、或者带 `os-matrix` 标签时跑，否则跳过（跳过算通过） | `windows-2025` | 见下面“`test` 作业的步骤” | 见下面 |
-| `cubic-review` | 每个 PR 都跑（`push` 到 `main` 时整个作业跳过，算通过）；按需：PR push 只短暂等待后失败，人工触发 Cubic 审查后只重跑本作业 | `ubuntu-24.04` | 内联脚本：找这一版 `commit_id == head` 的 `cubic-dev-ai[bot]` review；解析 review 正文中的 issue 数；这一版上每条 `cubic-dev-ai[bot]` 行内根评论都要有非机器人线内回复；无 review 最多等 45 秒就快速失败；Cubic check 失败直接失败 | Cubic 没真正审这一版、或还有未处理的 Cubic 行内评论。合并被这一项拦住；12 项非 review checks 全绿后评论 `@cubic-dev-ai review this PR`，完成后重跑本作业 |
+| `cubic-review` | 每个 PR 都跑（`push` 到 `main` 时整个作业跳过，算通过）；按需：PR push 只短暂等待后失败，人工触发 Cubic/CodeRabbit 审查后只重跑本作业 | `ubuntu-24.04` | 内联脚本：Cubic 路照旧找这一版 `commit_id == head` 的 `cubic-dev-ai[bot]` review、解析 issue 数、这一版每条 Cubic 行内根评论要有非机器人线内回复；CodeRabbit 路找 `commits/<head>/check-runs` 里 `app.slug == "coderabbitai"` 最大编号的 `completed`/`success`/`output.title == "Finished"`，以及 `issues/<PR>/comments` 里 `coderabbitai[bot]` 总结的 `final_review_risk_coverage`（`coveredCommitId == head`、`kind == "reviewed"`），这个 PR 每条 CodeRabbit 行内根评论要有非机器人线内回复，review 正文 `cr-comment:v1:<24 位>` 中不在行内评论里的每条要有非机器人 PR 留言写着编号和结果；两条有一条过且另一家同一版没有未处理意见才算过；无审查最多等 45 秒，Cubic check 失败不直接堵死 CodeRabbit，两边都不过才印两边原因失败 | 两条路都没真正审这一版、或任一家在同一版上还有未处理的行内/正文意见；CodeRabbit 没审、头不对、kind 不是 reviewed、检查标题不是 Finished、正文外意见没留言也要红。合并被这一项拦住；12 项非 review checks 全绿后评论 `@cubic-dev-ai review this PR`，完成后重跑本作业 |
 | `mutants` | 每个带卡的 PR 都跑（`push` 到 `main` 时跳过）；纯测试首轮跳过，纯补测卡照跑，换头重跑 | `mutants` 执行机，未设变量用 `ubuntu-24.04`；自建只接 `oa-linux-mutants` 的 big3、big4 | 跑 `python3 -I tools/break.py run`：从固定 `check/<卡号>` 读 `check.json`，核两处以上不同产品补丁、单独 reject、首绿保护用例、PR 挑战与关键卡全量差异变异，隔离回放并核原始断言与退出码；关键卡的 `unviable` 名单与编译错误原因、`zero_enumeration` 记录都按包分开写全 | 复核材料缺项、旧头、补丁打不上、点名断言没红、还原不绿、存活变异或管道掩盖退出码 |
 
 执行机：`fmt`、`deny`、`rails`、`docs`、`plan`、`task-branch`、`model`、`changes`、`cubic-review` 用 `LINUX_SMALL_RUNNER`；`test ubuntu-24.04`、`offline`、`clippy` 用 `LINUX_RUNNER`；`mutants` 用 `MUTANTS_RUNNER`；`test macos-15` 用 `MAC_RUNNER`；`test windows-2025` 固定 `windows-2025`。变量为空时回退到原来的托管标签，自建忙时不切托管。自建位每 120 秒查在线标签，连续 600 秒无在线才删对应变量；查询失败不推断掉线。变量被删后，旧标签上还在排队的运行取消一次并在同头用回退标签重跑一次，核新运行归属。
@@ -1130,7 +1130,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: require real Cubic review and triaged findings
+      - name: require real Cubic or CodeRabbit review and triaged findings
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -1142,7 +1142,7 @@ jobs:
           CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
         run: |
           python3 -I - <<'PY'
-          import hashlib, json, os, re, subprocess, sys, time
+          import hashlib, html, json, os, re, subprocess, sys, time
 
           repo, pr, head = os.environ["REPO"], os.environ["PR"], os.environ["HEAD_SHA"]
           BOT = "cubic-dev-ai[bot]"
@@ -1234,50 +1234,221 @@ jobs:
                       rev = r
               return rev
 
-          deadline = time.time() + 45
-          review = None
-          settled_at = None
-          while time.time() < deadline:
+          CODE_BOT = "coderabbitai[bot]"
+
+          def code_user(user):
+              user = user or {}
+              return user.get("login") == CODE_BOT and user.get("type") == "Bot"
+
+          def code_not_bot(comment):
+              user = comment.get("user") or {}
+              return user.get("type") != "Bot" and user.get("login") not in (CODE_BOT, "coderabbitai")
+
+          def code_check_error():
+              data = api_one(f"commits/{head}/check-runs?per_page=100")
+              runs = data if isinstance(data, list) else (data or {}).get("check_runs", [])
+              cbs = [c for c in runs if (c.get("app") or {}).get("slug") == "coderabbitai"]
+              if not cbs:
+                  return "没有 coderabbitai 的检查"
+              latest = max(cbs, key=lambda c: c.get("id", 0))
+              out = latest.get("output") or {}
+              title = out.get("title")
+              if latest.get("status") != "completed" or latest.get("conclusion") != "success" or title != "Finished":
+                  return (f"CodeRabbit 检查不是 Finished：status={latest.get('status')} "
+                          f"conclusion={latest.get('conclusion')} title={title!r}")
+              return ""
+
+          def code_summary_error(comments=None):
+              if comments is None:
+                  comments = api(f"issues/{pr}/comments?per_page=100")
+              seen = None
+              for c in comments:
+                  if not code_user(c.get("user")):
+                      continue
+                  body = c.get("body") or ""
+                  for m in re.finditer(r"<!--\s*final_review_risk_coverage:(\{.*?\})\s*-->", body, re.S):
+                      try:
+                          data = json.loads(m.group(1))
+                      except ValueError:
+                          continue
+                      seen = data
+                      if data.get("coveredCommitId") == head and data.get("kind") == "reviewed":
+                          return ""
+              if seen is None:
+                  return "没有 coderabbitai[bot] 的 final_review_risk_coverage 总结"
+              if seen.get("coveredCommitId") != head:
+                  return f"CodeRabbit 总结 coveredCommitId={seen.get('coveredCommitId')} 不是 {head}"
+              return f"CodeRabbit 总结 kind={seen.get('kind')!r} 不是 reviewed"
+
+          def code_untriaged(inline):
+              roots = [c for c in inline if code_user(c.get("user")) and c.get("in_reply_to_id") is None]
+              bad = []
+              for root in roots:
+                  replies = [c for c in inline if c.get("in_reply_to_id") == root.get("id")]
+                  if not any(code_not_bot(r) for r in replies):
+                      bad.append(root)
+              return bad
+
+          def cr_title(body, pos):
+              start = body.rfind("<li>", 0, pos)
+              block = body[start:pos] if start != -1 else body[:pos]
+              m = re.search(r"<strong>(.*?)</strong>", block, re.S)
+              if not m:
+                  return "Outside diff"
+              text = re.sub(r"<[^>]+>", "", m.group(1))
+              return html.unescape(text).strip() or "Outside diff"
+
+          def marker_result(body, marker):
+              next_marker = re.compile(r"cr-comment:v1:[0-9a-f]{24}")
+              start = 0
+              while True:
+                  idx = body.find(marker, start)
+                  if idx == -1:
+                      return False
+                  after = idx + len(marker)
+                  nxt = next_marker.search(body, after)
+                  segment = body[after:nxt.start() if nxt else len(body)]
+                  cleaned = segment.strip().strip("`\"'*_~").strip()
+                  if cleaned and any(ch.isalnum() for ch in cleaned):
+                      return True
+                  start = after
+
+          def code_outside(comments, inline):
+              inline_marks = set()
+              for c in inline:
+                  if code_user(c.get("user")) and c.get("in_reply_to_id") is None:
+                      inline_marks.update(re.findall(r"cr-comment:v1:([0-9a-f]{24})", c.get("body") or ""))
+              outside = {}
+              for r in api(f"pulls/{pr}/reviews?per_page=100"):
+                  if not code_user(r.get("user")):
+                      continue
+                  body = r.get("body") or ""
+                  on_head = r.get("commit_id") == head
+                  for m in re.finditer(r"cr-comment:v1:([0-9a-f]{24})", body):
+                      cid = m.group(1)
+                      if cid not in inline_marks:
+                          title = cr_title(body, m.start())
+                          old_title, old_head = outside.get(cid, (title, False))
+                          outside[cid] = (old_title, old_head or on_head)
+              missing = []
+              for cid in sorted(outside):
+                  marker = f"cr-comment:v1:{cid}"
+                  done = False
+                  for c in comments:
+                      if not code_not_bot(c):
+                          continue
+                      if marker_result(c.get("body") or "", marker):
+                          done = True
+                          break
+                  if not done:
+                      title, on_head = outside[cid]
+                      missing.append((cid, title, on_head))
+              return missing
+
+          def code_verdict():
+              reasons = []
+              check_err = code_check_error()
+              if check_err:
+                  reasons.append(check_err)
+              comments = api(f"issues/{pr}/comments?per_page=100")
+              summary_err = code_summary_error(comments)
+              if summary_err:
+                  reasons.append(summary_err)
+              inline = api(f"pulls/{pr}/comments?per_page=100")
+              bad_inline = code_untriaged(inline)
+              if bad_inline:
+                  names = ", ".join(
+                      f"{r.get('path')}:{(r.get('original_line') or r.get('line') or '?')}"
+                      for r in bad_inline
+                  )
+                  reasons.append("CodeRabbit 行内意见没有别人回复：" + names)
+              missing_outside = code_outside(comments, inline)
+              if missing_outside:
+                  names = ", ".join(
+                      f"cr-comment:v1:{cid}（{title}）" for cid, title, _head in missing_outside
+                  )
+                  reasons.append("CodeRabbit 只在正文的意见没有留言处理：" + names)
+              reviewed = not check_err and not summary_err
+              head_bad_inline = [r for r in bad_inline
+                                 if r.get("original_commit_id") == head or r.get("commit_id") == head]
+              head_outside = [(cid, title) for cid, title, on_head in missing_outside if on_head]
+              outstanding = bool(head_bad_inline) or bool(head_outside)
+              return {"ok": not reasons, "reviewed": reviewed, "outstanding": outstanding, "reasons": reasons}
+
+          def cubic_verdict():
               review = find_review()
-              if review is not None:
-                  expected = found(review)
-                  roots = roots_for()
-                  if settled_at is None:
-                      settled_at = time.time() + 15
-                      deadline = max(deadline, settled_at + 15)
-                  if time.time() >= settled_at:
-                      untriaged = untriaged_for(roots)
-                      missing = max(0, expected - len(roots))
-                      if missing == 0 and not untriaged:
-                          print("Cubic 真实审查已完成；这一版没有未处理的 Cubic 行内发现。")
-                          sys.exit(0)
-              else:
-                  checks = api_one(f"commits/{head}/check-runs?per_page=100").get("check_runs", [])
+              if review is None:
+                  data = api_one(f"commits/{head}/check-runs?per_page=100")
+                  runs = data if isinstance(data, list) else (data or {}).get("check_runs", [])
                   latest = None
-                  for c in checks:
+                  for c in runs:
                       if (c.get("app") or {}).get("slug") == "cubic-dev-ai" and c.get("status") == "completed":
                           if latest is None or c.get("id", 0) > latest.get("id", 0):
                               latest = c
                   if latest is not None and latest.get("conclusion") in ("failure", "cancelled", "timed_out"):
                       out = latest.get("output") or {}
                       text = (out.get("text") or "") + (out.get("summary") or "")
-                      print("::error::Cubic 没有在这一版上完成审查：\n" + text)
-                      sys.exit(1)
+                      reason = "Cubic 没有在这一版上完成审查：" + text.strip()
+                  else:
+                      reason = f"这一版（{head}）还没有 Cubic 真实审查"
+                  untriaged = untriaged_for(roots_for())
+                  reasons = [reason]
+                  if untriaged:
+                      reasons.append("这一版上还有没处理的 Cubic 行内评论：" + ", ".join(untriaged))
+                  return {"ok": False, "review": None, "outstanding": bool(untriaged), "reasons": reasons}
+              expected = found(review)
+              roots = roots_for()
+              untriaged = untriaged_for(roots)
+              missing = max(0, expected - len(roots))
+              reasons = []
+              if missing:
+                  reasons.append(
+                      "Cubic 审查说发现了问题，"
+                      f"但这一版只看到 {expected - missing}/{expected} 条行内评论，继续等或重跑。"
+                  )
+              if untriaged:
+                  reasons.append("这一版上还有没处理的 Cubic 行内评论：" + ", ".join(untriaged))
+              return {"ok": not reasons, "review": review, "outstanding": bool(reasons), "reasons": reasons}
+
+          def decide(cubic, code):
+              if cubic["ok"] and code["outstanding"]:
+                  return False, [
+                      "Cubic 审查通过，但 CodeRabbit 在同一版上还有没处理的意见："
+                      + "；".join(code["reasons"])
+                  ]
+              if code["ok"] and cubic["outstanding"]:
+                  return False, [
+                      "CodeRabbit 审查通过，但 Cubic 在同一版上还有没处理的意见："
+                      + "；".join(cubic["reasons"])
+                  ]
+              if cubic["ok"] or code["ok"]:
+                  return True, []
+              return False, ["Cubic：" + ("；".join(cubic["reasons"]) or "没有通过"),
+                             "CodeRabbit：" + ("；".join(code["reasons"]) or "没有通过")]
+
+          def evaluate():
+              return decide(cubic_verdict(), code_verdict())
+
+          deadline = time.time() + 45
+          settled_at = None
+          messages = []
+          while time.time() < deadline:
+              cubic = cubic_verdict()
+              if cubic["review"] is not None and settled_at is None:
+                  settled_at = time.time() + 15
+                  deadline = max(deadline, settled_at + 15)
+              code = code_verdict()
+              if cubic["review"] is None or time.time() >= settled_at:
+                  ok, messages = decide(cubic, code)
+                  if ok:
+                      print("审查通过：Cubic 或 CodeRabbit 已审这一版且意见都处理完。")
+                      sys.exit(0)
               time.sleep(15)
-
-          if review is None:
-              print(f"::error::这一版（{head}）还没有 Cubic 真实审查。请先在 12 项非 review checks 全绿后评论 `@cubic-dev-ai review this PR`，完成后只重跑本 job。")
-              sys.exit(1)
-
-          expected = found(review)
-          roots = roots_for()
-          untriaged = untriaged_for(roots)
-          missing = max(0, expected - len(roots))
-          if missing:
-              print(f"::error::Cubic 审查说发现了问题，但这一版只看到 {expected - missing}/{expected} 条行内评论，继续等或重跑。")
-          if untriaged:
-              print("::error::这一版上还有没处理的 Cubic 行内评论：" + ", ".join(untriaged))
-          print("逐条处理（修掉或在线程里回复不修的理由），再对新 head 评论一次 `@cubic-dev-ai review this PR` 并重跑本 job。")
+          if messages:
+              for message in messages:
+                  print("::error::" + message)
+          else:
+              print(f"::error::这一版（{head}）还没有可通过的审查（Cubic 或 CodeRabbit）。")
           sys.exit(1)
           PY
 
