@@ -11,7 +11,7 @@
 ## 1 CI 的作业 {#ci}
 
 - 触发：`pull_request`（每个 PR 每次推送）和 `push` 到 `main`（每次合并之后）。没有定时，不用 merge queue。跑道乐观合并（`docs/05-runbook.md` 第 5 节）：PR 的 CI 全绿就合，不在最新的 main 上再跑一遍；`push` 到 `main` 的那遍是兜底，红了跑道停下等它修好（第 1 步不开工，第 7、9 步等）。`push` 的那遍三个系统照样全跑（只指 `push` 到 `main`；PR 上默认只跑 Linux，见下表 `changes` 一行）；`concurrency` 让 main 上同一时刻最多一遍在跑、一遍在等，连着合几个只测最新的那个。
-- 必过检查：下表“什么时候跑”一栏写“每个 PR 都跑”的全部作业名，逐字抄进仓库设置（`docs/05-runbook.md` 1.1 第 4 项）。一共 13 个：`fmt`、`clippy`、`deny`、`rails`、`docs`、`plan`、`task-branch`、`model`、`offline`、`test ubuntu-24.04`、`test macos-15`、`test windows-2025`、`bot-review`。每晚和定时跑的（{#ci-nightly}）不算。`changes` 不是必过检查（下表的“什么时候跑”不写“每个 PR 都跑”），必过检查仍是 13 项。Cubic 自己的检查项 `cubic · AI code reviewer` 不设必过；必过的是 `bot-review`（作业键仍是 `cubic-review` 不改，避免分支保护、gate.py 和老测试按旧键认）。审查机器人放一张表，一家一行：显示名、登录名、应用名、怎么算审过这一版；Cubic、CodeRabbit 沿用各自判法（Cubic：这一版 `commit_id == head` 的 `cubic-dev-ai[bot]` review，且这一版每条 Cubic 行内评论都有线内回复；CodeRabbit：`commits/<head>/check-runs` 里 `app.slug == "coderabbitai"` 最大编号的 `completed`/`success`/`output.title == "Finished"`，且 `issues/<PR>/comments` 里 `coderabbitai[bot]` 总结的 `final_review_risk_coverage` 里 `coveredCommitId == head`、`kind == "reviewed"`，review 正文 `cr-comment:v1:<24 位>` 只要不在行内评论里就要有非机器人 PR 留言写着编号和结果）。表里只登记四家：Cubic、CodeRabbit、Codex（`chatgpt-codex-connector[bot]` 的 PR 留言里 `codex-review-state:v1 {…}` 的 `code_review.commit_sha == head` 且 `status == completed`；只写 Codex 额度用完不算）、Cursor Bugbot（应用 `cursor`、名字正好 `Cursor Bugbot` 的检查 `completed`、结论 `success` 或 `neutral`、标题正好 `Bugbot Review`；`Error` 或别的名字不算）。表外机器人不算审过；它写审查正文或 PR 留言时打印“某某还没登记，它写在总评里的意见要人看”，不拦。至少一家表内机器人审过这一版，且这个 PR 上所有机器人（`user.type == "Bot"`，不管在不在表里）写在代码旁边的根评论都要有非机器人线内回复，一家审过而另一家在同一版有未处理意见就红；两边都不过才红，话里写清哪几家审过、哪几家没审、哪几条没处理。加一家写进 `docs/05-runbook.md`。Cubic 自己的检查红了（比如额度用完）不直接堵死别的机器人。按需触发：`cubic.yaml` 关闭自动审查；12 项非 review checks 全绿后人工评论请审，完成后只重跑本 job。分支保护不勾“合并前分支必须是最新的”，不开 merge queue（乐观合并，`docs/05-runbook.md` 1.1 第 5、7、9 项）。私有的 Free 套餐没有分支保护，必过检查拦不住合并，不支持。
+- 必过检查：下表“什么时候跑”一栏写“每个 PR 都跑”的全部作业名，逐字抄进仓库设置（`docs/05-runbook.md` 1.1 第 4 项）。一共 13 个：`fmt`、`clippy`、`deny`、`rails`、`docs`、`plan`、`task-branch`、`model`、`offline`、`test ubuntu-24.04`、`test macos-15`、`test windows-2025`、`bot-review`。每晚和定时跑的（{#ci-nightly}）不算。`changes` 不是必过检查（下表的“什么时候跑”不写“每个 PR 都跑”），必过检查仍是 13 项。Cubic 自己的检查项 `cubic · AI code reviewer` 不设必过；必过的是 `bot-review`（作业键仍是 `cubic-review` 不改，避免分支保护、gate.py 和老测试按旧键认）。审查机器人放一张表，一家一行：显示名、登录名、应用名、怎么算审过这一版；Cubic、CodeRabbit 沿用各自判法（Cubic：这一版 `commit_id == head` 的 `cubic-dev-ai[bot]` review，且这一版每条 Cubic 行内评论都有线内回复；CodeRabbit：`commits/<head>/check-runs` 里 `app.slug == "coderabbitai"` 最大编号的 `completed`/`success`/`output.title == "Finished"`，且 `issues/<PR>/comments` 里 `coderabbitai[bot]` 总结的 `final_review_risk_coverage` 里 `coveredCommitId == head`、`kind == "reviewed"`，review 正文 `cr-comment:v1:<24 位>` 只要不在行内评论里就要有非机器人 PR 留言写着编号和结果）。表里只登记四家：Cubic、CodeRabbit、Codex（`chatgpt-codex-connector[bot]` 的 PR 留言里 `codex-review-state:v1 {…}` 的 `code_review.commit_sha == head` 且 `status == completed`；只写 Codex 额度用完不算）、Cursor Bugbot（应用 `cursor`、名字正好 `Cursor Bugbot` 的检查 `completed`、结论 `success` 或 `neutral`、标题正好 `Bugbot Review`；`Error` 或别的名字不算）。表外机器人不算审过；它写审查正文或 PR 留言时打印“某某还没登记，它写在总评里的意见要人看”，不拦。至少一家表内机器人审过这一版，且这个 PR 上所有机器人（`user.type == "Bot"`，不管在不在表里）写在代码旁边的根评论都要有非机器人线内回复，一家审过而另一家在同一版有未处理意见就红；两边都不过才红，话里写清哪几家审过、哪几家没审、哪几条没处理。加一家写进 `docs/05-runbook.md`。CodeRabbit 自己的检查标题不是 Finished 时它那条路不算过，但同一版上已经提出、还没回复的意见仍算该版未处理意见，不能被 Cubic 盖过。Cubic 自己的检查红了（比如额度用完）不直接堵死别的机器人。按需触发：`cubic.yaml` 关闭自动审查；12 项非 review checks 全绿后人工评论请审，完成后只重跑本 job。分支保护不勾“合并前分支必须是最新的”，不开 merge queue（乐观合并，`docs/05-runbook.md` 1.1 第 5、7、9 项）。私有的 Free 套餐没有分支保护，必过检查拦不住合并，不支持。
 - 跳过的作业、跳过的步骤，GitHub 都算通过：作业整个跳过时状态记成 Success，不挡合并（GitHub 文档 “Using conditions to control job execution”，2026-12-10 查的）。
 - 每个作业的步骤都用 bash（Windows 上是 Git Bash），部署冒烟里 Windows 专用的步骤用 `pwsh`。
 - 工具链：每个跑 cargo 的作业（fmt、clippy、deny、rails、offline 和三个系统的 test；docs、plan、task-branch、model 不用 Rust 工具链）先读 `rust-toolchain.toml` 的 `channel`，`rustup toolchain install "$channel" --profile minimal`（fmt 加 `--component rustfmt`，clippy 加 `--component clippy`）。只在这一个版本上编：根 `Cargo.toml` 的 `rust-version` 是 `1.100`，只承诺仓库钉的 1.100.1，CI 不另在更老的版本上编。理由：原来的 1.95 来由只是本机原来的 rustc 是 1.95，没有任何使用方要它；没人要的兼容承诺会一直卡住内核和运行时能用的写法，还多一个执行模型要过的作业。
@@ -1291,6 +1291,21 @@ jobs:
               text = re.sub(r"<[^>]+>", "", m.group(1))
               return html.unescape(text).strip() or "Outside diff"
 
+          def marker_result(body, marker):
+              next_marker = re.compile(r"cr-comment:v1:[0-9a-f]{24}")
+              start = 0
+              while True:
+                  idx = body.find(marker, start)
+                  if idx == -1:
+                      return False
+                  after = idx + len(marker)
+                  nxt = next_marker.search(body, after)
+                  segment = body[after:nxt.start() if nxt else len(body)]
+                  cleaned = segment.strip().strip("`\"'*_~").strip()
+                  if cleaned and any(ch.isalnum() for ch in cleaned):
+                      return True
+                  start = after
+
           def code_outside(comments, inline, row):
               inline_marks = set()
               for c in inline:
@@ -1301,10 +1316,13 @@ jobs:
                   if not is_bot(r.get("user"), row):
                       continue
                   body = r.get("body") or ""
+                  on_head = r.get("commit_id") == head
                   for m in re.finditer(r"cr-comment:v1:([0-9a-f]{24})", body):
                       cid = m.group(1)
                       if cid not in inline_marks:
-                          outside.setdefault(cid, cr_title(body, m.start()))
+                          title = cr_title(body, m.start())
+                          old_title, old_head = outside.get(cid, (title, False))
+                          outside[cid] = (old_title, old_head or on_head)
               missing = []
               for cid in sorted(outside):
                   marker = f"cr-comment:v1:{cid}"
@@ -1312,20 +1330,12 @@ jobs:
                   for c in comments:
                       if not not_bot(c, [row]):
                           continue
-                      body = c.get("body") or ""
-                      start = 0
-                      while True:
-                          idx = body.find(marker, start)
-                          if idx == -1:
-                              break
-                          if body[idx + len(marker):].strip():
-                              done = True
-                              break
-                          start = idx + len(marker)
-                      if done:
+                      if marker_result(c.get("body") or "", marker):
+                          done = True
                           break
                   if not done:
-                      missing.append((cid, outside[cid]))
+                      title, on_head = outside[cid]
+                      missing.append((cid, title, on_head))
               return missing
 
           def codex_reviewed(row, comments):
@@ -1440,8 +1450,10 @@ jobs:
               for row in rows:
                   if (row.get("mode") or "default") == "coderabbit":
                       missing_outside = code_outside(comments, inline, row)
-                      if missing_outside:
-                          names = ", ".join(f"cr-comment:v1:{cid}（{title}）" for cid, title in missing_outside)
+                      blocking = [(cid, title) for cid, title, on_head in missing_outside
+                                  if on_head or reviewed.get(row["name"])]
+                      if blocking:
+                          names = ", ".join(f"cr-comment:v1:{cid}（{title}）" for cid, title in blocking)
                           errors.append(f"{row['name']} 只在正文的意见没有留言处理：" + names)
               notices = unknown_notices(rows, comments)
               if not any(reviewed.values()):
