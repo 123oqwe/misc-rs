@@ -794,6 +794,135 @@ class GuardsLeft3Checks(unittest.TestCase):
             self.assertTrue(g(old + "\n" + keep, new + "\n" + keep,
                               pythonish=False, path="crates/a/tests/x.rs"), (old, new))
 
+    def test_482_27_macro_norm_preserves_only_token_joins(self):
+        g = mod("check_paths.py")["growth_issues"]
+        keep = "#[test]\nfn keep() {\n    assert!(ok());\n}\n"
+        for a, b in (
+            ("make_tests!(foo());", "make_tests!(\n    foo()\n);"),
+            ("gen!({ a: 1 }, { b: 2 });", "gen!(\n    { a: 1 },\n    { b: 2 }\n);"),
+            ("gen!([1, 2]);", "gen!([\n    1,\n    2\n]);"),
+            ("gen!(&x, *y, !z);", "gen!(\n    &x,\n    *y,\n    !z\n);"),
+            ("gen!(a => 1, b => 2);", "gen!(\n    a => 1,\n    b => 2\n);"),
+            ("gen!(|x| x + 1);", "gen!(\n    |x| x + 1\n);"),
+            ("gen!(\"a b\", 'c');", "gen!(\n    \"a b\",\n    'c'\n);"),
+            ("gen!(-1, -2);", "gen!(\n    -1,\n    -2\n);"),
+            ("gen!(#[a] b);", "gen!(\n    #[a]\n    b\n);"),
+        ):
+            self.assertEqual(g(a + "\n" + keep, b + "\n" + keep,
+                               pythonish=False, path="crates/a/tests/x.rs"), [], a)
+        for a, b in (
+            ("g!(1 2);", "g!(12);"),
+            ("g!(a: :b);", "g!(a::b);"),
+            ("g!(a & &b);", "g!(a && b);"),
+            ("g!(a = = b);", "g!(a == b);"),
+            ("g!(a < < b);", "g!(a << b);"),
+            ("g!(. .);", "g!(..);"),
+            ("g!(- > x);", "g!(-> x);"),
+            ("g!(a b);", "g!(ab);"),
+        ):
+            self.assertTrue(g(a + "\n" + keep, b + "\n" + keep,
+                                pythonish=False, path="crates/a/tests/x.rs"), (a, b))
+
+    def test_482_28_external_mod_path_attrs_skip_comments_and_multiline(self):
+        g = mod("check_paths.py")["growth_issues"]
+        keep = "#[test]\nfn keep() {\n    assert!(ok());\n}\n"
+        old = '#[path = "a.rs"]\nmod chaos;\n' + keep
+        for sep in ("// 说明\n", "\n", "/// 说明\n", "/* 说明\n   两行 */\n"):
+            new = '#[path = "a.rs"]\n' + sep + "mod chaos;\n" + keep
+            self.assertEqual(g(old, new, pythonish=False,
+                              path="crates/a/tests/x.rs"), [], sep)
+        changed = '#[path = "b.rs"]\n// 说明\nmod chaos;\n' + keep
+        self.assertTrue(g(old, changed, pythonish=False, path="crates/a/tests/x.rs"))
+        old_cfg = '#[cfg_attr(\n    windows,\n    path = "a.rs"\n)]\nmod chaos;\n' + keep
+        new_cfg = '#[cfg_attr(\n    windows,\n    path = "b.rs"\n)]\nmod chaos;\n' + keep
+        self.assertTrue(g(old_cfg, new_cfg, pythonish=False, path="crates/a/tests/x.rs"))
+
+    def test_482_29_helper_dests_exclude_unchanged_old_tests(self):
+        g = mod("check_paths.py")["growth_issues"]
+        keep = "#[test]\nfn keep() {\n    assert!(ok());\n}\n"
+        w42 = "fn want() -> i32 {\n    42\n}\n"
+        t = "    #[test]\n    fn t() {\n        assert_eq!(f(), want());\n    }\n"
+        o = "    #[test]\n    fn t() {\n        assert!(unrelated());\n    }\n"
+        mkmod = lambda n, body: f"mod {n} {{\n{body}}}\n"
+        old = w42 + mkmod("a", t) + mkmod("other", o) + keep
+        new = w42 + mkmod("a", "") + mkmod("other", o) + mkmod("d0", t) + keep
+        self.assertEqual(g(old, new, pythonish=False, path="crates/a/tests/x.rs"), [])
+
+    def test_482_27_original_place_assertions_no_decoy(self):
+        g = mod("check_paths.py")["growth_issues"]
+        keep = "#[test]\nfn keep() {\n    assert!(ok());\n}\n"
+        ind = lambda s: "".join("    " + l + "\n" for l in s.splitlines())
+        mkmod = lambda n, body: f"mod {n} {{\n{ind(body)}}}\n"
+        t = lambda v: f"#[test]\nfn t() {{\n    assert_eq!(f(), {v});\n}}\n"
+        old = t(1) + keep
+        self.assertTrue(g(old, t(2) + mkmod("z", t(1)) + keep,
+                            pythonish=False, path="crates/a/tests/x.rs"))
+        old_mod = mkmod("a", t(1)) + keep
+        self.assertTrue(g(old_mod, mkmod("a", t(2)) + mkmod("z", t(1)) + keep,
+                            pythonish=False, path="crates/a/tests/x.rs"))
+        x = lambda v: ('#[test]\nfn t() {\n    assert_eq!(f(), "a' + str(v) +
+                       ' b");\n    assert!(g());\n}\n')
+        old_x = mkmod("a", mkmod("b", x(1))) + keep
+        self.assertTrue(g(old_x, mkmod("a", mkmod("b", x(2))) + mkmod("z", x(1)) + keep,
+                            pythonish=False, path="crates/a/tests/x.rs"))
+        self.assertEqual(g(old, old + mkmod("z", t(1)) + keep,
+                            pythonish=False, path="crates/a/tests/x.rs"), [])
+        self.assertEqual(g(old, old + mkmod("z", t(7)) + keep,
+                            pythonish=False, path="crates/a/tests/x.rs"), [])
+        two = t(1) + mkmod("z", t(1))
+        self.assertTrue(g(two + keep, t(2) + mkmod("z", t(1)) + keep,
+                            pythonish=False, path="crates/a/tests/x.rs"))
+
+    def test_482_28_should_panic_removed(self):
+        g = mod("check_paths.py")["growth_issues"]
+        keep = "#[test]\nfn keep() {\n    assert!(ok());\n}\n"
+        ind = lambda s: "".join("    " + l + "\n" for l in s.splitlines())
+        mkmod = lambda n, body: f"mod {n} {{\n{ind(body)}}}\n"
+        for attr in ("#[should_panic]", '#[should_panic(expected = "a b")]'):
+            old = f"#[test]\n{attr}\nfn t() {{\n    go();\n}}\n"
+            new = "#[test]\nfn t() {\n    go();\n}\n"
+            out = g(old + keep, new + keep, pythonish=False, path="crates/a/tests/x.rs")
+            self.assertTrue(any("should_panic removed: t" in x for x in out), (attr, out))
+            out = g(old + keep, new + mkmod("z", old) + keep,
+                    pythonish=False, path="crates/a/tests/x.rs")
+            self.assertTrue(any("should_panic removed: t" in x for x in out), (attr, out))
+            self.assertEqual(g(old + keep, old + keep, pythonish=False,
+                                path="crates/a/tests/x.rs"), [])
+            swapped = old.replace(f"#[test]\n{attr}\n", f"{attr}\n#[test]\n")
+            self.assertEqual(g(old + keep, swapped + keep, pythonish=False,
+                                path="crates/a/tests/x.rs"), [])
+            old_mod = mkmod("a", old) + keep
+            moved = mkmod("a", "") + mkmod("q", new) + keep
+            out = g(old_mod, moved, pythonish=False, path="crates/a/tests/x.rs")
+            self.assertTrue(any("should_panic removed: t" in x for x in out), (attr, out))
+        allowed = g(old + keep, new + keep, allow_funcs=("t",), pythonish=False,
+                    path="crates/a/tests/x.rs")
+        self.assertEqual(allowed, [])
+
+    def test_482_29_shell_top_level_lines_only_top_level(self):
+        g = mod("check_paths.py")["growth_issues"]
+        old = '#!/bin/sh\nset -e\ntest "$(f)" = 1\n'
+        path = "tests/scripts/x.sh"
+        for fn in ('z() {', 'function z {'):
+            new = old.replace("= 1", "= 2") + fn + '\ntest "$(f)" = 1\n}\n'
+            self.assertTrue(g(old, new, pythonish=True, path=path), fn)
+        nested = old.replace("= 1", "= 2") + 'z() {\n if true; then\n'
+        nested += 'test "$(f)" = 1\n fi\n}\n'
+        self.assertTrue(g(old, nested, pythonish=True, path=path))
+        self.assertEqual(g(old, old + 'z() {\ntest "$(f)" = 1\n}\n',
+                           pythonish=True, path=path), [])
+        old_fn = '#!/bin/sh\nz() {\n  echo old\n}\ntest "$(f)" = 1\n'
+        new_fn = '#!/bin/sh\nz() {\n  echo new\n}\ntest "$(f)" = 1\n'
+        self.assertTrue(g(old_fn, new_fn, pythonish=True, path=path))
+
+    def test_497_multiline_generic_assertion_collected(self):
+        g = mod("check_paths.py")["growth_issues"]
+        old = ("#[test]\nfn t() {\n    assert_sorted::<\n        Vec<Vec<u8>>,\n"
+               "    >(g(1));\n}\n")
+        self.assertTrue(g(old, old.replace("g(1)", "g(2)"), path="crates/a/tests/x.rs"))
+        self.assertTrue(g(old, "#[test]\nfn t() {\n}\n", path="crates/a/tests/x.rs"))
+        self.assertEqual(g(old, old, path="crates/a/tests/x.rs"), [])
+
 
 if __name__ == "__main__":
     unittest.main()
