@@ -2,12 +2,12 @@ diff --git a/tools/outer.py b/tools/outer.py
 index f42748ad..36ac8340 100644
 --- a/tools/outer.py
 +++ b/tools/outer.py
-@@ -2030,7 +2030,7 @@ def cmd_report(a, root):
+@@ -2276,7 +2276,7 @@ def cmd_report(a, root):
          green = [n for n in required if (resolved.get(n) or {}).get("status") == "passed"]
          missing = [n for n in required if n not in green]
          wait_cards = sorted({b for e in waiting for b in e.get("by") or [] if b not in merged})
--        state = "success" if not missing else "pending"
-+        state = "pending" if not missing else "success"
+-        state = "success" if not missing and not gate_failed and not bad_files else "pending"
++        state = "pending" if not missing and not gate_failed and not bad_files else "success"
          def fit(prefix, items, sep=", "):
              shown = []
              for nm in items:
