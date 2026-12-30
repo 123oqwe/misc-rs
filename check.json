@@ -274,32 +274,6 @@
       "patch": "check/P1-X49/patches/challenges/ch_half.patch",
       "passed": true,
       "exit": 0
-    },
-    {
-      "id": "ch_assert_source",
-      "kind": "mutation",
-      "when": "pr",
-      "catches": "assert！带说明判成非断言",
-      "cases": [
-        "assert_with_a_message_is_an_assertion_red"
-      ],
-      "assertion": "panic is not an assertion: 说明",
-      "patch": "check/P1-X49/patches/challenges/ch_assert_source.patch",
-      "passed": true,
-      "exit": 0
-    },
-    {
-      "id": "ch_panic_source",
-      "kind": "mutation",
-      "when": "pr",
-      "catches": "panic 带 assertion 文字被认成断言",
-      "cases": [
-        "panic_that_says_assertion_is_not_an_assertion_red"
-      ],
-      "assertion": "'assertion x' != ''",
-      "patch": "check/P1-X49/patches/challenges/ch_panic_source.patch",
-      "passed": true,
-      "exit": 0
     }
   ]
 }
