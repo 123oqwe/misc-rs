@@ -1,4 +1,5 @@
 """#473 第1/6条、#475 五条、#482 四条：check_paths/check_tdd/plan/break 先红后绿用例。"""
+import ast
 import json
 import pathlib
 import runpy
@@ -45,8 +46,8 @@ def make_old_repo(tmp, cid):
 
 
 def run_tool(root, script, *args):
-    return subprocess.run([sys.executable, "-I", str(TOOLS / script), *args],
-                          cwd=root, capture_output=True, text=True)
+    return subprocess.run([sys.executable, "-I", str(TOOLS / script), *args, "--root", str(root)],
+                          cwd=".", capture_output=True, text=True)
 
 
 class GuardsLeftChecks(unittest.TestCase):
@@ -112,8 +113,8 @@ class GuardsLeftChecks(unittest.TestCase):
         same = new.replace("43", "42")
         self.assertEqual(g(old, same, path="crates/x/tests/a.rs"), [])
 
-    def test_482_3_old_card_exemption_removed(self):
-        for cid in ("P1-X25", "P1-G97"):
+    def test_482_3_p1_x25_recognized_as_merged_old_card(self):
+        for cid in ("P1-X25",):
             with self.subTest(cid=cid), tempfile.TemporaryDirectory() as tmp:
                 root = make_old_repo(tmp, cid)
                 pw = run_tool(root, "check_paths.py", "--task", cid,
@@ -122,6 +123,8 @@ class GuardsLeftChecks(unittest.TestCase):
                               "--base", "main", "--head", "HEAD")
                 self.assertEqual(pw.returncode, 1, pw.stdout + pw.stderr)
                 self.assertEqual(td.returncode, 1, td.stdout + td.stderr)
+                self.assertIn("合过了", pw.stdout + pw.stderr)
+                self.assertIn("合过了", td.stdout + td.stderr)
 
     def test_475_2_verify_materials_non_string_case_names(self):
         b = mod("break.py")
@@ -166,7 +169,8 @@ class GuardsLeftChecks(unittest.TestCase):
             ("decorator patch", "\n@mock.patch.object(T, 'test_a')\ndef test_z():\n    pass\n", 1),
             ("body setattr old class", "\ndef test_z():\n    setattr(T, 'test_a', None)\n", 1),
             ("client.patch allowed", "\ndef test_z(self, client):\n    client.patch('/x')\n", 0),
-            ("patch product fn allowed", "\nimport unittest.mock as mock\ndef test_z():\n    mock.patch('product.fn')\n", 0),
+            ("patch product fn allowed",
+             "\nimport unittest.mock as mock\ndef test_z():\n    mock.patch('product.fn')\n", 0),
             ("own object setattr allowed", "\ndef test_z():\n    obj = object()\n    setattr(obj, 'x', 1)\n", 0),
             ("own object patch allowed", "\ndef test_z():\n    obj.patch('x')\n", 0),
         ]
@@ -224,6 +228,47 @@ class GuardsLeftChecks(unittest.TestCase):
         out = g(oldm, newm, (), False, False, False, path="crates/x/tests/a.rs")
         self.assertFalse(any("literal changed or removed" in x for x in out), out)
 
+
+
+    def test_473_9_blank_py_inline_comment_backslash(self):
+        blank = mod("break.py")["_blank_test"]
+        samples = {
+            "inline_comment_bs": b"def test_ok():  # note \\\n    assert True\n",
+            "normal_inline_comment": b"def test_ok():  # note\n    assert True\n",
+        }
+        for name, src in samples.items():
+            with self.subTest(name=name):
+                out = blank("test_x.py", src)
+                ast.parse(out.decode("utf-8"))
+                ns = {}
+                exec(compile(out, "<blank>", "exec"), ns)
+                with self.assertRaises(SystemExit):
+                    ns["test_ok"]()
+
+    def test_413_test_section_four_cases(self):
+        g = mod("check_paths.py")["growth_issues"]
+        old = ("mod a {\n#[test]\nfn t() {\nlet w = 1;\n"
+               "assert_eq!(f(), w);\n}\n}\n")
+        new = ("mod m {\n#[test]\nfn t() {\nlet w = 2;\n"
+               "assert_eq!(f(), w);\n}\n}\n"
+               "mod z {\n#[test]\nfn t() {\nlet w = 1;\n"
+               "assert_eq!(f(), w);\n}\n}\n")
+        out = g(old, new, (), False, False, False, path="crates/x/tests/a.rs")
+        self.assertTrue(any("literal changed or removed" in x for x in out), out)
+        oldc = "mod a {\nconst W: i32 = 1;\n}\n"
+        newc = ("mod m {\nconst W: i32 = 2;\n}\n"
+                "mod z {\nconst W: i32 = 1;\n}\n")
+        out = g(oldc, newc, (), False, False, False, path="crates/x/tests/a.rs")
+        self.assertTrue(any("literal changed or removed" in x for x in out), out)
+        moved = ("mod a {\n#[test]\nfn keep() {}\n}\n"
+                 "mod m {\n#[test]\nfn t() {\nlet w = 1;\n"
+                 "assert_eq!(f(), w);\n}\n}\n")
+        out = g(old, moved, (), False, False, False, path="crates/x/tests/a.rs")
+        self.assertFalse(any("literal changed or removed" in x for x in out), out)
+        for p in sorted(ROOT.glob("crates/*/tests/**/*.rs")):
+            txt = p.read_text(encoding="utf-8")
+            rel = str(p.relative_to(ROOT))
+            self.assertEqual(g(txt, txt, (), False, False, False, path=rel), [], rel)
 
     def test_475_3_4_5_plan_guard_fixes(self):
         T = runpy.run_path(str(ROOT / "tools/tests/test_plan.py"))

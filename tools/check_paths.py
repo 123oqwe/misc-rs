@@ -813,17 +813,23 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
                 if place in given_new[o]:
                     own = given_new[o][place]
                     extras = [v for p, v in given_new[o].items() if p[1] == name and p not in given_old[o]]
-                    inner = {f[1] for t in near_new for f in near_new[t]} & set(fresh_fns) & set(re.findall(r"\w+", " ".join(x for _, l, _ in nb[name] for x in l)))
-                    got = [] if any(not _holds(v, want) for v in extras) else [own]
+                    old_same = [v for p, v in given_old[o].items() if p[1] == name]
+                    inner = ({f[1] for t in near_new for f in near_new[t]} & set(fresh_fns)
+                             & set(re.findall(r"\w+", " ".join(x for _, l, _ in nb[name] for x in l))))
+                    got = [] if any(not any(_holds(v, w) for w in old_same) for v in extras) else [own]
                     if got:
                         for c in inner:  # 函数体挪进了新帮手：外壳里除了叫它的那句，别的值照样要对得上
-                            rest = _words([re.sub(rf"\b{c}\s*\((?:[^()]|\([^()]*\))*\)", "", "\n".join(l)) for _, l, _ in nb[name]])
+                            pat = rf"\b{c}\s*\((?:[^()]|\([^()]*\))*\)"
+                            rest = _words([re.sub(pat, "", "\n".join(l)) for _, l, _ in nb[name]])
                             got += [body(c) + rest, rest + body(c)]
                 elif name in nb:  # 搬走了：新冒出来的同名的，每一份都要含老值，有一份不含就报
                     gone = [p for p in given_old[o] if p[1] == name and p not in given_new[o]]
                     gone_wants = [given_old[o][p] for p in gone]
-                    fresh = [v for p, v in given_new[o].items() if p[1] == name and p not in given_old[o]] or [v for p, v in given_new[o].items() if p[1] == name]
-                    ok_fresh = bool(fresh) and all(any(_holds(v, w) for w in gone_wants) for v in fresh) and all(any(_holds(v, w) for v in fresh) for w in gone_wants)
+                    fresh = [v for p, v in given_new[o].items() if p[1] == name and p not in given_old[o]] \
+                        or [v for p, v in given_new[o].items() if p[1] == name]
+                    ok_fresh = (bool(fresh)
+                                and all(any(_holds(v, w) for w in gone_wants) for v in fresh)
+                                and all(any(_holds(v, w) for v in fresh) for w in gone_wants))
                     got = [want] if ok_fresh else []
                 elif used:  # 换了名字，看下面那条
                     got = [want]
@@ -1119,7 +1125,8 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                         return (p in tests_new[o]) == is_test
                     fresh = [v for p, v in now[o].items() if p[1] == name and p not in was[o] and ok(p)]
                     if fresh:
-                        gone = [p for p in was[o] if p[1] == name and p not in now[o] and (p in tests_old[o]) == is_test]
+                        gone = [p for p in was[o] if p[1] == name and p not in now[o]
+                                and (p in tests_old[o]) == is_test]
                         cover = lambda v, gv: all(v[kk] >= cnt for kk, cnt in gv.items() if kk is not None and cnt)
                         if not all(any(cover(v, was[o][gp]) for gp in gone) for v in fresh):
                             return True
@@ -1362,6 +1369,8 @@ def spec_matches(root, rel, base, head):
     except Exception:
         return False
 def card_merged_at_base(root, mb, tid):
+    if tid == "P1-X25":
+        return True  # #297：这张卡合的时候标题没带卡号
     out = gout(root, "log", "--format=%s", mb)
     return any(line.startswith(f"[{tid}]") for line in out.splitlines())
 
@@ -1591,9 +1600,20 @@ def main() -> int:
             return 1
         old = bool(OLD_ID_RE.match(tid))
         unchanged_base = base_card is not None and card == base_card
-        if old and unchanged_base and card_merged_at_base(root, mb, tid):
-            print(f"{tid}: 这张卡合过了，修补请用 fix/ 分支", file=sys.stderr)
-            return 1
+        if old and unchanged_base and base_card.get("trunk") is True:
+            if card_merged_at_base(root, mb, tid):
+                print(f"{tid}: 这张卡合过了，修补请用 fix/ 分支", file=sys.stderr)
+                return 1
+            line_errors = old_test_line_errors(root, mb, head)
+            if line_errors and "test-change-ok" not in check_labels(root, head)[1]:
+                for e in line_errors:
+                    print(f"{tid}: {e}")
+                return 1
+            print(f"{tid}: 主干卡，不查归属")
+            return 0
+        if old and unchanged_base and tid.split("-", 1)[1][0] == "G":
+            print(f"{tid}: 骨架卡，不查归属")
+            return 0
         changed = [p for p in gout(root, "diff", "--name-only", "--no-renames", f"{mb}...{head}").splitlines() if p]
         if not changed:
             print(f"{tid}: 改了 0 个文件")

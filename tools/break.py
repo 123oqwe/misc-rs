@@ -29,6 +29,7 @@ import argparse
 import ast
 import collections
 import hashlib
+import io
 import json
 import os
 import pathlib
@@ -37,6 +38,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import tokenize
 
 
 def is_key_card(card):
@@ -984,6 +986,19 @@ def _has_test_declaration(rel, text):
     return False
 
 
+def _line_continuation(raw):
+    stripped = raw.rstrip(b" \t")
+    if not stripped.endswith(b"\\"):
+        return False
+    slash = len(stripped) - 1
+    try:
+        for tok in tokenize.tokenize(io.BytesIO(raw + b"\n").readline):
+            if tok.type == tokenize.COMMENT and tok.start[1] <= slash:
+                return False
+    except (tokenize.TokenError, IndentationError, SyntaxError):  # 单行切词失败按非续行处理
+        pass
+    return True
+
 def _blank_py(text):
     try:
         tree = ast.parse(text.decode("utf-8"))
@@ -999,8 +1014,8 @@ def _blank_py(text):
         idx = start - 1
         if not 0 <= idx < len(lines): continue
         prev = lines[idx - 1].rstrip(b"\r\n") if idx else b""
-        if idx and first.lineno - 1 == idx and prev.endswith(b"\\") and not prev.lstrip().startswith(b"#"):
-            base = prev[:-1].rstrip(b" \t")
+        if idx and first.lineno - 1 == idx and _line_continuation(lines[idx - 1].rstrip(b"\r\n")):
+            base = prev.rstrip(b" \t")[:-1].rstrip(b" \t")
             lines[idx - 1] = base + b" " + _BLANK_RAISE.strip() + b"; \\" + lines[idx - 1][len(prev):]
             continue
         edits.setdefault(idx, set()).add(

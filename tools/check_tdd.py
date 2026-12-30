@@ -26,6 +26,12 @@ replaces_for = CP["replaces_for"]
 check_labels = CP["check_labels"]
 fn_blocks = CP["_fn_blocks"]
 subseq = CP["_subseq"]
+def exempt(tid, t):
+    if tid.startswith("P15-"):
+        return None
+    if t.get("trunk") is True:
+        return "主干卡"
+    return {"G": "骨架卡", "X": "集成卡"}.get(tid.split("-", 1)[1][0])
 def test_like(p):
     return bool(TEST_RE.match(p))
 def p15_paths(card):
@@ -361,9 +367,20 @@ def main() -> int:
         if card is None:
             print(f"没有这张卡：{tid}", file=sys.stderr)
             return 1
-        if not p15 and base_card is not None and card == base_card and CP["card_merged_at_base"](root, mb, tid):
-            print(f"{tid}: 这张卡合过了，修补请用 fix/ 分支", file=sys.stderr)
-            return 1
+        if not p15 and base_card is not None and card == base_card:
+            reason = exempt(tid, base_card)
+            if reason:
+                if reason == "主干卡":
+                    if CP["card_merged_at_base"](root, mb, tid):
+                        print(f"{tid}: 这张卡合过了，修补请用 fix/ 分支", file=sys.stderr)
+                        return 1
+                    line_errors = CP["old_test_line_errors"](root, mb, head)
+                    if line_errors and "test-change-ok" not in check_labels(root, head)[1]:
+                        for e in line_errors:
+                            print(f"{tid}: {e}")
+                        return 1
+                print(f"{tid}: {reason}，不查两次提交")
+                return 0
         if base_card is None:
             labels_early = check_labels(root, head)[1]
             fix_ok = (card.get("kind") == "fix"

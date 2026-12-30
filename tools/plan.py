@@ -947,8 +947,11 @@ def p15_custom_errors(P, cards, deps, infos):
         for b in benign:
             if b not in names:
                 errors.append(f"{i}/{b}: benign list names a case not on the card")
-        if not any(str(i).startswith("P15-G") for _ in (0,)) and c.get("kind") not in ("outer", "gate") and c.get("kind") != "tests" and isinstance(c.get("how"), dict) and not c.get("scenes"):
-            named = {u.get("card") for u in (c["how"].get("use") if isinstance(c["how"].get("use"), list) else []) if isinstance(u, dict)}
+        if (not any(str(i).startswith("P15-G") for _ in (0,))
+                and c.get("kind") not in ("outer", "gate") and c.get("kind") != "tests"
+                and isinstance(c.get("how"), dict) and not c.get("scenes")):
+            use_list = c["how"].get("use") if isinstance(c["how"].get("use"), list) else []
+            named = {u.get("card") for u in use_list if isinstance(u, dict)}
             for j in c.get("after") or []:
                 if j not in cards or j not in cards:
                     continue
