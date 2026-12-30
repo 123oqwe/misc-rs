@@ -133,6 +133,14 @@ def walk_files_of(doc, stage_dir):
     return files
 
 
+def _drill_present(linux, stage_dir):
+    for item in walk_files_of(linux, stage_dir):
+        name = pathlib.Path(str(item)).name.lower()
+        if any(word in name for word in ("drill", "door", "consumer", "step2")):
+            return True
+    return False
+
+
 def audit_doc_errors(doc, stage, candidate, stage_dir):
     errors = []
     if not isinstance(doc, dict):
@@ -147,11 +155,13 @@ def audit_doc_errors(doc, stage, candidate, stage_dir):
             errors.append(f"audit.json: {name}: no result")
             continue
         errors.extend(_sum_errors(name, sub))
+    linux = systems.get("linux") if isinstance(systems, dict) else None
     if STAGE_RANK.get(str(stage), 0) >= STAGE_RANK.get("4", 5):
-        linux = systems.get("linux") if isinstance(systems, dict) else None
         combos = _walk_combos(walk_files_of(linux, stage_dir))
         if len(combos) < len(WALK_BROWSERS) * len(WALK_SIZES):
             errors.append("no audit from test_walk.py")
+    if not _drill_present(linux, stage_dir):
+        errors.append("no audit from the drill")
     return errors
 
 

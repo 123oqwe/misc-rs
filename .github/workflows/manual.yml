@@ -402,7 +402,13 @@ jobs:
         with: { pattern: "gate-${{ inputs.batch }}-audit-*", path: "target/audit/${{ inputs.batch }}", merge-multiple: true, if-no-files-found: warn }
       - name: step 2 extension drill
         if: always()
+        env:
+          OA_AUDIT_DIR: ${{ github.workspace }}/target/audit/${{ inputs.batch }}/linux
         run: python3 -I tools/gate.py record --step 2 --name step2 --drill
+      - name: upload step 2 drill audit
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with: { name: "gate-${{ inputs.batch }}-audit-drill", path: "target/audit/${{ inputs.batch }}", if-no-files-found: "warn", retention-days: "30" }
       - name: upload step 2 evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
