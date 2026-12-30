@@ -2807,8 +2807,7 @@ class X49Round3Checks(unittest.TestCase):
 
     def test_ci_doc_section_mentions_release_branch(self):
         doc = (REPO / "docs/04-spec/16-ci-and-gates.md").read_text(encoding="utf-8")
-        sec = doc.split("## 1 CI", 1)[1].split("
-## ", 1)[0]
+        sec = doc.split("## 1 CI", 1)[1].split("\n## ", 1)[0]
         self.assertIn("release/**", sec)
 
 if __name__ == "__main__":
