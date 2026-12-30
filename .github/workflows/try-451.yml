@@ -17,6 +17,10 @@ jobs:
   good:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3]
     env:
       OA_PERF: quick
     steps:
