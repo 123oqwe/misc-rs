@@ -196,7 +196,7 @@ def load_blocks(root):
         return {"_error": f"blocks.json: not valid JSON: {e}"}
     if not isinstance(data, dict):
         return {"_error": "blocks.json: top level must be a JSON object"}
-    if not data or not isinstance(data.get("outer"), list) or not data.get("outer"):
+    if not data or (set(data) <= {"outer"} and isinstance(data.get("outer"), list) and not data.get("outer")):
         return {"_error": "blocks.json: empty registry"}
     return data
 
@@ -495,7 +495,7 @@ def p15_deps(cards_dict, outer_outer_by=True, outer_entries=None):
         low[i] = 1 + max([deep(x, seen + (i,)) for x in out.get(i, []) if x in out] or [0])
         return low[i]
     for o in outer.values():
-        b = [x for x in (o.get("by") or []) if x in by]
+        b = [x for x in (o.get("by") or []) if x in by and by[x].get("stage") == o.get("stage")]
         if b and o["id"] != "P15-X01":
             last = max(b, key=lambda x: (deep(x), x))
             out[last] = sorted(set(out[last]) | {o["id"]})

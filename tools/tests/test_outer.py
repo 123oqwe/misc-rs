@@ -1338,7 +1338,7 @@ class OuterCrossCases20To30(unittest.TestCase):
             self.assertEqual(r.returncode, 1, out)
             self.assertIn("a", out)
             # missing registration
-            reg["outer"] = []
+            reg["outer"] = [{**reg["outer"][0], "name": "b"}]
             write(root, "docs/tasks/blocks.json", json.dumps(reg))
             r = run_plan(root, "check", "--scope")
             out = r.stdout + r.stderr
