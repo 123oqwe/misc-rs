@@ -2,12 +2,11 @@ diff --git a/tools/outer.py b/tools/outer.py
 index d8d782ea..43f1c6ba 100644
 --- a/tools/outer.py
 +++ b/tools/outer.py
-@@ -1447,7 +1447,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
-                                            (target_rel and str(loc).startswith(target_rel)) or
-                                            _own_test_loc(loc))
+@@ -1447,6 +1447,6 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
                          for _n, log in green_logs for sym, loc in log.get("real", []))
 -        if attempted:
 +        if attempted and covered:
-             errors.append(f"no green outer test crosses {disp} with both sides real" + (f"; 在 {caller_rel} 加 mark!" if any((target, "?") in [tuple(x) for x in lg.get("real", [])] for _, lg in green_logs) else ""))
+             plain = re.search(rf'\bmark!\s*\(\s*"{re.escape(target.split("::")[-1])}"', dict(source_texts(root)).get(target_rel, ""))
+             errors.append(f"no green outer test crosses {disp} with both sides real" + (f'; 记号要写全：mark!("{target}")' if plain else "") + (f"; 在 {caller_rel} 加 mark!" if any((target, "?") in [tuple(x) for x in lg.get("real", [])] for _, lg in green_logs) else ""))
              LAST_GATE_BAD.update(n for n, lg in green_logs if any(y == target for y, _ in lg.get("real", [])))
          elif (gate_card or last_all) and system == "linux":
