@@ -1974,7 +1974,9 @@ class X49ReviewFollowupTests(unittest.TestCase):
 
     def test_5084189680_gate_evidence_requires_candidate_ancestor_for_2a(self):
         mod = _load(PLAN)
+        _orig_mc = mod["_main_ci_green"]
         mod["_main_ci_green"] = lambda root, card: True
+        self.addCleanup(lambda: mod.__setitem__("_main_ci_green", _orig_mc))
 
         def make(root, ancestor):
             root.mkdir(parents=True, exist_ok=True)
@@ -2435,7 +2437,9 @@ class X49Round3Checks(unittest.TestCase):
 
     def test_squashed_gate_record_is_accepted(self):
         mod = _load(PLAN)
+        _orig_mc = mod["_main_ci_green"]
         mod["_main_ci_green"] = lambda root, card: True
+        self.addCleanup(lambda: mod.__setitem__("_main_ci_green", _orig_mc))
         def make(root, stage, kind, binary=False):
             root.mkdir(parents=True, exist_ok=True)
             _git(root, "init", "-b", "main")
