@@ -12855,5 +12855,87 @@ class Fix426Checks(unittest.TestCase):
                 self.assertNotEqual(rec["status"], "ok", (label, rec))
 
 
+    def test_script_wrapper_table_rows(self):
+        b = break_module()
+        fn = b["_script_new_tests_ok"]
+        globs = fn.__globals__
+        orig_show, orig_mode = globs["_show_bytes"], globs["_git_file_mode"]
+
+        def fake_show(repo, sha, rel):
+            return b"test" if sha == "c" and rel == "crates/x/tests/new_chal.rs" else None
+
+        def fake_mode(repo, sha, rel):
+            return 0o100644 if sha == "c" and rel == "crates/x/tests/new_chal.rs" else None
+
+        globs["_show_bytes"], globs["_git_file_mode"] = fake_show, fake_mode
+        rows = [
+            ("direct", "/bin/echo new_chal.rs\ncargo test --test old\n",
+             "printf 'x' > crates/x/tests/new_chal.rs\ncargo test --test old\n"),
+            ("env -S tail", "env -S 'echo' new_chal.rs\ncargo test --test old\n",
+             "env -S 'cargo test' new_chal.rs\n"),
+            ("env split-string", "env --split-string 'echo' new_chal.rs\ncargo test --test old\n",
+             "env --split-string 'cargo test' new_chal.rs\n"),
+            ("command", "command echo new_chal.rs\ncargo test --test old\n",
+             "command cargo test new_chal\n"),
+            ("exec -a", "exec -a fake echo new_chal.rs\ncargo test --test old\n",
+             "exec -a fake cargo test new_chal\n"),
+            ("eval", "eval 'echo new_chal.rs'\ncargo test --test old\n",
+             "eval cargo test new_chal\n"),
+            ("time", "time -p echo new_chal.rs\ncargo test --test old\n",
+             "time -p cargo test new_chal\n"),
+            ("nohup", "nohup echo new_chal.rs\ncargo test --test old\n",
+             "nohup cargo test new_chal\n"),
+            ("builtin", "builtin echo new_chal.rs\ncargo test --test old\n",
+             "builtin cargo test new_chal\n"),
+            ("nice", "nice -n 5 echo new_chal.rs\ncargo test --test old\n",
+             "nice -n 5 cargo test new_chal\n"),
+            ("timeout", "timeout -s KILL 5 echo new_chal.rs\ncargo test --test old\n",
+             "timeout -s KILL 5 cargo test new_chal\n"),
+            ("bash options -c", "bash -euo pipefail -c 'echo new_chal.rs'\ncargo test --test old\n",
+             "bash -euo pipefail -c 'cargo test $0' new_chal.rs\n"),
+            ("bash -c tail arg bad", "bash -c 'echo $0' new_chal.rs\ncargo test --test old\n",
+             "bash -c 'cargo test $1' old.rs new_chal.rs\n"),
+            ("sh -c tail arg", "sh -c 'echo $0' new_chal.rs\ncargo test --test old\n",
+             "sh -c 'cargo test $0' new_chal.rs\n"),
+            ("condition", "if [ -f new_chal.rs ]; then :; fi\ncargo test --test old\n",
+             "if [ -f new_chal.rs ]; then cargo test new_chal; fi\n"),
+            ("case pattern", "case x in\n  new_chal.rs) :;;\nesac\ncargo test --test old\n",
+             "case x in\n  foo) cargo test new_chal ;;\nesac\n"),
+            ("case multi pattern", "case x in\n  a|new_chal.rs) :;;\nesac\ncargo test --test old\n",
+             "case x in\n  a|b) cargo test new_chal ;;\nesac\n"),
+        ]
+        try:
+            ch = {"new_tests": ["crates/x/tests/new_chal.rs"]}
+            for name, bad, good in rows:
+                with self.subTest(row=name, kind="bad"):
+                    self.assertFalse(fn(bad, [], ch, ".", "c", "h"), (name, bad))
+                with self.subTest(row=name, kind="good"):
+                    self.assertTrue(fn(good, [], ch, ".", "c", "h"), (name, good))
+        finally:
+            globs["_show_bytes"], globs["_git_file_mode"] = orig_show, orig_mode
+        for label, script in (
+                ("env tail", "env -S 'echo' new_chal.rs\ncargo test --test old\necho 'did 20 rows'\n"),
+                ("case pattern", "case x in\n  new_chal.rs) :;;\nesac\n"
+                                 "cargo test --test old\necho 'did 20 rows'\n")):
+            with self.subTest(run_round=label), tempfile.TemporaryDirectory() as tmp:
+                challenge = {"id": "ch_wrap", "when": "pr", "catches": "x", "cases": ["x"],
+                             "script": "chk/ch.sh", "bad": "chk/bad.patch",
+                             "red_says": "challenge went red",
+                             "new_tests": ["crates/x/tests/new_chal.rs"]}
+                root, base, head, check = BreakScriptChallengeChecks._script_repo(
+                    None, tmp,
+                    [{"kind": "reference", "when": "pr", "catches": "x",
+                      "how": "另造 20 行", "red": "不对"}],
+                    [challenge],
+                    check_extra={"chk/ch.sh": script,
+                                 "crates/x/tests/new_chal.rs": "# new\n"})
+                errors = BreakScriptChallengeChecks._run_script_round(
+                    None, b, tmp, root, base, head, check)
+                self.assertTrue(any("ch_wrap" in e for e in errors), (label, errors))
+                data = json.loads((pathlib.Path(tmp) / "o.json").read_text(encoding="utf-8"))
+                rec = next(r for r in data["results"] if r["id"] == "ch_wrap")
+                self.assertNotEqual(rec["status"], "ok", (label, rec))
+
+
 if __name__ == "__main__":
     unittest.main()
