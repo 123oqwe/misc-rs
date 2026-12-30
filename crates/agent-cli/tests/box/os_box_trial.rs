@@ -233,6 +233,9 @@ fn reap_waits_for_stdin_eof() {
     let mut stdin = child.stdin.take().expect("stdin");
     stdin.write_all(b"one").unwrap();
     stdin.flush().unwrap();
+    let filler = vec![b'x'; 1024 * 1024];
+    stdin.write_all(&filler).unwrap();
+    stdin.flush().unwrap();
     std::thread::sleep(Duration::from_millis(150));
     assert!(
         child.try_wait().unwrap().is_none(),
