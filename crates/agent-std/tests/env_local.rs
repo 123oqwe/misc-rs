@@ -210,7 +210,7 @@ async fn cancel_kills() {
     let env = layout.env(1048576, 1048576);
     let (sink, mut rx) = OutputSink::channel(64);
     let source = CancelSource::new();
-    let spec = shell_spec("sleep 5 & echo start; wait");
+    let spec = shell_spec("echo start; while [ ${SECONDS:-0} -lt 10 ]; do :; done");
     let (result, chunks) = tokio::time::timeout(Duration::from_secs(5), async move {
         let exec = env.exec(spec, sink, source.token());
         let reader = async {
