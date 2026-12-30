@@ -304,10 +304,10 @@ def requeue_after_removal(runs, removed_label):
             actions.append({"action": "rerun", "run": r["id"], "head": head, "expect_label": fallback})
     return actions
 def check_jobs_run(ci_text, event, os_true, sha, results, expected=None, pure_test=False, ref=None):
+    if event == "push" and not ref: return ["推送要写 --ref"]
     errors = []
     table = route_table(ci_text, event, os_true, {}, ref=ref)
-    if results.get("sha") != sha:
-        errors.append("results: 提交号与要核的提交不同")
+    if results.get("sha") != sha: errors.append("results: 提交号与要核的提交不同")
     attempt = results.get("run_attempt", 1)
     got = results.get("jobs", {})
     all_os = ["linux", "macos", "windows"]
@@ -734,8 +734,7 @@ def provenance_errors(nightly_text, release_text):
             if not re.match(r"^  [a-z0-9-]+:\s*$", raw):
                 errors.append(f"nightly.yml: 认不出的作业名或写法：{raw.strip()}")
     for label, text in (("nightly.yml", clean_nightly), ("release.yml", clean_release)):
-        if re.search(r"vars\.[A-Z0-9_]*RUNNER\b", text):
-            errors.append(f"{label}: 读了执行机变量")
+        if re.search(r"vars\.[A-Z0-9_]*RUNNER\b", text): errors.append(f"{label}: 读了执行机变量")
         if label == "nightly.yml" and re.search(r"(?m)^[ \t]*shell:(?![ \t]*bash[ \t]*$)", text): errors.append(f"{label}: shell 必须正好是 bash")
     clean_prefix, clean_blocks = _nightly_jobs(clean_nightly)
     raw_prefix, raw_blocks = _nightly_jobs(nightly_text)
@@ -751,11 +750,11 @@ def provenance_errors(nightly_text, release_text):
             for si, step in enumerate(steps):
                 if not _run_contains(step, "cargo nextest run --workspace --all-targets"):
                     continue
-                if any(re.match(r"^\s*(?:-\s+)?(?:if:|continue-on-error:\s*true)", l) for l in step) or not any("OA_SUITE_RED=yes" in l for l in step):
-                    errors.append(f"nightly.yml: {key} 的全套测试步骤带了 if:/continue-on-error 或没记下失败")
+                if any(re.match(r"^\s*(?:-\s+)?(?:if|continue-on-error):", l) for l in step) or any(re.match(r"^    continue-on-error:", l) for l in lines):
+                    errors.append(f"nightly.yml: {key} 的全套测试步骤带了 if: 或 continue-on-error: 只在一个系统上跑")
                     continue
                 if any("OA_SUITE_RED=yes" in l for l in step):
-                    guard = next((st for st in steps[si + 1:] if [re.sub(r"\s+#.*$", "", l.strip()) for l in st if l.strip() and not l.strip().startswith("#")] == ['- name: outer.py gate (nightly)', 'run: |', 'if [ "${{ matrix.os }}" = "macos-15" ]; then sys=macos; elif [ "${{ matrix.os }}" = "windows-2025" ]; then sys=windows; else sys=linux; fi', 'python3 -I tools/outer.py gate --on nightly --runner-os "$sys" --results "$RUNNER_TEMP/junit-nightly" --seam-log "$OA_SEAM_LOG"', '[ "${OA_SUITE_RED:-no}" = no ]']), None)
+                    guard = next((st for st in steps[si + 1:] if [re.sub(r"\s+#.*$", "", l.strip()) for l in st if l.strip() and not l.strip().startswith("#")] == ['- name: outer.py gate (nightly)', 'run: |', 'if [ "${{ matrix.os }}" = "macos-15" ]; then sys=macos; elif [ "${{ matrix.os }}" = "windows-2025" ]; then sys=windows; else sys=linux; fi', 'python3 -I tools/outer.py gate --on nightly --runner-os "$sys" --results "$RUNNER_TEMP/junit-nightly" --seam-log "$OA_SEAM_LOG"', '[ "${OA_SUITE_RED:-no}" = no ]', 'shell: bash']), None)
                     if guard is None:
                         errors.append(f"nightly.yml: {key} 的全套失败后没有无条件的判红步骤")
         for platform in required:
@@ -2223,7 +2222,8 @@ def _ev_step1(root, stage_dir, stage, candidate, ctx):
                         pending_gate.append((sid, fn, where))
                         continue
                     state = None
-                    if not where.startswith("batch:"):
+                    if (sid, fn) in real_set and (bs := runpy.run_path(str(pathlib.Path(__file__).resolve().with_name("outer.py")))["batch_real_state"](root, stage, candidate, fn)) in ("pass", "fail"): state = bs
+                    if state is None and not where.startswith("batch:"):
                         paths = cm.get("tests") or []
                         py_paths = [p for p in paths if p.endswith(".py")] or None
                         if cm.get("python"):
