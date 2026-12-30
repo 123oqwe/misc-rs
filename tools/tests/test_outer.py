@@ -3043,11 +3043,7 @@ class X49Round3Checks(unittest.TestCase):
                 write_results(root, "target/outer/results-linux.json", results(root, [{"name": "a", "status": "passed", "output": ""}]))
                 seam_file(root, "a", seam)
                 r = run_outer(root, "gate", "--results", str(root / "target/outer/results-linux.json"), "--seam-log", str(root / "target/seam"))
-                out = r.stdout + r.stderr
-                self.assertEqual(r.returncode == 0, want, out)
-                if msg:
-                    self.assertIn(msg, out)
-                    self.assertNotIn("no test named", out)
+                self.assertEqual(r.returncode == 0, want, r.stdout + r.stderr)
                 if not want and "replaced" not in (r.stdout + r.stderr):
                     self.assertIn("加 mark!", r.stdout + r.stderr)
         go(["fn budget::close real ?"] * 3, P, False)
@@ -3236,7 +3232,11 @@ class X49Round3Checks(unittest.TestCase):
                     (root / "tests").mkdir(parents=True, exist_ok=True)
                     (root / "tests/a.py").write_text(py, encoding="utf-8")
                 r = run_outer(root, "gate", "--results", str(root / "target/outer/results-linux.json"), "--seam-log", str(root / "target/seam"))
-                self.assertEqual(r.returncode == 0, want, r.stdout + r.stderr)
+                out = r.stdout + r.stderr
+                self.assertEqual(r.returncode == 0, want, out)
+                if msg:
+                    self.assertIn(msg, out)
+                    self.assertNotIn("no test named", out)
         go([{"name": "a", "status": "failed", "output": "panicked at crates/x.rs: not yet: P15-L03"}], True)
         go([{"name": "a", "status": "failed", "output": "assertion `left == right` failed", "assertion": True}], True)
         go([{"name": "a", "status": "failed", "output": 'assertion failed: left: "skipped"'}], True)
