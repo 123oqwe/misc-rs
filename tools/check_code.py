@@ -637,36 +637,58 @@ def _scope_key(scope):
     return tuple(c for c in scope if _outer_component(c) is not None)
 
 
-def _not_grown(news, olds):
-    """哪些过百行的新函数没变长。整条 impl 头一字不差才算同一个：只删没加、或七成像，老的又不比它短，就配得上；
-    一个老的只用一次，有一种配法让大家都配上就行。剩下的，头变了但源码一字没改，也算没变长。"""
-    fits, taken = {}, {}
-    for i, (name, _s, length, body, scope, _src) in enumerate(news):
-        for j, (old_name, _os, old_len, old_body, old_scope, _osrc) in enumerate(olds):
-            if length <= 100 or length > old_len or (name, _scope_key(scope)) != (old_name, _scope_key(old_scope)):
-                continue
-            was, now = ("", "") if body is None else (_dedent_text(old_body), _dedent_text(body))
-            left = iter(was.split("\n"))
-            if (all(line in left for line in now.split("\n"))
-                    or difflib.SequenceMatcher(None, was, now).ratio() >= 0.7):
-                fits.setdefault(i, []).append(j)
+def _head_attrs(lines, start):
+    """函数头上的属性（`#[cfg(…)]` 这些），注释不算。"""
+    spans, out, up = CP["_attr_spans"](lines), [], start - 1
+    while up >= 0 and (up in spans or not lines[up].strip() or lines[up].lstrip().startswith("//")):
+        out, up = ([spans[up][1], *out], spans[up][0] - 1) if up in spans else (out, up - 1)
+    return out
+
+
+def _not_grown(news, olds, held):
+    """哪些新函数没变长。held 是写了理由的那几个，不用比，但也要先把自己的老函数领走，不然抄一份出来就能借它的长度。
+    一个老的只归一个新的：整条 impl 头、头上属性都一样的就是自己的，只和自己比；认不出自己的，才在没主的里配，
+    有一种配法让大家都不变长就行；最后，impl 头变了但源码一字没改的，也算没变长。"""
+    who = lambda f: (f[0], _scope_key(f[4]))
+    free, same, lost = list(range(len(olds))), set(), []
+
+    def fits(new, old):  # 不比老的长，而且只删没加，或者七成像
+        was, now = ("", "") if new[3] is None else (_dedent_text(old[3]), _dedent_text(new[3]))
+        left = iter(was.split("\n"))
+        return new[2] <= old[2] and (all(line in left for line in now.split("\n"))
+                                     or difflib.SequenceMatcher(None, was, now).ratio() >= 0.7)
+    for i, new in enumerate(news):
+        own = [j for j in free if who(olds[j]) == who(new) and olds[j][6] == new[6]]
+        if not own:
+            lost.append(i)
+            continue
+        j = max(own, key=lambda j: olds[j][5] == new[5])
+        free.remove(j)
+        if new[2] > 100 and fits(new, olds[j]):
+            same.add(i)
+    for i in held.intersection(lost):
+        twin = [j for j in free if who(olds[j]) == who(news[i]) and olds[j][5] == news[i][5]]
+        free = [j for j in free if j not in twin[:1]]
+    lost = [i for i in lost if i not in held and news[i][2] > 100]
+    pairs = {i: [j for j in free if who(olds[j]) == who(news[i]) and fits(news[i], olds[j])] for i in lost}
+    taken = {}
 
     def place(i, seen):
-        for j in fits[i]:
+        for j in pairs[i]:
             if j not in seen:
                 seen.add(j)
                 if j not in taken or place(taken[j], seen):
                     taken[j] = i
                     return True
         return False
-    for i in fits:
+    for i in lost:
         place(i, set())
-    for i, (name, _s, length, body, _scope, src) in enumerate(news):
-        for j, old in enumerate(olds):
-            if (length > 100 and body is not None and i not in taken.values() and j not in taken
-                    and src == old[5] and name.rpartition(".")[2] == old[0].rpartition(".")[2]):
+    for i in lost:
+        for j in free:
+            if (i not in taken.values() and j not in taken and news[i][3] is not None and news[i][5] == olds[j][5]
+                    and news[i][0].rpartition(".")[2] == olds[j][0].rpartition(".")[2]):
                 taken[j] = i
-    return set(taken.values())
+    return same | set(taken.values())
 
 
 def _listed_limit(allowed, path, name):
@@ -691,28 +713,23 @@ def _rule_function_len(root, mb, head, files, baseline=None, old_present=True):
 
         def funcs(text):
             if kind == "py":
-                return [(_func_label(k), s, n, None, nth, "")
+                return [(_func_label(k), s, n, None, nth, "", [])
                         for k, v in _py_functions(text).items() for nth, (s, _e, n) in enumerate(v)]
             src = _source_lines(text)
             clean = [re.sub(r"^(\s*(?:pub(?:\([^)]*\))?\s+)?)extern\s+(?:\"[^\"]*\"\s+)?(fn\b)",
                             r"\1\2", x) for x in _strip_lines(src, "rs")]
-            return [(name, *seg, src[seg[0]:seg[0] + seg[1]])
+            return [(name, *seg, src[seg[0]:seg[0] + seg[1]], _head_attrs(src, seg[0]))
                     for name, segs in _rust_funcs(clean).items() for seg in segs]
 
-        news = []
-        for name, start, length, *rest in funcs(new):
-            comment = _comment_text(new_lines[start - 1] if start > 0 else "", kind)
-            if "长：" in comment:  # 写了理由的先拿走，不占老函数的位置
-                reason = comment.split("长：", 1)[1].strip()
-                print(f"跳过：{path}:{start + 1}: function too long（{length} 行，{mark}{reason}）")
-            else:
-                news.append((name, start, length, *rest))
-        old_lines = _source_lines(old) if old is not None else []
-        olds = [f for f in (funcs(old) if old is not None else [])
-                if "长：" not in _comment_text(old_lines[f[1] - 1] if f[1] > 0 else "", kind)]
-        same = _not_grown(news, olds)
+        news, olds = funcs(new), funcs(old) if old is not None else []
+        reasons = [_comment_text(new_lines[f[1] - 1] if f[1] > 0 else "", kind) for f in news]
+        same = _not_grown(news, olds, {i for i, text in enumerate(reasons) if "长：" in text})
         ids = {(o[0], o[4]) for o in olds}
-        for i, (name, start, length, _body, scope, _src) in enumerate(news):
+        for i, (name, start, length, _body, scope, *_rest) in enumerate(news):
+            if "长：" in reasons[i]:
+                reason = reasons[i].split("长：", 1)[1].strip()
+                print(f"跳过：{path}:{start + 1}: function too long（{length} 行，{mark}{reason}）")
+                continue
             limit = _listed_limit(allowed, path, name)
             over = limit is not None and length > limit
             if limit is not None and not over and not old_present and (i in same or (name, scope) in ids):

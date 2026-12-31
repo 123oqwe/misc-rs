@@ -785,6 +785,51 @@ class Issue514Checks(unittest.TestCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("function too long", r.stdout)
 
+    def test_514_newly_exempt_does_not_lend_match(self):
+        base = "#[cfg(unix)]\n" + self.fn(110)
+        new = ("#[cfg(unix)]\n// 长：platform adapter\n" + self.fn(110)
+               + "#[cfg(windows)]\n" + self.fn(110))
+        r = self.check(base, new)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("function too long", r.stdout)
+
+    def test_514_exempt_reservation_order_cases(self):
+        x = "#[cfg(unix)]\n"
+        y = "#[cfg(windows)]\n"
+        mark = "// 长：platform adapter\n"
+        cases = (
+            ("24 reason above cfg", x + self.fn(110), mark + x + self.fn(110) + y + self.fn(110), 1),
+            ("25 reason plus cfg all", x + self.fn(110),
+             "#[cfg(all(unix))]\n" + mark + self.fn(110) + y + self.fn(110), 1),
+            ("26 one becomes exempt", x + self.fn(110) + y + self.fn(110),
+             x + mark + self.fn(110) + y + self.fn(110), 0),
+            ("27 copied before exempt", x + self.fn(110),
+             y + self.fn(110) + x + mark + self.fn(110), 1),
+            ("28 exempt moved after peers", x + self.fn(10) + y + self.fn(110),
+             y + self.fn(110) + x + mark + self.fn(110), 0),
+        )
+        for name, before, after, rc in cases:
+            with self.subTest(name=name):
+                r = self.check(before, after)
+                self.assertEqual(r.returncode, rc, r.stdout + r.stderr)
+
+    def test_514_cfg_identity_cases(self):
+        x = "#[cfg(unix)]\n"
+        y = "#[cfg(windows)]\n"
+        mark = "// 长：platform adapter\n"
+        cases = (
+            ("29 both reasons removed and windows grows",
+             x + mark + self.fn(120) + y + mark + self.fn(110),
+             x + self.fn(91) + y + self.fn(118), 1),
+            ("30 cfg spelling only", x + self.fn(110), "#[cfg(all(unix))]\n" + self.fn(110), 0),
+            ("31 swapped cfg contents", x + self.fn(120) + y + self.fn(105),
+             x + self.fn(105) + y + self.fn(120), 1),
+        )
+        for name, before, after, rc in cases:
+            with self.subTest(name=name):
+                r = self.check(before, after)
+                self.assertEqual(r.returncode, rc, r.stdout + r.stderr)
+
     def test_514_exempt_growth_keeps_unchanged_allowed(self):
         p = "struct Foo;\n"
         r = self.check(p + self.impl("TraitA for Foo", 10) + self.impl("TraitB for Foo", 110),
