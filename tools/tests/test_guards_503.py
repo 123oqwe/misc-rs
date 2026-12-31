@@ -1,10 +1,19 @@
-"""#503 误拦项：#6/#7/#9/#15/#16/#19/#23，各配一个该拦的对照。"""
+"""#503 误拦项（#521 新做法）：照 例子-503.py 的用例写成断言，拦的写明报什么。"""
 import pathlib
+import runpy
+import shutil
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from test_guards_left import mod
+from test_guards_left import TOOLS, mod
+
+X = "crates/a/tests/x.rs"
+O = "crates/a/tests/os_x.rs"
+Y = "tools/tests/test_x.py"
+T = "#[test]\nfn t() {}\n"
+U = "#[test]\nfn u() {}\n"
 
 
 class Guards503Checks(unittest.TestCase):
@@ -12,167 +21,258 @@ class Guards503Checks(unittest.TestCase):
         self.g = mod("check_paths.py")["growth_issues"]
         self.tdd = mod("check_tdd.py")
 
-    def test_503_6_target_env_musl(self):
-        rp = "crates/a/tests/x.rs"
-        old = "#[test]\nfn t() {}\n"
-        self.assertEqual(self.g(old, old + '#[cfg(target_env = "musl")]\n#[test]\nfn u() {}\n',
-                                path=rp), [])
-        self.assertTrue(self.g(old, old + '#[cfg(target_env = "gnu")]\n#[test]\nfn u() {}\n',
-                               path=rp))
+    def go(self, want, name, old, new, path=X, expect=None):
+        with self.subTest(name=name):
+            r = self.g(old, new, (), False, path.endswith(".py"), path=path)
+            if want == "放":
+                self.assertEqual(r, [], name)
+            else:
+                self.assertIsNotNone(expect, name)
+                text = "\n".join(r)
+                for needle in ((expect,) if isinstance(expect, str) else expect):
+                    self.assertIn(needle, text, f"{name}: {r}")
 
-    def test_503_7_helper_cfg_not_test(self):
-        rp = "crates/a/tests/x.rs"
-        old = "#[test]\nfn t() {}\n"
-        helper = old + ("#[cfg(not(test))]\n#[cfg_attr(test, allow(dead_code))]\n"
-                        "fn h() {}\n")
-        self.assertEqual(self.g(old, helper, path=rp), [])
-        self.assertTrue(self.g(old, old + "#[cfg(not(test))]\n#[test]\nfn u() {}\n", path=rp))
-        for cond in ("#[cfg(any())]\n", "#[cfg(not(test))]\n#[cfg(any())]\n"):
-            self.assertTrue(self.g(old, old + (cond +
-                               "#[cfg_attr(test, allow(dead_code))]\nfn h() {}\n"), path=rp))
+    def late(self, want, name, old, new, mine=(), sc=False, add=True, expect=None):
+        with self.subTest(name=name):
+            r = self.tdd["_late_py"](old, new, set(mine), sc, add)
+            if want == "放":
+                self.assertEqual(r, [], name)
+            else:
+                self.assertIsNotNone(expect, name)
+                text = "\n".join(r)
+                for needle in ((expect,) if isinstance(expect, str) else expect):
+                    self.assertIn(needle, text, f"{name}: {r}")
 
-    def test_503_9_moved_helper_with_unrelated_same_name(self):
-        rp = "crates/a/tests/x.rs"
+    def test_503_6_7_musl_and_not_test(self):
+        self.go("拦", "6 新测试只在 musl 上跑（云端是 gnu，等于不跑）", T,
+                T + '#[cfg(target_env = "musl")]\n' + U,
+                expect='line 5: test condition added: #[cfg(target_env = "musl")] #[test]')
+        h = '#[cfg_attr(test, allow(dead_code))]\nfn h() {}\n'
+        self.go("放", "7 帮手 not(test) 加 allow", T, T + "#[cfg(not(test))]\n" + h)
+        self.go("拦", "7 新测试 not(test)", T, T + "#[cfg(not(test))]\n" + U,
+                expect="line 5: test condition added: #[cfg(not(test))] #[test]")
+        self.go("拦", "7 老测试加 cfg_attr(test, cfg(any()))", T,
+                "#[cfg_attr(test, cfg(any()))]\n" + T,
+                expect="line 1: test condition added: #[cfg_attr(test, cfg(any()))]")
+
+    def test_503_9_moved_helpers(self):
         h = "fn want() -> i32 {\n    1\n}\n"
         t = "#[test]\nfn t() {\n    assert_eq!(1, want());\n}\n"
         ind = lambda x: "".join("    " + l + "\n" for l in x.splitlines())
-        mod = lambda n, v, w: (f"mod {n} {{\n    fn want() -> i32 {{\n        {v}\n"
-                               f"    }}\n    #[test]\n    fn t() {{\n"
-                               f"        assert_eq!({w}, want());\n    }}\n}}\n")
+        m = lambda n, v, w, f="t": (f"mod {n} {{\n    fn want() -> i32 {{\n        {v}\n"
+                                   f"    }}\n    #[test]\n    fn {f}() {{\n"
+                                   f"        assert_eq!({w}, want());\n    }}\n}}\n")
+        w = lambda n, s: f"mod {n} {{\n" + ind(s) + "}\n"
         old = h + t
-        new = "mod old {\n" + ind(h + t) + "}\n" + mod("other", 2, 2)
-        self.assertEqual(self.g(old, new, path=rp), [])
-        changed_h = "mod old {\n" + ind(h.replace("    1\n", "    2\n") + t) + "}\n" + \
-            mod("other", 2, 2)
-        self.assertTrue(self.g(old, changed_h, path=rp))
-        decoy = h.replace("    1\n", "    2\n") + t + "mod old {\n" + ind(h) + "}\n"
-        self.assertTrue(self.g(old, decoy, path=rp))
-        changed_t = "mod old {\n" + ind(h + t.replace("assert_eq!(1,", "assert_eq!(9,")) + \
-            "}\n" + mod("other", 2, 2)
-        self.assertTrue(self.g(old, changed_t, path=rp))
-        swap = "mod old {\n" + ind(h.replace("    1\n", "    2\n") +
-                                  t.replace("assert_eq!(1,", "assert_eq!(2,")) + "}\n" + \
-            mod("other", 1, 1)
-        self.assertTrue(self.g(old, swap, path=rp))
-        self.assertTrue(self.g(old, "mod x {\n    fn want() -> i32 {\n        2\n    }\n}\n"
-                                "mod y {\n" + ind(h + t) + "}\n", path=rp))
-        self.assertTrue(self.g(old, "mod x {\n    fn want() -> i32 {\n        1\n    }\n"
-                                "    #[test]\n    fn t() {\n        assert_eq!(9, want());\n"
-                                "    }\n}\nmod k {\n" + ind(h + t) + "}\n", path=rp))
+        self.go("拦", "9 搬进 old，另加的 other 里也有 t（老用例定过：分不清就拦）", old,
+                w("old", old) + m("other", 2, 2),
+                expect=("helper value changed or removed in want",
+                        "assertion changed or removed: assert_eq!(2, want());"))
+        self.go("放", "9 同上，other 里没有测试", old,
+                w("old", old) + "mod other {\n    fn want() -> i32 {\n        2\n    }\n}\n")
+        self.go("放", "9 other 里的测试是别的名字", old, w("old", old) + m("other", 2, 2, "zz"))
+        self.go("放", "9 没有测试用它的帮手（主干本来就放）", h + U,
+                U + w("old", h) + "mod other {\n    fn want() -> i32 {\n        2\n    }\n}\n")
+        self.go("拦", "9 常量两份", "mod a {\nconst W: i32 = 1;\n}\n",
+                "mod a {\n}\nmod m {\nconst W: i32 = 2;\n}\nmod z {\nconst W: i32 = 1;\n}\n",
+                expect="let literal changed or removed: const W: i32 = 1;")
+        self.go("拦", "9 搬进 old 时把 1 改成 2", old,
+                w("old", h.replace("    1\n", "    2\n") + t) + m("other", 2, 2),
+                expect=("helper value changed or removed in want",
+                        "assertion changed or removed: assert_eq!(2, want());"))
+        self.go("拦", "9 搬进 old 时断言改成 9", old,
+                w("old", h + t.replace("(1,", "(9,")) + m("other", 2, 2),
+                expect="assertion changed or removed: assert_eq!(9, want());")
+        self.go("拦", "9 对调（老用例定过：分不清就拦）", old,
+                w("old", h.replace("    1\n", "    2\n") + t.replace("(1,", "(2,")) + m("other", 1, 1),
+                expect=("helper value changed or removed in want",
+                        "assertion changed or removed: assert_eq!(2, want());"))
+        self.go("拦", "9 t 的老样子只剩在 other 里、改弱的在 old", old,
+                w("old", h + t.replace("assert_eq!(1, want());", "")) + m("other", 2, 1),
+                expect="assertion changed or removed")
+        self.go("拦", "Codex 4 两个模块对调", m("a", 1, 1) + m("b", 2, 2),
+                "mod a {\n}\nmod b {\n}\n" + m("c", 2, 1) + m("d", 1, 2),
+                expect="helper value changed or removed in want")
+        inner = h.replace("    1\n", "    2\n") + t.replace("(1,", "(2,")
+        o2 = w("outer", h + t.replace("t()", "v()") + w("old", inner + w("old", h + t.replace("t()", "u()"))))
+        n2 = w("outer", "use super::*;\n" + w("outer", h.replace("    1\n", "    2\n")
+                 + t.replace("t()", "v()") + w("old", inner + w("old", h + t.replace("t()", "u()")))))
+        self.go("拦", "我抓到的 包进新模块，1 改 2", o2, n2,
+                expect="helper value changed or removed in want")
 
-    def test_503_15_module_helper_names(self):
-        old = ("import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n"
-               "        self.assertTrue(False)\n")
-        late = lambda addition, sc: self.tdd["_late_py"](old, old + addition, set(), sc, True)
-        self.assertEqual(late("def failure_message(code):\n    return str(code)\n", True), [])
-        self.assertEqual(late("def assert_valid(value):\n    assert value\n", True), [])
-        self.assertTrue(late("    def failure_message(self):\n        pass\n", True))
-        self.assertTrue(late("    def assert_valid(self):\n        pass\n", True))
-        for hook in ("def setup_module():\n    pass\n",
-                     "def load_tests(loader, tests, pattern):\n    return tests\n",
-                     "def setUpModule():\n    pass\n"):
-            self.assertTrue(late(hook, True), hook)
+    def test_503_19_cfg_attr_predicates(self):
+        self.go("放", "19 一条里两个能同时成立的", T,
+                T + '#[cfg_attr(test, cfg(target_pointer_width = "64"), cfg(target_endian = "little"))]\n' + U)
+        self.go("放", "19 两条，第二条成立", T,
+                T + "#[cfg_attr(any(), test)]\n#[cfg_attr(all(), test)]\nfn u() {}\n")
+        self.go("放", "19 cfg(all()) 加 cfg(test)", T,
+                T + "#[cfg_attr(all(), cfg(all()), cfg(test))]\n" + U)
+        self.go("拦", "19 32 位", T,
+                T + '#[cfg_attr(test, cfg(target_pointer_width = "32"), cfg(target_endian = "little"))]\n' + U,
+                expect=('line 5: test condition added: #[cfg_attr(test, '
+                        'cfg(target_pointer_width = "32"), cfg(target_endian = "little"))] #[test]'))
+        self.go("拦", "19 两条都不成立", T,
+                T + "#[cfg_attr(any(), test)]\n#[cfg_attr(any(), test)]\nfn u() {}\n",
+                expect="line 5: test condition added: #[cfg_attr(any(), test)] #[cfg_attr(any(), test)]")
+        self.go("放", "19 unix 时不跑，Windows 上跑", T,
+                T + "#[cfg_attr(unix, cfg(any()), cfg(windows))]\n" + U)
+        for q in ('cfg(any())', 'cfg(not(test))', 'cfg(all(unix, windows))',
+                  'cfg(target_pointer_width = "32")', 'cfg(target_endian = "big")'):
+            self.go("拦", "Codex 7 套一层 " + q, T,
+                    T + f"#[cfg_attr(test, cfg(all()), cfg(test), cfg_attr(test, {q}))]\n" + U,
+                    expect=f"line 5: test condition added: #[cfg_attr(test, cfg(all()), cfg(test), "
+                           f"cfg_attr(test, {q}))] #[test]")
+        self.go("放", "Codex 7 套一层 cfg(all())", T,
+                T + "#[cfg_attr(test, cfg(all()), cfg(test), cfg_attr(test, cfg(all())))]\n" + U)
 
-    def test_503_16_self_setattr_in_new_test(self):
-        old = ("import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n"
-               "        self.assertTrue(False)\n")
-        late = lambda addition: self.tdd["_late_py"](old, old + addition, set(), False, True)
-        ok = ("    def test_b(self):\n        setattr(self, 'x', 1)\n"
-              "        self.assertEqual(self.x, 1)\n")
-        self.assertEqual(late(ok), [])
-        self.assertTrue(late("    def test_b(self):\n        setattr(self, 'test_a', 1)\n"))
-        self.assertTrue(late("    def test_b(self):\n        setattr(T, 'x', 1)\n"))
+    def test_503_29_cfg_unix_equivalents(self):
+        s0 = "#[test]\n#[cfg(unix)]\n#[should_panic]\nfn t() {}\n"
+        for q in ('all(unix)', 'any(unix)', 'all( unix )', 'all(all(unix))', 'all(unix,)'):
+            self.go("放", "29 unix → " + q, s0, s0.replace("cfg(unix)", f"cfg({q})"), O)
+        for q in ('windows', 'any(unix, windows)', 'all()', 'any()', 'not(unix)', 'all(unix, windows)'):
+            self.go("拦", "29 unix → " + q, s0, s0.replace("cfg(unix)", f"cfg({q})"), O,
+                    expect=f"line 2: test condition added: #[cfg({q})]")
+        z = ('#[cfg(windows)]\n#[test]\nfn t() {\n    assert!(true);\n}\n'
+             '#[test]\nfn u() {\n    assert!(false);\n}\n')
+        self.go("拦", "Codex 1 # 换成 #!", z, z.replace("#[cfg(", "#![cfg(", 1), O,
+                expect="line 1: test condition added: #![cfg(windows)]")
+        self.go("拦", "Codex 1 # 换成 #!，再套 all", z,
+                z.replace("#[cfg(windows)]", '#![cfg(all(windows))]', 1), O,
+                expect="line 1: test condition added: #![cfg(all(windows))]")
+        k = "#[cfg(unix)]\n#[test]\nfn t() {}\n#[test]\nfn v() {}\n"
+        self.go("拦", "我抓到的 cfg(unix) 从 t 挪到 v 头上，写成 all(unix)", k,
+                "#[test]\nfn t() {}\n#[cfg(all(unix))]\n#[test]\nfn v() {}\n",
+                expect="line 3: test condition added: #[cfg(all(unix))]")
 
-    def test_503_19_cfg_attr_conditions(self):
-        rp = "crates/a/tests/x.rs"
-        old = "#[test]\nfn t() {}\n"
-        for added in (
-            ('#[cfg_attr(test, cfg(target_pointer_width = "64"), '
-             'cfg(target_endian = "little"))]\n#[test]\nfn u() {}\n'),
-            '#[cfg_attr(any(), test)]\n#[cfg_attr(all(), test)]\nfn u() {}\n',
-            '#[cfg_attr(all(), cfg(all()), cfg(test))]\n#[test]\nfn u() {}\n',
-        ):
-            self.assertEqual(self.g(old, old + added, path=rp), [], added)
-        for added in (
-            ('#[cfg_attr(test, cfg(target_pointer_width = "32"), '
-             'cfg(target_endian = "little"))]\n#[test]\nfn u() {}\n'),
-            '#[cfg_attr(any(), test)]\n#[cfg_attr(any(), test)]\nfn u() {}\n',
-            '#[cfg_attr(all(), cfg(any()))]\n#[test]\nfn u() {}\n',
-            '#[cfg_attr(unix, cfg(any()), cfg(windows))]\n#[test]\nfn u() {}\n',
-        ):
-            self.assertTrue(self.g(old, old + added, path=rp), added)
+    def test_503_32_33_mod_attrs(self):
+        e0 = '#[cfg_attr(all(), path = "a.rs")]\n// cases\nmod chaos;\n'
+        self.go("放", "32 尾逗号", e0, e0.replace('"a.rs"', '"a.rs",'), O)
+        self.go("拦", "32 换文件加尾逗号", e0, e0.replace('"a.rs"', '"b.rs",'), O,
+                expect="external mod moved or removed: mod chaos;")
+        f0 = e0.replace("all()", 'feature = "a"')
+        self.go("拦", "33 换 feature", f0, f0.replace('feature = "a"', 'feature = "b"'), O,
+                expect="external mod moved or removed: mod chaos;")
+        self.go("拦", "33 换 target_os", e0.replace("all()", 'target_os = "linux"'),
+                e0.replace("all()", 'target_os = "macos"'), O,
+                expect="external mod moved or removed: mod chaos;")
+        self.go("放", "33 换 doc", e0.replace('"a.rs"', '"a.rs", doc = "x"'),
+                e0.replace('"a.rs"', '"a.rs", doc = "y"'), O)
+        for a, b in (('doc(alias = "x")', 'doc(alias = "y")'),
+                     ('deprecated(since = "1.0.0", note = "n")',
+                      'deprecated(since = "1.1.0", note = "n")')):
+            self.go("放", "Codex 6 换 " + a[:9], e0.replace('"a.rs"', '"a.rs", ' + a),
+                    e0.replace('"a.rs"', '"a.rs", ' + b), O)
 
-    def test_503_23_moved_same_name_test(self):
-        pp = "tools/tests/test_x.py"
-        old = ("class A:\n    def test_x(self):\n        assert f() == 1\n\n"
-               "class B:\n    def test_x(self):\n        assert f() == 2\n")
-        new = ("class A:\n    pass\n\nclass C:\n    def test_x(self):\n"
-               "        assert f() == 1\n\nclass B:\n    def test_x(self):\n"
-               "        assert f() == 2\n")
-        self.assertEqual(self.g(old, new, (), False, True, path=pp), [])
-        changed = new.replace("assert f() == 1", "assert f() == 9")
-        self.assertTrue(self.g(old, changed, (), False, True, path=pp))
-        wrapped = new.replace("class C:\n    def test_x(self):\n        assert f() == 1",
-                              "class C:\n    def helper(self):\n        def test_x(self):\n"
-                              "            assert f() == 1")
-        self.assertTrue(self.g(old, wrapped, (), False, True, path=pp))
-        nested = new.replace("class C:\n    def test_x(self):\n        assert f() == 1",
-                             "class C:\n    class Inner:\n        def test_x(self):\n"
-                             "            assert f() == 1")
-        self.assertTrue(self.g(old, nested, (), False, True, path=pp))
+    def test_503_23_moved_python_tests(self):
+        c = lambda n, v, b="": (f"class {n}{b}:\n    def test_x(self):\n"
+                                f"        assert f() == {v}\n\n")
+        for b in ("", "(unittest.TestCase)"):
+            n = "Test" if not b else ""
+            old = c(n + "A", 1, b) + c(n + "B", 2, b)
+            new = f"class {n}A{b}:\n    pass\n\n" + c(n + "C", 1, b) + c(n + "B", 2, b)
+            self.go("放", "23 测试搬进新类 " + b, old, new, Y)
+            self.go("放", "23 老类删掉 " + b, old, c(n + "C", 1, b) + c(n + "B", 2, b), Y)
+            self.go("拦", "23 搬的时候改断言 " + b, old, new.replace("f() == 1", "f() == 9"), Y,
+                    expect=("test line changed or removed: assert f() == 1",
+                            "test line changed or removed: def test_x(self):"))
+            wrapped = (f"class {n}A{b}:\n    pass\n\nclass {n}C{b}:\n    def helper(self):\n"
+                       "        def test_x(self):\n            assert f() == 1\n\n" + c(n + "B", 2, b))
+            self.go("拦", "23 搬进方法里的函数 " + b, old, wrapped, Y,
+                    expect="test line changed or removed: def test_x(self):")
+            nested = (f"class {n}A{b}:\n    pass\n\nclass {n}C{b}:\n    class Inner:\n"
+                      "        def test_x(self):\n            assert f() == 1\n\n" + c(n + "B", 2, b))
+            self.go("拦", "23 搬进里层类 " + b, old, nested, Y,
+                    expect="test line changed or removed: def test_x(self):")
 
+    def test_503_23_unittest_discovery(self):
+        c = lambda n, v, b="": (f"class {n}{b}:\n    def test_x(self):\n"
+                                f"        assert f() == {v}\n\n")
+        old = c("A", 1, "(unittest.TestCase)") + c("B", 2, "(unittest.TestCase)")
+        e = "class A(unittest.TestCase):\n    pass\n\n"
+        b = c("B", 2, "(unittest.TestCase)")
+        self.go("拦", "Codex 3 搬进不会被收集的类", old, e + c("C", 1) + b, Y,
+                expect="test line changed or removed: def test_x(self):")
+        self.go("拦", "23 新类带 skip", old, e + '@unittest.skip("x")\n' + c("C", 1, "(unittest.TestCase)") + b,
+                Y, expect=("test line changed or removed: def test_x(self):",
+                           'skip added: @unittest.skip("x")'))
+        su = c("C", 1, "(unittest.TestCase)").replace(
+            "    def test_x", '    def setUp(self):\n        self.skipTest("x")\n    def test_x')
+        self.go("拦", "23 新类里加 setUp 跳过", old, e + su + b, Y,
+                expect=("test line changed or removed: def test_x(self):",
+                        'skip added: self.skipTest("x")'))
+        self.go("拦", "23 新类后面又被盖掉", old,
+                e + c("C", 1, "(unittest.TestCase)") + b + "C = None\n", Y,
+                expect="test line changed or removed: def test_x(self):")
 
-    def test_503_29_cfg_all_unix_equivalent(self):
-        rp = "crates/a/tests/os_x.rs"
-        old = "#[test]\n#[cfg(unix)]\n#[should_panic]\nfn t() {}\n"
-        for cfg in ("all(unix)", "any(unix)", "all( unix )", "any( unix )"):
-            new = old.replace("#[cfg(unix)]", f"#[cfg({cfg})]")
-            self.assertEqual(self.g(old, new, path=rp), [], cfg)
-        for cfg in ("windows", "any(unix, windows)", "all(unix, test)",
-                    "all(all(unix))", "any(all(unix))", "all()"):
-            bad = old.replace("#[cfg(unix)]", f"#[cfg({cfg})]")
-            self.assertTrue(self.g(old, bad, path=rp), cfg)
+    def test_503_15_module_helpers(self):
+        l = "import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertTrue(False)\n"
+        self.late("放", "15 模块顶上新帮手 failure_message", l,
+                  l + "def failure_message(code):\n    return str(code)\n", sc=True)
+        self.late("放", "15 模块顶上新帮手 assert_valid", l,
+                  l + "def assert_valid(v):\n    assert v\n", sc=True)
+        self.late("拦", "15 类里的", l, l + "    def failure_message(self):\n        pass\n",
+                  sc=True, expect="T.failure_message")
+        self.late("拦", "15 类里的 assertTrue", l,
+                  l + "    def assertTrue(self, x):\n        pass\n", sc=True, expect="T.assertTrue")
+        for k, name in (("def setup_module():\n    pass\n", "setup_module"),
+                        ("def load_tests(a, b, c):\n    return b\n", "load_tests"),
+                        ("def setUpModule():\n    pass\n", "setUpModule")):
+            self.late("拦", "15 " + k[:20], l, l + k, sc=True, expect=name)
+        v = ("import unittest\ndef assert_valid(x):\n    assert x\n"
+             "class T(unittest.TestCase):\n    def test_a(self):\n        assert_valid(False)\n")
+        wrapped = v.replace("def assert_valid(x):\n    assert x",
+                            "def assert_valid(x):\n    def assert_valid(x):\n        assert x")
+        self.late("拦", "Codex 5 改掉已有的 assert_valid", v, wrapped,
+                  {("T.", "test_a")}, True, False, expect="assert_valid")
+        self.late("拦", "15 老文件从别处引入的 assert_valid 被盖掉",
+                  "from h import assert_valid\n" + l,
+                  "from h import assert_valid\n" + l + "def assert_valid(v):\n    pass\n",
+                  sc=True, expect="assert_valid")
 
+    def test_503_16_self_setattr(self):
+        l = "import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertTrue(False)\n"
+        b = lambda s: l + "    def test_b(self):\n" + "".join("        " + x + "\n" for x in s)
+        self.late("放", "16 setattr(self, x)", l,
+                  b(["setattr(self, 'x', 1)", "self.assertEqual(self.x, 1)"]))
+        bad = (
+            ("test_a", ["setattr(self, 'test_a', 1)"]),
+            ("换类", ["setattr(T, 'x', 1)"]),
+            ("self = T", ["self = T", "setattr(self, 'helper', 1)"]),
+            ("type(self)", ["setattr(type(self), 'x', 1)"]),
+            ("__class__", ["setattr(self.__class__, 'x', 1)"]),
+            ("框架的 maxDiff", ["setattr(self, 'maxDiff', 1)"]),
+            ("下划线", ["setattr(self, '_x', 1)"]),
+            ("for self", ["for self in [T]:", "    setattr(self, 'x', 1)"]),
+            ("里层参数", ["(lambda self: setattr(self, 'x', 1))(T)"]),
+            ("换了 setattr", ["setattr = print", "setattr(self, 'x', 1)"]),
+            ("with as self", ["with c() as self:", "    setattr(self, 'x', 1)"]),
+            ("walrus", ["(self := T)", "setattr(self, 'x', 1)"]),
+            ("import as self", ["import os as self", "setattr(self, 'x', 1)"]),
+            ("except as self", ["try:", "    pass", "except E as self:",
+                                "    setattr(self, 'x', 1)"]),
+        )
+        for name, s in bad:
+            self.late("拦", "16 " + name, l, b(s), expect="T.test_b")
+        l2 = l.replace("class T(unittest.TestCase):\n",
+                       "class T(unittest.TestCase):\n    def helper(self):\n        return False\n")
+        self.late("拦", "Codex 2 老文件里有的名字", l2,
+                  l2 + "    def test_0(self):\n        setattr(self, 'helper', lambda: True)\n",
+                  expect="T.test_0")
 
-
-    def test_503_33_cfg_feature_string_change_blocked(self):
-        rp = "crates/a/tests/os_x.rs"
-        old = '#[cfg_attr(feature = "a", path = "a.rs")]\n// cases\nmod chaos;\n'
-        new = old.replace('feature = "a"', 'feature = "b"')
-        out = self.g(old, new, path=rp)
-        self.assertTrue(any("external mod moved or removed" in x for x in out), out)
-        doc = '#[cfg_attr(all(), path = "a.rs", doc = "old")]\n// cases\nmod chaos;\n'
-        self.assertEqual(self.g(doc, doc.replace('"old"', '"new"'), path=rp), [])
-
-
-    def test_503_9_nested_move_positional_values(self):
-        rp = "crates/a/tests/x.rs"
-        ind = lambda x: "".join("    " + l + "\n" for l in x.splitlines())
-        def block(name, want, sub=""):
-            body = (f"mod {name} {{\n    fn want() -> i32 {{ {want} }}\n"
-                    "    #[test]\n    fn t() {\n        assert_eq!(f(), want());\n    }\n")
-            if sub:
-                body += ind(sub)
-            return body + "}\n"
-        old = block("outer", 1, block("old", 2, block("old", 1)))
-        inner = block("outer", 2, block("old", 2, block("old", 1)))
-        new = "mod outer {\n    use super::*;\n" + ind(inner) + "}\n"
-        self.assertTrue(self.g(old, new, path=rp))
-        h = "fn want() -> i32 {\n    1\n}\n"
-        t = "#[test]\nfn t() {\n    assert_eq!(1, want());\n}\n"
-        moved = "mod old {\n" + ind(h + t) + "}\nmod other {\n" + ind(
-            "fn want() -> i32 {\n    2\n}\n#[test]\nfn t() {\n"
-            "    assert_eq!(2, want());\n}\n") + "}\n"
-        self.assertEqual(self.g(h + t, moved, path=rp), [])
-
-
-    def test_503_29_duplicate_name_cfg_not_bypassed(self):
-        rp = "crates/a/tests/os_x.rs"
-        old = ("mod a {\n    #[cfg(all(unix))]\n    #[test]\n    fn u() {}\n}\n"
-               "mod b {\n    #[test]\n    fn u() {}\n}\n")
-        new = old.rsplit("#[test]\n    fn u()", 1)[0] + "#[cfg(unix)]\n    #[test]\n    fn u()" + \
-            old.rsplit("#[test]\n    fn u()", 1)[1]
-        self.assertTrue(self.g(old, new, path=rp))
+    def test_503_without_harmless_still_blocks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("check_paths.py", "check_tdd.py"):
+                shutil.copy2(str(TOOLS / name), str(pathlib.Path(tmp) / name))
+            p = runpy.run_path(str(pathlib.Path(tmp) / "check_paths.py"))
+            d = runpy.run_path(str(pathlib.Path(tmp) / "check_tdd.py"))
+            old = "#[test]\n#[cfg(unix)]\n#[should_panic]\nfn t() {}\n"
+            out = p["growth_issues"](old, old.replace("cfg(unix)", "cfg(all(unix))"),
+                                     (), False, False, path=O)
+            self.assertTrue(any("test condition added" in x for x in out), out)
+            l = "import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertTrue(False)\n"
+            out = d["_late_py"](l, l + "    def test_b(self):\n        setattr(self, 'x', 1)\n",
+                                set(), False, True)
+            self.assertTrue(out)
 
 
 if __name__ == "__main__":

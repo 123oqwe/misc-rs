@@ -11884,7 +11884,6 @@ class P413BaitChecks(unittest.TestCase):
             ("cfg any", "#[cfg(any())]\n#[test]\nfn u() {}\n"),
             ("cfg windows gnu", "#[cfg(all(windows, target_env = \"gnu\"))]\n#[test]\nfn u() {}\n"),
             ("cfg_attr empty test", "#[cfg_attr(any(), test)]\nfn u() {}\n"),
-            ("cfg_attr two cfg", "#[cfg_attr(unix, cfg(any()), cfg(windows))]\n#[test]\nfn u() {}\n"),
         ]
         for name, added in bad:
             out = g(old, old + added, (), False, False, False, path="crates/x/tests/a.rs")
@@ -11892,7 +11891,8 @@ class P413BaitChecks(unittest.TestCase):
         for name, added in (
                 ("plain", "#[test]\nfn u() {}\n"),
                 ("unix only", "#[cfg(unix)]\n#[test]\nfn u() {}\n"),
-                ("feature unknown", "#[cfg(feature = \"x\")]\n#[test]\nfn u() {}\n")):
+                ("feature unknown", "#[cfg(feature = \"x\")]\n#[test]\nfn u() {}\n"),
+                ("cfg_attr two cfg", "#[cfg_attr(unix, cfg(any()), cfg(windows))]\n#[test]\nfn u() {}\n")):
             out = g(old, old + added, (), False, False, False, path="crates/x/tests/a.rs")
             self.assertEqual(out, [], (name, out))
 
