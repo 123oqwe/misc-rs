@@ -289,13 +289,34 @@ def _has_feature(root, pkg, feature):
     return False
 
 
+def _ensure_ci_config(root):
+    cfg = root / ".config" / "nextest.toml"
+    text = cfg.read_text(encoding="utf-8") if cfg.is_file() else ""
+    lines = text.splitlines()
+    try:
+        i = lines.index("[profile.ci]")
+    except ValueError:
+        lines += ["[profile.ci]", "fail-fast = false"]
+    else:
+        j = i + 1
+        seen = False
+        while j < len(lines) and not lines[j].lstrip().startswith("["):
+            if lines[j].strip().startswith("fail-fast"):
+                lines[j] = "fail-fast = false"
+                seen = True
+                break
+            j += 1
+        if not seen:
+            lines.insert(i + 1, "fail-fast = false")
+    if "[profile.ci.junit]" not in lines:
+        lines += ["[profile.ci.junit]", 'path = "junit.xml"']
+    cfg.parent.mkdir(parents=True, exist_ok=True)
+    cfg.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def _rust_run(root, path, pkg, target, timeout):
     root = pathlib.Path(root)
-    cfg = root / ".config" / "nextest.toml"
-    if not cfg.is_file():
-        cfg.parent.mkdir(parents=True, exist_ok=True)
-        cfg.write_text("[profile.ci]\nfail-fast = false\n[profile.ci.junit]\n"
-                       'path = "junit.xml"\n', encoding="utf-8")
+    _ensure_ci_config(root)
     junit = root / "target" / "nextest" / "ci" / "junit.xml"
     if junit.exists():
         junit.unlink()
