@@ -422,5 +422,44 @@ class GuardsLeft2ExtraChecks(unittest.TestCase):
         self.assertEqual(self.g(old, new, path=self.P), [])
 
 
+class PyTestFunctionIssuesChecks(unittest.TestCase):
+    OLD = ("import unittest\n"
+           "class A(unittest.TestCase):\n"
+           "    def test_one(self):\n"
+           "        self.assertEqual(1, 1)\n")
+    PATH = "tools/tests/test_x.py"
+
+    def _issues(self, new):
+        g = mod("check_paths.py")["growth_issues"]
+        return g(self.OLD, new, pythonish=True, path=self.PATH)
+
+    def _assert_changed(self, new):
+        out = self._issues(new)
+        self.assertTrue(any("test line changed or removed" in x for x in out), out)
+
+    def test_old_assert_moved_to_unused_helper_blocks(self):
+        new = self.OLD.replace(
+            "        self.assertEqual(1, 1)\n",
+            "        x = 0\n\n    def _helper(self):\n        self.assertEqual(1, 1)\n")
+        self._assert_changed(new)
+
+    def test_old_assert_moved_to_renamed_test_blocks(self):
+        new = self.OLD.replace(
+            "        self.assertEqual(1, 1)\n",
+            "        x = 0\n\n    def test_renamed(self):\n        self.assertEqual(1, 1)\n")
+        self._assert_changed(new)
+
+    def test_old_assert_moved_to_other_class_same_name_blocks(self):
+        new = self.OLD.replace(
+            "        self.assertEqual(1, 1)\n",
+            "        x = 0\n\nclass B(unittest.TestCase):\n"
+            "    def test_one(self):\n        self.assertEqual(1, 1)\n")
+        self._assert_changed(new)
+
+    def test_add_only_new_test_allowed(self):
+        new = self.OLD + "    def test_two(self):\n        self.assertEqual(2, 2)\n"
+        self.assertEqual(self._issues(new), [])
+
+
 if __name__ == "__main__":
     unittest.main()
