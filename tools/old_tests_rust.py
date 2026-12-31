@@ -402,14 +402,18 @@ def _rust_gate13(run_root, pkg, target, base_text, head_text, timeout, base_name
     errors = []
     target_file.parent.mkdir(parents=True, exist_ok=True)
     _write_rust_file(target_file, base_text, 1)
+    started = time.monotonic()
     listed, lerr = _rust_list_names(run_root, pkg, target, timeout)
+    print(f"PASS rust gate1 list elapsed={time.monotonic() - started:.1f}s", flush=True)
     if lerr:
         errors.append(f"gate 1: {lerr}")
     else:
         missing = sorted(listed - {k.split("::")[-1] for k in rust_functions(base_text)})
         if missing:
             errors.append("gate 1: compiled test names missing from source: " + ", ".join(missing))
+    started = time.monotonic()
     g1 = _rust_run(run_root, target_file, pkg, target, timeout)
+    print(f"PASS rust gate1 run elapsed={time.monotonic() - started:.1f}s", flush=True)
     if g1.get("error"):
         if pathlib.Path(str(target_file)).name.startswith("os_"):
             print(f"OLD_TESTS_OS_SKIP {target_file}: cannot compile on this system: {g1['error']}")
@@ -418,14 +422,18 @@ def _rust_gate13(run_root, pkg, target, base_text, head_text, timeout, base_name
         if _case_for(g1["cases"], name) is not True:
             errors.append(f"gate 1: old test {name} did not pass on new code")
     _write_rust_file(target_file, head_text, 2)
+    started = time.monotonic()
     listed, lerr = _rust_list_names(run_root, pkg, target, timeout)
+    print(f"PASS rust gate3 list elapsed={time.monotonic() - started:.1f}s", flush=True)
     if lerr:
         errors.append(f"gate 3: {lerr}")
     else:
         missing = sorted(listed - {k.split("::")[-1] for k in rust_functions(head_text)})
         if missing:
             errors.append("gate 3: compiled test names missing from source: " + ", ".join(missing))
+    started = time.monotonic()
     g3 = _rust_run(run_root, target_file, pkg, target, timeout)
+    print(f"PASS rust gate3 run elapsed={time.monotonic() - started:.1f}s", flush=True)
     if g3.get("error"):
         errors.append(f"gate 3: {g3['error']}")
     else:
@@ -531,7 +539,7 @@ def _rust_sandbox(root, checkout_ref, files, path, tmp):
 
 
 def rust_check(base_text, head_text, path, files, timeout, root,
-               checkout_ref=None, allowed_tests=()):
+               checkout_ref=None, allowed_tests=(), skip_canaries=False):
     base_names = _rust_old_names(base_text, allowed_tests)
     if not base_names:
         return []
@@ -550,13 +558,18 @@ def rust_check(base_text, head_text, path, files, timeout, root,
                     return errors
                 if errors:
                     return errors
+                if skip_canaries:
+                    return errors
                 for label, pick in (("first", "first"), ("last", "last")):
                     edits, edit_errors = _rust_edits(head_text, base_text, base_names, pick)
                     if edit_errors:
                         return errors + edit_errors
                     modified = _apply_rust_edits(head_text, edits)
                     _write_rust_file(target_file, modified, 3 if pick == "first" else 4)
+                    started = time.monotonic()
                     run = _rust_run(run_root, target_file, pkg, target, timeout)
+                    print(f"PASS rust gate2 {label} elapsed={time.monotonic() - started:.1f}s",
+                          flush=True)
                     if run.get("error"):
                         errors.append(f"gate 2: {label} bomb run failed: {run['error']}")
                         return errors

@@ -1581,6 +1581,20 @@ jobs:
           mkdir -p target/tdd/first
           gh run download "$run_id" --repo "$GITHUB_REPOSITORY" -D target/tdd/first -p 'junit-*' || true
           if [ -z "$(find target/tdd/first -name '*.xml' -print -quit)" ]; then echo "no first-round run for ${first:0:7}"; exit 1; fi
+      - name: download plan selftest
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plan-selftest
+          path: ${{ runner.temp }}/plan-selftest
+      - name: old tests still bite (run)
+        if: runner.os == 'Linux'
+        timeout-minutes: 30
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          OA_REPO: ${{ github.repository }}
+        run: |
+          python3 -I tools/old_tests_cli.py --root . --base "origin/$BASE_REF" --head HEAD --timeout 900 --plan-log "$RUNNER_TEMP/plan-selftest/plan-selftest.log" --card "${{ steps.card.outputs.id }}" --report "$RUNNER_TEMP/old-tests-report.json"
       - name: pr body
         if: always()
         env:
@@ -1591,22 +1605,15 @@ jobs:
           gh api "repos/$REPO/pulls/$PR_NUMBER" --jq .body > "$RUNNER_TEMP/pr-body.txt"
           gh api "repos/$REPO/issues/$PR_NUMBER/timeline" --paginate --slurp > "$RUNNER_TEMP/pr-timeline.json"
           gh api "repos/$REPO/issues/$PR_NUMBER/comments" --paginate --slurp > "$RUNNER_TEMP/pr-comments.json"
-      - name: download plan selftest
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: plan-selftest
-          path: ${{ runner.temp }}/plan-selftest
-      - name: old tests still bite
+      - name: old tests still bite (judge)
         if: runner.os == 'Linux'
-        timeout-minutes: 30
         env:
           BASE_REF: ${{ github.base_ref }}
           OA_REPO: ${{ github.repository }}
           OA_TIMELINE_JSON: ${{ runner.temp }}/pr-timeline.json
           OA_COMMENTS_JSON: ${{ runner.temp }}/pr-comments.json
         run: |
-          python3 -I tools/old_tests.py --root . --base "origin/$BASE_REF" --head HEAD --timeout 900 --plan-log "$RUNNER_TEMP/plan-selftest/plan-selftest.log" --card "${{ steps.card.outputs.id }}"
+          python3 -I tools/old_tests_cli.py --root . --base "origin/$BASE_REF" --head HEAD --card "${{ steps.card.outputs.id }}" --judge "$RUNNER_TEMP/old-tests-report.json"
       - name: break.py
         env:
           TASK: ${{ steps.card.outputs.id }}

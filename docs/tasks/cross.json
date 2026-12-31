@@ -1750,7 +1750,7 @@
       "phase": 1,
       "tier": "strong",
       "size": "L",
-      "owns": ["tools/gate_audit.py", "tools/gate_nightly.py", "tools/gate_names.py", "tools/old_tests.py", "tools/old_tests_rust.py"],
+      "owns": ["tools/gate_audit.py", "tools/gate_nightly.py", "tools/gate_names.py", "tools/old_tests.py", "tools/old_tests_rust.py", "tools/old_tests_cli.py"],
       "tests": [
         "tools/tests/test_checks.py",
         "tools/tests/test_selftest_parallel.py",

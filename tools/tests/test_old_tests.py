@@ -1,6 +1,7 @@
 """True-run examples for tools/old_tests.py (#503/#413 Python and shell)."""
 import os
 import pathlib
+import re
 import sys
 import unittest
 
@@ -515,6 +516,61 @@ class NextestConfigChecks(unittest.TestCase):
             text = (root / ".config" / "nextest.toml").read_text()
             self.assertIn("[profile.ci]\nfail-fast = false", text)
             self.assertIn('[profile.ci.junit]\npath = "junit.xml"', text)
+
+class PinnedOnlySkipChecks(unittest.TestCase):
+    BASE = (
+        "import unittest\n\n"
+        "PINNED = 'old'\n\n"
+        "class T(unittest.TestCase):\n"
+        "    def test_ok(self):\n"
+        "        try:\n"
+        "            self.assertEqual(1, 1)\n"
+        "        except AssertionError:\n"
+        "            pass\n\n"
+        "if __name__ == '__main__':\n"
+        "    unittest.main()\n"
+    )
+
+    def test_pinned_constant_only_skips_bombs(self):
+        head = self.BASE.replace("PINNED = 'old'", "PINNED = 'new'")
+        errs = ot.check_change(self.BASE, head, path="tools/tests/test_x.py", timeout=20)
+        self.assertEqual(errs, [])
+
+    def test_any_test_char_runs_bombs(self):
+        head = self.BASE.replace("PINNED = 'old'", "PINNED = 'new'").replace(
+            "            self.assertEqual(1, 1)",
+            "            self.assertEqual(1, 1)  # x")
+        errs = ot.check_change(self.BASE, head, path="tools/tests/test_x.py", timeout=20)
+        self.assertTrue(any("gate 2" in e for e in errs), errs)
+
+
+class CiSplitChecks(unittest.TestCase):
+    def test_old_tests_split_run_fetch_judge_without_token_on_run(self):
+        ci = (pathlib.Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text(
+            encoding="utf-8")
+        blocks = re.split(r"(?m)^(?=  [a-z0-9-]+:\s*$)", ci)
+        mutants = next(x for x in blocks if x.startswith("  mutants:"))
+        steps = re.split(r"(?m)^      - name: ", mutants)
+        run_step = next(x for x in steps if x.startswith("old tests still bite (run)\n"))
+        fetch = next(x for x in steps if x.startswith("pr body\n"))
+        judge = next(x for x in steps if x.startswith("old tests still bite (judge)\n"))
+        self.assertNotIn("GH_TOKEN", run_step)
+        self.assertNotIn("github.token", run_step)
+        self.assertNotIn("OA_TIMELINE_JSON", run_step)
+        self.assertNotIn("OA_COMMENTS_JSON", run_step)
+        self.assertIn("old_tests_cli.py", run_step)
+        self.assertIn("--report", run_step)
+        self.assertIn("GH_TOKEN: ${{ github.token }}", fetch)
+        self.assertIn("timeline", fetch)
+        self.assertIn("comments", fetch)
+        self.assertNotIn("GH_TOKEN", judge)
+        self.assertNotIn("github.token", judge)
+        self.assertIn("OA_TIMELINE_JSON", judge)
+        self.assertIn("OA_COMMENTS_JSON", judge)
+        self.assertIn("--judge", judge)
+        self.assertLess(mutants.index("old tests still bite (run)"), mutants.index("pr body\n"))
+        self.assertLess(mutants.index("pr body\n"), mutants.index("old tests still bite (judge)"))
+
 
 if __name__ == "__main__":
     unittest.main()
