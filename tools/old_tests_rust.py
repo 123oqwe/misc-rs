@@ -411,48 +411,55 @@ def _rust_list_names(root, pkg, target, timeout):
     return names, ""
 
 
-def _rust_module_prefix(path):
+def _rust_target_known(run_root, path, changed_file, changed_text):
+    root = pathlib.Path(run_root)
     parts = pathlib.Path(path).parts
-    if "tests" not in parts:
-        return ""
-    ti = max(i for i, p in enumerate(parts) if p == "tests")
+    ti = max(i for i, part in enumerate(parts) if part == "tests")
     after = parts[ti + 1:]
-    if len(after) <= 1 or after[0].endswith(".rs"):
-        return ""
-    rel = after[1:]
-    mods = []
-    for idx, part in enumerate(rel):
-        if part.endswith(".rs"):
-            stem = part[:-3]
-            if idx != len(rel) - 1:
-                return ""
-            if stem not in ("main", "mod"):
-                mods.append(stem)
+    entries = []
+    if after[0].endswith(".rs"):
+        entries.append((pathlib.Path(changed_file), ""))
+    else:
+        tdir = root.joinpath(*parts[:ti + 2])
+        for src in sorted(tdir.rglob("*.rs")):
+            rel = src.relative_to(tdir)
+            if rel.parts == ("main.rs",):
+                pref = ""
+            else:
+                mods = list(rel.parts)
+                if mods[-1] == "mod.rs":
+                    mods = mods[:-1]
+                else:
+                    mods[-1] = mods[-1][:-3]
+                pref = "::".join(mods)
+            entries.append((src, pref))
+    known = set()
+    changed = pathlib.Path(changed_file).resolve()
+    for src, pref in entries:
+        if src.resolve() == changed:
+            text = changed_text
         else:
-            mods.append(part)
-    return "::".join(mods)
+            try:
+                text = src.read_text(encoding="utf-8")
+            except OSError:
+                continue
+        for key in rust_functions(text):
+            known.add("::".join(x for x in (pref, key) if x))
+    return known
 
 
-def _rust_extern_mods(text):
-    return set(re.findall(r"(?m)^\s*(?:pub\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;", text))
-
-
-def _rust_scope_names(listed, source_text, path):
-    prefix = _rust_module_prefix(path)
-    if prefix:
-        out = set()
-        for name in listed:
-            if name == prefix or name.startswith(prefix + "::"):
-                out.add(name.split("::")[-1])
-        return out
-    siblings = _rust_extern_mods(source_text)
-    out = set()
+def _rust_missing_names(listed, known):
+    known_base = {name.split("::")[-1] for name in known}
+    missing = []
     for name in listed:
         segs = name.split("::")
-        if len(segs) > 1 and segs[0] in siblings:
-            continue
-        out.add(segs[-1])
-    return out
+        if len(segs) == 1:
+            ok = segs[0] in known_base
+        else:
+            ok = any("::".join(segs[j:]) in known for j in range(len(segs)))
+        if not ok:
+            missing.append(name)
+    return sorted(missing)
 
 
 def _rust_gate13(run_root, pkg, target, base_text, head_text, timeout, base_names, target_file,
@@ -466,9 +473,8 @@ def _rust_gate13(run_root, pkg, target, base_text, head_text, timeout, base_name
     if lerr:
         errors.append(f"gate 1: {lerr}")
     else:
-        scoped = _rust_scope_names(listed, base_text, path)
-        known = {k.split("::")[-1] for k in rust_functions(base_text)}
-        missing = sorted(n for n in scoped if n.split("::")[-1] not in known)
+        known = _rust_target_known(run_root, path, target_file, base_text)
+        missing = _rust_missing_names(listed, known)
         if missing:
             errors.append("gate 1: compiled test names missing from source: " + ", ".join(missing))
     started = time.monotonic()
@@ -488,9 +494,8 @@ def _rust_gate13(run_root, pkg, target, base_text, head_text, timeout, base_name
     if lerr:
         errors.append(f"gate 3: {lerr}")
     else:
-        scoped = _rust_scope_names(listed, head_text, path)
-        known = {k.split("::")[-1] for k in rust_functions(head_text)}
-        missing = sorted(n for n in scoped if n.split("::")[-1] not in known)
+        known = _rust_target_known(run_root, path, target_file, head_text)
+        missing = _rust_missing_names(listed, known)
         if missing:
             errors.append("gate 3: compiled test names missing from source: " + ", ".join(missing))
     started = time.monotonic()

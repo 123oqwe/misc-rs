@@ -55,7 +55,7 @@ def _expected_names(path, base_text, allowed):
     lang = ot.language_of(path)
     if lang == "python":
         names = [n for n in ot.recognize_old_tests(path, base_text)
-                 if ot._last_test_name(n) not in allowed]
+                 if n not in allowed and ot._last_test_name(n) not in allowed]
     elif lang == "shell":
         names = [] if "__main__" in allowed or path in allowed else ["__main__"]
     elif lang == "rust":

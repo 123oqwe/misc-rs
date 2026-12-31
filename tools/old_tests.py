@@ -34,7 +34,6 @@ def _rust_mod():
 
 
 _PY_HARNESS = r'''
-import ast
 import importlib.util
 import json
 import pathlib
@@ -60,161 +59,100 @@ def norm(value):
     return name[len(prefix):] if name.startswith(prefix) else name
 
 
-def has_unittest(source):
-    try:
-        tree = ast.parse(source)
-    except SyntaxError:
-        return False
+class Result(unittest.TestResult):
+    def __init__(self):
+        super().__init__()
+        self.outcomes = {}
 
-    imported = set()
-    for node in tree.body:
-        if isinstance(node, ast.ImportFrom):
-            for alias in node.names:
-                imported.add(alias.asname or alias.name)
-        elif isinstance(node, ast.Import):
-            for alias in node.names:
-                imported.add(alias.asname or alias.name.split(".")[0])
-    classes = {n.name: n for n in tree.body if isinstance(n, ast.ClassDef)}
-    known = set()
+    def _set(self, test, val):
+        self.outcomes[norm(test)] = val
 
-    def is_case(base):
-        if isinstance(base, ast.Attribute):
-            return base.attr.endswith("TestCase")
-        if isinstance(base, ast.Name):
-            return (base.id.endswith("TestCase") or base.id in known
-                    or base.id in imported)
-        return False
+    def addFailure(self, test, err):
+        super().addFailure(test, err)
+        self._set(test, "fail")
 
-    changed = True
-    while changed:
-        changed = False
-        for name, node in classes.items():
-            if name in known:
-                continue
-            if any(is_case(b) for b in node.bases):
-                known.add(name)
-                changed = True
-    return bool(known)
+    def addError(self, test, err):
+        super().addError(test, err)
+        self._set(test, "error")
+
+    def addSubTest(self, test, subtest, err):
+        super().addSubTest(test, subtest, err)
+        if err is not None:
+            cls = getattr(test, "failureException", AssertionError)
+            self._set(test, "error" if not issubclass(err[0], cls) else "fail")
+
+    def addSkip(self, test, reason):
+        super().addSkip(test, reason)
+        self._set(test, "skipped")
+
+    def addExpectedFailure(self, test, err):
+        super().addExpectedFailure(test, err)
+        self._set(test, "xfail")
+
+    def addUnexpectedSuccess(self, test):
+        super().addUnexpectedSuccess(test)
+        self._set(test, "fail")
+
+    def stopTest(self, test):
+        super().stopTest(test)
+        self.outcomes.setdefault(norm(test), "pass")
 
 
-try:
-    source = pathlib.Path(path).read_text(encoding="utf-8")
-except OSError as exc:
-    result["error"] = f"cannot read: {exc}"
-    pathlib.Path(out_path).write_text(json.dumps(result), encoding="utf-8")
-    sys.exit(0)
-
-if has_unittest(source):
-    class Result(unittest.TestResult):
-        def __init__(self):
-            super().__init__()
-            self.outcomes = {}
-
-        def _set(self, test, val):
-            self.outcomes[norm(test)] = val
-
-        def addFailure(self, test, err):
-            super().addFailure(test, err)
-            self._set(test, "fail")
-
-        def addError(self, test, err):
-            super().addError(test, err)
-            self._set(test, "error")
-
-        def addSubTest(self, test, subtest, err):
-            super().addSubTest(test, subtest, err)
-            if err is not None:
-                cls = getattr(test, "failureException", AssertionError)
-                self._set(test, "error" if not issubclass(err[0], cls) else "fail")
-
-        def addSkip(self, test, reason):
-            super().addSkip(test, reason)
-            self._set(test, "skipped")
-
-        def addExpectedFailure(self, test, err):
-            super().addExpectedFailure(test, err)
-            self._set(test, "xfail")
-
-        def addUnexpectedSuccess(self, test):
-            super().addUnexpectedSuccess(test)
-            self._set(test, "fail")
-
-        def stopTest(self, test):
-            super().stopTest(test)
-            self.outcomes.setdefault(norm(test), "pass")
-
-    try:
-        spec = importlib.util.spec_from_file_location("old_test_candidate", path)
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules["old_test_candidate"] = mod
-        spec.loader.exec_module(mod)
-        suite = unittest.defaultTestLoader.loadTestsFromModule(mod)
-
-        def flat(items):
-            for item in items:
-                if isinstance(item, unittest.TestSuite):
-                    yield from flat(item)
-                else:
-                    yield item
-
-        all_tests = list(flat(suite))
-        result["total"] = len(all_tests)
-        if not all_tests:
-            result["total"] = 1
-            if shard_arg % max(1, total_arg) == 0:
-                result["discovered"] = ["__main__"]
-                try:
-                    runpy.run_path(path, run_name="__main__")
-                    result["outcomes"]["__main__"] = "pass"
-                except SystemExit as exc:
-                    ok = exc.code in (0, None)
-                    result["outcomes"]["__main__"] = "pass" if ok else "fail"
-                    if not ok:
-                        result["failed"] = ["__main__"]
-                        result["error"] = f"SystemExit {exc.code}"
-                except BaseException as exc:
-                    result["outcomes"]["__main__"] = "fail"
-                    result["failed"] = ["__main__"]
-                    result["error"] = f"{type(exc).__name__}: {exc}"
+def flat(items):
+    for item in items:
+        if isinstance(item, unittest.TestSuite):
+            yield from flat(item)
         else:
-            bins = [[] for _ in range(max(1, total_arg))]
-            for idx, test in enumerate(sorted(all_tests, key=norm)):
-                bins[idx % len(bins)].append(test)
-            selected = bins[shard_arg % len(bins)]
-            result["discovered"] = [norm(t) for t in selected]
-            if selected:
-                res = Result()
-                unittest.TestSuite(selected).run(res)
-                result["outcomes"] = res.outcomes
-                bad = set()
-                for item, _err in res.failures + res.errors:
-                    if hasattr(item, "test_case"):
-                        item = item.test_case
-                    bad.add(norm(item))
-                result["failed"] = sorted(bad)
-                for name in result["discovered"]:
-                    result["outcomes"].setdefault(name, "not_run")
-    except BaseException as exc:
-        result["error"] = f"{type(exc).__name__}: {exc}"
+            yield item
+
+
+all_tests = []
+try:
+    spec = importlib.util.spec_from_file_location("old_test_candidate", path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["old_test_candidate"] = mod
+    spec.loader.exec_module(mod)
+    suite = unittest.defaultTestLoader.loadTestsFromModule(mod)
+    all_tests = list(flat(suite))
+except BaseException:
+    all_tests = []
+
+if all_tests:
+    result["total"] = len(all_tests)
+    bins = [[] for _ in range(max(1, total_arg))]
+    for idx, test in enumerate(sorted(all_tests, key=norm)):
+        bins[idx % len(bins)].append(test)
+    selected = bins[shard_arg % len(bins)]
+    result["discovered"] = [norm(t) for t in selected]
+    if selected:
+        res = Result()
+        unittest.TestSuite(selected).run(res)
+        result["outcomes"] = res.outcomes
+        bad = set()
+        for item, _err in res.failures + res.errors:
+            if hasattr(item, "test_case"):
+                item = item.test_case
+            bad.add(norm(item))
+        result["failed"] = sorted(bad)
+        for name in result["discovered"]:
+            result["outcomes"].setdefault(name, "not_run")
 else:
     result["total"] = 1
-    if shard_arg % max(1, total_arg) != 0:
-        pathlib.Path(out_path).write_text(json.dumps(result), encoding="utf-8")
-        sys.exit(0)
-    result["discovered"] = ["__main__"]
-    try:
-        runpy.run_path(path, run_name="__main__")
-        result["outcomes"]["__main__"] = "pass"
-    except SystemExit as exc:
-        ok = exc.code in (0, None)
-        result["outcomes"]["__main__"] = "pass" if ok else "fail"
-        if not ok:
+    if shard_arg % max(1, total_arg) == 0:
+        result["discovered"] = ["__main__"]
+        try:
+            runpy.run_path(path, run_name="__main__")
+            result["outcomes"]["__main__"] = "pass"
+        except SystemExit as exc:
+            ok = exc.code in (0, None)
+            result["outcomes"]["__main__"] = "pass" if ok else "fail"
+            if not ok:
+                result["failed"] = ["__main__"]
+                result["error"] = f"SystemExit {exc.code}"
+        except BaseException as exc:
+            result["outcomes"]["__main__"] = "fail"
             result["failed"] = ["__main__"]
-            result["error"] = f"SystemExit {exc.code}"
-    except BaseException as exc:
-        result["outcomes"]["__main__"] = "fail"
-        result["failed"] = ["__main__"]
-        result["error"] = f"{type(exc).__name__}: {exc}"
+            result["error"] = f"{type(exc).__name__}: {exc}"
 
 pathlib.Path(out_path).write_text(json.dumps(result), encoding="utf-8")
 '''
@@ -520,61 +458,11 @@ def _py_insert_bombs(head_text, targets):
             lines.insert(idx, _py_bomb_line(node, source, style))
     return "".join(lines)
 
-def _plan_passed(plan_log):
-    if not plan_log:
-        return None
-    path = pathlib.Path(plan_log)
-    if not path.is_file():
-        return None
-    try:
-        text = path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return None
-    mapping = {}
-    rx = re.compile(r"^(test_\w+) \(([\w.]+)\) \.\.\. ok$", re.M)
-    for match in rx.finditer(text):
-        parts = match.group(2).split(".")
-        if len(parts) >= 2:
-            mapping.setdefault(parts[0], set()).add(".".join(parts[1:]))
-    return mapping
-
-
 def _last_test_name(name):
     return str(name).rsplit(".", 1)[-1] if "." in str(name) else str(name).split("::")[-1]
 
 
-def _py_check(base_text, head_text, path, files, timeout, root=None, checkout_ref=None,
-              plan_log=None, allowed_tests=()):
-    errors = []
-    allowed = set(allowed_tests or ())
-    base_names = [n for n in recognize_old_tests(path, base_text)
-                  if _last_test_name(n) not in allowed]
-    if not base_names:
-        return []
-    candidate_errors = []
-    located_by_test = {}
-    for name in base_names:
-        located, err = _py_candidates(base_text, head_text, name)
-        if err:
-            candidate_errors.append(f"old assertion missing: {err}")
-        else:
-            located_by_test[name] = located
-    bomb_texts = {}
-    if not candidate_errors:
-        for label, pick in (("first", 0), ("last", -1)):
-            targets = []
-            for name, located in located_by_test.items():
-                if not located:
-                    candidate_errors.append(f"old test {name} has no old assertion/statement")
-                    continue
-                _base_node, head_node, style = located[pick]
-                targets.append((head_node.lineno, head_node, style))
-            if not candidate_errors:
-                bomb_texts[label] = _py_insert_bombs(head_text, targets)
-    passes = [("gate1", base_text), ("gate3", head_text)]
-    for label in ("first", "last"):
-        if label in bomb_texts:
-            passes.append((label, bomb_texts[label]))
+def _run_py_passes(root, checkout_ref, files, path, passes, timeout):
     results = {}
     try:
         with _pass_roots(root, checkout_ref, len(passes), timeout) as roots:
@@ -596,21 +484,58 @@ def _py_check(base_text, head_text, path, files, timeout, root=None, checkout_re
                     elapsed = res.get("elapsed", 0.0) if isinstance(res, dict) else 0.0
                     print(f"PASS {name} shard {shard}/4 elapsed={elapsed:.1f}s", flush=True)
     except Exception as exc:
-        return [f"gate 1: sandbox failed: {exc}"]
-    gate1, gate1_err = _finish_py_shards(results.get("gate1", []))
+        return None, [f"gate 1: sandbox failed: {exc}"]
+    return results, []
+
+
+def _py_check(base_text, head_text, path, files, timeout, root=None, checkout_ref=None,
+              plan_log=None, allowed_tests=()):
+    errors = []
+    allowed = set(allowed_tests or ())
+    source_names = [n for n in recognize_old_tests(path, base_text)
+                    if n not in allowed and _last_test_name(n) not in allowed]
+    if not source_names:
+        return []
+    results1, err = _run_py_passes(root, checkout_ref, files, path,
+                                   [("gate1", base_text)], timeout)
+    if err:
+        return err
+    gate1, gate1_err = _finish_py_shards(results1.get("gate1", []))
     errors.extend(f"gate 1: {e}" for e in gate1_err)
     old_names = [n for n in gate1["discovered"]
-                 if _last_test_name(n) not in allowed]
-    if not base_names and not old_names:
-        return []
+                 if n not in allowed and _last_test_name(n) not in allowed]
     if not old_names:
         errors.append("gate 1: no old tests discovered")
-    if set(old_names) != set(base_names):
-        errors.append(f"gate 1: discovered names differ from source: "
-                      f"{sorted(set(old_names) ^ set(base_names))}")
     for name in old_names:
         if gate1["outcomes"].get(name) != "pass":
             errors.append(f"gate 1: old test {name} did not pass on new code")
+    candidate_errors = []
+    located_by_test = {}
+    for name in old_names:
+        located, err = _py_candidates(base_text, head_text, name)
+        if err:
+            candidate_errors.append(f"old assertion missing: {err}")
+        else:
+            located_by_test[name] = located
+    bomb_texts = {}
+    if not candidate_errors:
+        for label, pick in (("first", 0), ("last", -1)):
+            targets = []
+            for name, located in located_by_test.items():
+                if not located:
+                    candidate_errors.append(f"old test {name} has no old assertion/statement")
+                    continue
+                _base_node, head_node, style = located[pick]
+                targets.append((head_node.lineno, head_node, style))
+            if not candidate_errors:
+                bomb_texts[label] = _py_insert_bombs(head_text, targets)
+    passes = [("gate3", head_text)]
+    for label in ("first", "last"):
+        if label in bomb_texts:
+            passes.append((label, bomb_texts[label]))
+    results, err = _run_py_passes(root, checkout_ref, files, path, passes, timeout)
+    if err:
+        return errors + err
     gate3, gate3_err = _finish_py_shards(results.get("gate3", []))
     errors.extend(f"gate 3: {e}" for e in gate3_err)
     for name in old_names:

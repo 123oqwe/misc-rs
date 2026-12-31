@@ -815,6 +815,48 @@ class ReviewP1Checks(unittest.TestCase):
             time.sleep(0.5)
             self.assertFalse((root / "late").exists())
 
+    def test_expected_failure_skip_and_setupclass_failure_not_pass(self):
+        cases = {
+            "expected": (
+                "import unittest\n"
+                "class T(unittest.TestCase):\n"
+                "    @unittest.expectedFailure\n"
+                "    def test_a(self):\n"
+                "        self.assertEqual(1, 2)\n"
+            ),
+            "skip": (
+                "import unittest\n"
+                "class T(unittest.TestCase):\n"
+                "    @unittest.skip('x')\n"
+                "    def test_a(self):\n"
+                "        self.assertEqual(1, 1)\n"
+            ),
+            "setupclass": (
+                "import unittest\n"
+                "class T(unittest.TestCase):\n"
+                "    @classmethod\n"
+                "    def setUpClass(cls):\n"
+                "        raise RuntimeError('boom')\n"
+                "    def test_a(self):\n"
+                "        self.assertEqual(1, 1)\n"
+            ),
+        }
+        for label, base in cases.items():
+            errs = ot.check_change(base, base + "\n# harmless\n",
+                                   path="tools/tests/test_x.py", timeout=20)
+            self.assertTrue(any("gate 1" in e for e in errs), (label, errs))
+
+    def test_runtime_discovery_handles_alias_assignment_base(self):
+        base = (
+            "import unittest\n"
+            "Base = unittest.TestCase\n"
+            "class T(Base):\n"
+            "    def test_a(self):\n"
+            "        self.assertEqual(1, 1)\n"
+        )
+        self.assertEqual(ot.check_change(base, base + "\n# harmless\n",
+                                         path="tools/tests/test_x.py", timeout=20), [])
+
     def test_changed_files_use_merge_base(self):
         import subprocess
         import tempfile
@@ -911,12 +953,24 @@ class RustTargetScopeChecks(unittest.TestCase):
             self.assertEqual(ort.rust_package_target(root, "tests/consumer/tests/consumer.rs"),
                              ("consumer-check", "consumer"))
 
-    def test_scope_ignores_sibling_module_tests(self):
+    def test_full_target_sources_reconcile_sibling_modules(self):
+        import tempfile
         import old_tests_rust as ort
-        listed = {"left::left_0", "right::right_0"}
-        scoped = ort._rust_scope_names(listed, "#[test]\nfn left_0() { assert!(true); }\n",
-                                       "crates/demo/tests/suite/left.rs")
-        self.assertEqual(scoped, {"left_0"})
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            suite = root / "crates/demo/tests/suite"
+            suite.mkdir(parents=True)
+            (suite / "main.rs").write_text("mod left;\nmod right;\n", encoding="utf-8")
+            left = "#[test]\nfn left_0() { assert!(true); }\n"
+            (suite / "left.rs").write_text(left, encoding="utf-8")
+            (suite / "right.rs").write_text(
+                "#[test]\nfn right_0() { assert!(true); }\n", encoding="utf-8")
+            path = "crates/demo/tests/suite/left.rs"
+            known = ort._rust_target_known(root, path, suite / "left.rs", left)
+            self.assertIn("left::left_0", known)
+            self.assertIn("right::right_0", known)
+            self.assertEqual(ort._rust_missing_names({"left::left_0", "right::right_0"},
+                                                     known), [])
 
 
 if __name__ == "__main__":
