@@ -29,7 +29,7 @@ jobs:
           orig=r._rust_run
           def run(*a,**k):
               z=orig(*a,**k)
-              print('DBG',a[2],a[3],'rc',z.get('rc'),'err',z.get('error'),'put',{kk:vv for kk,vv in z.get('cases',{}).items() if 'put_check_order' in kk},flush=True)
+              print('DBG',a[2],a[3],'rc',z.get('rc'),'err',z.get('error'),'cases',z.get('cases'),flush=True)
               return z
           r._rust_run=run
           print('RESULT',r.rust_check(b,h,p,[p],600,'.',head,()),flush=True)
