@@ -11,7 +11,7 @@
 ## 1 CI 的作业 {#ci}
 
 - 触发：`pull_request`（每个 PR 每次推送）和 `push` 到 `main` 或 `release/**`（每次合并之后/发版分支）。没有定时，不用 merge queue。跑道乐观合并（`docs/05-runbook.md` 第 5 节）：PR 的 CI 全绿就合，不在最新的 main 上再跑一遍；`push` 到 `main` 的那遍是兜底，红了跑道停下等它修好（第 1 步不开工，第 7、9 步等）。`push` 的那遍三个系统照样全跑（只指 `push` 到 `main`；PR 上默认只跑 Linux，见下表 `changes` 一行）；`concurrency` 让 main 上同一时刻最多一遍在跑、一遍在等，连着合几个只测最新的那个。
-- 必过检查：下表“什么时候跑”一栏写“每个 PR 都跑”的全部作业名，逐字抄进仓库设置（`docs/05-runbook.md` 1.1 第 4 项）。一共 13 个：`fmt`、`clippy`、`deny`、`rails`、`docs`、`plan`、`task-branch`、`model`、`offline`、`test ubuntu-24.04`、`test macos-15`、`test windows-2025`、`bot-review`。每晚和定时跑的（{#ci-nightly}）不算。`changes` 不是必过检查（下表的“什么时候跑”不写“每个 PR 都跑”），必过检查仍是 13 项。Cubic 自己的检查项 `cubic · AI code reviewer` 不设必过；必过的是 `bot-review`（作业键仍是 `cubic-review` 不改，避免分支保护、gate.py 和老测试按旧键认）。`bot-review` 的审查机器人放一张表，一家一行：显示名、登录名、应用名、怎么算审过这一版；CodeRabbit 判法：`commits/<head>/check-runs` 里 `app.slug == "coderabbitai"` 最大编号的 `completed`/`success`/`output.title == "Finished"`，且 `issues/<PR>/comments` 里 `coderabbitai[bot]` 总结的 `final_review_risk_coverage` 里 `coveredCommitId == head`、`kind == "reviewed"`，review 正文 `cr-comment:v1:<24 位>` 只要不在行内评论里就要有非机器人 PR 留言写着编号和结果。表里登记三家：CodeRabbit、Codex 都必须审过这一版，Cursor Bugbot 可有可无（应用 `cursor`、名字正好 `Cursor Bugbot` 的检查 `completed`、结论 `success` 或 `neutral`、标题正好 `Bugbot Review`；`Error` 或别的名字不算；审了不算数、没审不拦）。Cubic 已关掉，不再算审过；它以前提的行内意见仍按“所有机器人行内意见都要回”处理。Codex 判法：`issues/<PR>/comments` 里 `chatgpt-codex-connector[bot]` 且 `type == "Bot"` 留言里的 `codex-review-state:v1` 标记，`code_review.commit_sha == head` 且 `status == completed`；先看这一版状态，`completed` 就不管以前的额度留言；没审完这一版且 Codex 最新留言是额度用完才报“Codex 额度用完了，要 owner 定”；审的是旧版、在跑、没跑成都算没审。Codex 说 `has_any_findings=true` 或 Cursor Bugbot 检查结论 `neutral` 时，整个 PR 上至少要有它一条写在代码旁边的根评论，否则红（话里写“它说有意见，还没看到”；只看有没有，不数条数）。表外机器人不算审过；它写审查正文或 PR 留言时打印“某某还没登记，它写在总评里的意见要人看”，不拦。CodeRabbit 和 Codex 都审过这一版，且这个 PR 上所有机器人（`user.type == "Bot"`，不管在不在表里）写在代码旁边的根评论都要有非机器人线内回复，才过；失败话第一行按实际写 `CodeRabbit 审过；Codex 没请`（或 Codex 审过、在跑、没跑成、没审等），再写哪几条没处理；哪家说额度用完了单独写“某某额度用完了，要 owner 定”。CodeRabbit 自己的检查标题不是 Finished 时它那条路不算过，但同一版上已经提出、还没回复的意见仍算该版未处理意见。触发：Cubic 关掉；CodeRabbit 推上去自动审，Codex 等 12 项非 review checks 全绿、CodeRabbit 审完且意见处理完由 `oa.py ask` 叫（见 runbook 1.1.2），完成后只重跑本 job。分支保护不勾“合并前分支必须是最新的”，不开 merge queue（乐观合并，`docs/05-runbook.md` 1.1 第 5、7、9 项）。私有的 Free 套餐没有分支保护，必过检查拦不住合并，不支持。
+- 必过检查：下表“什么时候跑”一栏写“每个 PR 都跑”的全部作业名，逐字抄进仓库设置（`docs/05-runbook.md` 1.1 第 4 项）。一共 13 个：`fmt`、`clippy`、`deny`、`rails`、`docs`、`plan`、`task-branch`、`model`、`offline`、`test ubuntu-24.04`、`test macos-15`、`test windows-2025`、`bot-review`。每晚和定时跑的（{#ci-nightly}）不算。`changes` 不是必过检查（下表的“什么时候跑”不写“每个 PR 都跑”），必过检查仍是 13 项。Cubic 自己的检查项 `cubic · AI code reviewer` 不设必过；必过的是 `bot-review`（作业键仍是 `cubic-review` 不改，避免分支保护、gate.py 和老测试按旧键认）。`bot-review` 的审查机器人放一张表，一家一行：显示名、登录名、应用名、怎么算审过这一版；CodeRabbit 判法：`commits/<head>/check-runs` 里 `app.slug == "coderabbitai"` 最大编号的 `completed`/`success`/`output.title == "Finished"`，且 `issues/<PR>/comments` 里 `coderabbitai[bot]` 总结的 `final_review_risk_coverage` 里 `coveredCommitId == head`、`kind == "reviewed"`，review 正文 `cr-comment:v1:<24 位>` 只要不在行内评论里就要有非机器人 PR 留言写着编号和结果。表里登记四家：Cubic、Codex 都必须审过这一版，CodeRabbit、Cursor Bugbot 可有可无（应用 `cursor`、名字正好 `Cursor Bugbot` 的检查 `completed`、结论 `success` 或 `neutral`、标题正好 `Bugbot Review`；`Error` 或别的名字不算；审了不算数、没审不拦）。Cubic 判法：`pulls/<PR>/reviews` 里 `cubic-dev-ai[bot]` 的 `commit_id == head`，正文第一行（去掉 HTML 注释）是含 `issues found`、`issue remains` 或 `issues were addressed` 的粗体摘要（全量 `across N files` 与增量 `and verified against the latest diff` 都算），正文/检查不含量用完（`can't start this review`、`monthly review limit`）、没跑成或取消；审查说的 issue 数多于这一版 Cubic 行内根评论要红。额度用完、没跑成、取消、只审旧头分别说清，都不算审过。Codex 判法：`issues/<PR>/comments` 里 `chatgpt-codex-connector[bot]` 且 `type == "Bot"` 留言里的 `codex-review-state:v1` 标记，`code_review.commit_sha == head` 且 `status == completed`；先看这一版状态，`completed` 就不管以前的额度留言；没审完这一版且 Codex 最新留言是额度用完才报“Codex 额度用完了，要 owner 定”；审的是旧版、在跑、没跑成都算没审。Codex 说 `has_any_findings=true` 或 Cursor Bugbot 检查结论 `neutral` 时，整个 PR 上至少要有它一条写在代码旁边的根评论，否则红（话里写“它说有意见，还没看到”；只看有没有，不数条数）。表外机器人不算审过；它写审查正文或 PR 留言时打印“某某还没登记，它写在总评里的意见要人看”，不拦。Cubic 和 Codex 都审过这一版，且这个 PR 上所有机器人（`user.type == "Bot"`，不管在不在表里）写在代码旁边的根评论都要有非机器人线内回复，才过；失败话第一行按实际写 `Codex 审过；Cubic 没审`（或审过、在跑、没跑成、额度用完、只审了旧头、没请等），再写哪几条没处理；哪家说额度用完了单独写“某某额度用完了，要 owner 定”。CodeRabbit 自己的检查标题不是 Finished 时它那条路不算过，但同一版上已经提出、还没回复的意见仍算该版未处理意见；CodeRabbit 不审不再单独挡合并。触发：Cubic 按 runbook 1.1.2/第 4 节叫，Codex 等 12 项非 review checks 全绿、Cubic 审完且意见处理完由 `oa.py ask` 叫（见 runbook 1.1.2），完成后只重跑本 job；CodeRabbit 若开着自动审照旧。分支保护不勾“合并前分支必须是最新的”，不开 merge queue（乐观合并，`docs/05-runbook.md` 1.1 第 5、7、9 项）。私有的 Free 套餐没有分支保护，必过检查拦不住合并，不支持。
 - 跳过的作业、跳过的步骤，GitHub 都算通过：作业整个跳过时状态记成 Success，不挡合并（GitHub 文档 “Using conditions to control job execution”，2026-12-10 查的）。
 - 每个作业的步骤都用 bash（Windows 上是 Git Bash），部署冒烟里 Windows 专用的步骤用 `pwsh`。
 - 工具链：每个跑 cargo 的作业（fmt、clippy、deny、rails、offline 和三个系统的 test；docs、plan、task-branch、model 不用 Rust 工具链）先读 `rust-toolchain.toml` 的 `channel`，`rustup toolchain install "$channel" --profile minimal`（fmt 加 `--component rustfmt`，clippy 加 `--component clippy`）。只在这一个版本上编：根 `Cargo.toml` 的 `rust-version` 是 `1.100`，只承诺仓库钉的 1.100.1，CI 不另在更老的版本上编。理由：原来的 1.95 来由只是本机原来的 rustc 是 1.95，没有任何使用方要它；没人要的兼容承诺会一直卡住内核和运行时能用的写法，还多一个执行模型要过的作业。
@@ -33,7 +33,7 @@
 | `test ubuntu-24.04` | 每个 PR 都跑 | `ubuntu-24.04` | 见下面“`test` 作业的步骤” | 见下面 |
 | `test macos-15` | `push` 到 `main`/`release/**` 时跑；PR 上改到 `changes` 列出的路径、或者带 `os-matrix` 标签时跑，否则跳过（跳过算通过）。花费见 {#ci-cost} | `macos-15` | 见下面“`test` 作业的步骤” | 见下面 |
 | `test windows-2025` | `push` 到 `main`/`release/**` 时跑；PR 上改到 `changes` 列出的路径、或者带 `os-matrix` 标签时跑，否则跳过（跳过算通过） | `windows-2025` | 见下面“`test` 作业的步骤” | 见下面 |
-| `bot-review`（键 `cubic-review`） | 每个 PR 都跑（`push` 到 `main` 时整个作业跳过，算通过）；PR push 后短暂等待，CodeRabbit 自动审（runbook 1.1.2），完成后只重跑本作业 | `ubuntu-24.04` | 内联脚本：BOTS 表三行（CodeRabbit、Codex 必须、Cursor Bugbot 可有可无）：CodeRabbit 路找 `commits/<head>/check-runs` 里 `app.slug == "coderabbitai"` 最大编号的 `completed`/`success`/`output.title == "Finished"`，以及 `issues/<PR>/comments` 里 `coderabbitai[bot]` 总结的 `final_review_risk_coverage`（`coveredCommitId == head`、`kind == "reviewed"`），这个 PR 每条 CodeRabbit 行内根评论要有非机器人线内回复，review 正文 `cr-comment:v1:<24 位>` 中不在行内评论里的每条要有非机器人 PR 留言写着编号和结果；Codex 路查 `issues/<PR>/comments` 里 `chatgpt-codex-connector[bot]` 且 `type == "Bot"` 的 `codex-review-state:v1` 标记（`code_review.commit_sha == head` 且 `status == completed`；这一版 completed 就不管旧额度留言，没审完且最新留言是额度用完才报；旧版/在跑/没跑成算没审）；Cursor Bugbot 认应用 `cursor`、名字正好 `Cursor Bugbot` 的检查 `completed`、结论 `success`/`neutral`、标题正好 `Bugbot Review`；Codex 说 `has_any_findings=true` 或 Cursor Bugbot 结论 `neutral` 时整个 PR 上一条它的行内根评论都没有也要红（只看有没有，不数条数）；Cubic 已关掉、不算审过，它以前的根评论仍要非机器人回复；表外机器人不算审过，它写审查正文/PR 留言只打印“还没登记”不拦；CodeRabbit 和 Codex 都审过这一版，这个 PR 上所有机器人（`user.type == "Bot"`，不管在不在表里）的行内根评论都要有非机器人线内回复；无审查最多等 45 秒；失败时头一行写 `CodeRabbit 审过；Codex 没请`（或实际状态）再写没处理和原因，哪家额度用完写“某某额度用完了，要 owner 定” | CodeRabbit 或 Codex 没审这一版、或任一家还有未处理的行内/正文意见；CodeRabbit 没审、头不对、kind 不是 reviewed、检查标题不是 Finished、正文外意见没留言、表外机器人行内意见没人回也要红。合并被这一项拦住；12 项非 review checks 全绿、CodeRabbit 意见处理完后叫 Codex（`oa.py ask`），对最后 head 重跑本作业 |
+| `bot-review`（键 `cubic-review`） | 每个 PR 都跑（`push` 到 `main` 时整个作业跳过，算通过）；PR push 后按 runbook 1.1.2 叫 Cubic/Codex，完成后只重跑本作业 | `ubuntu-24.04` | 内联脚本：BOTS 表四行（Codex、Cubic 必须，CodeRabbit、Cursor Bugbot 可有可无）：CodeRabbit 路找 `commits/<head>/check-runs` 里 `app.slug == "coderabbitai"` 最大编号的 `completed`/`success`/`output.title == "Finished"`，以及 `issues/<PR>/comments` 里 `coderabbitai[bot]` 总结的 `final_review_risk_coverage`（`coveredCommitId == head`、`kind == "reviewed"`），这个 PR 每条 CodeRabbit 行内根评论要有非机器人线内回复，review 正文 `cr-comment:v1:<24 位>` 中不在行内评论里的每条要有非机器人 PR 留言写着编号和结果；Codex 路查 `issues/<PR>/comments` 里 `chatgpt-codex-connector[bot]` 且 `type == "Bot"` 的 `codex-review-state:v1` 标记（`code_review.commit_sha == head` 且 `status == completed`；这一版 completed 就不管旧额度留言，没审完且最新留言是额度用完才报；旧版/在跑/没跑成算没审）；Cursor Bugbot 认应用 `cursor`、名字正好 `Cursor Bugbot` 的检查 `completed`、结论 `success`/`neutral`、标题正好 `Bugbot Review`；Codex 说 `has_any_findings=true` 或 Cursor Bugbot 结论 `neutral` 时整个 PR 上一条它的行内根评论都没有也要红（只看有没有，不数条数）；Cubic 路找 `pulls/<PR>/reviews` 里 `cubic-dev-ai[bot]` 的 `commit_id == head`，正文第一行（去 HTML 注释）认全量/增量审查摘要，排除额度用完/没跑成/取消/只审旧头；审查说的 issue 数多于这一版 Cubic 行内根评论也要红；表外机器人不算审过，它写审查正文/PR 留言只打印“还没登记”不拦；Cubic 和 Codex 都审过这一版，这个 PR 上所有机器人（`user.type == "Bot"`，不管在不在表里）的行内根评论都要有非机器人线内回复；无审查最多等 45 秒；失败时头一行写 `CodeRabbit 审过；Codex 没请`（或实际状态）再写没处理和原因，哪家额度用完写“某某额度用完了，要 owner 定” | Cubic 或 Codex 没审这一版、或任一家还有未处理的行内/正文意见；Cubic 额度用完/没跑成/取消/只审旧头、CodeRabbit 有意见没留言、表外机器人行内意见没人回也要红。合并被这一项拦住；12 项非 review checks 全绿、Cubic 意见处理完后叫 Codex（`oa.py ask`），对最后 head 重跑本作业 |
 | `mutants` | 每个带卡的 PR 都跑（`push` 到 `main` 时跳过）；纯测试首轮跳过，纯补测卡照跑，换头重跑 | `mutants` 执行机，未设变量用 `ubuntu-24.04`；自建只接 `oa-linux-mutants` 的 big3、big4 | 跑 `python3 -I tools/break.py run`：从固定 `check/<卡号>` 读 `check.json`，核两处以上不同产品补丁、单独 reject、首绿保护用例、PR 挑战与关键卡全量差异变异，隔离回放并核原始断言与退出码；关键卡的 `unviable` 名单与编译错误原因、`zero_enumeration` 记录都按包分开写全 | 复核材料缺项、旧头、补丁打不上、点名断言没红、还原不绿、存活变异或管道掩盖退出码 |
 | `outer`（原 test 与每晚里的外环步骤，不是独立作业） | 三个系统 test 作业各有 `python3 -I tools/outer.py gate --on <linux/macos/windows>`；每晚多 `--on nightly`；`changes` 额外匹配 `crates/*/tests/*/os_*.rs`；`push` 也跑 `release/**` | 各系统自己的运行机 | 读 `docs/tasks/blocks.json` 的 706 条登记，按已合卡计算到期，比结果里的测试名、提交、树、跳过行；核 `OA_SEAM_LOG` 的跨块真调用（异步调用的调与被调两头都要有 `mark!` 记号才认）、`cut`、`stub` 与源码里的表写；`filter --on` 给未到期检查单独一遍，红了不挡 | 到期检查缺跑、跳过或失败；已绿回退；到期骨架还剩空函数；别家写了别人的表；跨块调用拿同包或假的充数 |
 
@@ -1249,12 +1249,13 @@ jobs:
   # 作业键保留 cubic-review 不改：分支保护、tools/gate.py 和老测试按这个键认；PR 上显示名是 bot-review。
   cubic-review:
     name: bot-review
-    # 除规划第 3 份（下面核它的 97 个路径）外，CodeRabbit 和 Codex 两家都必须审过这一版（Cursor Bugbot 可有可无；Cubic 已关掉，它以前提的行内意见仍要有人回）；
+    # 除规划第 3 份（下面核它的 97 个路径）外，Cubic 和 Codex 两家都必须审过这一版（Cursor Bugbot、CodeRabbit 可有可无；CodeRabbit 以前提的行内意见仍要有人回）；
+    # Cubic 认这个头上的真实审查：全量 review this PR 和增量 incremental review 都算，失败/取消/额度用完/只审旧头都不算；
     # 表里没有的机器人不算审过，它写审查正文/PR 留言只打印“还没登记”不拦；
     # 这个 PR 上所有机器人（user.type == Bot，不管在不在表里）的行内意见都要有非机器人回复，
     # CodeRabbit 只在正文的 cr-comment 也要有非机器人 PR 留言处理结果。加一家见 docs/05-runbook.md。
-    # 按需触发：CodeRabbit 推上去自动审；完成后只重跑本 job。
-    # CodeRabbit 没审这一版 / 有没处理的意见：都红，不许合并。
+    # 按需触发：Cubic 和 CodeRabbit 按各自方式叫；完成后只重跑本 job。
+    # Cubic 或 Codex 没审这一版 / 有没处理的意见：都红，不许合并。
     if: github.event_name == 'pull_request'
     runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 5
@@ -1352,11 +1353,12 @@ jobs:
 
           def not_bot(comment, rows):
               u = comment.get("user") or {}
-              return u.get("type") != "Bot" and u.get("login") not in ({r.get("login") for r in rows} | {"coderabbitai"})
+              return u.get("type") != "Bot" and u.get("login") not in ({r.get("login") for r in rows} | {"coderabbitai", "cubic-dev-ai"})
 
           BOTS = [
-              {"name": "CodeRabbit", "login": "coderabbitai[bot]", "app": "coderabbitai", "mode": "coderabbit", "required": True},
+              {"name": "CodeRabbit", "login": "coderabbitai[bot]", "app": "coderabbitai", "mode": "coderabbit", "required": False},
               {"name": "Codex", "login": "chatgpt-codex-connector[bot]", "app": "", "mode": "codex", "required": True},
+              {"name": "Cubic", "login": "cubic-dev-ai[bot]", "app": "cubic-dev-ai", "mode": "cubic", "required": True},
               {"name": "Cursor Bugbot", "login": "cursor[bot]", "app": "cursor", "mode": "cursor", "required": False},
           ]
 
@@ -1539,10 +1541,95 @@ jobs:
                   grouped.setdefault(label, []).append(loc)
               return grouped
 
+          CUBIC_QUOTA = ("can't start this review", "monthly review limit", "usage limit")
+          CUBIC_FAILED = ("couldn't run", "could not run", "failed to run", "unable to review")
+
+          def cubic_summary(review):
+              body = re.sub(r"<!--.*?-->", "", review.get("body") or "", flags=re.S).strip()
+              line = body.split("\n", 1)[0].strip().lower()
+              if re.match(r"^\*\*[^*]*\bissues? (found|remains?|were addressed)\*\*", line):
+                  return line
+              return ""
+
+          def cubic_found(review):
+              m = re.search(r"(\d+) (?:new )?issues? found", cubic_summary(review))
+              return int(m.group(1)) if m else 0
+
+          def cubic_quota_text(text):
+              low = (text or "").lower()
+              return any(w in low for w in CUBIC_QUOTA)
+
+          def cubic_failed_text(text):
+              low = (text or "").lower()
+              return any(w in low for w in CUBIC_FAILED)
+
+          def cubic_check_text(latest):
+              out = (latest or {}).get("output") or {}
+              return " ".join(str(out.get(k) or "") for k in ("title", "summary", "text")).strip()
+
+          def cubic_state(row, reviews, comments):
+              head_reviews = [r for r in reviews
+                              if is_bot(r.get("user"), row) and r.get("commit_id") == head]
+              valid, failed = [], []
+              cubic_comments = [c for c in comments if is_bot(c.get("user"), row)]
+              latest_comment = max(cubic_comments, key=lambda c: c.get("id", 0)) if cubic_comments else None
+              quota = bool(latest_comment and cubic_quota_text(latest_comment.get("body")))
+              if latest_comment and cubic_failed_text(latest_comment.get("body")):
+                  failed.append(latest_comment.get("body") or "")
+              for r in head_reviews:
+                  line = cubic_summary(r)
+                  body = r.get("body") or ""
+                  if line and cubic_failed_text(line):
+                      failed.append(body)
+                  elif line:
+                      valid.append(r)
+                  elif cubic_quota_text(body):
+                      quota = True
+                  elif cubic_failed_text(body):
+                      failed.append(body)
+              cancelled, in_progress = False, False
+              cbs = check_runs_for(row)
+              latest = max(cbs, key=lambda c: c.get("id", 0)) if cbs else None
+              if latest is not None:
+                  text = cubic_check_text(latest)
+                  low = text.lower()
+                  if cubic_quota_text(text):
+                      quota = True
+                  elif latest.get("conclusion") == "cancelled" or "cancelled" in low or "canceled" in low:
+                      cancelled = True
+                  elif latest.get("status") != "completed":
+                      in_progress = True
+                  elif (latest.get("conclusion") in ("failure", "timed_out")
+                        or cubic_failed_text(text)):
+                      failed.append(text or ("conclusion=" + str(latest.get("conclusion"))))
+              if valid:
+                  return True, "审过", max(valid, key=lambda r: r.get("id", 0)), [], []
+              if quota:
+                  detail = "Cubic 没审这一版：额度用完了（can't start this review / monthly review limit）"
+                  return False, "额度用完", None, [detail], ["Cubic 额度用完了，要 owner 定"]
+              if cancelled:
+                  return False, "取消了", None, ["Cubic 审查取消了，这一版没有审过"], []
+              if failed:
+                  detail = "Cubic 没跑成，这一版没有审过"
+                  if failed[-1]:
+                      detail += "：" + re.sub(r"\s+", " ", failed[-1])[:160]
+                  return False, "没跑成", None, [detail], []
+              if in_progress:
+                  return False, "在跑", None, ["Cubic 还在跑这一版"], []
+              old = [r for r in reviews if is_bot(r.get("user"), row)
+                     and r.get("commit_id") != head and cubic_summary(r)]
+              if old:
+                  old_sha = max(old, key=lambda r: r.get("id", 0)).get("commit_id")
+                  return False, "只审了旧头", None, [
+                      f"Cubic 只审了旧头（{str(old_sha)[:12]}），没审这一版（{head[:12]}）"], []
+              return False, "没请", None, ["Cubic 没请这一版（没有这一版的真实审查）"], []
+
+
           def evaluate():
               rows = [dict(r) for r in BOTS]
               inline = api(f"pulls/{pr}/comments?per_page=100")
               comments = api(f"issues/{pr}/comments?per_page=100")
+              reviews = api(f"pulls/{pr}/reviews?per_page=100")
               reviewed = {}
               labels = {}
               details = []
@@ -1586,6 +1673,20 @@ jobs:
                           else:
                               labels[row["name"]] = "没请"
                               details.append(f"{row.get('name')} 没请")
+                  elif mode == "cubic":
+                      c_ok, label, review, det, qt = cubic_state(row, reviews, comments)
+                      reviewed[row["name"]] = c_ok
+                      labels[row["name"]] = label
+                      details.extend(det)
+                      quota.extend(qt)
+                      if c_ok:
+                          expected = cubic_found(review)
+                          roots = [c for c in inline if is_bot(c.get("user"), row)
+                                   and c.get("in_reply_to_id") is None
+                                   and (c.get("original_commit_id") == head or c.get("commit_id") == head)]
+                          if expected > len(roots):
+                              errors.append("Cubic 审查说发现了问题，但这一版只看到 "
+                                            f"{len(roots)}/{expected} 条行内评论，继续等或重跑。")
                   elif mode == "cursor":
                       cur_ok, latest = cursor_review(row)
                       reviewed[row["name"]] = cur_ok

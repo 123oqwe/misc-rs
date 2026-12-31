@@ -958,12 +958,13 @@ jobs:
   # 作业键保留 cubic-review 不改：分支保护、tools/gate.py 和老测试按这个键认；PR 上显示名是 bot-review。
   cubic-review:
     name: bot-review
-    # 除规划第 3 份（下面核它的 97 个路径）外，CodeRabbit 和 Codex 两家都必须审过这一版（Cursor Bugbot 可有可无；Cubic 已关掉，它以前提的行内意见仍要有人回）；
+    # 除规划第 3 份（下面核它的 97 个路径）外，Cubic 和 Codex 两家都必须审过这一版（Cursor Bugbot、CodeRabbit 可有可无；CodeRabbit 以前提的行内意见仍要有人回）；
+    # Cubic 认这个头上的真实审查：全量 review this PR 和增量 incremental review 都算，失败/取消/额度用完/只审旧头都不算；
     # 表里没有的机器人不算审过，它写审查正文/PR 留言只打印“还没登记”不拦；
     # 这个 PR 上所有机器人（user.type == Bot，不管在不在表里）的行内意见都要有非机器人回复，
     # CodeRabbit 只在正文的 cr-comment 也要有非机器人 PR 留言处理结果。加一家见 docs/05-runbook.md。
-    # 按需触发：CodeRabbit 推上去自动审；完成后只重跑本 job。
-    # CodeRabbit 没审这一版 / 有没处理的意见：都红，不许合并。
+    # 按需触发：Cubic 和 CodeRabbit 按各自方式叫；完成后只重跑本 job。
+    # Cubic 或 Codex 没审这一版 / 有没处理的意见：都红，不许合并。
     if: github.event_name == 'pull_request'
     runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 5
@@ -1061,11 +1062,12 @@ jobs:
 
           def not_bot(comment, rows):
               u = comment.get("user") or {}
-              return u.get("type") != "Bot" and u.get("login") not in ({r.get("login") for r in rows} | {"coderabbitai"})
+              return u.get("type") != "Bot" and u.get("login") not in ({r.get("login") for r in rows} | {"coderabbitai", "cubic-dev-ai"})
 
           BOTS = [
-              {"name": "CodeRabbit", "login": "coderabbitai[bot]", "app": "coderabbitai", "mode": "coderabbit", "required": True},
+              {"name": "CodeRabbit", "login": "coderabbitai[bot]", "app": "coderabbitai", "mode": "coderabbit", "required": False},
               {"name": "Codex", "login": "chatgpt-codex-connector[bot]", "app": "", "mode": "codex", "required": True},
+              {"name": "Cubic", "login": "cubic-dev-ai[bot]", "app": "cubic-dev-ai", "mode": "cubic", "required": True},
               {"name": "Cursor Bugbot", "login": "cursor[bot]", "app": "cursor", "mode": "cursor", "required": False},
           ]
 
@@ -1248,10 +1250,95 @@ jobs:
                   grouped.setdefault(label, []).append(loc)
               return grouped
 
+          CUBIC_QUOTA = ("can't start this review", "monthly review limit", "usage limit")
+          CUBIC_FAILED = ("couldn't run", "could not run", "failed to run", "unable to review")
+
+          def cubic_summary(review):
+              body = re.sub(r"<!--.*?-->", "", review.get("body") or "", flags=re.S).strip()
+              line = body.split("\n", 1)[0].strip().lower()
+              if re.match(r"^\*\*[^*]*\bissues? (found|remains?|were addressed)\*\*", line):
+                  return line
+              return ""
+
+          def cubic_found(review):
+              m = re.search(r"(\d+) (?:new )?issues? found", cubic_summary(review))
+              return int(m.group(1)) if m else 0
+
+          def cubic_quota_text(text):
+              low = (text or "").lower()
+              return any(w in low for w in CUBIC_QUOTA)
+
+          def cubic_failed_text(text):
+              low = (text or "").lower()
+              return any(w in low for w in CUBIC_FAILED)
+
+          def cubic_check_text(latest):
+              out = (latest or {}).get("output") or {}
+              return " ".join(str(out.get(k) or "") for k in ("title", "summary", "text")).strip()
+
+          def cubic_state(row, reviews, comments):
+              head_reviews = [r for r in reviews
+                              if is_bot(r.get("user"), row) and r.get("commit_id") == head]
+              valid, failed = [], []
+              cubic_comments = [c for c in comments if is_bot(c.get("user"), row)]
+              latest_comment = max(cubic_comments, key=lambda c: c.get("id", 0)) if cubic_comments else None
+              quota = bool(latest_comment and cubic_quota_text(latest_comment.get("body")))
+              if latest_comment and cubic_failed_text(latest_comment.get("body")):
+                  failed.append(latest_comment.get("body") or "")
+              for r in head_reviews:
+                  line = cubic_summary(r)
+                  body = r.get("body") or ""
+                  if line and cubic_failed_text(line):
+                      failed.append(body)
+                  elif line:
+                      valid.append(r)
+                  elif cubic_quota_text(body):
+                      quota = True
+                  elif cubic_failed_text(body):
+                      failed.append(body)
+              cancelled, in_progress = False, False
+              cbs = check_runs_for(row)
+              latest = max(cbs, key=lambda c: c.get("id", 0)) if cbs else None
+              if latest is not None:
+                  text = cubic_check_text(latest)
+                  low = text.lower()
+                  if cubic_quota_text(text):
+                      quota = True
+                  elif latest.get("conclusion") == "cancelled" or "cancelled" in low or "canceled" in low:
+                      cancelled = True
+                  elif latest.get("status") != "completed":
+                      in_progress = True
+                  elif (latest.get("conclusion") in ("failure", "timed_out")
+                        or cubic_failed_text(text)):
+                      failed.append(text or ("conclusion=" + str(latest.get("conclusion"))))
+              if valid:
+                  return True, "审过", max(valid, key=lambda r: r.get("id", 0)), [], []
+              if quota:
+                  detail = "Cubic 没审这一版：额度用完了（can't start this review / monthly review limit）"
+                  return False, "额度用完", None, [detail], ["Cubic 额度用完了，要 owner 定"]
+              if cancelled:
+                  return False, "取消了", None, ["Cubic 审查取消了，这一版没有审过"], []
+              if failed:
+                  detail = "Cubic 没跑成，这一版没有审过"
+                  if failed[-1]:
+                      detail += "：" + re.sub(r"\s+", " ", failed[-1])[:160]
+                  return False, "没跑成", None, [detail], []
+              if in_progress:
+                  return False, "在跑", None, ["Cubic 还在跑这一版"], []
+              old = [r for r in reviews if is_bot(r.get("user"), row)
+                     and r.get("commit_id") != head and cubic_summary(r)]
+              if old:
+                  old_sha = max(old, key=lambda r: r.get("id", 0)).get("commit_id")
+                  return False, "只审了旧头", None, [
+                      f"Cubic 只审了旧头（{str(old_sha)[:12]}），没审这一版（{head[:12]}）"], []
+              return False, "没请", None, ["Cubic 没请这一版（没有这一版的真实审查）"], []
+
+
           def evaluate():
               rows = [dict(r) for r in BOTS]
               inline = api(f"pulls/{pr}/comments?per_page=100")
               comments = api(f"issues/{pr}/comments?per_page=100")
+              reviews = api(f"pulls/{pr}/reviews?per_page=100")
               reviewed = {}
               labels = {}
               details = []
@@ -1295,6 +1382,20 @@ jobs:
                           else:
                               labels[row["name"]] = "没请"
                               details.append(f"{row.get('name')} 没请")
+                  elif mode == "cubic":
+                      c_ok, label, review, det, qt = cubic_state(row, reviews, comments)
+                      reviewed[row["name"]] = c_ok
+                      labels[row["name"]] = label
+                      details.extend(det)
+                      quota.extend(qt)
+                      if c_ok:
+                          expected = cubic_found(review)
+                          roots = [c for c in inline if is_bot(c.get("user"), row)
+                                   and c.get("in_reply_to_id") is None
+                                   and (c.get("original_commit_id") == head or c.get("commit_id") == head)]
+                          if expected > len(roots):
+                              errors.append("Cubic 审查说发现了问题，但这一版只看到 "
+                                            f"{len(roots)}/{expected} 条行内评论，继续等或重跑。")
                   elif mode == "cursor":
                       cur_ok, latest = cursor_review(row)
                       reviewed[row["name"]] = cur_ok
