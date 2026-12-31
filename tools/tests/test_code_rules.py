@@ -586,6 +586,23 @@ class Issue513Checks(unittest.TestCase):
         self.assertEqual(cc["_rust_outer"]("impl Trait for &_a Foo"), "Foo")
         self.assertEqual(cc["_rust_outer"]("impl Trait for &_a mut Foo"), "Foo")
         self.assertEqual(cc["_rust_outer"]("impl<_a> T for &_a crate::Foo<T>"), "crate::Foo")
+        self.assertEqual(cc["_rust_outer"]("impl &_Foo"), "_Foo")
+        self.assertEqual(cc["_rust_outer"]("impl &_Bar"), "_Bar")
+        self.assertEqual(cc["_rust_outer"]("impl &mut _Foo"), "_Foo")
+
+    def test_rust_outer_keeps_underscore_referenced_types_distinct(self):
+        def block(name, n):
+            return (f"impl &_{name} {{\n    fn run()\n    {{\n"
+                    + "        let x = 1;\n" * n + "    }\n}\n")
+        base = "struct _Foo;\nstruct _Bar;\n" + block("Foo", 120) + block("Bar", 90)
+        head = "struct _Foo;\nstruct _Bar;\n" + block("Foo", 120) + block("Bar", 110)
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": {}},
+                      base_files={"crates/a/src/a.rs": base})
+            commit(tmp, "crates/a/src/a.rs", head)
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("function too long", r.stdout)
 
 
 if __name__ == "__main__":

@@ -520,7 +520,7 @@ def _rust_type_name(rest):
                 return ""
             rest = rest[end + 1:].lstrip()
     rest = rest.split(" where ")[0].strip()
-    rest = re.sub(r"^(?:&\s*(?:(?:'|_)[A-Za-z_]\w*\s*)?(?:mut\s+)?)+", "", rest).strip()
+    rest = re.sub(r"^(?:&\s*(?:(?:'|_)[A-Za-z_]\w*\s+)?(?:mut\s+)?)+", "", rest).strip()
     out, depth = [], 0
     for idx, ch in enumerate(rest):
         if ch == "<":
