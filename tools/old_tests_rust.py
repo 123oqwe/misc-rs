@@ -153,55 +153,55 @@ def _line_bounds(text, pos):
 
 
 def _rust_zero_depth_lines(text, fn):
-    pairs = {")": "(", "]": "[", "}": "{"}
-    stack = []
+    paren = bracket = 0
+    braces = []
     zero = set()
     line = text.count("\n", 0, fn["brace"] + 1) + 1
-    i = fn["brace"] + 1
-    end = fn["end"]
+    i, end = fn["brace"] + 1, fn["end"]
+    block_kw = re.compile(r"\b(?:fn|if|else|for|while|loop|match|unsafe|async|try|impl|mod)\b")
     while i < end:
         c = text[i]
         if c == "/" and i + 1 < end and text[i + 1] == "/":
-            j = text.find("\n", i + 2, end)
-            i = end if j == -1 else j
-            continue
+            j = text.find("\n", i + 2, end); i = end if j == -1 else j; continue
         if c == "/" and i + 1 < end and text[i + 1] == "*":
-            j = i + 2
-            depth = 1
-            while j < end and depth:
-                if text.startswith("/*", j): depth += 1; j += 2
-                elif text.startswith("*/", j): depth -= 1; j += 2
+            j, d = i + 2, 1
+            while j < end and d:
+                if text.startswith("/*", j): d += 1; j += 2
+                elif text.startswith("*/", j): d -= 1; j += 2
                 else: j += 1
-            i = j
-            continue
+            i = j; continue
         if c == '"':
             j = i + 1
             while j < end:
                 if text[j] == "\\": j += 2
                 elif text[j] == '"': j += 1; break
                 else: j += 1
-            i = j
-            continue
+            i = j; continue
         if c == "'" and i + 1 < end:
             j = text.find("'", i + 1, min(end, i + 8))
-            if j != -1:
-                i = j + 1
-                continue
+            if j != -1: i = j + 1; continue
         if c == "\n":
             line += 1
-            if not stack:
+            if paren == 0 and bracket == 0 and (not braces or braces[-1]):
                 zero.add(line)
-            i += 1
-            continue
-        if c in "([{":
-            stack.append(c)
-        elif c in ")]}":
-            if stack and stack[-1] == pairs[c]:
-                stack.pop()
+            i += 1; continue
+        if c == "(": paren += 1
+        elif c == ")": paren = max(0, paren - 1)
+        elif c == "[": bracket += 1
+        elif c == "]": bracket = max(0, bracket - 1)
+        elif c == "{":
+            ls = text.rfind("\n", 0, i) + 1
+            prefix = text[ls:i]
+            is_block = bool(block_kw.search(prefix)) or prefix.rstrip().endswith(("=>", ")", "|"))
+            if "macro_rules!" in prefix or prefix.rstrip().endswith("!"):
+                is_block = False
+            if re.search(r"[A-Za-z0-9_>]\s*$", prefix) and not block_kw.search(prefix):
+                is_block = False
+            braces.append(is_block)
+        elif c == "}":
+            if braces: braces.pop()
         i += 1
     return zero
-
-
 def _rust_assertion_lines(text, fn):
     body = text[fn["brace"] + 1:fn["end"]]
     base_line = text.count("\n", 0, fn["brace"] + 1) + 1
@@ -365,7 +365,8 @@ def _rust_edits(head_text, base_text, base_names, pick):
             if len(pairs) != len(old_asserts):
                 continue
             line_no = (pairs[0] if pick == "first" else pairs[-1])[0]
-            if line_no == hfn["line"]:
+            safe = _rust_zero_depth_lines(head_text, hfn)
+            if line_no == hfn["line"] or line_no not in safe:
                 edits.append(("inline", hfn))
             else:
                 edits.append(("insert", line_no))
