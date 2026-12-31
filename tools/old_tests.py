@@ -337,26 +337,50 @@ def _assert_nodes(node):
 
 def _py_test_map(text):
     tree = ast.parse(text)
-    classes, errors = {}, []
+    raw, errors = {}, []
     for node in tree.body:
         if not isinstance(node, ast.ClassDef):
             continue
-        if node.name in classes:
+        if node.name in raw:
             errors.append(f"duplicate class {node.name}")
-        methods = {}
+        methods, blocked, bases = {}, set(), []
+        for base in node.bases:
+            if isinstance(base, ast.Name):
+                bases.append(base.id)
+            elif isinstance(base, ast.Attribute):
+                bases.append(base.attr)
         for item in node.body:
             if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test"):
                 if item.name in methods:
                     errors.append(f"duplicate test {node.name}.{item.name}")
                 methods[item.name] = item
-        classes[node.name] = methods
+            elif isinstance(item, ast.Assign):
+                for target in item.targets:
+                    if isinstance(target, ast.Name) and target.id.startswith("test"):
+                        blocked.add(target.id)
+            elif isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name) and item.target.id.startswith("test"):
+                blocked.add(item.target.id)
+        for name in blocked:
+            methods.pop(name, None)
+        raw[node.name] = (bases, methods, blocked)
+
+    def resolve(cname, seen):
+        if cname not in raw or cname in seen:
+            return {}
+        bases, methods, blocked = raw[cname]
+        out = {}
+        for base in bases:
+            out.update(resolve(base, seen | {cname}))
+        for name in blocked:
+            out.pop(name, None)
+        out.update(methods)
+        return out
+
     tests = {}
-    for cname, methods in classes.items():
-        for mname, node in methods.items():
+    for cname in raw:
+        for mname, node in resolve(cname, set()).items():
             tests[f"{cname}.{mname}"] = node
     return tests, errors
-
-
 def _script_assertions(text):
     tree = ast.parse(text)
     return _assert_nodes(tree)

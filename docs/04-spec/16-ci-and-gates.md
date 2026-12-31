@@ -1890,14 +1890,14 @@ jobs:
           path: ${{ runner.temp }}/plan-selftest
       - name: old tests still bite
         if: runner.os == 'Linux'
-        timeout-minutes: 25
+        timeout-minutes: 30
         env:
           BASE_REF: ${{ github.base_ref }}
           OA_REPO: ${{ github.repository }}
           OA_TIMELINE_JSON: ${{ runner.temp }}/pr-timeline.json
           OA_COMMENTS_JSON: ${{ runner.temp }}/pr-comments.json
         run: |
-          python3 -I tools/old_tests.py --root . --base "origin/$BASE_REF" --head HEAD --timeout 600 --plan-log "$RUNNER_TEMP/plan-selftest/plan-selftest.log" --card "${{ steps.card.outputs.id }}"
+          python3 -I tools/old_tests.py --root . --base "origin/$BASE_REF" --head HEAD --timeout 900 --plan-log "$RUNNER_TEMP/plan-selftest/plan-selftest.log" --card "${{ steps.card.outputs.id }}"
       - name: break.py
         env:
           TASK: ${{ steps.card.outputs.id }}

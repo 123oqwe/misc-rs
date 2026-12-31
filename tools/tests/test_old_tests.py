@@ -408,5 +408,21 @@ class RustExamples(OldTestsBase):
         self.rcheck(b, h, True)
 
 
+class InheritedDiscoveryChecks(OldTestsBase):
+    def test_inherited_same_file_tests_are_allowed(self):
+        b = ("import unittest\nclass Base(unittest.TestCase):\n"
+             "    def test_a(self):\n        self.assertEqual(1, 1)\n")
+        h = b + "class Child(Base):\n    pass\n"
+        self.check(b, h, False)
+
+    def test_subclass_shadow_test_none_is_blocked(self):
+        b = ("import unittest\nclass Base(unittest.TestCase):\n"
+             "    def test_a(self):\n        self.assertEqual(1, 1)\n"
+             "class Child(Base):\n    pass\n")
+        h = b.replace("class Child(Base):\n    pass\n",
+                      "class Child(Base):\n    test_a = None\n")
+        self.check(b, h, True)
+
+
 if __name__ == "__main__":
     unittest.main()
