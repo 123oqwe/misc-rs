@@ -45,8 +45,79 @@ def rust_package_target(root, path):
     if ti + 1 >= len(rparts):
         raise ValueError(f"bad Rust test path: {path}")
     first = rparts[ti + 1]
+    if first.endswith(".rs") and len(rparts) == ti + 2:
+        return pkg, first[:-3]
+    if not first.endswith(".rs") and (manifest_dir / "tests" / first / "main.rs").is_file():
+        return pkg, first
+    found = _target_containing(manifest_dir, rel, data)
+    if found:
+        return pkg, found
     target = first[:-3] if first.endswith(".rs") else first
     return pkg, target
+
+
+_MOD_RE = re.compile(
+    r'(?:#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]\s*)?'
+    r'(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;')
+
+
+def _mod_matches(text):
+    masked = _mask_rust(text)
+    no_comments = _mask_rust(text, keep_strings=True)
+    for match in _MOD_RE.finditer(no_comments):
+        pos = no_comments.find("mod", match.start(), match.end())
+        if pos < 0 or masked[pos:pos + 3] != "mod":
+            continue
+        yield match, masked, no_comments
+
+
+def _target_containing(manifest_dir, rel, data):
+    roots = {}
+    tests_dir = manifest_dir / "tests"
+    if tests_dir.is_dir():
+        for child in sorted(tests_dir.iterdir()):
+            if child.is_file() and child.suffix == ".rs":
+                roots[child.stem] = child
+            elif child.is_dir() and (child / "main.rs").is_file():
+                roots[child.name] = child / "main.rs"
+    entries = data.get("test") if isinstance(data, dict) else None
+    if isinstance(entries, list):
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            name, path = entry.get("name"), entry.get("path")
+            if isinstance(name, str) and isinstance(path, str):
+                candidate = manifest_dir / path
+                if candidate.is_file():
+                    roots[name] = candidate
+    changed = (manifest_dir / rel).resolve()
+    def visit(src, seen):
+        src = src.resolve()
+        if src == changed:
+            return True
+        if src in seen or not src.is_file():
+            return False
+        seen.add(src)
+        try:
+            text = src.read_text(encoding="utf-8")
+        except OSError:
+            return False
+        for match, masked, no_comments in _mod_matches(text):
+            pathtext, name = match.group(1), match.group(2)
+            if pathtext:
+                cand = src.parent / pathtext
+                if visit(cand, seen):
+                    return True
+                continue
+            sub = src.parent if src.name in ("main.rs", "lib.rs", "mod.rs") else src.parent / src.stem
+            for cand in (sub / f"{name}.rs", sub / name / "mod.rs"):
+                if visit(cand, seen):
+                    return True
+        return False
+    for name, root_file in sorted(roots.items()):
+        if visit(root_file, set()):
+            return name
+    return None
 
 
 def _rust_test_attrs(line):
@@ -116,6 +187,50 @@ def _test_attr(stripped):
     return ""
 
 
+def _should_panic_sig(attr_text):
+    match = re.match(r"\s*#\[\s*(.+?)\s*\]\s*$", attr_text, re.S)
+    if not match:
+        return ""
+    inner = re.sub(r"\br#should_panic\b", "should_panic", match.group(1).strip())
+    return re.sub(r'\s+(?=(?:[^"]*"[^"]*")*[^"]*$)', "", inner)
+
+
+def _macro_generated_functions(text, masked, result):
+    defs = []
+    for m in re.finditer(r"\bmacro_rules!\s+([A-Za-z_]\w*)\s*\{", masked):
+        open_i = masked.find("{", m.end() - 1)
+        end = _match_brace(text, open_i) if open_i >= 0 else -1
+        if end < 0:
+            continue
+        defs.append((m.group(1), m.start(), open_i, end))
+    spans = [(a, e) for _n, a, _o, e in defs]
+    pat = (r"#\[\s*(?:tokio::)?test(?:\s*\([^]]*\))?\s*\]\s*"
+           r"(?:#\[[^\]]*\]\s*)*"
+           r"(?:pub\s+)?(?:async\s+)?fn\s+\$([A-Za-z_]\w*)\s*\(")
+    for name, _start, open_i, end in defs:
+        block = masked[open_i + 1:end]
+        off = open_i + 1
+        for tm in re.finditer(pat, block):
+            brace_rel = block.find("{", tm.end())
+            if brace_rel < 0:
+                continue
+            brace = off + brace_rel
+            fn_end = _match_brace(text, brace)
+            if fn_end < 0:
+                continue
+            inv = re.compile(r"\b" + re.escape(name) +
+                             r"\s*!\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)")
+            for im in inv.finditer(masked):
+                if any(a <= im.start() <= e for a, e in spans):
+                    continue
+                tname = im.group(1)
+                if tname not in result:
+                    result[tname] = {
+                        "start": brace, "brace": brace, "end": fn_end,
+                        "line": text.count("\n", 0, brace) + 1,
+                        "should_panic": False, "should_panic_sig": "", "ignore": False}
+
+
 def rust_functions(text):
     lines = text.splitlines(True)
     offsets = []
@@ -139,21 +254,22 @@ def rust_functions(text):
             k += 1
         if depth:
             break
-        attrs.append((j, k, masked[j:k]))
+        attrs.append((j, k, masked[j:k], text[j:k]))
         i = k
     code = list(masked)
     attrs_by_line = {}
-    for start, end, attr in attrs:
+    for start, end, attr_masked, attr_raw in attrs:
         for p in range(start, end):
             if code[p] != "\n":
                 code[p] = " "
         end_line = text.count("\n", 0, max(0, end - 1))
-        attrs_by_line.setdefault(end_line, []).append(attr)
+        attrs_by_line.setdefault(end_line, []).append((attr_masked, attr_raw))
     code_lines = "".join(code).splitlines(True)
     result = {}
     pending_test = False
     pending_should = False
     pending_ignore = False
+    pending_sig = ""
     mods = []
     for idx, line in enumerate(lines):
         code_line = code_lines[idx] if idx < len(code_lines) else ""
@@ -164,11 +280,12 @@ def rust_functions(text):
         mmod = re.match(r"(?:pub\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{", stripped)
         if mmod and stripped.count("{") > stripped.count("}"):
             mods.append((indent, mmod.group(1)))
-        for attr in attrs_by_line.get(idx, []):
-            kind = _test_attr(attr.strip())
+        for attr_masked, attr_raw in attrs_by_line.get(idx, []):
+            kind = _test_attr(attr_masked.strip())
             if kind == "should_panic":
                 pending_should = True
                 pending_test = True
+                pending_sig = _should_panic_sig(attr_raw.strip())
             elif kind == "ignore":
                 pending_ignore = True
             elif kind == "test":
@@ -179,21 +296,25 @@ def rust_functions(text):
         if m and pending_test:
             fname = "::".join([x[1] for x in mods] + [m.group(1)])
             start = offsets[idx] + m.start()
-            brace = text.find("{", start)
+            brace = masked.find("{", start)
             if brace == -1:
                 pending_test = False
                 pending_should = False
                 pending_ignore = False
+                pending_sig = ""
                 continue
             end = _match_brace(text, brace)
             if end == -1:
                 end = len(text) - 1
             result[fname] = {"start": offsets[idx], "brace": brace, "end": end,
                              "line": idx + 1, "should_panic": pending_should,
+                             "should_panic_sig": pending_sig,
                              "ignore": pending_ignore}
             pending_test = False
             pending_should = False
             pending_ignore = False
+            pending_sig = ""
+    _macro_generated_functions(text, masked, result)
     return result
 
 @functools.lru_cache(maxsize=16)
@@ -579,9 +700,6 @@ def _rust_target_known(run_root, path, changed_file, changed_text):
     known = set()
     visited = set()
     changed = pathlib.Path(changed_file).resolve()
-    mod_re = re.compile(
-        r'(?:#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]\s*)?'
-        r'(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;')
 
     def read_text(src):
         if src.resolve() == changed:
@@ -601,7 +719,7 @@ def _rust_target_known(run_root, path, changed_file, changed_text):
             return
         for key in rust_functions(text):
             known.add("::".join(x for x in (prefix, key) if x))
-        for match in mod_re.finditer(text):
+        for match, _masked, _nc in _mod_matches(text):
             pathtext, name = match.group(1), match.group(2)
             child = "::".join(x for x in (prefix, name) if x)
             if pathtext:
@@ -718,6 +836,10 @@ def _rust_edits(head_text, base_text, base_names, pick):
             errors.append(f"gate 2: old test {name} missing from PR version")
             continue
         if bfn["should_panic"]:
+            if (not hfn.get("should_panic")
+                    or hfn.get("should_panic_sig") != bfn.get("should_panic_sig")):
+                errors.append(f"gate 2: old should_panic attribute changed in {name}")
+                continue
             edits.append(("body", hfn))
             continue
         old_asserts = _rust_assertion_lines(base_text, bfn)
@@ -810,10 +932,27 @@ def _rust_sandbox(root, checkout_ref, files, path, tmp):
                        capture_output=True, text=True, timeout=60)
 
 
+def _rust_code_lines(text):
+    lines = _mask_rust(text, keep_strings=True).splitlines()
+    return [line.strip() for line in lines if line.strip()]
+
+
+def _rust_old_lines_present(old_lines, new_lines):
+    idx = 0
+    for line in new_lines:
+        if idx < len(old_lines) and line == old_lines[idx]:
+            idx += 1
+    return idx == len(old_lines)
+
+
 def rust_check(base_text, head_text, path, files, timeout, root,
                checkout_ref=None, allowed_tests=()):
     base_names = _rust_old_names(base_text, allowed_tests)
     if not base_names:
+        old_lines = _rust_code_lines(base_text)
+        if old_lines and not _rust_old_lines_present(
+                old_lines, _rust_code_lines(head_text)):
+            return [f"gate 1: no old tests discovered in {path}, old code changed or reordered"]
         return []
     errors = []
     try:

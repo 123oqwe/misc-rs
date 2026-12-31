@@ -970,5 +970,31 @@ class CodexP1Round2Checks(unittest.TestCase):
                                          path="tools/tests/test_x.py", timeout=20), [])
 
 
+class RustAttackChecks(unittest.TestCase):
+    def test_no_test_rust_file_old_lines_in_order(self):
+        b = 'pub fn want() -> i32 {\n    1\n}\n'
+        p = 'crates/demo/tests/common/mod.rs'
+        cases = [
+            (b, [], 'same'), (b + '// x\n', [], 'comment'),
+            (b + '\npub fn more() -> i32 {\n    2\n}\n', [], 'helper'),
+            ('use std::fmt;\n' + b, [], 'use'),
+            (b.replace('1\n', '2\n'), True, 'value'),
+            (b.replace('    1\n', '    let _x = 3;\n    1\n'), [], 'insert'),
+        ]
+        for head, want, name in cases:
+            errs = ot.check_change(b, head, path=p, timeout=20)
+            self.assertEqual(bool(errs), bool(want), f"{name}: {errs}")
+
+    def test_rust_comments_should_panic_sig_and_macro_test(self):
+        import old_tests_rust as ort
+        comment = '/*\n#[test]\nfn t() {\n    assert_eq!(9, 9);\n}\n*/\n'
+        self.assertEqual(ort.rust_functions(comment), {})
+        parsed = ort.rust_functions('#[test]\n#[should_panic(expected = "boom")]\nfn t() {}\n')
+        self.assertEqual(parsed["t"]["should_panic_sig"], 'should_panic(expected="boom")')
+        macro = ('macro_rules! g { ($n:ident) => { #[test] fn $n() { '
+                 'assert!(true); } }; }\ng!(t);\n')
+        self.assertIn("t", ort.rust_functions(macro))
+
+
 if __name__ == "__main__":
     unittest.main()
