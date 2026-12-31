@@ -17,6 +17,8 @@ import shlex
 import subprocess
 import sys
 DEFAULT_ROOT = pathlib.Path(__file__).resolve().parent.parent
+_CFG_PATH = pathlib.Path(__file__).with_name("check_test_cfg.py")
+_TEST_CFG = runpy.run_path(str(_CFG_PATH)) if _CFG_PATH.is_file() else {}
 ID_PAT = r"(?:P[0-3]-[KRSCXG][0-9]{2}[a-z]?|P15-[ABCDEFGKLMNPRSTVWX][0-9]{2}[a-z]?)"
 BRANCH_RE = re.compile(r"task/(" + ID_PAT + r")")
 OLD_ID_RE = re.compile(r"^P[0-3]-")
@@ -95,7 +97,6 @@ def _is_struct_brace(words, k):
             return False
         j -= 1
     return True
-
 
 def _words(lines):
     """函数体拆成一个个词，注释、换行、行尾逗号、`expect` 的说明不算。每个词带着它在哪几个“能整个新加”的东西里。
@@ -483,7 +484,6 @@ def _switched_off_base(path, text):  # 一上来就把测试关掉的写法，�
                 off.add(n.lineno - 1)
     return off
 
-
 def _switched_off(path, text):
     return _switched_off_base(path, text) | _switched_off_more(path, text)
 
@@ -491,7 +491,6 @@ def _switched_off_more(path, text):
     if path.endswith(".sh"):
         return _switched_off_shell(text)
     return _switched_off_python(path, text)
-
 
 def _shell_split_cmds(t):
     out, buf, quote, op, i = [], [], None, ";", 0
@@ -539,14 +538,12 @@ def _shell_split_cmds(t):
     flush(";")
     return out
 
-
 def _shell_first_real(t):
     parts = [(op, cmd) for op, cmd in _shell_split_cmds(t)
              if cmd and not re.match(r"^set\s+[-+]", cmd)]
     while len(parts) > 1 and parts[0][1] in ("false", "! true") and parts[1][0] == "||":
         parts = parts[1:]
     return parts[0][1] if parts else ""
-
 
 def _shell_exit_stmt(cmd):
     try:
@@ -1117,18 +1114,23 @@ def _assert_generic_end(lines, start):
     m = re.search(r"\b(?:\w+_)?assert(?:_\w+)?\s*::?\s*<", clean)
     if not m:
         return None
-    depth = 0
+    depth, braces = 0, 0
     for j in range(start, len(lines)):
         c = _clean(lines[j])
         seg = c[m.end() - 1:] if j == start else c
         for k, ch in enumerate(seg):
-            if ch == "<":
+            if braces:
+                braces += (ch == "{") - (ch == "}")
+            elif ch == "{":
+                braces = 1
+            elif ch == "<":
                 depth += 1
             elif ch == ">" and not (k > 0 and seg[k - 1] == "-"):
                 depth -= 1
                 if depth == 0:
                     return None if j == start else j
     return None
+
 def _assert_stmts(lines):
     out, i = [], 0
     while i < len(lines):
@@ -1151,7 +1153,7 @@ def _assert_stmts(lines):
             if not head_ok and i + 1 < len(lines):
                 i += 1
                 buf.append(lines[i].strip())
-            c = _clean(" ".join(buf))
+            c = " ".join(_clean(x) for x in buf)
             bal = sum(c.count(x) for x in "({[") - sum(c.count(x) for x in ")}]")
             while bal > 0 and i + 1 < len(lines):
                 i += 1
@@ -1181,6 +1183,7 @@ def _assert_stmts(lines):
             out.append((start, re.sub(r"\s+", " ", " ".join(buf))))
         i += 1
     return out
+
 def pure_addition(before, after):
     return _subseq(before.splitlines(), after.splitlines()) is None
 def _subseq(old, new):
@@ -1593,8 +1596,7 @@ def _sh_top_level_missing(bl, al):
             return i
         pos += 1
     return None
-
-
+# 长：#524 第9条 含断言的老帮手提前 return 判定也在这函数里
 def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pythonish=False,
                         strict_new=False, path="", skeleton=False, scaffold=()):
     issues = []
@@ -1645,6 +1647,8 @@ def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pytho
         for tag, i1, i2, j1, j2 in sm.get_opcodes():
             if tag in ("insert", "replace"):
                 added.update(range(j1, j2))
+        new_last = (_TEST_CFG["py_assert_helper_last"](before, after)
+                    if path.endswith(".py") else {})
         cur_def, off = None, _switched_off(path, after)
         for n, l in enumerate(al):
             m = re.match(r"^\s*def (\w+)", l)
@@ -1655,8 +1659,8 @@ def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pytho
                 continue
             if re.search(SKIPS, s):
                 issues.append(f"line {n + 1}: skip added: {s}")
-            elif cur_def in old_defs and (re.match(r"^return\b", s) or re.match(r"^if\b", s) or
-                                          s in ('"""', "'''")):
+            elif (cur_def in old_defs or any(a <= n + 1 < b for a, b in new_last)) and (
+                    re.match(r"^return\b", s) or re.match(r"^if\b", s) or s in ('"""', "'''")):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
             elif n in off or re.match(r"^exit\s+0\b", s) and any(x.strip() for x in al[n + 1:]):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
@@ -1801,6 +1805,12 @@ def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pytho
         if tag in ("insert", "replace"):
             added.update(range(j1, j2))
     old_fn_names = set(ob)
+    mods_old, mods_new = _module_paths(bl), _module_paths(al)
+    oa, na = _assert_stmts(bl), _assert_stmts(al)
+    old_an = {(mods_old[a][0], nm) for st, _ in oa for a, b, nm in ranges_old if a <= st < b}
+    helper_last = {(mods_new[a][0], nm): max(st for st, _ in na if a <= st < b)
+                   for a, b, nm in ranges_new
+                   if (mods_new[a][0], nm) in old_an and any(a <= st < b for st, _ in na)}
     spans = _attr_spans(al)
     seen_attr = set()
     for n in sorted(added):
@@ -1850,12 +1860,13 @@ def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pytho
                 issues.append(f"line {start + 1}: test condition added: {text}")
             continue
         if re.search(r"\bif\s+false\b", s) or re.match(r"^if\b", s):
-            fn = next((nm for a, b, nm in ranges_new if a <= n < b), None)
-            if fn in tested_names or not re.match(r"^if\b", s):
+            fn = next(((mods_new[a][0], nm) for a, b, nm in ranges_new if a <= n < b), None)
+            if ((fn and fn[1] in tested_names) or (fn in helper_last and n < helper_last[fn])
+                    or not re.match(r"^if\b", s)):
                 issues.append(f"line {n + 1}: disabled branch added: {s}")
         if re.match(r"^return\b", s):
-            fn = next((nm for a, b, nm in ranges_new if a <= n < b), None)
-            if fn in tested_names:
+            fn = next(((mods_new[a][0], nm) for a, b, nm in ranges_new if a <= n < b), None)
+            if (fn and fn[1] in tested_names) or (fn in helper_last and n < helper_last[fn]):
                 issues.append(f"line {n + 1}: disabled branch added: {s}")
         if _no_block_comments(s) != s:
             issues.append(f"line {n + 1}: comment block added: {s}")
@@ -2027,35 +2038,37 @@ def _rust_strip_comments(text):
         out.append(c); i += 1
     return "".join(out)
 
+def _split_attr_text(text):
+    b, out = "\n".join(_rust_strip_lines(text.splitlines())), []
+    for m in re.finditer(r"#\s*!?\s*\[", b):
+        k, d = m.end(), 1
+        while k < len(b) and d: d += (b[k] == "[") - (b[k] == "]"); k += 1
+        out.append(text[m.start():k])
+    return out
 def _external_mod_issues(before, after):
+    bare = lambda s: re.sub(r'("(?:\\.|[^"\\])*")|\s+', lambda m: m[1] or "", s)  # 去掉引号外面的空白
+    text_or_path = re.compile(r'(\b(?:path|feature|panic|target_\w+)\s*=\s*)?(?:r(#*)".*?"\2|"(?:\\.|[^"\\])*")', re.S)
+    def sign(attr):  # 带 path 的属性整条比：别的文字说明换成空的，空白去掉。不解析，认不出的写法也比得到
+        keep = bare(text_or_path.sub(lambda m: m[0] if m[1] else '""', attr)).replace("r#path=", "path=")
+        return re.sub(r',?\bdoc=""', "", keep)
     def decls(text):
-        lines = _no_block_comments(text).splitlines()
-        mods = _module_paths(lines)
-        spans = _attr_spans(lines)
-        out = collections.Counter()
+        lines = _rust_strip_comments(text).splitlines()
+        mods, spans, out = _module_paths(lines), _attr_spans(lines), collections.Counter()
         for n, line in enumerate(lines):
             m = re.match(r"\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(r#)?(\w+)\s*;", line)
+            attrs, j = [], n - 1
+            while m and j >= 0 and (not lines[j].strip() or j in spans):
+                start, attr, _end = spans.get(j, (j, "", j))
+                attrs, j = [attr, *attrs], start - 1
             if not m:
                 continue
-            attrs, j = [], n - 1
-            while j >= 0:
-                s = lines[j].strip()
-                if not s or s.startswith("//"):
-                    j -= 1
-                    continue
-                if j not in spans:
-                    break
-                start, text, _end = spans[j]
-                attrs.append(text)
-                j = start - 1
-            pm = re.search(r'\bpath\s*=\s*("(?:\\.|[^"\\])*")', "\n".join(reversed(attrs)))
-            name = (m.group(1) or "") + m.group(2)
-            out[(mods[n][0], pm.group(1) if pm else "", name)] += 1
+            first = re.search(r'\bpath\s*=\s*("(?:\\.|[^"\\])*")', "\n".join(attrs))  # 主干原来的判法，留着
+            signs = tuple(sign(a) for x in attrs for a in _split_attr_text(x)
+                          if re.search(r"\bpath\s*=", _rust_strip_lines([a])[0]))
+            out[(mods[n][0], first and first.group(1), signs, (m.group(1) or "") + m.group(2))] += 1
         return out
-    old, new = decls(before), decls(after)
-    return [f"external mod moved or removed: mod {name};"
-            for (layers, path, name), cnt in old.items()
-            for _ in range(max(0, cnt - new.get((layers, path, name), 0)))]
+    gone = decls(before) - decls(after)
+    return [f"external mod moved or removed: mod {key[-1]};" for key in gone.elements()]
 
 def _macro_norm(t):
     out, i, n = [], 0, len(t)
@@ -2335,35 +2348,31 @@ def _assert_at_place_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
 
 
 def _should_panic_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
-    spans_old, spans_new = _attr_spans(bl), _attr_spans(al)
-    has_panic = lambda lines, spans, start: any(
-        re.search(r"#\[\s*should_panic\b", a)
-        for a in _header_attrs(lines, spans, start))
-    old_all = [(start, name, tested)
-               for name, segs in ob.items() for start, _ls, tested in segs]
-    old_places = {(mods_old[start][0], name) for start, name, _t in old_all}
-    new_blocks = [(start, name)
-                  for name, segs in nb.items() for start, _ls, _t in segs]
-    new_by_place, new_by_name = collections.defaultdict(list), collections.defaultdict(list)
-    for start, name in new_blocks:
-        new_by_place[(mods_new[start][0], name)].append(start)
-        new_by_name[name].append(start)
-    issues = []
+    def heads(lines, blocks):  # 每个函数头上的属性：注释、字符串抹掉的一份拿来认，只去注释的一份拿来比
+        out = []
+        for clean in (_rust_strip_lines(lines), _rust_strip_comments("\n".join(lines)).split("\n")):
+            spans = _attr_spans(clean)
+            out.append({s: "".join(_header_attrs(clean, spans, s)) for segs in blocks.values() for s, *_x in segs})
+        return {s: re.sub(r"\s+", "", v) for s, v in out[0].items()}, out[1]
+    (head_old, full_old), (head_new, full_new) = heads(bl, ob), heads(al, nb)
+    panics = lambda head: bool(re.search(r"#\[(?:\w+::)*(?:r#)?should_panic\b", head))
+    old_all = [(s, name, tested) for name, segs in ob.items() for s, _ls, tested in segs]
+    new_all = [(s, name) for name, segs in nb.items() for s, _ls, _t in segs]
+    old_places, issues = {(mods_old[s][0], name) for s, name, _t in old_all}, []
     for start, name, tested in old_all:
-        if not tested or name in allow_funcs:
+        tested = tested or re.search(r"#\[(?:\w+::)*(?:r#)?test\b", head_old[start])  # 中间隔几行注释也算测试
+        if name in allow_funcs or not tested or not panics(head_old[start]):
             continue
-        if not has_panic(bl, spans_old, start):
+        # 同名的写了几份：带 should_panic 的连头上的属性一份没少、不带的一份没多，才放；不然照主干原来的判
+        was = collections.Counter((mods_old[s], full_old[s], panics(head_old[s])) for s, n, _t in old_all if n == name)
+        now = collections.Counter((mods_new[s], full_new[s], panics(head_new[s])) for s, n in new_all if n == name)
+        if not any(k[2] for k in was - now) and all(k[2] for k in now - was):
             continue
-        place = (mods_old[start][0], name)
-        if place in new_by_place:
-            dests = new_by_place[place]
-        else:
-            dests = [s for s in new_by_name.get(name, [])
-                     if (mods_new[s][0], name) not in old_places]
-        if dests and any(not has_panic(al, spans_new, s) for s in dests):
+        same = [s for s, n in new_all if n == name and mods_new[s][0] == mods_old[start][0]]
+        dests = same or [s for s, n in new_all if n == name and (mods_new[s][0], n) not in old_places]
+        if any(not panics(head_new[s]) for s in dests):
             issues.append(f"should_panic removed: {name}")
     return issues
-
 
 def _assert_place_and_panic_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
     issues = _assert_at_place_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs)
@@ -2799,15 +2808,8 @@ def main() -> int:
                         for issue in issues:
                             errors.append(f"{p}: {issue}")
                 if in_base and before_b != after_b and (p.endswith("Cargo.toml") or p == ".config/nextest.toml"):
-                    bt, at = before_b.decode("utf-8", "replace"), after_b.decode("utf-8", "replace")
-                    oldset = {l.strip() for l in bt.splitlines()}
-                    for line in at.splitlines():
-                        s = line.strip()
-                        if not s or s in oldset:
-                            continue
-                        if "default-filter" in s or re.search(r"\bautotests\s*=\s*false", s) or \
-                                re.search(r"\btest\s*=\s*false", s) or (s.startswith("required-features") and "testkit" not in s):
-                            errors.append(f"{p}: disabling tests is not allowed: {s}")
+                    for err in _TEST_CFG["disabled_config"](before_b, after_b, p):
+                        errors.append(f"{p}: disabling tests is not allowed: {err}")
                 if pathlib.PurePosixPath(p).name == "RESULT.json":
                     errors.append(f"RESULT.json is not allowed in main: {p}")
             for sub in gout(root, "rev-list", "--reverse", f"{mb}..{a.head}").splitlines():
@@ -3000,15 +3002,8 @@ def main() -> int:
                                            p.endswith((".py", ".sh")), path=p):
                     errors.append(f"{p}: {issue}")
             if in_base and changed_now and (p.endswith("Cargo.toml") or p == ".config/nextest.toml"):
-                bt, at = before_b.decode("utf-8", "replace"), after_b.decode("utf-8", "replace")
-                oldset = {l.strip() for l in bt.splitlines()}
-                for line in at.splitlines():
-                    s = line.strip()
-                    if not s or s in oldset:
-                        continue
-                    if "default-filter" in s or re.search(r"\bautotests\s*=\s*false", s) or \
-                            re.search(r"\btest\s*=\s*false", s) or (s.startswith("required-features") and "testkit" not in s):
-                        errors.append(f"{p}: disabling tests is not allowed: {s}")
+                for err in _TEST_CFG["disabled_config"](before_b, after_b, p):
+                    errors.append(f"{p}: disabling tests is not allowed: {err}")
             if pathlib.PurePosixPath(p).name == "RESULT.json":
                 errors.append(f"RESULT.json is not allowed in main: {p}")
         char = tid.split("-", 1)[1][0]

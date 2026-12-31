@@ -33,6 +33,15 @@ def _show(root, rev, path):
     return r.stdout if r.returncode == 0 else None
 
 
+def _source_lines(text):
+    if not text:
+        return []
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return lines
+
+
 def _changed(root, base, head):
     for ref in (base, head):
         if _git(root, "rev-parse", "--verify", "--quiet", ref).returncode:
@@ -511,7 +520,7 @@ def _rust_type_name(rest):
                 return ""
             rest = rest[end + 1:].lstrip()
     rest = rest.split(" where ")[0].strip()
-    rest = re.sub(r"^(?:&(?:\s*'[_A-Za-z]\w*)?\s*)+", "", rest).strip()
+    rest = re.sub(r"^(?:&\s*(?:(?:'|_)[A-Za-z_]\w*\s+(?=[\w(\[&*']))?(?:mut\s+)?)+", "", rest).strip()
     out, depth = [], 0
     for idx, ch in enumerate(rest):
         if ch == "<":
@@ -527,9 +536,8 @@ def _rust_type_name(rest):
         if ch in " {\t\r\n":
             break
         out.append(ch)
-    name = "".join(out).strip("&'")
-    parts = [part for part in name.split("::") if part]
-    return parts[-1] if parts else ""
+    name = "".join(out).strip("&'").strip(":")
+    return name
 
 
 def _outer_component(component):
@@ -569,9 +577,10 @@ def _rust_funcs(lines):
     out = {}
     for name, segs in blocks.items():
         for start, seg_lines, _t in segs:
-            outer = _rust_outer(mods[start][0]) if start < len(mods) else ""
+            scope = mods[start][0] if start < len(mods) else ()
+            outer = _rust_outer(scope)
             label = f"{outer}.{name}" if outer else name
-            out.setdefault(label, []).append((start, len(seg_lines), seg_lines))
+            out.setdefault(label, []).append((start, len(seg_lines), seg_lines, scope))
     return out
 
 
@@ -622,6 +631,74 @@ def _dedent_text(lines):
     return "\n".join(line[cut:] for line in lines)
 
 
+def _scope_key(scope):
+    if not isinstance(scope, (list, tuple)):
+        return scope
+    return tuple(c for c in scope if _outer_component(c) is not None)
+
+
+def _head_attrs(lines, start):
+    """函数头上的属性（`#[cfg(…)]` 这些），注释不算。"""
+    spans, out, up = CP["_attr_spans"](lines), [], start - 1
+    while up >= 0 and (up in spans or not lines[up].strip() or lines[up].lstrip().startswith("//")):
+        out, up = ([spans[up][1], *out], spans[up][0] - 1) if up in spans else (out, up - 1)
+    return out
+
+
+def _not_grown(news, olds, held):
+    """哪些新函数没变长，哪些是老的里就有的。held 是写了理由的那几个，不用比，但也要先把自己的老函数领走，不然抄一份出来就能借它的长度。
+    一个老的只归一个新的：整条 impl 头、头上属性都一样的就是自己的，只和自己比；认不出自己的，才在没主的里配，
+    有一种配法让大家都不变长就行；最后，impl 头变了但源码一字没改的，也算没变长。"""
+    who = lambda f: (f[0], _scope_key(f[4]))
+    free, same, known, lost = list(range(len(olds))), set(), set(), []
+
+    def fits(new, old):  # 不比老的长，而且只删没加，或者七成像
+        was, now = ("", "") if new[3] is None else (_dedent_text(old[3]), _dedent_text(new[3]))
+        left = iter(was.split("\n"))
+        return new[2] <= old[2] and (all(line in left for line in now.split("\n"))
+                                     or difflib.SequenceMatcher(None, was, now).ratio() >= 0.7)
+    for i, new in enumerate(news):
+        own = [j for j in free if who(olds[j]) == who(new) and olds[j][6] == new[6]]
+        if not own:
+            lost.append(i)
+            continue
+        j = max(own, key=lambda j: olds[j][5] == new[5])
+        free.remove(j)
+        known.add(i)
+        if new[2] > 100 and fits(new, olds[j]):
+            same.add(i)
+    for i in held.intersection(lost):
+        twin = [j for j in free if who(olds[j]) == who(news[i]) and olds[j][5] == news[i][5]]
+        free = [j for j in free if j not in twin[:1]]
+    lost = [i for i in lost if i not in held and news[i][2] > 100]
+    pairs = {i: [j for j in free if who(olds[j]) == who(news[i]) and fits(news[i], olds[j])] for i in lost}
+    taken = {}
+
+    def place(i, seen):
+        for j in pairs[i]:
+            if j not in seen:
+                seen.add(j)
+                if j not in taken or place(taken[j], seen):
+                    taken[j] = i
+                    return True
+        return False
+    for i in lost:
+        place(i, set())
+    for i in lost:
+        for j in free:
+            if (i not in taken.values() and j not in taken and news[i][3] is not None and news[i][5] == olds[j][5]
+                    and news[i][0].rpartition(".")[2] == olds[j][0].rpartition(".")[2]):
+                taken[j] = i
+    return same | set(taken.values()), known | set(taken.values())
+
+
+def _listed_limit(allowed, path, name):
+    outer, _dot, short = name.rpartition(".")
+    names = {name, *(o + sep + short for o in (outer, outer.rpartition("::")[2]) for sep in (".", "::") if outer)}
+    limits = [allowed[f"{path}::{n}"] for n in names if f"{path}::{n}" in allowed]
+    return min(limits) if limits else None
+
+
 def _rule_function_len(root, mb, head, files, baseline=None, old_present=True):
     errors = []
     allowed = (baseline or {}).get("functions", {})
@@ -632,82 +709,43 @@ def _rule_function_len(root, mb, head, files, baseline=None, old_present=True):
         new = _show(root, head, path)
         if new is None:
             continue
-        new_lines = new.splitlines()
-        if path.endswith(".rs"):
-            def rs_lines(src_lines):
-                clean = _strip_lines(src_lines, "rs")
-                return [re.sub(r"^(\s*(?:pub(?:\([^)]*\))?\s+)?)extern\s+(?:\"[^\"]*\"\s+)?(fn\b)",
-                               r"\1\2", x) for x in clean]
-            new_funcs = _rust_funcs(rs_lines(new_lines))
-            old_funcs = _rust_funcs(rs_lines(old.splitlines())) if old is not None else {}
-            mark = "// 长："
-        else:
-            new_funcs = {_func_label(k): [(s, ln, None) for s, _e, ln in v]
-                         for k, v in _py_functions(new).items()}
-            old_funcs = {_func_label(k): [(s, ln, None) for s, _e, ln in v]
-                         for k, v in _py_functions(old).items()} if old is not None else {}
-            mark = "# 长："
-        for name, segs in new_funcs.items():
-            olds = old_funcs.get(name, [])
-            extra_count = len(segs) > len(olds)
-            matched, used_new, used_old = {}, set(), set()
-            if extra_count:
-                pairs = []
-                for idx, (start, length, seg_lines) in enumerate(segs):
-                    if seg_lines is None:
-                        continue
-                    text = "\n".join(seg_lines)
-                    for j, o in enumerate(olds):
-                        if o[2] is None:
-                            continue
-                        score = difflib.SequenceMatcher(None, _dedent_text(o[2]), _dedent_text(seg_lines)).ratio()
-                        if score >= 0.7:
-                            pairs.append((score, idx, j, o[1]))
-                for score, idx, j, oldn in sorted(pairs, key=lambda x: (-x[0], x[1], x[2])):
-                    if idx in used_new or j in used_old:
-                        continue
-                    matched[idx] = oldn
-                    used_new.add(idx)
-                    used_old.add(j)
-                for idx in range(min(len(segs), len(olds))):
-                    if idx not in matched and segs[idx][2] is None and olds[idx][2] is None:
-                        matched[idx] = olds[idx][1]
-            for idx, (start, length, seg_lines) in enumerate(segs):
-                is_extra = extra_count and idx not in matched
-                old_len = 0
-                if extra_count:
-                    old_len = matched.get(idx, 0)
-                elif olds:
-                    if seg_lines is not None:
-                        text = "\n".join(seg_lines)
-                        scored = [(difflib.SequenceMatcher(None, _dedent_text(o[2]),
-                                                          _dedent_text(seg_lines)).ratio(), o[1])
-                                  for o in olds]
-                        best_score, best_len = max(scored, key=lambda x: x[0])
-                        old_len = best_len if best_score >= 0.7 else 0
-                    else:
-                        old_len = olds[idx][1] if idx < len(olds) else 0
-                prev = new_lines[start - 1] if start > 0 else ""
-                comment = _comment_text(prev, "rs" if path.endswith(".rs") else "py")
-                if "长：" in comment:
-                    reason = comment.split("长：", 1)[1].strip()
-                    print(f"跳过：{path}:{start + 1}: function too long（{length} 行，"
-                          f"{mark}{reason}）")
-                    continue
-                limit = None if is_extra else allowed.get(f"{path}::{name}")
-                if limit is None and "." in name and not is_extra:
-                    outer, short = name.rsplit(".", 1)
-                    limit = allowed.get(f"{path}::{outer}::{short}")
-                if limit is not None and length > limit:
-                    msg = f"{path}:{start + 1}: function too long（{length} 行，名单上限 {limit}）："
-                    errors.append(f"{msg}拆小，或上一行写 {mark}<理由>")
-                    continue
-                if limit is not None and not old_present:
-                    continue
-                bad = length > 100 and (old_len <= 100 or length > old_len)
-                if not bad:
-                    continue
-                errors.append(f"{path}:{start + 1}: function too long（{length} 行）："
+        new_lines, kind = _source_lines(new), path.rsplit(".", 1)[1]
+        mark = "// 长：" if kind == "rs" else "# 长："
+
+        def funcs(text):
+            if kind == "py":
+                return [(_func_label(k), s, n, None, nth, "", [])
+                        for k, v in _py_functions(text).items() for nth, (s, _e, n) in enumerate(v)]
+            src = _source_lines(text)
+            clean = [re.sub(r"^(\s*(?:pub(?:\([^)]*\))?\s+)?)extern\s+(?:\"[^\"]*\"\s+)?(fn\b)",
+                            r"\1\2", x) for x in _strip_lines(src, "rs")]
+            spans = CP["_attr_spans"](src)  # 外层头上的 cfg 要连引号里的字一起比，别的行里的字符串照旧抹掉
+            mask = lambda t: re.sub(r'"(?:\\.|[^"\\])*"',
+                                    lambda m: '"' + m[0][1:-1].encode().hex() + '"', t)
+            mods = CP["_module_paths"]([mask(src[i]) if i in spans else x for i, x in enumerate(clean)], True)
+
+            def attrs_of(seg):
+                attrs = _head_attrs(src, seg[0])
+                return attrs + list(mods[seg[0]][1]) if seg[0] < len(mods) else attrs
+
+            return [(name, *seg, src[seg[0]:seg[0] + seg[1]], attrs_of(seg))
+                    for name, segs in _rust_funcs(clean).items() for seg in segs]
+
+        news, olds = funcs(new), funcs(old) if old is not None else []
+        reasons = [_comment_text(new_lines[f[1] - 1] if f[1] > 0 else "", kind) for f in news]
+        same, known = _not_grown(news, olds, {i for i, text in enumerate(reasons) if "长：" in text})
+        for i, (name, start, length, *_rest) in enumerate(news):
+            if "长：" in reasons[i]:
+                reason = reasons[i].split("长：", 1)[1].strip()
+                print(f"跳过：{path}:{start + 1}: function too long（{length} 行，{mark}{reason}）")
+                continue
+            limit = _listed_limit(allowed, path, name) if i in known else None
+            over = limit is not None and length > limit
+            if limit is not None and not over and not old_present and i in same | known:
+                continue
+            if over or (length > 100 and i not in same):
+                cap = f"，名单上限 {limit}" if over else ""
+                errors.append(f"{path}:{start + 1}: function too long（{length} 行{cap}）："
                               f"拆小，或上一行写 {mark}<理由>")
     return errors
 
@@ -719,8 +757,8 @@ def _rule_file_len(root, mb, head, files, baseline=None, old_present=True):
         new = _show(root, head, path)
         if new is None or not path.endswith((".rs", ".py", ".sh")):
             continue
-        n = len(new.splitlines())
-        oldn = len(old.splitlines()) if old is not None else 0
+        n = len(_source_lines(new))
+        oldn = len(_source_lines(old)) if old is not None else 0
         if n > 1000:
             limit = allowed.get(path)
             if limit is not None and n > limit:
@@ -757,7 +795,7 @@ def _rule_crash(root, mb, head, files):
         if not path.startswith("crates/") or "/src/" not in path or "/src/testkit/" in path or not path.endswith(".rs"):
             continue
         new = _show(root, head, path) or ""
-        lines = new.splitlines()
+        lines = _source_lines(new)
         code_lines = _strip_lines(lines, "rs")
         test_lines = _rust_test_lines(lines)
         for line_no, line in added:
@@ -785,7 +823,7 @@ def _rule_dropped(root, mb, head, files):
         if not lang:
             continue
         new = _show(root, head, path) or ""
-        lines = new.splitlines()
+        lines = _source_lines(new)
         code_lines = _strip_lines(lines, lang)
         for line_no, line in added:
             code = code_lines[line_no - 1] if line_no - 1 < len(code_lines) else _strip_code(line, lang)
@@ -824,7 +862,7 @@ def _rule_test_sleep(root, mb, head, files):
                 else "sh" if path.endswith(".sh") else None)
         if not lang:
             continue
-        lines = (_show(root, head, path) or "").splitlines()
+        lines = _source_lines(_show(root, head, path))
         code_lines = _strip_lines(lines, lang)
         for line_no, line in added:
             if lang == "sh":

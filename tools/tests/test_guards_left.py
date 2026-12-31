@@ -924,5 +924,77 @@ class GuardsLeft3Checks(unittest.TestCase):
         self.assertEqual(g(old, old, path="crates/a/tests/x.rs"), [])
 
 
+class GuardsLeftCodeRules(unittest.TestCase):
+    fn = staticmethod(lambda n: "fn run()\n{\n" + "    let x = 1;\n" * n + "}\n")
+
+    def _check(self, before, after):
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+        from test_code_rules import commit, make_repo, run_check
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": {}},
+                      base_files={"crates/a/src/a.rs": before})
+            commit(tmp, "crates/a/src/a.rs", after)
+            return run_check(tmp)
+
+    def test_514_enclosing_cfg_quoted_and_first_baseline(self):
+        import json
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+        from test_code_rules import BASELINE, commit, make_repo, run_check
+        b = lambda c, n: ("#[cfg(" + c + ")]\nimpl Foo {\nfn run()\n{\n"
+                          + "    let x = 1;\n" * n + "}\n}\n")
+        pairs = (("unix", "windows"), ('target_os = "linux"', 'target_os = "windows"'),
+                 ('feature = "a"', 'feature = "b"'),
+                 ('target_arch = "x86_64"', 'target_arch = "aarch64"'))
+        for a, c in pairs:
+            old = "struct Foo;\n" + b(a, 300) + b(c, 110)
+            new = "struct Foo;\n" + b(a, 110) + b(c, 110).replace("let x = 1", "let x = 2", 1)
+            r = self._check(old, new)
+            self.assertEqual(r.returncode, 0, (a, c, r.stdout, r.stderr))
+            r = self._check("struct Foo;\n" + b(a, 110), "struct Foo;\n" + b(a, 110) + b(c, 110))
+            self.assertEqual(r.returncode, 1, (a, c, r.stdout, r.stderr))
+            self.assertIn("function too long", r.stdout)
+        x, y = "#[cfg(unix)]\n", "#[cfg(windows)]\n"
+        cases = ((x + self.fn(120), x + self.fn(120) + y + self.fn(110), 1),
+                 (x + self.fn(105), x + self.fn(120), 0),
+                 (x + self.fn(105), x + self.fn(160), 1))
+        for before, after, rc in cases:
+            with tempfile.TemporaryDirectory() as tmp:
+                make_repo(tmp, None, base_files={"crates/a/src/a.rs": before})
+                commit(tmp, "crates/a/src/a.rs", after)
+                commit(tmp, BASELINE, json.dumps({"files": {}, "functions": {"crates/a/src/a.rs::run": 150}}))
+                r = run_check(tmp)
+                self.assertEqual(r.returncode, rc, (before.count("let x"), after.count("let x"), r.stdout))
+
+    def test_524_cfg_punctuation_and_baseline_cap(self):
+        import json
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+        from test_code_rules import BASELINE, commit, make_repo, run_check
+        def b(c, n, first=1):
+            lines = "    let x = 1;\n" * n
+            if first != 1:
+                lines = f"    let x = {first};\n" + lines[len("    let x = 1;\n"):]
+            return f"#[cfg({c})]\nimpl Foo {{\nfn run()\n{{\n" + lines + "}\n}\n"
+        c1 = 'all(feature = "foo-bar", not(feature = "foo_bar"))'
+        c2 = 'all(feature = "foo_bar", not(feature = "foo-bar"))'
+        r = self._check("struct Foo;\n" + b(c1, 300) + b(c2, 110),
+                        "struct Foo;\n" + b(c1, 110) + b(c2, 110, 2))
+        self.assertEqual(r.returncode, 0, (r.stdout, r.stderr))
+        old = "#[cfg(unix)]\n" + self.fn(47)
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": {"crates/a/src/a.rs::run": 50}},
+                      base_files={"crates/a/src/a.rs": old})
+            commit(tmp, "crates/a/src/a.rs", old + "#[cfg(windows)]\n" + self.fn(77))
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 0, (r.stdout, r.stderr))
+
+    def test_524_module_scope_isolated(self):
+        def m(n, k):
+            return (f"mod {n} {{\nstruct Foo;\nimpl Foo {{\nfn run()\n{{\n"
+                    + "    let x = 1;\n" * k + "}\n}\n}\n")
+        r = self._check(m("a", 120) + m("b", 90), m("a", 90) + m("b", 110))
+        self.assertEqual(r.returncode, 1, (r.stdout, r.stderr))
+        self.assertIn("function too long", r.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
