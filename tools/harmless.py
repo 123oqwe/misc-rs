@@ -68,23 +68,17 @@ def _pred(toks, testing):
 
 
 def _expand(toks):
-    """一条属性拆成几条最简的；`cfg_attr` 里套的、一条里写了几个的都摊开。"""
+    """一条属性化成最简的几条。`cfg_attr` 的条件一定成立，里面的就摊开；说不准的仍是一条，里面有几个还是几个，
+    让 check_paths.py 照原来的规矩判。"""
     parts = _args(toks, "cfg_attr")
     if parts and len(parts) > 1:
-        when, out = _pred(parts[0], True), []
+        when = _pred(parts[0], True)
         if when is False:  # 永远不成立：原样留着，让 check_paths.py 自己拦
             return [toks]
-        for one in (e for p in parts[1:] for e in _expand(p)):
-            inner = _args(one, "cfg_attr")
-            if one[0] == "allow":  # 只管编译警告，跑测试时没有用
-                continue
-            if when is True:
-                out.append(one)
-            elif inner:
-                out.append(["cfg_attr", "(", "all", "(", *when, ",", *inner[0], ")", ",", *inner[1], ")"])
-            else:
-                out.append(["cfg_attr", "(", *when, ",", *one, ")"])
-        return out
+        inside = [e for p in parts[1:] for e in _expand(p) if e[0] != "allow"]  # allow 只管编译警告，跑测试时没有用
+        if when is True or not inside:
+            return inside
+        return [["cfg_attr", "(", *when, *[t for e in inside for t in (",", *e)], ")"]]
     parts = _args(toks, "cfg")
     if parts and len(parts) == 1:
         when = _pred(parts[0], False)

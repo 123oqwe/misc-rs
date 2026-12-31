@@ -114,8 +114,9 @@ class Guards503Checks(unittest.TestCase):
         self.go("拦", "19 两条都不成立", T,
                 T + "#[cfg_attr(any(), test)]\n#[cfg_attr(any(), test)]\nfn u() {}\n",
                 expect="line 5: test condition added: #[cfg_attr(any(), test)] #[cfg_attr(any(), test)]")
-        self.go("放", "19 unix 时不跑，Windows 上跑", T,
-                T + "#[cfg_attr(unix, cfg(any()), cfg(windows))]\n" + U)
+        self.go("拦", "19 unix 时两个 cfg（老用例定过：拦）", T,
+                T + "#[cfg_attr(unix, cfg(any()), cfg(windows))]\n" + U,
+                expect="line 5: test condition added: #[cfg_attr(unix, cfg(any()), cfg(windows))] #[test]")
         for q in ('cfg(any())', 'cfg(not(test))', 'cfg(all(unix, windows))',
                   'cfg(target_pointer_width = "32")', 'cfg(target_endian = "big")'):
             self.go("拦", "Codex 7 套一层 " + q, T,
