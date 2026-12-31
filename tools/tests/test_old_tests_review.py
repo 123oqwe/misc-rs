@@ -159,5 +159,72 @@ class CodexRound4Checks(unittest.TestCase):
             self.assertEqual(victim.read_text(encoding="utf-8"), "keep")
 
 
+class FinalFixChecks(unittest.TestCase):
+    def test_helper_unchanged_skips_round(self):
+        import contextlib, io
+        b = ("import unittest\nclass T(unittest.TestCase):\n"
+             "    def _chk(self, x):\n        self.assertEqual(x, 1)\n"
+             "    def test_a(self):\n        self._chk(1)\n")
+        h = b.replace("self.assertEqual(x, 1)", "self.assertEqual(x, 1)  # note")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            errs = ot.check_change(b, h, path="tools/tests/test_x.py", timeout=20)
+        self.assertEqual(errs, [])
+        self.assertIn("帮手没动，跳过帮手那轮", out.getvalue())
+
+    def test_python_helper_pr_run_failure_reports(self):
+        b = ("import unittest\nclass T(unittest.TestCase):\n"
+             "    def _chk(self, x):\n        self.assertEqual(x, 1)\n"
+             "    def test_a(self):\n        self._chk(1)\n")
+        h = b.replace("        self.assertEqual", "        log = x\n        self.assertEqual")
+        orig = ot._run_py_passes
+        for mode in ("err", "raise"):
+            with self.subTest(mode=mode):
+                shards = [{"total": 1, "discovered": ["T.test_a"],
+                           "outcomes": {"T.test_a": "fail"},
+                           "failed": ["T.test_a"], "error": ""}]
+                shards += [{"total": 1, "discovered": [], "outcomes": {}, "failed": [],
+                            "error": ""}] * 3
+                def fake(root, ref, files, path, passes, timeout):
+                    if passes[0][0] == "helper_old":
+                        return {"helper_old": shards}, []
+                    if mode == "err":
+                        return {}, ["gate 1: sandbox failed: boom"]
+                    raise RuntimeError("boom")
+                ot._run_py_passes = fake
+                try:
+                    errs = ot._py_helper_round(b, h, "tools/tests/test_x.py", {}, 20,
+                                               None, None, None)
+                finally:
+                    ot._run_py_passes = orig
+                self.assertTrue(any("PR helper run failed" in e for e in errs), errs)
+
+    def test_rust_helper_unchanged_comparison(self):
+        b = "fn check(x: i32) {\n    assert_eq!(x, 1);\n}\n#[test]\nfn t() { check(1); }\n"
+        self.assertTrue(ort._rust_helpers_unchanged(b, b.replace("assert_eq!(x, 1);", "assert_eq!(x, 1); // c")))
+        self.assertFalse(ort._rust_helpers_unchanged(b, b.replace("x, 1", "x, 2")))
+        self.assertFalse(ort._rust_helpers_unchanged(
+            b, b + "mod m {\n    fn check(x: i32) { assert_eq!(x, 1); }\n}\n"))
+
+    def test_toml_headers_with_comments_quotes_kept_valid(self):
+        import tomllib
+        cases = [
+            '[profile.ci] # CI configuration\nfail-fast = false\n'
+            '[profile.ci.junit]\npath = "junit.xml"\n',
+            '[ "profile" . "ci" ] # spaced\nslow-timeout = { period = "30s" }\n'
+            '[profile.ci.junit] # junit\n',
+        ]
+        for text in cases:
+            with tempfile.TemporaryDirectory() as d:
+                root = pathlib.Path(d)
+                cfg = root / ".config/nextest.toml"
+                cfg.parent.mkdir(parents=True)
+                cfg.write_text(text, encoding="utf-8")
+                ort._ensure_ci_config(root)
+                data = tomllib.loads(cfg.read_text(encoding="utf-8"))
+                self.assertFalse(data["profile"]["ci"]["fail-fast"])
+                self.assertEqual(data["profile"]["ci"]["junit"]["path"], "junit.xml")
+
+
 if __name__ == "__main__":
     unittest.main()

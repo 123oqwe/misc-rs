@@ -185,6 +185,42 @@ def _py_helper_assertions(text):
     return out
 
 
+def _py_helper_defs(text):
+    tree = ast.parse(text)
+    out = []
+
+    def visit(node, scope):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.ClassDef):
+                visit(child, scope + (child.name,))
+            elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if not child.name.startswith("test"):
+                    out.append({"name": child.name, "scope": scope,
+                                "body": ast.dump(child, include_attributes=False),
+                                "has_assert": bool(_assert_nodes(child))})
+                visit(child, scope)
+            else:
+                visit(child, scope)
+
+    visit(tree, ())
+    return out
+
+
+def _py_helpers_unchanged(base_text, head_text):
+    old = _py_helper_defs(base_text)
+    old_helpers = [d for d in old if d["has_assert"]]
+    if not old_helpers:
+        return None
+    names = {d["name"] for d in old_helpers}
+    head = _py_helper_defs(head_text)
+
+    def rel(defs):
+        return sorted((d["scope"], d["name"], d["body"])
+                      for d in defs if d["name"] in names)
+
+    return rel(old) == rel(head)
+
+
 def _py_helper_bombs(base_text, head_text):
     old = _py_helper_assertions(base_text)
     if not old:

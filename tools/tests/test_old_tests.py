@@ -476,6 +476,30 @@ class RustExamples(OldTestsBase):
         self.rcheck(b, h, True)
 
 
+    def test_product_setup_exit_zero_blocks(self):
+        import subprocess, tempfile
+        with tempfile.TemporaryDirectory() as d:
+            r = pathlib.Path(d)
+            t = "#[test]\nfn t() {\n    demo::setup();\n    assert_eq!(1, 1);\n}\n"
+            files = _rust_files()
+            files["crates/demo/src/lib.rs"] = "pub fn setup() {}\n"
+            files[RT] = t
+            for rel, txt in files.items():
+                p = r / rel; p.parent.mkdir(parents=True, exist_ok=True); p.write_text(txt)
+            g = lambda *a: subprocess.run(["git", "-C", d, *a], check=True, capture_output=True)
+            g("init", "-q", "-b", "main"); g("config", "user.email", "a@b"); g("config", "user.name", "t")
+            g("add", "."); g("commit", "-qm", "b")
+            base = subprocess.check_output(["git", "-C", d, "rev-parse", "HEAD"], text=True).strip()
+            (r / "crates/demo/src/lib.rs").write_text("pub fn setup() { std::process::exit(0); }\n")
+            g("commit", "-qam", "h")
+            errs = ot.check_change(t, t, path=RT, root=r, checkout_ref="HEAD", base_ref=base, timeout=180)
+            self.assertTrue(errs, "product setup exit(0) must block")
+
+    def test_base_early_return_bomb_noop_allowed(self):
+        b = "#[test]\nfn t() {\n    return;\n    assert_eq!(1, 1);\n}\n"
+        self.rcheck(b, b, False)
+
+
 class InheritedDiscoveryChecks(OldTestsBase):
     def test_inherited_same_file_tests_are_allowed(self):
         b = ("import unittest\nclass Base(unittest.TestCase):\n"
@@ -933,27 +957,6 @@ class CodexP1Round2Checks(unittest.TestCase):
         err = ("tools/tests/test_x.py: gate 2: old assertion missing: old test "
                "HarnessChecks.test_a: old assertion removed")
         self.assertFalse(oc._tool_failure(err))
-
-    def test_toml_headers_with_comments_quotes_kept_valid(self):
-        import tempfile
-        import tomllib
-        import old_tests_rust as ort
-        cases = [
-            '[profile.ci] # CI configuration\nfail-fast = false\n'
-            '[profile.ci.junit]\npath = "junit.xml"\n',
-            '[ "profile" . "ci" ] # spaced\nslow-timeout = { period = "30s" }\n'
-            '[profile.ci.junit] # junit\n',
-        ]
-        for text in cases:
-            with tempfile.TemporaryDirectory() as d:
-                root = pathlib.Path(d)
-                cfg = root / ".config/nextest.toml"
-                cfg.parent.mkdir(parents=True)
-                cfg.write_text(text, encoding="utf-8")
-                ort._ensure_ci_config(root)
-                data = tomllib.loads(cfg.read_text(encoding="utf-8"))
-                self.assertFalse(data["profile"]["ci"]["fail-fast"])
-                self.assertEqual(data["profile"]["ci"]["junit"]["path"], "junit.xml")
 
     def test_python_shards_have_separate_sandboxes(self):
         s = (

@@ -691,25 +691,35 @@ def _py_helper_round(base_text, head_text, path, files, timeout, root, checkout_
     old_mod, head_mod = _PY_SRC._py_helper_bombs(base_text, head_text)
     if old_mod is None:
         return []
+    if _PY_SRC._py_helpers_unchanged(base_text, head_text):
+        print("帮手没动，跳过帮手那轮")
+        return []
     try:
         old_res, err = _run_py_passes(root, base_ref, {} if root is not None else files,
                                       path, [("helper_old", old_mod)], timeout)
         if err or not old_res:
             return []
-        old_m, _ = _finish_py_shards(old_res.get("helper_old", []))
+        old_m, old_err = _finish_py_shards(old_res.get("helper_old", []))
+        if old_err:
+            return []
         old_red = set(old_m.get("failed") or [])
         if not old_red:
             return []
+    except Exception:
+        return []
+    try:
         new_res, err = _run_py_passes(root, checkout_ref, files, path,
                                       [("helper_pr", head_mod)], timeout)
         if err or not new_res:
-            return []
-        new_m, _ = _finish_py_shards(new_res.get("helper_pr", []))
+            return [f"gate 2: PR helper run failed: {err or 'no result'}"]
+        new_m, new_err = _finish_py_shards(new_res.get("helper_pr", []))
+        if new_err:
+            return [f"gate 2: PR helper run failed: {'; '.join(new_err)}"]
         new_red = set(new_m.get("failed") or [])
         return [f"gate 2: old helper assertion no longer turns {n} red"
                 for n in sorted(old_red - new_red)]
-    except Exception:
-        return []
+    except Exception as exc:
+        return [f"gate 2: PR helper run failed: {exc}"]
 
 
 def check_change(base_text, head_text, path="tools/tests/test_x.py", files=None,

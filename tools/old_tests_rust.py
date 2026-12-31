@@ -811,6 +811,54 @@ def _rust_helper_assertions(text):
     return out
 
 
+def _rust_helper_defs(text):
+    masked = _mask_rust(text)
+    kept = _mask_rust(text, keep_strings=True)
+    test_braces = {fn["brace"] for fn in rust_functions(text).values()}
+    containers = []
+    for m in re.finditer(r"\bmod\s+([A-Za-z_]\w*)\s*\{", masked):
+        brace = masked.find("{", m.start())
+        end = _match_brace(text, brace)
+        if end >= 0:
+            containers.append((brace, end, m.group(1)))
+    for m in re.finditer(r"\bimpl\b([^{};]*)\{", masked):
+        brace = masked.find("{", m.start())
+        end = _match_brace(text, brace)
+        if end >= 0:
+            containers.append((brace, end, _rust_norm(kept[m.start():brace]).strip()))
+    out = []
+    for m in re.finditer(r"\bfn\s+([A-Za-z_]\w*)\s*(?:<[^>{]*>)?\s*\(", masked):
+        brace = masked.find("{", m.end())
+        if brace < 0 or brace in test_braces or masked.find(";", m.end(), brace) >= 0:
+            continue
+        end = _match_brace(text, brace)
+        if end < 0:
+            continue
+        info = {"start": m.start(), "brace": brace, "end": end}
+        assertions = _rust_assertion_nodes(text, info)
+        scope = tuple(label for b, e, label in sorted(containers)
+                      if b < m.start() and end <= e)
+        out.append({"name": m.group(1), "scope": scope,
+                    "body": _rust_norm(kept[m.start():end + 1]),
+                    "has_assert": bool(assertions)})
+    return out
+
+
+def _rust_helpers_unchanged(base_text, head_text):
+    old = _rust_helper_defs(base_text)
+    old_helpers = [d for d in old if d["has_assert"]]
+    if not old_helpers:
+        return None
+    names = {d["name"] for d in old_helpers}
+    head = _rust_helper_defs(head_text)
+
+    def rel(defs):
+        return sorted((d["scope"], d["name"], d["body"])
+                      for d in defs if d["name"] in names)
+
+    return rel(old) == rel(head)
+
+
 def _rust_helper_bombs(base_text, head_text):
     old = _rust_helper_assertions(base_text)
     if not old:
@@ -835,6 +883,9 @@ def rust_helper_round(base_text, head_text, path, files, timeout, root,
         return []
     base_names = _rust_old_names(base_text, allowed_tests)
     if not base_names:
+        return []
+    if _rust_helpers_unchanged(base_text, head_text):
+        print("帮手没动，跳过帮手那轮")
         return []
     def run_one(ref, text, use_files):
         try:
@@ -893,16 +944,8 @@ def rust_check(base_text, head_text, path, files, timeout, root,
                         return errors
                     not_red = [name for name in base_names
                                if _case_for(run["cases"], name, path, run_root) is not False]
-                    if not_red:
-                        base_edits, _be = _rust_edits(base_text, base_text, base_names, pick)
-                        base_mod = _apply_rust_edits(base_text, base_edits)
-                        _write_rust_file(run_root, path, base_mod, 5 if pick == "first" else 6)
-                        brun = _rust_run(run_root, target_file, pkg, target, timeout)
-                        for name in not_red:
-                            if _case_for(brun.get("cases", {}), name, path, run_root) is False:
-                                errors.append(f"gate 2: {label} bomb did not turn {name} red")
-                            else:
-                                print(f"OLD_TESTS_RUST_NOOP {name}: base test also did not execute canary")
+                    for name in not_red:
+                        errors.append(f"gate 2: {label} bomb did not turn {name} red")
                     if errors:
                         return errors
                 for seq, (name, old_node, head_node) in enumerate(
@@ -916,16 +959,9 @@ def rust_check(base_text, head_text, path, files, timeout, root,
                         errors.append(f"gate 2: condition bomb run failed: {run['error']}")
                         return errors
                     if _case_for(run["cases"], name, path, run_root) is not False:
-                        base_mod = _apply_rust_edits(base_text, [("assert", old_node)])
-                        _write_rust_file(run_root, path, base_mod, seq + 10)
-                        brun = _rust_run(run_root, target_file, pkg, target, timeout)
-                        if _case_for(brun.get("cases", {}), name, path, run_root) is False:
-                            errors.append(
-                                f"gate 2: old assertion {name} line {head_node['line']} "
-                                "no longer runs under its condition")
-                        else:
-                            print(f"OLD_TESTS_RUST_NOOP {name}: base assertion also "
-                                  "did not execute canary")
+                        errors.append(
+                            f"gate 2: old assertion {name} line {head_node['line']} "
+                            "no longer runs under its condition")
                     if errors:
                         return errors
                 return errors
