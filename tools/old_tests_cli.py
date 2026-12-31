@@ -185,7 +185,7 @@ def _run_report(opts):
         started = time.monotonic()
         errs = ot.check_change(base_text, head_text, path, timeout=opts["timeout"], root=root,
                                checkout_ref=head, plan_log=opts["plan_log"],
-                               allowed_tests=replaces.get(path, set()))
+                               allowed_tests=replaces.get(path, set()), base_ref=diff_base)
         elapsed = time.monotonic() - started
         print(f"FILE {path} elapsed={elapsed:.3f}s result={'FAIL' if errs else 'PASS'}")
         errors.extend(f"{path}: {err}" for err in errs)
@@ -292,7 +292,7 @@ def _run_plain(opts):
         started = time.monotonic()
         errs = ot.check_change(base_text, head_text, path, timeout=opts["timeout"], root=root,
                                checkout_ref=head, plan_log=opts["plan_log"],
-                               allowed_tests=replaces.get(path, set()))
+                               allowed_tests=replaces.get(path, set()), base_ref=diff_base)
         elapsed = time.monotonic() - started
         print(f"FILE {path} elapsed={elapsed:.3f}s result={'FAIL' if errs else 'PASS'}")
         errors.extend(f"{path}: {err}" for err in errs)
