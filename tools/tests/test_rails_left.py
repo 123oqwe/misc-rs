@@ -46,6 +46,8 @@ def run_rails(tmp, files):
         p.write_text(text, encoding="utf-8")
     env = dict(os.environ)
     env["PATH"] = str(bindir) + os.pathsep + env.get("PATH", "")
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
     return subprocess.run(["sh", "tools/check_rails.sh"], cwd=root, env=env,
                           capture_output=True, text=True, timeout=120)
 
@@ -264,6 +266,47 @@ class Rail12FakeAssertChecks(unittest.TestCase):
             "use crate::x::assert_ok as assert_sorted_ok;\n")
         with tempfile.TemporaryDirectory() as tmp:
             r = run_rails(tmp, {"tests/x.rs": good})
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
+class NoSecretsRailsChecks(unittest.TestCase):
+    def test_each_format_blocks(self):
+        cases = {
+            "sk-ant": "sk-" + "ant-" + "A" * 24,
+            "sk-proj": "sk-" + "proj-" + "B" * 24,
+            "sk-hex": "sk-" + "0123456789abcdef" * 2,
+            "ghp": "ghp_" + "C" * 36,
+            "gho": "gho_" + "D" * 36,
+            "ghs": "ghs_" + "E" * 36,
+            "github_pat": "github_pat_" + "F" * 24,
+            "AKIA": "AKIA" + "ABCDEFGHIJKLMNOP",
+            "AIza": "AIza" + "G" * 35,
+            "xox": "xoxb-" + "H" * 24,
+            "pem": "-----BEGIN " + "RSA " + "PRIVATE KEY-----",
+        }
+        for name, value in cases.items():
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                r = run_rails(tmp, {"notes/leak.txt": "key = " + value + "\n"})
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("violation [no-secrets]", r.stdout)
+                self.assertIn("notes/leak.txt:", r.stdout)
+
+    def test_short_examples_pass(self):
+        short = "\n".join([
+            "sk-ant-test",
+            "sk-proj-test",
+            "sk-" + "a" * 31,
+            "ghp_short",
+            "gho_short",
+            "ghs_short",
+            "github_pat_short",
+            "AKIA123",
+            "AIzaShort",
+            "xoxb-short",
+            "-----BEGIN " + "PRIVATE",
+        ])
+        with tempfile.TemporaryDirectory() as tmp:
+            r = run_rails(tmp, {"notes/readme.txt": short + "\n"})
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 

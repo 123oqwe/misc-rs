@@ -59,6 +59,11 @@ class EarlyReturnChecks(unittest.TestCase):
                 path="crates/a/tests/os_x.rs")
         self.assertTrue(any("external mod moved or removed" in x for x in out), out)
 
+    def test_external_attr_panic_change_blocks(self):
+        old = '#[cfg_attr(panic = "abort", path = "a.rs")]\n// cases\nmod cases;\n'
+        out = G(old, old.replace('"abort"', '"unwind"'), path="crates/a/tests/os_x.rs")
+        self.assertTrue(any("external mod moved or removed" in x for x in out), out)
+
 
 
 
