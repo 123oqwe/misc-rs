@@ -1261,7 +1261,8 @@ jobs:
               return ""
 
           def cubic_found(review):
-              m = re.search(r"(\d+) (?:new )?issues? found", cubic_summary(review))
+              m = re.search(r"(\d+)\s+(?:new\s+)?issues?\s+(?:found|remains?)",
+                            cubic_summary(review))
               return int(m.group(1)) if m else 0
 
           def cubic_quota_text(text):
@@ -1272,59 +1273,71 @@ jobs:
               low = (text or "").lower()
               return any(w in low for w in CUBIC_FAILED)
 
+          def cubic_cancelled_text(text):
+              low = (text or "").lower()
+              return "cancelled" in low or "canceled" in low
+
           def cubic_check_text(latest):
               out = (latest or {}).get("output") or {}
               return " ".join(str(out.get(k) or "") for k in ("title", "summary", "text")).strip()
 
           def cubic_state(row, reviews, comments):
-              head_reviews = [r for r in reviews
-                              if is_bot(r.get("user"), row) and r.get("commit_id") == head]
-              valid, failed = [], []
-              cubic_comments = [c for c in comments if is_bot(c.get("user"), row)]
-              latest_comment = max(cubic_comments, key=lambda c: c.get("id", 0)) if cubic_comments else None
-              quota = bool(latest_comment and cubic_quota_text(latest_comment.get("body")))
-              if latest_comment and cubic_failed_text(latest_comment.get("body")):
-                  failed.append(latest_comment.get("body") or "")
+              head_reviews = sorted(
+                  [r for r in reviews if is_bot(r.get("user"), row) and r.get("commit_id") == head],
+                  key=lambda r: r.get("id", 0))
+              valid, review_bad = None, None
               for r in head_reviews:
-                  line = cubic_summary(r)
                   body = r.get("body") or ""
-                  if line and cubic_failed_text(line):
-                      failed.append(body)
-                  elif line:
-                      valid.append(r)
-                  elif cubic_quota_text(body):
-                      quota = True
+                  if cubic_quota_text(body):
+                      review_bad, valid = "quota", None
+                  elif cubic_cancelled_text(body):
+                      review_bad, valid = "cancelled", None
                   elif cubic_failed_text(body):
-                      failed.append(body)
-              cancelled, in_progress = False, False
+                      review_bad, valid = "failed", None
+                  elif cubic_summary(r):
+                      valid, review_bad = r, None
+              check_kind, check_detail = None, ""
               cbs = check_runs_for(row)
               latest = max(cbs, key=lambda c: c.get("id", 0)) if cbs else None
               if latest is not None:
                   text = cubic_check_text(latest)
-                  low = text.lower()
                   if cubic_quota_text(text):
-                      quota = True
-                  elif latest.get("conclusion") == "cancelled" or "cancelled" in low or "canceled" in low:
-                      cancelled = True
+                      check_kind, check_detail = "quota", text
+                  elif cubic_cancelled_text(text) or latest.get("conclusion") == "cancelled":
+                      check_kind, check_detail = "cancelled", text
                   elif latest.get("status") != "completed":
-                      in_progress = True
-                  elif (latest.get("conclusion") in ("failure", "timed_out")
+                      check_kind, check_detail = "running", text
+                  elif (latest.get("conclusion") in ("failure", "timed_out", "action_required",
+                                                     "startup_failure", "skipped")
                         or cubic_failed_text(text)):
-                      failed.append(text or ("conclusion=" + str(latest.get("conclusion"))))
-              if valid:
-                  return True, "审过", max(valid, key=lambda r: r.get("id", 0)), [], []
-              if quota:
-                  detail = "Cubic 没审这一版：额度用完了（can't start this review / monthly review limit）"
-                  return False, "额度用完", None, [detail], ["Cubic 额度用完了，要 owner 定"]
-              if cancelled:
-                  return False, "取消了", None, ["Cubic 审查取消了，这一版没有审过"], []
-              if failed:
-                  detail = "Cubic 没跑成，这一版没有审过"
-                  if failed[-1]:
-                      detail += "：" + re.sub(r"\s+", " ", failed[-1])[:160]
-                  return False, "没跑成", None, [detail], []
-              if in_progress:
-                  return False, "在跑", None, ["Cubic 还在跑这一版"], []
+                      check_detail = text or ("conclusion=" + str(latest.get("conclusion")))
+                      check_kind = "failed"
+
+              def bad_state(kind, detail):
+                  if kind == "quota":
+                      detail = "Cubic 没审这一版：额度用完了（can't start this review / monthly review limit）"
+                      return False, "额度用完", None, [detail], ["Cubic 额度用完了，要 owner 定"]
+                  if kind == "cancelled":
+                      return False, "取消了", None, ["Cubic 审查取消了，这一版没有审过"], []
+                  if kind == "running":
+                      return False, "在跑", None, ["Cubic 还在跑这一版"], []
+                  detail_text = "Cubic 没跑成，这一版没有审过"
+                  if detail:
+                      detail_text += "：" + re.sub(r"\s+", " ", detail)[:160]
+                  return False, "没跑成", None, [detail_text], []
+
+              if check_kind is not None:
+                  return bad_state(check_kind, check_detail)
+              if review_bad is not None:
+                  return bad_state(review_bad, "")
+              if valid is not None:
+                  return True, "审过", valid, [], []
+              cubic_comments = [c for c in comments if is_bot(c.get("user"), row)]
+              latest_comment = max(cubic_comments, key=lambda c: c.get("id", 0)) if cubic_comments else None
+              if latest_comment and cubic_quota_text(latest_comment.get("body")):
+                  return bad_state("quota", "")
+              if latest_comment and cubic_failed_text(latest_comment.get("body")):
+                  return bad_state("failed", latest_comment.get("body") or "")
               old = [r for r in reviews if is_bot(r.get("user"), row)
                      and r.get("commit_id") != head and cubic_summary(r)]
               if old:
@@ -1390,9 +1403,16 @@ jobs:
                       quota.extend(qt)
                       if c_ok:
                           expected = cubic_found(review)
-                          roots = [c for c in inline if is_bot(c.get("user"), row)
-                                   and c.get("in_reply_to_id") is None
-                                   and (c.get("original_commit_id") == head or c.get("commit_id") == head)]
+                          review_id = review.get("id")
+                          if review_id is not None:
+                              roots = [c for c in inline if is_bot(c.get("user"), row)
+                                       and c.get("in_reply_to_id") is None
+                                       and c.get("pull_request_review_id") == review_id]
+                          else:
+                              roots = [c for c in inline if is_bot(c.get("user"), row)
+                                       and c.get("in_reply_to_id") is None
+                                       and (c.get("original_commit_id") == head
+                                            or c.get("commit_id") == head)]
                           if expected > len(roots):
                               errors.append("Cubic 审查说发现了问题，但这一版只看到 "
                                             f"{len(roots)}/{expected} 条行内评论，继续等或重跑。")
@@ -1412,8 +1432,7 @@ jobs:
               for row in rows:
                   if (row.get("mode") or "default") == "coderabbit":
                       missing_outside = code_outside(comments, inline, row)
-                      blocking = [(cid, title) for cid, title, on_head in missing_outside
-                                  if on_head or reviewed.get(row["name"])]
+                      blocking = [(cid, title) for cid, title, _on_head in missing_outside]
                       if blocking:
                           names = ", ".join(f"cr-comment:v1:{cid}（{title}）" for cid, title in blocking)
                           errors.append(f"{row['name']} 只在正文的意见没有留言处理：" + names)

@@ -469,12 +469,13 @@ class ReviewBotsChecks(unittest.TestCase):
         )
         self.assertTrue(ok, messages)
 
-    def test_cubic_quota_failure_does_not_block_coderabbit(self):
+    def test_cubic_quota_failure_blocks_even_coderabbit_pass(self):
         ok, messages = evaluate(
             check_runs=[cubic_bad_check(), cb_check(run_id=20)],
             issue_comments=[cb_summary()],
         )
-        self.assertTrue(ok, messages)
+        self.assertFalse(ok)
+        self.assertTrue(any("Cubic 额度用完" in m for m in messages), messages)
 
     def test_cubic_unresolved_comments_block_coderabbit_pass(self):
         review = cubic_review("**1 issue found** across 2 files")
