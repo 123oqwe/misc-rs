@@ -353,5 +353,74 @@ class GuardsLeft2Checks(unittest.TestCase):
         self.assertTrue(any("should_panic removed: t" in x for x in out), out)
 
 
+class GuardsLeft2ExtraChecks(unittest.TestCase):
+    P = "crates/a/tests/os_x.rs"
+    SP = "#[should_panic]\n"
+    M = '#[cfg_attr(all(), path = "a.rs")]\n// cases\nmod chaos;\n'
+
+    def setUp(self):
+        self.g = mod("check_paths.py")["growth_issues"]
+
+    def test_499_feature_string_swap_blocked(self):
+        fa, fb = '#[cfg(feature = "a-b")]', '#[cfg(feature = "a_b")]'
+        tw = lambda x, y, p, q: (
+            f'#[test]\n{x}\n{p}// cases\nfn t() {{\n}}\n'
+            f'#[test]\n{y}\n{q}// cases\nfn t() {{\n}}\n')
+        out = self.g(tw(fa, fb, self.SP, ""), tw(fa, fb, "", self.SP), path=self.P)
+        self.assertTrue(any("should_panic removed" in x for x in out), out)
+
+    def test_499_nested_cfg_predicate_swap_blocked(self):
+        nu = "#[cfg_attr(all(), cfg(all(all(), unix)))]"
+        nw = "#[cfg_attr(all(), cfg(all(all(), windows)))]"
+        tw = lambda x, y, p, q: (
+            f'#[test]\n{x}\n{p}// cases\nfn t() {{\n}}\n'
+            f'#[test]\n{y}\n{q}// cases\nfn t() {{\n}}\n')
+        out = self.g(tw(nu, nw, self.SP, ""), tw(nu, nw, "", self.SP), path=self.P)
+        self.assertTrue(any("should_panic removed" in x for x in out), out)
+
+    def test_499_literal_swap_across_platforms_blocked(self):
+        nu = "#[cfg_attr(all(), cfg(all(all(), unix)))]"
+        nw = "#[cfg_attr(all(), cfg(all(all(), windows)))]"
+        val = lambda a, b: (
+            f'#[test]\n{nu}\nfn t() {{\n    let value = {a};\n    assert_eq!(value, 1);\n}}\n'
+            f'#[test]\n{nw}\nfn t() {{\n    let value = {b};\n    assert_eq!(value, 1);\n}}\n')
+        out = self.g(val(2, 1), val(1, 2), path=self.P)
+        self.assertTrue(any("let literal changed or removed" in x for x in out), out)
+
+    def test_499_path_with_doc_added_allowed(self):
+        new = self.M.replace('"a.rs"', '"a.rs", doc = "extra"')
+        self.assertEqual(self.g(self.M, new, path=self.P), [])
+
+    def test_499_path_to_raw_path_allowed(self):
+        new = self.M.replace("path =", "r#path =")
+        self.assertEqual(self.g(self.M, new, path=self.P), [])
+
+    def test_499_comment_only_change_allowed(self):
+        fa, fb = '#[cfg(feature = "a-b")]', '#[cfg(feature = "a_b")]'
+        tw = lambda x, y, p, q: (
+            f'#[test]\n{x}\n{p}// cases\nfn t() {{\n}}\n'
+            f'#[test]\n{y}\n{q}// cases\nfn t() {{\n}}\n')
+        base = tw(fa, fb, self.SP, "")
+        self.assertEqual(self.g(base, "// c\n" + base, path=self.P), [])
+
+    def test_499_raw_path_file_change_blocked(self):
+        old = self.M.replace("path =", "r#path =")
+        new = old.replace("a.rs", "b.rs")
+        out = self.g(old, new, path=self.P)
+        self.assertTrue(any("external mod moved or removed" in x for x in out), out)
+
+    def test_499_raw_cfg_attr_file_change_blocked(self):
+        old = ('#[cfg_attr(all(), r#cfg_attr(all(), path = "a.rs"), '
+               'cfg_attr(any(), path = "u.rs"))]\n// cases\nmod chaos;\n')
+        new = old.replace("a.rs", "b.rs")
+        out = self.g(old, new, path=self.P)
+        self.assertTrue(any("external mod moved or removed" in x for x in out), out)
+
+    def test_499_attribute_line_wrap_allowed(self):
+        old = '#[test]\n#[allow(\nunused,\ndead_code\n)]\nfn t() {\n}\n'
+        new = old.replace("unused,\ndead_code", "unused, dead_code")
+        self.assertEqual(self.g(old, new, path=self.P), [])
+
+
 if __name__ == "__main__":
     unittest.main()

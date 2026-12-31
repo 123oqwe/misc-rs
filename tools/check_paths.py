@@ -244,7 +244,7 @@ def _module_paths(lines, raw=False):  # 每一行：(站在哪几层大括号里
             buf.append(re.sub(r"[^\w\n\"]", "_", src[i:j])); i = j; continue
         buf.append(c); i += 1
     def cfgs(t, bang=""):  # `cfg_attr(甲, cfg(乙))` 就是“不是甲，或者乙”
-        t = re.sub(rf"#{bang}\[\s*cfg_attr\s*\(([^\[\]]*?),\s*cfg\s*\(([^\[\]]*?)\)[^\[\]]*\)\s*\]", rf"#{bang}[cfg(any(not(\1),\2))]".replace("\\!", "!"), t)
+        t = re.sub(rf"#{bang}\[\s*cfg_attr\s*\(([^\[\]]*?),\s*cfg\s*\(([^\[\]]*?)\)\s*,?\s*\)\s*\]", rf"#{bang}[cfg(any(not(\1),\2))]".replace("\\!", "!"), t)
         return ["".join(x.split()) for x in re.findall(rf"#{bang}\[\s*cfg\s*\((.*?)\)\s*\]", t)]
     path, head, top, out = [], "", [], []
     for line in "".join(buf).split("\n"):  # 层名就是 `{` 前面那句，不带 cfg 和可见性
@@ -482,7 +482,6 @@ def _switched_off_base(path, text):  # 一上来就把测试关掉的写法，�
                 off.add(n.lineno - 1)
     return off
 
-
 def _switched_off(path, text):
     return _switched_off_base(path, text) | _switched_off_more(path, text)
 
@@ -490,7 +489,6 @@ def _switched_off_more(path, text):
     if path.endswith(".sh"):
         return _switched_off_shell(text)
     return _switched_off_python(path, text)
-
 
 def _shell_split_cmds(t):
     out, buf, quote, op, i = [], [], None, ";", 0
@@ -538,14 +536,12 @@ def _shell_split_cmds(t):
     flush(";")
     return out
 
-
 def _shell_first_real(t):
     parts = [(op, cmd) for op, cmd in _shell_split_cmds(t)
              if cmd and not re.match(r"^set\s+[-+]", cmd)]
     while len(parts) > 1 and parts[0][1] in ("false", "! true") and parts[1][0] == "||":
         parts = parts[1:]
     return parts[0][1] if parts else ""
-
 
 def _shell_exit_stmt(cmd):
     try:
@@ -1132,6 +1128,7 @@ def _assert_generic_end(lines, start):
                 if depth == 0:
                     return None if j == start else j
     return None
+
 def _assert_stmts(lines):
     out, i = [], 0
     while i < len(lines):
@@ -1184,6 +1181,7 @@ def _assert_stmts(lines):
             out.append((start, re.sub(r"\s+", " ", " ".join(buf))))
         i += 1
     return out
+
 def pure_addition(before, after):
     return _subseq(before.splitlines(), after.splitlines()) is None
 def _subseq(old, new):
@@ -1843,7 +1841,7 @@ def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pytho
                                 q = pre[q][0] - 1
                             else:
                                 q -= 1
-                        already = text.replace("\n", " ") in [t.replace("\n", " ") for t in olds]
+                        already = text in olds
                         break
             if "ignore" in text and ("cfg_attr" in text or text.startswith(("#[ignore", "#![ignore"))) and not allow_ignore:
                 issues.append(f"line {start + 1}: added #[ignore]")
@@ -1900,13 +1898,12 @@ def _py_test_function_issues(bl, al):
     return issues
 
 def _split_cfg_args(text):
-    out, cur, depth, quote, esc = [], [], 0, None, False
+    out, cur, depth, quote = [], [], 0, None
     for ch in text:
         if quote:
             cur.append(ch)
-            if esc: esc = False
-            elif ch == "\\": esc = True
-            elif ch == quote: quote = None
+            if ch == quote:
+                quote = None
             continue
         if ch in ("\"", "'"):
             quote = ch
@@ -2038,12 +2035,12 @@ def _split_attr_text(text):
         while k < len(b) and d: d += (b[k] == "[") - (b[k] == "]"); k += 1
         out.append(text[m.start():k])
     return out
-
 def _external_mod_issues(before, after):
+    bare = lambda s: re.sub(r'("(?:\\.|[^"\\])*")|\s+', lambda m: m[1] or "", s)  # 去掉引号外面的空白
     text_or_path = re.compile(r'(\bpath\s*=\s*)?(?:r(#*)".*?"\2|"(?:\\.|[^"\\])*")', re.S)
     def sign(attr):  # 带 path 的属性整条比：别的文字说明换成空的，空白去掉。不解析，认不出的写法也比得到
-        keep = text_or_path.sub(lambda m: re.sub(r"^\s*path\s*", "path", m[0]) if m[1] else '""', attr)
-        return re.sub(r'("(?:\\.|[^"\\])*")|\s+', lambda m: m[1] or "", keep)
+        keep = bare(text_or_path.sub(lambda m: m[0] if m[1] else '""', attr)).replace("r#path=", "path=")
+        return re.sub(r',?\bdoc=""', "", keep)
     def decls(text):
         lines = _rust_strip_comments(text).splitlines()
         mods, spans, out = _module_paths(lines), _attr_spans(lines), collections.Counter()
@@ -2300,6 +2297,7 @@ def _header_attrs(lines, spans, start):
         q = attr_start - 1
     return attrs
 
+
 def _assert_at_place_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
     old_blocks = [(start, start + len(ls), name, tested)
                   for name, segs in ob.items() for start, ls, tested in segs]
@@ -2338,13 +2336,15 @@ def _assert_at_place_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
                 issues.append(f"line {st + 1}: assertion changed or removed: {s}")
     return issues
 
+
 def _should_panic_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
-    def heads(lines, blocks):  # 每个函数头上的属性，注释和字符串先抹掉
-        clean = _rust_strip_lines(lines)
-        spans = _attr_spans(clean)
-        return {s: re.sub(r"\s+", "", "".join(_header_attrs(clean, spans, s)))
-                for segs in blocks.values() for s, *_x in segs}
-    head_old, head_new = heads(bl, ob), heads(al, nb)
+    def heads(lines, blocks):  # 每个函数头上的属性：注释、字符串抹掉的一份拿来认，只去注释的一份拿来比
+        out = []
+        for clean in (_rust_strip_lines(lines), _rust_strip_comments("\n".join(lines)).split("\n")):
+            spans = _attr_spans(clean)
+            out.append({s: "".join(_header_attrs(clean, spans, s)) for segs in blocks.values() for s, *_x in segs})
+        return {s: re.sub(r"\s+", "", v) for s, v in out[0].items()}, out[1]
+    (head_old, full_old), (head_new, full_new) = heads(bl, ob), heads(al, nb)
     panics = lambda head: bool(re.search(r"#\[(?:\w+::)*(?:r#)?should_panic\b", head))
     old_all = [(s, name, tested) for name, segs in ob.items() for s, _ls, tested in segs]
     new_all = [(s, name) for name, segs in nb.items() for s, _ls, _t in segs]
@@ -2354,16 +2354,15 @@ def _should_panic_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
         if name in allow_funcs or not tested or not panics(head_old[start]):
             continue
         # 同名的写了几份：带 should_panic 的连头上的属性一份没少、不带的一份没多，才放；不然照主干原来的判
-        was = collections.Counter((mods_old[s], head_old[s]) for s, n, _t in old_all if n == name)
-        now = collections.Counter((mods_new[s], head_new[s]) for s, n in new_all if n == name)
-        if not any(panics(k[1]) for k in was - now) and all(panics(k[1]) for k in now - was):
+        was = collections.Counter((mods_old[s], full_old[s], panics(head_old[s])) for s, n, _t in old_all if n == name)
+        now = collections.Counter((mods_new[s], full_new[s], panics(head_new[s])) for s, n in new_all if n == name)
+        if not any(k[2] for k in was - now) and all(k[2] for k in now - was):
             continue
         same = [s for s, n in new_all if n == name and mods_new[s][0] == mods_old[start][0]]
         dests = same or [s for s, n in new_all if n == name and (mods_new[s][0], n) not in old_places]
         if any(not panics(head_new[s]) for s in dests):
             issues.append(f"should_panic removed: {name}")
     return issues
-
 
 def _assert_place_and_panic_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
     issues = _assert_at_place_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs)
