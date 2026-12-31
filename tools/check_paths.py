@@ -2339,29 +2339,25 @@ def _assert_at_place_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
     return issues
 
 def _should_panic_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
-    old, new = collections.defaultdict(list), collections.defaultdict(list)
-    for blk, src, span, mods, out in (ob, bl, _attr_spans(bl), mods_old, old), (nb, al, _attr_spans(al), mods_new, new):
-        for name, segs in blk.items():
-            for s, _ls, _t in segs if name not in allow_funcs else ():
-                attrs = _header_attrs(src, span, s)
-                if any(re.match(r"#\[\s*(?:\w+::)*test\b", a) for a in attrs):
-                    panics = any(re.search(r"#\[\s*should_panic\b", a) for a in attrs)
-                    out[(mods[s][0], name)].append((tuple(sorted(mods[s][1])), panics))
-    issues = []
-    for name in sorted({n for _, n in old}):
-        lost, gained, plain, sure = collections.Counter(), collections.Counter(), 0, False
-        for place in {p for p in [*old, *new] if p[1] == name}:
-            was, now = collections.Counter(old.get(place, [])), collections.Counter(new.get(place, []))
-            for c, g in itertools.product([*was], [*now]):  # 原处放宽系统（unix 变成都跑）不算少了
-                wider = min(was[c] - now[c], now[g] - was[g]) if c[1] and g[1] and set(g[0]) < set(c[0]) else 0
-                was.update({c: -max(0, wider), g: max(0, wider)})
-            for c in {c for c, _ in [*was, *now]}:
-                more, more_plain = now[c, True] - was[c, True], now[c, False] - was[c, False]
-                sure |= more_plain > 0 and (more < 0 or place not in old or any(
-                    _on([*c, *k[0]]) for k in was if k[1] and was[k] > now[k]))
-                (gained if more > 0 else lost)[c] += abs(more); plain += max(0, more_plain)
-        gone = lost - gained
-        if (+lost and sure) or (plain and gone) or any(not any(set(g) <= set(c) for g in gained - lost) for c in gone):
+    spans_old, spans_new = _attr_spans(bl), _attr_spans(al)
+    head = lambda lines, spans, s, what: any(re.match(what, a) for a in _header_attrs(lines, spans, s))
+    old_all = [(s, name, tested) for name, segs in ob.items() for s, _ls, tested in segs]
+    new_all = [(s, name) for name, segs in nb.items() for s, _ls, _t in segs]
+    panics_old = {s: head(bl, spans_old, s, r"#\[.*\bshould_panic\b") for s, _n, _t in old_all}
+    panics_new = {s: head(al, spans_new, s, r"#\[.*\bshould_panic\b") for s, _n in new_all}
+    old_places, issues = {(mods_old[s][0], name) for s, name, _t in old_all}, []
+    for start, name, tested in old_all:
+        tested = tested or head(bl, spans_old, start, r"#\[\s*(?:\w+::)*test\b")  # 中间隔几行注释也算测试
+        if name in allow_funcs or not tested or not panics_old[start]:
+            continue
+        # 同名的按系统写了几份：带的一份没少、不带的一份没多，才放
+        was = collections.Counter((*mods_old[s], panics_old[s]) for s, n, _t in old_all if n == name)
+        now = collections.Counter((*mods_new[s], panics_new[s]) for s, n in new_all if n == name)
+        if not any(k[-1] for k in was - now) and not any(not k[-1] for k in now - was):
+            continue
+        same = [s for s, n in new_all if n == name and mods_new[s][0] == mods_old[start][0]]
+        dests = same or [s for s, n in new_all if n == name and (mods_new[s][0], n) not in old_places]
+        if any(not panics_new[s] for s in dests):
             issues.append(f"should_panic removed: {name}")
     return issues
 
