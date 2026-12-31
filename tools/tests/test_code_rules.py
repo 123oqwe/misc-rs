@@ -694,6 +694,7 @@ class Issue513Checks(unittest.TestCase):
     def test_underscore_type_before_spaced_generic_keeps_cap(self):
         cc = runpy.run_path(str(CHECK))
         self.assertEqual(cc["_rust_outer"]("impl Trait for &_Foo <u8>"), "_Foo")
+        self.assertEqual(cc["_rust_outer"]("impl Trait for &_Foo <T>"), "_Foo")
         body = ("struct _Foo<T>(T);\ntrait Trait { fn run(); }\n"
                 "impl Trait for &_Foo <u8> {\n    fn run()\n    {\n"
                 + "    let x = 1;\n" * 119 + "    }\n}\n")

@@ -520,7 +520,7 @@ def _rust_type_name(rest):
                 return ""
             rest = rest[end + 1:].lstrip()
     rest = rest.split(" where ")[0].strip()
-    rest = re.sub(r"^(?:&\s*(?:(?:'[A-Za-z_]\w*|_[a-z_][A-Za-z0-9_]*)\s+)?(?:mut\s+)?)+", "", rest).strip()
+    rest = re.sub(r"^(?:&\s*(?:(?:'|_)[A-Za-z_]\w*\s+(?=[\w(\[&*']))?(?:mut\s+)?)+", "", rest).strip()
     out, depth = [], 0
     for idx, ch in enumerate(rest):
         if ch == "<":
@@ -583,6 +583,7 @@ def _rust_funcs(lines):
             out.setdefault(label, []).append((start, len(seg_lines), seg_lines, scope))
     return out
 
+
 def _load_baseline(raw):
     if raw is None:
         return {"files": {}, "functions": {}}
@@ -635,23 +636,17 @@ def _old_lens(news, olds):
     groups, pairs, got, used = {}, [], {}, set()
     for j, (name, _s, _n, body, scope) in enumerate(olds):
         groups.setdefault((name, scope), []).append(j)
+    ranks = {}
     for i, (name, _s, _n, body, scope) in enumerate(news):
-        if i < len(olds) and olds[i][0] == name and olds[i][4] == scope:
-            got[i] = olds[i][2]
-            used.add(i)
-    for i, (name, _s, _n, body, scope) in enumerate(news):
-        if i in got:
-            continue
+        rank = ranks[name, scope] = ranks.get((name, scope), -1) + 1  # 一样像的，先配同一个位置的
         for k, j in enumerate(groups.get((name, scope), [])):
-            if j in used:
-                continue
             before = [] if body is None else iter(_dedent_text(olds[j][3]).split("\n"))
             shrunk = body is not None and all(line in before for line in _dedent_text(body).split("\n"))  # 只删没加
             same = 1.0 if body is None else difflib.SequenceMatcher(
                 None, _dedent_text(olds[j][3]), _dedent_text(body)).ratio()
             if same >= 0.7 or shrunk:
-                pairs.append((-same, i, k, j))
-    for _same, i, _k, j in sorted(pairs):
+                pairs.append((-same, abs(rank - k), i, j))
+    for _same, _far, i, j in sorted(pairs):
         if i not in got and j not in used:
             got[i] = olds[j][2]
             used.add(j)
@@ -664,16 +659,18 @@ def _old_lens(news, olds):
                 got[i] = old[2]
                 used.add(j)
                 break
+    for name_scope, group in groups.items():
+        ranks = [i for i, (name, _s, _n, _b, scope) in enumerate(news)
+                 if (name, scope) == name_scope and i not in got]
+        for i, j in zip(ranks, [j for j in group if j not in used]):
+            got[i] = olds[j][2]
+            used.add(j)
     return got
 
 
 def _listed_limit(allowed, path, name):
     outer, _dot, short = name.rpartition(".")
-    if outer:
-        simple = outer.rpartition("::")[2]
-        names = {name, f"{outer}::{short}", f"{simple}.{short}", f"{simple}::{short}"}
-    else:
-        names = {name}
+    names = {name, *(o + sep + short for o in (outer, outer.rpartition("::")[2]) for sep in (".", "::") if outer)}
     limits = [allowed[f"{path}::{n}"] for n in names if f"{path}::{n}" in allowed]
     return min(limits) if limits else None
 
@@ -715,7 +712,6 @@ def _rule_function_len(root, mb, head, files, baseline=None, old_present=True):
                 errors.append(f"{path}:{start + 1}: function too long（{length} 行{cap}）："
                               f"拆小，或上一行写 {mark}<理由>")
     return errors
-
 
 
 def _rule_file_len(root, mb, head, files, baseline=None, old_present=True):
