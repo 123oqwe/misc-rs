@@ -1,0 +1,372 @@
+"""Rust old-test true-run support for tools/old_tests.py (#503/#413)."""
+import contextlib
+import os
+import pathlib
+import re
+import subprocess
+import tempfile
+import tomllib
+import xml.etree.ElementTree as ET
+
+CANARY = 'assert_eq!(1, 2, "canary");'
+
+
+def rust_package_target(root, path):
+    parts = pathlib.Path(path).parts
+    if len(parts) < 4 or parts[0] != "crates" or "tests" not in parts:
+        raise ValueError(f"Rust test path is not crates/<pkg>/tests/...: {path}")
+    pkg_dir = pathlib.Path(root) / "crates" / parts[1]
+    cfg = pkg_dir / "Cargo.toml"
+    pkg = parts[1]
+    if cfg.is_file():
+        try:
+            data = tomllib.loads(cfg.read_text(encoding="utf-8"))
+            name = (data.get("package") or {}).get("name")
+            if isinstance(name, str) and name.strip():
+                pkg = name.strip()
+        except (OSError, ValueError):
+            pass
+    ti = parts.index("tests")
+    if ti + 1 >= len(parts):
+        raise ValueError(f"bad Rust test path: {path}")
+    first = parts[ti + 1]
+    target = first[:-3] if first.endswith(".rs") else first
+    return pkg, target
+
+
+def _rust_test_attrs(line):
+    stripped = line.strip()
+    return bool(re.match(r"#\[\s*(?:tokio::)?test\b|#\[\s*should_panic\b", stripped))
+
+
+def rust_test_names(text):
+    return list(rust_functions(text))
+
+
+def _match_brace(text, open_idx):
+    depth = 0
+    i = open_idx
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if c == "/" and i + 1 < n and text[i + 1] == "/":
+            j = text.find("\n", i + 2)
+            i = n if j == -1 else j
+            continue
+        if c == "/" and i + 1 < n and text[i + 1] == "*":
+            j = i + 2
+            depth_c = 1
+            while j < n and depth_c:
+                if text.startswith("/*", j):
+                    depth_c += 1; j += 2
+                elif text.startswith("*/", j):
+                    depth_c -= 1; j += 2
+                else:
+                    j += 1
+            i = j
+            continue
+        if c == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == "\\":
+                    j += 2
+                elif text[j] == '"':
+                    j += 1
+                    break
+                else:
+                    j += 1
+            i = j
+            continue
+        if c == "'" and i + 1 < n:
+            j = text.find("'", i + 1)
+            if j != -1 and j - i <= 6:
+                i = j + 1
+                continue
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+def rust_functions(text):
+    lines = text.splitlines(True)
+    offsets = []
+    pos = 0
+    for line in lines:
+        offsets.append(pos)
+        pos += len(line)
+    result = {}
+    pending_test = False
+    pending_should = False
+    mods = []
+    for idx, line in enumerate(lines):
+        stripped = line.strip()
+        indent = len(line) - len(line.lstrip())
+        while mods and stripped.startswith("}") and indent <= mods[-1][0]:
+            mods.pop()
+        mmod = re.match(r"(?:pub\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{", stripped)
+        if mmod:
+            mods.append((indent, mmod.group(1)))
+        if re.match(r"#\[\s*should_panic\b", stripped):
+            pending_should = True
+            pending_test = True
+            continue
+        if re.match(r"#\[\s*(?:tokio::)?test\b", stripped):
+            pending_test = True
+            continue
+        m = re.match(r"(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)", stripped)
+        if m and pending_test:
+            fname = "::".join([x[1] for x in mods] + [m.group(1)])
+            start = offsets[idx]
+            brace = text.find("{", start)
+            if brace == -1:
+                pending_test = False
+                pending_should = False
+                continue
+            end = _match_brace(text, brace)
+            if end == -1:
+                end = len(text) - 1
+            result[fname] = {"start": start, "brace": brace, "end": end,
+                             "line": idx + 1, "should_panic": pending_should}
+            pending_test = False
+            pending_should = False
+    return result
+def _line_bounds(text, pos):
+    start = text.rfind("\n", 0, pos) + 1
+    end = text.find("\n", pos)
+    if end == -1:
+        end = len(text)
+    return start, end
+
+
+def _rust_assertion_lines(text, fn):
+    body = text[fn["brace"] + 1:fn["end"]]
+    base_line = text.count("\n", 0, fn["brace"] + 1) + 1
+    out = []
+    for offset, line in enumerate(body.splitlines(), base_line):
+        stripped = line.strip()
+        if re.match(r"//", stripped):
+            continue
+        if re.search(r"\b(?:debug_)?assert(?:_eq|_ne|_matches)?!\s*\(|\bpanic!\s*\(", line):
+            out.append((offset, line))
+    return out
+
+
+def _rust_body_lines(text, fn):
+    body = text[fn["brace"] + 1:fn["end"]]
+    base_line = text.count("\n", 0, fn["brace"] + 1) + 1
+    out = []
+    for offset, line in enumerate(body.splitlines(), base_line):
+        stripped = line.strip()
+        if stripped and not stripped.startswith("//") and stripped not in ("{", "}"):
+            out.append((offset, line))
+    return out
+
+
+def _insert_before_line(text, line_no, payload):
+    lines = text.splitlines(True)
+    idx = max(0, min(len(lines), line_no - 1))
+    source = lines[idx] if idx < len(lines) else ""
+    indent = source[:len(source) - len(source.lstrip())]
+    lines.insert(idx, indent + payload + "\n")
+    return "".join(lines)
+
+
+def _empty_body(text, fn):
+    return text[:fn["brace"] + 1] + " }" + text[fn["end"] + 1:]
+
+
+def _rust_run(root, path, pkg, target, timeout):
+    root = pathlib.Path(root)
+    cfg = root / ".config" / "nextest.toml"
+    if not cfg.is_file():
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        cfg.write_text("[profile.ci]\nfail-fast = false\n[profile.ci.junit]\n"
+                       'path = "junit.xml"\n', encoding="utf-8")
+    junit = root / "target" / "nextest" / "ci" / "junit.xml"
+    if junit.exists():
+        junit.unlink()
+    cmd = ["cargo", "nextest", "run", "-p", pkg, "--test", target, "--profile", "ci"]
+    try:
+        proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=timeout,
+                              env={**os.environ, "CARGO_TERM_COLOR": "never"})
+    except FileNotFoundError:
+        return {"error": "cargo not available"}
+    except subprocess.TimeoutExpired:
+        return {"error": f"timeout after {timeout}s"}
+    cases = {}
+    if junit.is_file():
+        try:
+            tree = ET.parse(junit)
+            for tc in tree.iter("testcase"):
+                name = tc.get("name", "")
+                ok = not any(tc.find(tag) is not None for tag in ("failure", "error", "skipped"))
+                cases[name] = ok if name not in cases else cases[name] and ok
+        except (OSError, ET.ParseError) as exc:
+            return {"error": f"bad junit: {exc}"}
+    if proc.returncode != 0 and not cases:
+        tail = (proc.stderr or proc.stdout).strip().splitlines()
+        return {"error": "compile/run failed: " + (tail[-1][:200] if tail else f"exit {proc.returncode}")}
+    return {"cases": cases, "rc": proc.returncode}
+
+
+def _case_for(cases, name):
+    if name in cases:
+        return cases[name]
+    for key, val in cases.items():
+        if key.endswith("::" + name):
+            return val
+    return None
+
+
+def _rust_old_names(base_text, allowed_tests):
+    allowed = set(allowed_tests or ())
+    return [n for n in rust_test_names(base_text) if n not in allowed]
+
+
+def _rust_gate13(run_root, pkg, target, base_text, head_text, timeout, base_names, target_file):
+    errors = []
+    target_file.parent.mkdir(parents=True, exist_ok=True)
+    target_file.write_text(base_text, encoding="utf-8")
+    g1 = _rust_run(run_root, target_file, pkg, target, timeout)
+    if g1.get("error"):
+        if pathlib.Path(str(target_file)).name.startswith("os_"):
+            print(f"OLD_TESTS_OS_SKIP {target_file}: cannot compile on this system: {g1['error']}")
+        return [f"gate 1: {g1['error']}"], True
+    for name in base_names:
+        if _case_for(g1["cases"], name) is not True:
+            errors.append(f"gate 1: old test {name} did not pass on new code")
+    target_file.write_text(head_text, encoding="utf-8")
+    g3 = _rust_run(run_root, target_file, pkg, target, timeout)
+    if g3.get("error"):
+        errors.append(f"gate 3: {g3['error']}")
+    else:
+        for name in base_names:
+            if _case_for(g3["cases"], name) is not True:
+                errors.append(f"gate 3: old test {name} did not pass in PR file")
+    return errors, False
+
+
+def _rust_edits(head_text, base_text, base_names, pick):
+    base_fns = rust_functions(base_text)
+    head_fns = rust_functions(head_text)
+    errors = []
+    edits = []
+    for name in base_names:
+        bfn = base_fns.get(name)
+        hfn = head_fns.get(name)
+        if hfn is None:
+            matches = [v for k, v in head_fns.items() if k.endswith("::" + name)]
+            if len(matches) == 1:
+                hfn = matches[0]
+        if bfn is None or hfn is None:
+            errors.append(f"gate 2: old test {name} missing from PR version")
+            continue
+        if bfn["should_panic"]:
+            edits.append(("body", hfn))
+            continue
+        old_asserts = _rust_assertion_lines(base_text, bfn)
+        if old_asserts:
+            asserts = _rust_assertion_lines(head_text, hfn)
+            pairs = []
+            for old_ln, old_txt in old_asserts:
+                match = next(((ln, line) for ln, line in asserts
+                              if line.strip() == old_txt.strip()), None)
+                if match is None:
+                    errors.append(f"gate 2: old assertion removed/moved in {name}: line {old_ln}")
+                    break
+                pairs.append(match)
+            if len(pairs) != len(old_asserts):
+                continue
+            line_no = (pairs[0] if pick == "first" else pairs[-1])[0]
+            edits.append(("insert", line_no))
+        else:
+            body = _rust_body_lines(head_text, hfn)
+            if not body:
+                errors.append(f"gate 2: old test {name} has no old statement to plant before")
+                continue
+            line_no = (body[0] if pick == "first" else body[-1])[0]
+            edits.append(("insert", line_no))
+    return edits, errors
+
+
+def _apply_rust_edits(text, edits):
+    for kind, data in sorted(edits, key=lambda e: (e[1]["end"] if e[0] == "body" else 0,
+                                                   e[1]["brace"] if e[0] == "body" else 0),
+                              reverse=True):
+        if kind == "body":
+            text = _empty_body(text, data)
+    for kind, data in sorted(edits, key=lambda e: e[1] if e[0] == "insert" else 0,
+                             reverse=True):
+        if kind == "insert":
+            text = _insert_before_line(text, data, CANARY)
+    return text
+
+
+@contextlib.contextmanager
+def _rust_sandbox(root, checkout_ref, files, path, tmp):
+    if root is None:
+        run_root = pathlib.Path(tmp)
+        for rel, body in (files or {}).items():
+            dest = run_root / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(body, encoding="utf-8")
+        target_file = run_root / path
+        target_file.parent.mkdir(parents=True, exist_ok=True)
+        yield run_root, target_file
+        return
+    wt = pathlib.Path(tmp) / "rustwt"
+    proc = subprocess.run(["git", "-C", str(root), "worktree", "add", "--detach",
+                           str(wt), checkout_ref or "HEAD"],
+                          capture_output=True, text=True, timeout=60)
+    if proc.returncode != 0:
+        raise RuntimeError(f"git worktree add failed: {proc.stderr.strip()[:200]}")
+    try:
+        yield wt, wt / path
+    finally:
+        subprocess.run(["git", "-C", str(root), "worktree", "remove", "--force", str(wt)],
+                       capture_output=True, text=True, timeout=60)
+
+
+def rust_check(base_text, head_text, path, files, timeout, root,
+               checkout_ref=None, allowed_tests=()):
+    base_names = _rust_old_names(base_text, allowed_tests)
+    if not base_names:
+        return []
+    errors = []
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            with _rust_sandbox(root, checkout_ref, files, path, tmp) as (run_root, target_file):
+                try:
+                    pkg, target = rust_package_target(run_root, path)
+                except ValueError as exc:
+                    return [f"gate 1: {exc}"]
+                g13, broke = _rust_gate13(run_root, pkg, target, base_text, head_text,
+                                          timeout, base_names, target_file)
+                errors.extend(g13)
+                if broke:
+                    return errors
+                if errors:
+                    return errors
+                for label, pick in (("first", "first"), ("last", "last")):
+                    edits, edit_errors = _rust_edits(head_text, base_text, base_names, pick)
+                    if edit_errors:
+                        return errors + edit_errors
+                    modified = _apply_rust_edits(head_text, edits)
+                    target_file.write_text(modified, encoding="utf-8")
+                    run = _rust_run(run_root, target_file, pkg, target, timeout)
+                    if run.get("error"):
+                        errors.append(f"gate 2: {label} bomb run failed: {run['error']}")
+                        return errors
+                    for name in base_names:
+                        if _case_for(run["cases"], name) is not False:
+                            errors.append(f"gate 2: {label} bomb did not turn {name} red")
+                    if errors:
+                        return errors
+                return errors
+    except RuntimeError as exc:
+        return [f"gate 1: {exc}"]
