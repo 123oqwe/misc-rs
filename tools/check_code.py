@@ -707,8 +707,11 @@ def _rule_function_len(root, mb, head, files, baseline=None, old_present=True):
                 print(f"跳过：{path}:{start + 1}: function too long（{length} 行，{mark}{reason}）")
             else:
                 news.append((name, start, length, *rest))
-        olds = funcs(old) if old is not None else []
-        same, ids = _not_grown(news, olds), {(o[0], o[4]) for o in olds}
+        old_lines = _source_lines(old) if old is not None else []
+        olds = [f for f in (funcs(old) if old is not None else [])
+                if "长：" not in _comment_text(old_lines[f[1] - 1] if f[1] > 0 else "", kind)]
+        same = _not_grown(news, olds)
+        ids = {(o[0], o[4]) for o in olds}
         for i, (name, start, length, _body, scope, _src) in enumerate(news):
             limit = _listed_limit(allowed, path, name)
             over = limit is not None and length > limit

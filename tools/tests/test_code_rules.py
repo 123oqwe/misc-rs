@@ -574,6 +574,19 @@ class Issue513Checks(unittest.TestCase):
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn("tools/tests/test_x.py:3: sleep in test without reason", r.stdout)
 
+    def test_source_lines_lf_only_file_len_boundary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": {}}, base_files={"tools/a.py": "# old\n"})
+            commit(tmp, "tools/a.py", "# \u2028\n" + "x = 1\n" * 999)
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": {}}, base_files={"tools/a.py": "# old\n"})
+            commit(tmp, "tools/a.py", "# \u2028\n" + "x = 1\n" * 1000)
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("file too long", r.stdout)
+
     def test_rust_outer_strips_reference_lifetimes(self):
         cc = runpy.run_path(str(CHECK))
         self.assertEqual(cc["_rust_outer"]("impl Trait for &_a Foo"), "Foo")
@@ -763,6 +776,14 @@ class Issue514Checks(unittest.TestCase):
         r = self.check(p + self.impl("TraitA for &mut Foo", 120) + self.impl("TraitA for &Foo", 90),
                        p + self.impl("TraitA for &mut Foo", 90) + self.impl("TraitA for &Foo", 110))
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
+    def test_514_unchanged_exempt_does_not_lend_match(self):
+        base = ("#[cfg(unix)]\n// 长：platform adapter\n" + self.fn(110))
+        old = base
+        new = base + "#[cfg(windows)]\n" + self.fn(110)
+        r = self.check(old, new)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("function too long", r.stdout)
 
     def test_514_exempt_growth_keeps_unchanged_allowed(self):
         p = "struct Foo;\n"
