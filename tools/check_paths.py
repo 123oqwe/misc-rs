@@ -1901,12 +1901,13 @@ def _py_test_function_issues(bl, al):
     return issues
 
 def _split_cfg_args(text):
-    out, cur, depth, quote = [], [], 0, None
+    out, cur, depth, quote, esc = [], [], 0, None, False
     for ch in text:
         if quote:
             cur.append(ch)
-            if ch == quote:
-                quote = None
+            if esc: esc = False
+            elif ch == "\\": esc = True
+            elif ch == quote: quote = None
             continue
         if ch in ("\"", "'"):
             quote = ch
@@ -2342,7 +2343,8 @@ def _assert_at_place_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
 
 def _should_panic_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
     spans_old, spans_new = _attr_spans(bl), _attr_spans(al)
-    head = lambda lines, spans, s, what: any(re.match(what, a) for a in _header_attrs(lines, spans, s))
+    head = lambda lines, spans, s, what: any(
+        re.search(what, _rust_strip_lines([a])[0]) for a in _header_attrs(lines, spans, s))
     old_all = [(s, name, tested) for name, segs in ob.items() for s, _ls, tested in segs]
     new_all = [(s, name) for name, segs in nb.items() for s, _ls, _t in segs]
     panics_old = {s: head(bl, spans_old, s, r"#\[\s*(?:\w+::)*(?:r#)?should_panic\b") for s, _n, _t in old_all}

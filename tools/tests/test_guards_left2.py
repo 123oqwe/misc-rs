@@ -273,5 +273,22 @@ class GuardsLeft2Checks(unittest.TestCase):
         self.assertTrue(any("should_panic removed: t" in x for x in out), out)
 
 
+    def test_499_external_mod_escaped_quote_in_doc_path_change_blocked(self):
+        g = mod("check_paths.py")["growth_issues"]
+        old = '#[cfg_attr(all(), doc = "quote: \\"", path = "a.rs")]\n// cases\nmod chaos;\n'
+        new = old.replace('"a.rs"', '"b.rs"')
+        out = g(old, new, path="crates/a/tests/os_x.rs")
+        self.assertTrue(any("external mod moved or removed" in x for x in out), out)
+        self.assertEqual(g(old, old.replace("quote: ", "note: "),
+                           path="crates/a/tests/os_x.rs"), [])
+
+    def test_499_should_panic_same_line_adjacent_attr_blocked(self):
+        g = mod("check_paths.py")["growth_issues"]
+        old = '#[test] #[should_panic]\n// cases\nfn t() {\n}\n'
+        new = old.replace(" #[should_panic]", "")
+        out = g(old, new, path="crates/a/tests/os_x.rs")
+        self.assertTrue(any("should_panic removed: t" in x for x in out), out)
+
+
 if __name__ == "__main__":
     unittest.main()
