@@ -216,6 +216,23 @@ class Guards503Checks(unittest.TestCase):
                 e + c("C", 1, "(unittest.TestCase)") + b + "C = None\n", Y,
                 expect="test line changed or removed: def test_x(self):")
 
+    def test_503_new_helper_definition_forms(self):
+        l = "import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertTrue(False)\n"
+        for name, d in (("setattr", 'setattr(T, "test_a", lambda self: None)'),
+                        ("exec", 'exec("T.test_a = lambda self: None")'),
+                        ("update", "globals().update(T=None)"), ("调用", "f()"),
+                        ("名字", "T"), ("列表", "[T]")):
+            self.late("拦", "二轮2 默认值是 " + name, l,
+                      l + f"def assert_valid(x={d}):\n    pass\n", sc=True, expect="assert_valid")
+        for name, addition in (
+                ("只许关键字默认值", 'def assert_valid(*, x=exec("1")):\n    pass\n'),
+                ("装饰器", "@d\ndef assert_valid(x):\n    pass\n"),
+                ("标注里调用", 'def assert_valid(x: exec("1")):\n    pass\n'),
+                ("返回标注里调用", 'def assert_valid(x) -> exec("1"):\n    pass\n')):
+            self.late("拦", "二轮2 " + name, l, l + addition, sc=True, expect="assert_valid")
+        self.late("放", "二轮2 默认值写死带标注", l,
+                  l + 'def assert_valid(x: int = 1, *, y: str = "a") -> None:\n    assert x\n', sc=True)
+
     def test_503_23_pytest_class_prefix_loss_blocked(self):
         old = "class TestA:\n    def test_x(self):\n        assert False\n"
         new = old.replace("class TestA:", "class C:")
@@ -226,6 +243,22 @@ class Guards503Checks(unittest.TestCase):
         self.late("拦", "Codex 新帮手默认参数有副作用", c,
                   c + "def assert_valid(x=setattr(T, \"test_a\", lambda self: None)):\n    pass\n",
                   sc=True, expect="assert_valid")
+
+    def test_503_16_inherited_and_fake_unittest_blocked(self):
+        cases = (
+            ("别处的父类", "from support import SharedCase\nclass T(SharedCase):\n"),
+            ("别处来的 TestCase", "from support import TestCase\nclass T(TestCase):\n"),
+            ("假的 unittest", "import support as unittest\nclass T(unittest.TestCase):\n"),
+            ("unittest 又被换掉",
+             "import unittest\nimport support as unittest\nclass T(unittest.TestCase):\n"),
+            ("多一个父类", "import unittest\nclass T(M, unittest.TestCase):\n"),
+            ("带 metaclass", "import unittest\nclass T(unittest.TestCase, metaclass=M):\n"),
+            ("类带装饰器", "import unittest\n@d\nclass T(unittest.TestCase):\n"),
+        )
+        for name, prefix in cases:
+            old = prefix + "    def test_a(self):\n        self.check()\n"
+            new = old + '    def test_0(self):\n        setattr(self, "switch", True)\n'
+            self.late("拦", "二轮5 " + name, old, new, expect="T.test_0")
 
     def test_503_15_module_helpers(self):
         l = "import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertTrue(False)\n"
