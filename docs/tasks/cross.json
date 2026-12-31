@@ -1771,6 +1771,7 @@
         "tools/tests/test_guards_left.py",
         "tools/tests/test_nightly_left.py",
         "tools/tests/test_code_rules.py",
+        "tools/tests/test_cfg_guard.py",
         "tools/tests/test_gate_left2.py",
         "tools/tests/test_guards_left2.py",
         "tools/tests/test_rails_left.py",

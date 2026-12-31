@@ -17,6 +17,7 @@ import shlex
 import subprocess
 import sys
 DEFAULT_ROOT = pathlib.Path(__file__).resolve().parent.parent
+_TEST_CFG = runpy.run_path(str(pathlib.Path(__file__).with_name("check_test_cfg.py")))
 ID_PAT = r"(?:P[0-3]-[KRSCXG][0-9]{2}[a-z]?|P15-[ABCDEFGKLMNPRSTVWX][0-9]{2}[a-z]?)"
 BRANCH_RE = re.compile(r"task/(" + ID_PAT + r")")
 OLD_ID_RE = re.compile(r"^P[0-3]-")
@@ -2798,15 +2799,8 @@ def main() -> int:
                         for issue in issues:
                             errors.append(f"{p}: {issue}")
                 if in_base and before_b != after_b and (p.endswith("Cargo.toml") or p == ".config/nextest.toml"):
-                    bt, at = before_b.decode("utf-8", "replace"), after_b.decode("utf-8", "replace")
-                    oldset = {l.strip() for l in bt.splitlines()}
-                    for line in at.splitlines():
-                        s = line.strip()
-                        if not s or s in oldset:
-                            continue
-                        if "default-filter" in s or re.search(r"\bautotests\s*=\s*false", s) or \
-                                re.search(r"\btest\s*=\s*false", s) or (s.startswith("required-features") and "testkit" not in s):
-                            errors.append(f"{p}: disabling tests is not allowed: {s}")
+                    for err in _TEST_CFG["disabled_config"](before_b, after_b, p):
+                        errors.append(f"{p}: disabling tests is not allowed: {err}")
                 if pathlib.PurePosixPath(p).name == "RESULT.json":
                     errors.append(f"RESULT.json is not allowed in main: {p}")
             for sub in gout(root, "rev-list", "--reverse", f"{mb}..{a.head}").splitlines():
@@ -2999,15 +2993,8 @@ def main() -> int:
                                            p.endswith((".py", ".sh")), path=p):
                     errors.append(f"{p}: {issue}")
             if in_base and changed_now and (p.endswith("Cargo.toml") or p == ".config/nextest.toml"):
-                bt, at = before_b.decode("utf-8", "replace"), after_b.decode("utf-8", "replace")
-                oldset = {l.strip() for l in bt.splitlines()}
-                for line in at.splitlines():
-                    s = line.strip()
-                    if not s or s in oldset:
-                        continue
-                    if "default-filter" in s or re.search(r"\bautotests\s*=\s*false", s) or \
-                            re.search(r"\btest\s*=\s*false", s) or (s.startswith("required-features") and "testkit" not in s):
-                        errors.append(f"{p}: disabling tests is not allowed: {s}")
+                for err in _TEST_CFG["disabled_config"](before_b, after_b, p):
+                    errors.append(f"{p}: disabling tests is not allowed: {err}")
             if pathlib.PurePosixPath(p).name == "RESULT.json":
                 errors.append(f"RESULT.json is not allowed in main: {p}")
         char = tid.split("-", 1)[1][0]
