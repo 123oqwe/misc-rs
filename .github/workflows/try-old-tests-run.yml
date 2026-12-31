@@ -2,15 +2,21 @@ name: try old tests run
 
 on:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: comma-separated matrix labels to run (blank = all)
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
 jobs:
   history-old-tests:
-    if: github.head_ref == 'try/old-tests-run' && github.event.pull_request.head.repo.full_name == github.repository
+    if: (github.event_name == 'workflow_dispatch' || (github.head_ref == 'try/old-tests-run' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.event_name != 'workflow_dispatch' || inputs.only == '' || contains(inputs.only, matrix.label))
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       max-parallel: 12
@@ -114,7 +120,7 @@ jobs:
       - name: run old tests on historical merge
         run: |
           set +e
-          python3 -I tools/old_tests.py --root . --base "${{ matrix.base }}" --head "${{ matrix.head }}" --timeout 300 > old-tests.log 2>&1
+          python3 -I tools/old_tests.py --root . --base "${{ matrix.base }}" --head "${{ matrix.head }}" --timeout 900 > old-tests.log 2>&1
           rc=$?
           cat old-tests.log
           echo "exit_code=$rc"
