@@ -91,12 +91,44 @@ def _spans(lines, tools):
     return {n: (s, "\n".join(lines[s:e + 1]), e) for n, (s, _body, e) in found.items()}
 
 
+def _macro_lines(clean):
+    text, skip, i = "\n".join(clean), set(), 0
+    while True:
+        m = re.search(r"[A-Za-z_][A-Za-z0-9_]*!", text[i:])
+        if not m:
+            return skip
+        start = i + m.start()
+        j = i + m.end()
+        while j < len(text) and text[j].isspace():
+            j += 1
+        if j >= len(text) or text[j] not in "([{":
+            i = j
+            continue
+        depth, k = 0, j
+        while k < len(text):
+            if text[k] in "([{":
+                depth += 1
+            elif text[k] in ")]}":
+                depth -= 1
+                if depth == 0:
+                    k += 1
+                    break
+            k += 1
+        skip.update(range(text.count("\n", 0, start), text.count("\n", 0, k - 1) + 1))
+        i = k
+
+
 def plain_attrs(text, tools):
     """整行都是属性的 `cfg`、`cfg_attr` 换成最简写法；带注释的、看不懂的不动。`#!` 和 `#` 分开，不混。"""
     lines = text.splitlines()
     spans = {s: (body, e) for s, body, e in _spans(lines, tools).values()}
+    skip = _macro_lines(tools["_rust_strip_lines"](lines))
     out, n = [], 0
     while n < len(lines):
+        if n in skip:
+            out.append(lines[n])
+            n += 1
+            continue
         body, end = spans.get(n, ("", n))
         raw = "\n".join(lines[n:end + 1])
         m = re.fullmatch(r"(\s*)(#!?)\s*\[\s*(cfg(?:_attr)?\b.*)\]\s*", raw, re.S)
@@ -177,6 +209,8 @@ def without_new_mod(before, after, tools):
 
 def recheck(judge, issues, before, after, rest, tools):
     """judge 是 check_paths.py 原来的判断，rest 是它别的参数（第 3 个是 pythonish，第 5 个是路径）。"""
+    if rest[3]:
+        return issues
     if rest[2] or not rest[4].endswith(".rs"):
         return issues
     b, a = plain_attrs(before, tools), plain_attrs(after, tools)

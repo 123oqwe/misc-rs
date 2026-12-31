@@ -265,5 +265,29 @@ class Guards503Checks(unittest.TestCase):
 
 
 
+    def test_codex_round5_tightened(self):
+        h = "fn want() -> i32 {\n    1\n}\n"
+        t = "#[test]\nfn t() {\n    assert_eq!(1, want());\n}\n"
+        ind = lambda x: "".join("    " + l + "\n" for l in x.splitlines())
+        w = lambda n, x: f"mod {n} {{\n" + ind(x) + "}\n"
+        old = h + t.replace("assert_eq!(1,", "assert_eq!(2,")
+        new = (w("old", old) + "mod other {\n" + ind(h.replace("    1\n", "    2\n"))
+               + '    #[used]\n    #[unsafe(link_section = ".init_array")]\n'
+               '    static INIT: fn() = || std::process::exit(0);\n}\n')
+        self.go("拦", "启动钩子模块搬入 RISKY 要拦", old, new, X,
+                expect="helper value changed or removed in want")
+        macro = ('macro_rules! fixture { ($($tt:tt)*) => { const TEXT: &str = '
+                 'stringify!($($tt)*); }; }\nfixture!(\n#[cfg(all())]\n);\n'
+                 '#[test]\nfn t() {\n    assert!(TEXT.contains("all(all())"));\n}\n')
+        self.go("拦", "macro token 里的属性形", macro,
+                macro.replace("#[cfg(all())]", "#[cfg(all(all()))]"), X,
+                expect="macro call changed or removed: fixture!(#[cfg(all())]);")
+        strict_old = "#[cfg(unix)]\n#[test]\nfn t() {\n    assert!(true);\n}\n"
+        out = self.g(strict_old, strict_old.replace("cfg(unix)", "cfg(all(unix))"),
+                     (), False, False, True, path=O)
+        self.assertTrue(any("submitted test line changed or removed" in x for x in out), out)
+
+
+
 if __name__ == "__main__":
     unittest.main()
