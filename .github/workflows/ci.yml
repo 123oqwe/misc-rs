@@ -1262,10 +1262,17 @@ jobs:
                   return line
               return ""
 
-          def cubic_found(review):
+          def cubic_counts(review):
               line = cubic_summary(review)
-              return sum(int(n) for n in re.findall(
-                  r"(\d+)\s+(?:existing\s+|new\s+)?issues?\s+(?:found|remains?)\b", line))
+              remaining = sum(int(n) for n in re.findall(
+                  r"(\d+)\s+(?:existing\s+)?issues?\s+remains?\b", line))
+              found = sum(int(n) for n in re.findall(
+                  r"(\d+)\s+(?:new\s+)?issues?\s+found\b", line))
+              return remaining, found
+
+          def cubic_found(review):
+              remaining, found = cubic_counts(review)
+              return remaining + found
 
           def cubic_quota_text(text):
               low = (text or "").replace("\u2019", "'").lower()
@@ -1421,20 +1428,23 @@ jobs:
                       details.extend(det)
                       quota.extend(qt)
                       if c_ok:
-                          expected = cubic_found(review)
+                          remaining, found = cubic_counts(review)
+                          expected = remaining + found
                           review_id = review.get("id")
-                          if review_id is not None:
-                              roots = [c for c in inline if is_bot(c.get("user"), row)
-                                       and c.get("in_reply_to_id") is None
-                                       and c.get("pull_request_review_id") == review_id]
-                          else:
-                              roots = [c for c in inline if is_bot(c.get("user"), row)
-                                       and c.get("in_reply_to_id") is None
-                                       and (c.get("original_commit_id") == head
-                                            or c.get("commit_id") == head)]
-                          if expected > len(roots):
-                              errors.append("Cubic 审查说发现了问题，但这一版只看到 "
-                                            f"{len(roots)}/{expected} 条行内评论，继续等或重跑。")
+                          roots = [c for c in inline if is_bot(c.get("user"), row)
+                                   and c.get("in_reply_to_id") is None
+                                   and (c.get("pull_request_review_id") == review_id
+                                        if review_id is not None else
+                                        (c.get("original_commit_id") == head
+                                         or c.get("commit_id") == head))]
+                          prior = [c for c in inline if is_bot(c.get("user"), row)
+                                   and c.get("in_reply_to_id") is None
+                                   and review_id is not None
+                                   and c.get("pull_request_review_id") != review_id]
+                          delivered = len(roots) + (len(prior) if remaining else 0)
+                          if len(roots) < found or delivered < expected:
+                              errors.append("Cubic 审查说发现了问题，但看到 "
+                                            f"{delivered}/{expected} 条行内根评论，继续等或重跑。")
                   elif mode == "cursor":
                       cur_ok, latest = cursor_review(row)
                       reviewed[row["name"]] = cur_ok

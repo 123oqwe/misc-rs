@@ -626,6 +626,42 @@ class ReviewCubicChecks(unittest.TestCase):
                 self.assertFalse(ok)
                 self.assertTrue(any(expected in m for m in messages), messages)
 
+    def test_cubic_carried_over_roots_satisfy_existing_count(self):
+        first = cubic_review(100, "**1 issue found** across 1 file", HEAD_ADDRESSED)
+        old_root = _root("cubic-dev-ai[bot]", 900, "P2: old", "tools/outer.py", 1,
+                         HEAD_ADDRESSED, HEAD_ADDRESSED, 100)
+        old_reply = _reply(901, 900, "已改：abcdef1")
+        second = cubic_review(
+            200, "**1 existing issue remains and 1 new issue found** across 2 files",
+            HEAD_ADDRESSED)
+        new_root = _root("cubic-dev-ai[bot]", 910, "P2: new", "tools/outer.py", 2,
+                         HEAD_ADDRESSED, HEAD_ADDRESSED, 200)
+        new_reply = _reply(911, 910, "已改：abcdef1")
+        ok, messages = evaluate(head=HEAD_ADDRESSED, reviews=[first, second],
+                                check_runs=[cubic_check()],
+                                inline=[old_root, old_reply, new_root, new_reply])
+        self.assertTrue(ok, messages)
+        ok, messages = evaluate(head=HEAD_ADDRESSED, reviews=[first, second],
+                                check_runs=[cubic_check()], inline=[old_root, old_reply])
+        self.assertFalse(ok)
+        self.assertTrue(any("1/2" in m for m in messages), messages)
+        third = cubic_review(300, "**1 existing issue remains** across 1 file", HEAD_ADDRESSED)
+        ok, messages = evaluate(head=HEAD_ADDRESSED, reviews=[first, third],
+                                check_runs=[cubic_check()], inline=[old_root, old_reply])
+        self.assertTrue(ok, messages)
+
+    def test_cubic_imposter_reviews_with_successful_check_are_red(self):
+        base = cubic_review(920, "**No issues found** across 1 file", HEAD_ADDRESSED)
+        for login, kind in (("cubic-dev-ai-fake[bot]", "Bot"),
+                            ("cubic-dev-ai[bot]", "User"),
+                            ("cubic-dev-ai", "Bot")):
+            with self.subTest(login=login, kind=kind):
+                review = dict(base, user={"login": login, "type": kind})
+                ok, messages = evaluate(head=HEAD_ADDRESSED, reviews=[review],
+                                        check_runs=[cubic_check()])
+                self.assertFalse(ok)
+                self.assertTrue(any("Cubic" in m for m in messages), messages)
+
     def test_cubic_latest_check_bad_states_override_review(self):
         cases = (
             ("cancelled", cubic_check(conclusion="cancelled"), "取消"),
