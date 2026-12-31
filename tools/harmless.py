@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """check_paths.py 看字面，会误拦几种没害处的改动（#503）。它原来的判断一个字不改：它说有事，就把改前、改后都化成
 意思一样的最简写法，让它自己再判一次，它自己说没事了才放。这里只做跑测试时意思不变的改写，看不懂的原样留着，照旧拦。"""
-import ast
 import collections
 import re
 
 TOKEN = re.compile(r'\s+|r(#*)".*?"\1|"(?:\\.|[^"\\])*"|(?:r#)?\w+(?:\s*::\s*\w+)*|[(),=]', re.S)
+NAMED = re.compile(r"\b(?:fn|mod)\s+(?:r#)?\w+")
 ITEM = re.compile(r"\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:async|unsafe|const(?=\s+(?:unsafe\s+)?fn))\s+)*"
                   r"(fn|mod|const|static|struct|enum|type|trait|union)\s+(?:mut\s+)?(?:r#)?(\w+)")
 RISKY = re.compile(r"macro|\bimpl\b|#!|no_mangle|export_name|\blink|\bextern\b|\binclude|\bpath\b|\bstatic\b")
@@ -85,11 +85,16 @@ def _expand(toks):
     return [toks]
 
 
+def _spans(lines, tools):
+    """哪几行是属性。先抹掉字符串和注释再找：多行字符串里长得像属性的行不算；文字还取原来的。"""
+    found = tools["_attr_spans"](tools["_rust_strip_lines"](lines))
+    return {n: (s, "\n".join(lines[s:e + 1]), e) for n, (s, _body, e) in found.items()}
+
+
 def plain_attrs(text, tools):
     """整行都是属性的 `cfg`、`cfg_attr` 换成最简写法；带注释的、看不懂的不动。`#!` 和 `#` 分开，不混。"""
     lines = text.splitlines()
-    clean = tools["_rust_strip_lines"](lines)
-    spans = {s: (body, e) for s, body, e in tools["_attr_spans"](clean).values()}
+    spans = {s: (body, e) for s, body, e in _spans(lines, tools).values()}
     out, n = [], 0
     while n < len(lines):
         body, end = spans.get(n, ("", n))
@@ -112,25 +117,32 @@ def _join(toks):
 
 
 def _items(text, tools):
-    """每个函数、模块、常量这类有名字的：(哪一类, 名字, 头上的属性, 在哪层模块里)。"""
+    """每个函数、模块、常量，还有别的头上带属性的行：(哪一类, 名字或者那行字, 头上的属性和外层的 cfg, 在哪层模块里)。
+    一行里有 fn、mod 却没认全的，返回 None：看不懂就不放。"""
     lines, out = text.splitlines(), []
-    spans, mods = tools["_attr_spans"](lines), tools["_module_paths"](lines)
-    for n, line in enumerate(tools["_rust_strip_lines"](lines)):
+    code, spans = tools["_rust_strip_lines"](lines), _spans(lines, tools)
+    mods = tools["_module_paths"]([x if n in spans else code[n] for n, x in enumerate(lines)])
+    for n, line in enumerate(code):
         m, attrs, up = ITEM.match(line), [], n - 1
-        while m and up >= 0 and (up in spans or not lines[up].strip() or lines[up].lstrip().startswith("//")):
+        if len(NAMED.findall(line)) != bool(n not in spans and m and m[1] in ("fn", "mod")):
+            return None
+        if n in spans or not line.strip():
+            continue
+        while up >= 0 and (up in spans or not code[up].strip()):
             attrs, up = ([spans[up][1], *attrs], spans[up][0] - 1) if up in spans else (attrs, up - 1)
-        if m:
-            cfgs = tuple(mods[n][1]) if n < len(mods) else ()
-            out.append((m[1], m[2], tuple(re.sub(r"\s+", " ", x.strip()) for x in attrs) + cfgs,
-                        mods[n][0]))
+        if m or attrs:
+            above = tuple(re.sub(r"\s+", " ", x.strip()) for x in attrs) + tuple(mods[n][1])
+            out.append((m[1] if m else "", m[2] if m else " ".join(line.split()), above, mods[n][0]))
     return out
 
 
 def _kept(before, after, tools):
     """老的每个函数、模块，连同头上的属性，化简以后都原样还在（搬了地方也算）。
     check_paths.py 按行比，属性从这个头上挪到那个头上它看不出来，所以这里另查一遍。"""
-    old, new = (collections.Counter(x[:3] for x in _items(text, tools)) for text in (before, after))
-    return not old - new
+    old, new = _items(before, tools), _items(after, tools)
+    if old is None or new is None:
+        return False
+    return not collections.Counter(x[:3] for x in old) - collections.Counter(x[:3] for x in new)
 
 
 def _unrelated(before, mod, rest, tools):
@@ -138,6 +150,8 @@ def _unrelated(before, mod, rest, tools):
     剩下的那个帮手和一条老测试在同一层，说得清老测试跟的是哪个。"""
     is_test = lambda x: x[0] == "fn" and any(re.search(r"\btest\b", a) for a in x[2])
     old, new, left = (_items(text, tools) for text in (before, mod, rest))
+    if None in (old, new, left):
+        return False
     names, tests = {x[1] for x in old}, {x[1] for x in old if is_test(x)}
     homes = {x[3] for x in left if is_test(x) and x[1] in tests}
     return all(x[0] == "fn" and not is_test(x) and x[1] not in tests
@@ -161,56 +175,9 @@ def without_new_mod(before, after, tools):
             yield rest, body + "\n"
 
 
-def moved_class(before, after):
-    """Python：老类的内容一字不差搬进一个新类，老类空了。父类、装饰器也一样，两个名字别处都没提到，就把新类当成老类。"""
-    try:
-        old, new = ast.parse(before), ast.parse(after)
-    except (SyntaxError, ValueError):
-        return
-    top = lambda tree: {n.name: n for n in tree.body if isinstance(n, ast.ClassDef)}
-    head = lambda n: [ast.dump(x) for x in n.bases + n.keywords + n.decorator_list]
-    same = lambda x, y: head(x) == head(y) and [*map(ast.dump, x.body)] == [*map(ast.dump, y.body)]
-    once = lambda name, text: len(re.findall(rf"\b{name}\b", text)) == 1
-    was, now = top(old), top(new)
-    top_names = {t.id for n in old.body if isinstance(n, ast.Assign)
-                 for t in n.targets if isinstance(t, ast.Name)}
-    top_names |= {n.target.id for n in old.body if isinstance(n, ast.AnnAssign)
-                  and isinstance(n.target, ast.Name)}
-    by_name = collections.defaultdict(set)
-    for cname, cls in was.items():
-        for sub in ast.walk(cls):
-            if isinstance(sub, ast.Global):
-                for name in sub.names:
-                    by_name[name].add(cname)
-            elif isinstance(sub, ast.Name) and sub.id in top_names and isinstance(sub.ctx, (ast.Load, ast.Store)):
-                by_name[sub.id].add(cname)
-    shared = {name for name, cls in by_name.items() if len(cls) > 1}
-
-    def order_changes(a, c):
-        olds = sorted(n.name for n in old.body if isinstance(n, ast.ClassDef))
-        news = [a if n == c else n for n in sorted(n.name for n in new.body
-                                                   if isinstance(n, ast.ClassDef))]
-        return olds != news
-    for a, node in was.items():
-        left = now.get(a)
-        if not once(a, before) or left and (not once(a, after) or [type(x) for x in left.body] != [ast.Pass]):
-            continue
-        if not left and re.search(rf"\b{a}\b", after):
-            continue
-        for c, to in now.items():
-            if (not re.search(rf"\b{c}\b", before) and once(c, after) and same(to, node)
-                    and a.startswith("Test") == c.startswith("Test")):
-                if left is None and shared and order_changes(a, c):
-                    continue
-                text = re.sub(rf"\bclass {a}\b", "class Emptied_" + a, after)
-                yield before, re.sub(rf"\bclass {c}\b", "class " + a, text)
-
-
 def recheck(judge, issues, before, after, rest, tools):
     """judge 是 check_paths.py 原来的判断，rest 是它别的参数（第 3 个是 pythonish，第 5 个是路径）。"""
-    if rest[2] or rest[4].endswith(".py"):
-        return [] if any(not judge(b, a, *rest) for b, a in moved_class(before, after)) else issues
-    if not rest[4].endswith(".rs"):
+    if rest[2] or not rest[4].endswith(".rs"):
         return issues
     b, a = plain_attrs(before, tools), plain_attrs(after, tools)
     if _kept(b, a, tools) and not judge(b, a, *rest):

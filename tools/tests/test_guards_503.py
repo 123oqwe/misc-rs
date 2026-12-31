@@ -169,8 +169,10 @@ class Guards503Checks(unittest.TestCase):
             n = "Test" if not b else ""
             old = c(n + "A", 1, b) + c(n + "B", 2, b)
             new = f"class {n}A{b}:\n    pass\n\n" + c(n + "C", 1, b) + c(n + "B", 2, b)
-            self.go("放", "23 测试搬进新类 " + b, old, new, Y)
-            self.go("放", "23 老类删掉 " + b, old, c(n + "C", 1, b) + c(n + "B", 2, b), Y)
+            self.go("拦", "23 测试搬进新类 " + b, old, new, Y,
+                    expect="test line changed or removed: def test_x(self):")
+            self.go("拦", "23 老类删掉 " + b, old, c(n + "C", 1, b) + c(n + "B", 2, b), Y,
+                    expect="test line changed or removed:")
             self.go("拦", "23 搬的时候改断言 " + b, old, new.replace("f() == 1", "f() == 9"), Y,
                     expect=("test line changed or removed: assert f() == 1",
                             "test line changed or removed: def test_x(self):"))
@@ -222,6 +224,45 @@ class Guards503Checks(unittest.TestCase):
                 '        assert!(false);\n    }\n}\n')
         self.go("拦", "pub (crate) 空格", old3, new3, O,
                 expect="test condition added: #[cfg(all(windows))]")
+
+
+    def test_503_round4_round5_extra(self):
+        old = "class TestA:\n    def test_x(self):\n        assert False\n"
+        new = old.replace("class TestA:", "class C:")
+        self.go("拦", "二轮 3 TestA 换成 C", old, new, Y,
+                expect="line 1: test line changed or removed: class TestA:")
+        x = ('fn fixture() -> &\'static str {\n    r#"\n#[cfg(all())]\n"#\n}\n'
+             '#[test]\nfn t() {\n    assert!(fixture().contains("cfg(all(all()))"));\n}\n')
+        self.go("拦", "四轮 2 块注释里属性形", x.replace('r#"', "/*").replace('"#', '*/ ""'),
+                x.replace('r#"', "/*").replace('"#', '*/ "x"'), X,
+                expect="helper value changed or removed in fixture")
+        wo = ('#[cfg(windows)]\nmod hidden {\n}\n#[test]\nfn t() {\n'
+              '    assert!(false);\n}\n')
+        wn = ('#[cfg(all(windows))]\nmod hidden {\n    #[test]\n    fn t() {\n'
+              '        assert!(false);\n    }\n}\n')
+        for v in ("pub (crate) ", "pub(crate) ", "pub (in crate::a) ", "pub ",
+                  'extern "C" ', 'pub extern "C" ', "async ", "unsafe ", "const unsafe "):
+            self.go("拦", "四轮 3 搬进 Windows " + v, wo.replace("fn t()", v + "fn t()"),
+                    wn.replace("fn t()", v + "fn t()"), O,
+                    expect="test condition added: #[cfg(all(windows))]")
+        self.go("拦", "四轮 3 一行写完的模块", wo,
+                "#[cfg(all(windows))]\nmod hidden { #[test] fn t() { assert!(false); } }\n", O,
+                expect="test function t removed")
+        sa = ('#[test]\nfn t() {\n    #[cfg(unix)]\n    let a = 1;\n'
+              '    assert!(f());\n}\n')
+        self.go("放", "五轮 属性从 let 挪到断言头", sa,
+                '#[test]\nfn t() {\n    let a = 1;\n    #[cfg(all(unix))]\n'
+                '    assert!(f());\n}\n', X)
+        self.go("放", "五轮 断言头换 Windows", sa.replace('    assert', '    #[cfg(unix)]\n    assert')
+                + '#[cfg(windows)]\nfn w() {}\n',
+                sa.replace('    assert', '    #[cfg(all(windows))]\n    assert') + 'fn w() {}\n', X)
+        self.go("拦", "五轮 #[test] 和 fn 一行搬 Windows", wo.replace('#[test]\nfn', '#[test] fn'),
+                wn.replace('#[test]\n    fn', '#[test] fn'), O,
+                expect="test condition added: #[cfg(all(windows))]")
+        self.go("拦", "五轮 块注释夹在属性和 fn 中间", wo.replace('#[test]\nfn', '#[test]\n/* x */\nfn'),
+                wn.replace('#[test]\n    fn', '#[test]\n    /* x */\n    fn'), O,
+                expect="test condition added: #[cfg(all(windows))]")
+
 
 
 if __name__ == "__main__":
