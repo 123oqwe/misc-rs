@@ -541,7 +541,7 @@ secret_re="$secret_re"'|xox[a-z]-[A-Za-z0-9-]{20,}'
 secret_re="$secret_re"'|-----BEGIN ([A-Z0-9]+ )?PRIVATE KEY-----)'
 secret_re="$secret_re"'([^A-Za-z0-9_]|$)'
 if LC_ALL=C git grep -naE -e "$secret_re" >"$tmp/grep.out" 2>"$tmp/grep.err"; then
-  cut -d: -f1,2 "$tmp/grep.out" >"$tmp/hits"
+  cut -d: -f1,2 "$tmp/grep.out" | sed -E "s/$secret_re/[REDACTED]/g" >"$tmp/hits"
 else
   rc=$?
   if [ "$rc" -ne 1 ]; then
