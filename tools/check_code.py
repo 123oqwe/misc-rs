@@ -632,28 +632,40 @@ def _dedent_text(lines):
 
 def _match_old_lens(segs, olds):
     matched = {}
+    used_new, used_old = set(), set()
+    for idx in range(min(len(segs), len(olds))):
+        if segs[idx][2] is not None and olds[idx][2] is not None:
+            if _dedent_text(segs[idx][2]) == _dedent_text(olds[idx][2]):
+                matched[idx] = olds[idx][1]
+                used_new.add(idx)
+                used_old.add(idx)
     pairs = []
     for idx, (_start, _length, seg_lines) in enumerate(segs):
-        if seg_lines is None:
+        if seg_lines is None or idx in used_new:
             continue
         for j, old in enumerate(olds):
-            if old[2] is None:
+            if old[2] is None or j in used_old:
                 continue
             score = difflib.SequenceMatcher(None, _dedent_text(old[2]),
                                              _dedent_text(seg_lines)).ratio()
             if score >= 0.7:
                 pairs.append((score, idx, j, old[1]))
-    used_new, used_old = set(), set()
     for _score, idx, j, oldn in sorted(pairs, key=lambda x: (-x[0], x[1], x[2])):
         if idx in used_new or j in used_old:
             continue
         matched[idx] = oldn
         used_new.add(idx)
         used_old.add(j)
-    for idx in range(min(len(segs), len(olds))):
-        if (idx not in matched and idx not in used_new and idx not in used_old
-                and segs[idx][2] is None and olds[idx][2] is None):
-            matched[idx] = olds[idx][1]
+    for idx, (_start, _length, seg_lines) in enumerate(segs):
+        if idx in used_new:
+            continue
+        free = [j for j in range(len(olds)) if j not in used_old]
+        if not free:
+            break
+        j = min(free, key=lambda x: (abs(x - idx), x))
+        matched[idx] = olds[j][1]
+        used_new.add(idx)
+        used_old.add(j)
     return matched
 
 

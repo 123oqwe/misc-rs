@@ -592,6 +592,21 @@ class Issue513Checks(unittest.TestCase):
         self.assertEqual(cc["_rust_outer"]("impl Trait for &'a _Foo"), "_Foo")
         self.assertEqual(cc["_rust_outer"]("impl Trait for &'a mut _Foo"), "_Foo")
 
+    def test_unchanged_duplicate_method_not_flagged_when_peer_shrinks(self):
+        def block(trait, n):
+            return (f"impl {trait} for Foo {{\n    fn run(&self)\n    {{\n"
+                    + "        let x = 1;\n" * n + "    }\n}\n")
+        base = ("struct Foo;\ntrait A { fn run(&self); }\ntrait B { fn run(&self); }\n"
+                + block("A", 300) + block("B", 110))
+        head = ("// A was simplified.\nstruct Foo;\ntrait A { fn run(&self); }\n"
+                "trait B { fn run(&self); }\n" + block("A", 110) + block("B", 110))
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": {}},
+                      base_files={"crates/a/src/a.rs": base})
+            commit(tmp, "crates/a/src/a.rs", head)
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
     def test_duplicate_outer_methods_do_not_borrow_longer_old_length(self):
         def block(trait, n):
             return (f"impl {trait} for &crate::Foo {{\n    fn run()\n    {{\n"
