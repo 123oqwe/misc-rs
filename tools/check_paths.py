@@ -1102,7 +1102,7 @@ def _attr_spans(lines):
                 buf.append(lines[j].strip())
                 c = _clean(lines[j])
                 bal += c.count("[") - c.count("]")
-            text = "\n".join(buf)
+            text = " ".join(buf)
             for k in range(start, j + 1):
                 spans[k] = (start, text, j)
             i = j + 1
@@ -2040,34 +2040,28 @@ def _split_attr_text(text):
     return out
 
 def _external_mod_issues(before, after):
+    text_or_path = re.compile(r'(\bpath\s*=\s*)?(?:r(#*)".*?"\2|"(?:\\.|[^"\\])*")', re.S)
+    def sign(attr):  # 带 path 的属性整条比：别的文字说明换成空的，空白去掉。不解析，认不出的写法也比得到
+        keep = text_or_path.sub(lambda m: re.sub(r"^\s*path\s*", "path", m[0]) if m[1] else '""', attr)
+        return re.sub(r'("(?:\\.|[^"\\])*")|\s+', lambda m: m[1] or "", keep)
     def decls(text):
-        norm = lambda s: re.sub(r'("(?:\\.|[^"\\])*")|\s+', lambda m: m[1] or "", s)
         lines = _rust_strip_comments(text).splitlines()
-        mods = _module_paths(lines); spans = _attr_spans(lines)
-        out = collections.Counter()
+        mods, spans, out = _module_paths(lines), _attr_spans(lines), collections.Counter()
         for n, line in enumerate(lines):
-            if not (m := re.match(r"\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(r#)?(\w+)\s*;", line)): continue
+            m = re.match(r"\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(r#)?(\w+)\s*;", line)
             attrs, j = [], n - 1
-            while j >= 0:
-                if not (s := lines[j].strip()) or s.startswith("//"): j -= 1; continue
-                if j not in spans: break
-                start, text, _end = spans[j]; attrs.append(text); j = start - 1
-            def paths_in(a, conds=()):
-                a = a.strip(); m = re.fullmatch(r"#!?\[(.*)\]", a, re.S)
-                a, z = (m.group(1).strip(), norm(m.group(1))) if m else (a, norm(a))
-                cm = re.fullmatch(r"(?:r#)?cfg_attr\s*\((.*)\)", z, re.S)
-                if cm and (ps := _split_cfg_args(cm.group(1))):
-                    return [x for p in ps[1:] for x in paths_in(p, (*conds, norm(ps[0])))]
-                return [(tuple(conds), z)] if re.fullmatch(r'(?:r#)?path\s*=\s*r?#*"(?:\\.|[^"\\])*"#*', z) else []
-            paths = [x for a0 in reversed(attrs) for a in _split_attr_text(a0)
-                     for x in (paths_in(a) or ([((), norm(a))] if re.search(
-                         r"\bpath\s*=", "\n".join(_rust_strip_lines(a.splitlines()))) else []))]
-            out[(mods[n][0], tuple(paths), (m.group(1) or "") + m.group(2))] += 1
+            while m and j >= 0 and (not lines[j].strip() or j in spans):
+                start, attr, _end = spans.get(j, (j, "", j))
+                attrs, j = [attr, *attrs], start - 1
+            if not m:
+                continue
+            first = re.search(r'\bpath\s*=\s*("(?:\\.|[^"\\])*")', "\n".join(attrs))  # 主干原来的判法，留着
+            signs = tuple(sign(a) for x in attrs for a in _split_attr_text(x)
+                          if re.search(r"\bpath\s*=", _rust_strip_lines([a])[0]))
+            out[(mods[n][0], first and first.group(1), signs, (m.group(1) or "") + m.group(2))] += 1
         return out
-    old, new = decls(before), decls(after)
-    return [f"external mod moved or removed: mod {name};"
-            for (layers, paths, name), cnt in old.items()
-            for _ in range(max(0, cnt - new.get((layers, paths, name), 0)))]
+    gone = decls(before) - decls(after)
+    return [f"external mod moved or removed: mod {key[-1]};" for key in gone.elements()]
 
 def _macro_norm(t):
     out, i, n = [], 0, len(t)
@@ -2345,25 +2339,31 @@ def _assert_at_place_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
     return issues
 
 def _should_panic_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
-    spans_old, spans_new = _attr_spans(bl), _attr_spans(al)
-    head = lambda lines, spans, s, what: any(
-        re.match(what, x) for a in _header_attrs(lines, spans, s) for x in _split_attr_text(a))
+    def heads(lines, blocks):  # 每个函数头上的属性，注释和字符串先抹掉
+        clean = _rust_strip_lines(lines)
+        spans = _attr_spans(clean)
+        return {s: re.sub(r"\s+", "", "".join(_header_attrs(clean, spans, s)))
+                for segs in blocks.values() for s, *_x in segs}
+    head_old, head_new = heads(bl, ob), heads(al, nb)
+    panics = lambda head: bool(re.search(r"#\[(?:\w+::)*(?:r#)?should_panic\b", head))
     old_all = [(s, name, tested) for name, segs in ob.items() for s, _ls, tested in segs]
     new_all = [(s, name) for name, segs in nb.items() for s, _ls, _t in segs]
-    panics_old = {s: head(bl, spans_old, s, r"#\s*\[\s*(?:\w+::)*(?:r#)?should_panic\b") for s, _n, _t in old_all}
-    panics_new = {s: head(al, spans_new, s, r"#\s*\[\s*(?:\w+::)*(?:r#)?should_panic\b") for s, _n in new_all}
     old_places, issues = {(mods_old[s][0], name) for s, name, _t in old_all}, []
     for start, name, tested in old_all:
-        tested = tested or head(bl, spans_old, start, r"#\s*\[\s*(?:\w+::)*test\b")  # 中间隔几行注释也算测试
-        if name in allow_funcs or not tested or not panics_old[start]: continue
-        # 同名的按系统写了几份：带的一份没少、不带的一份没多，才放
-        was = collections.Counter((*mods_old[s], panics_old[s]) for s, n, _t in old_all if n == name)
-        now = collections.Counter((*mods_new[s], panics_new[s]) for s, n in new_all if n == name)
-        if not any(k[-1] for k in was - now) and not any(not k[-1] for k in now - was): continue
+        tested = tested or re.search(r"#\[(?:\w+::)*(?:r#)?test\b", head_old[start])  # 中间隔几行注释也算测试
+        if name in allow_funcs or not tested or not panics(head_old[start]):
+            continue
+        # 同名的写了几份：带 should_panic 的连头上的属性一份没少、不带的一份没多，才放；不然照主干原来的判
+        was = collections.Counter((mods_old[s], head_old[s]) for s, n, _t in old_all if n == name)
+        now = collections.Counter((mods_new[s], head_new[s]) for s, n in new_all if n == name)
+        if not any(panics(k[1]) for k in was - now) and all(panics(k[1]) for k in now - was):
+            continue
         same = [s for s, n in new_all if n == name and mods_new[s][0] == mods_old[start][0]]
         dests = same or [s for s, n in new_all if n == name and (mods_new[s][0], n) not in old_places]
-        if any(not panics_new[s] for s in dests): issues.append(f"should_panic removed: {name}")
+        if any(not panics(head_new[s]) for s in dests):
+            issues.append(f"should_panic removed: {name}")
     return issues
+
 
 def _assert_place_and_panic_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
     issues = _assert_at_place_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs)
