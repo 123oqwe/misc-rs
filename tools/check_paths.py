@@ -244,7 +244,7 @@ def _module_paths(lines, raw=False):  # 每一行：(站在哪几层大括号里
             buf.append(re.sub(r"[^\w\n\"]", "_", src[i:j])); i = j; continue
         buf.append(c); i += 1
     def cfgs(t, bang=""):  # `cfg_attr(甲, cfg(乙))` 就是“不是甲，或者乙”
-        t = re.sub(rf"#{bang}\[\s*cfg_attr\s*\(([^\[\]]*?),\s*cfg\s*\(([^\[\]]*?)\)\s*,?\s*\)\s*\]", rf"#{bang}[cfg(any(not(\1),\2))]".replace("\\!", "!"), t)
+        t = re.sub(rf"#{bang}\[\s*cfg_attr\s*\(([^\[\]]*?),\s*cfg\s*\(([^\[\]]*?)\)[^\[\]]*\)\s*\]", rf"#{bang}[cfg(any(not(\1),\2))]".replace("\\!", "!"), t)
         return ["".join(x.split()) for x in re.findall(rf"#{bang}\[\s*cfg\s*\((.*?)\)\s*\]", t)]
     path, head, top, out = [], "", [], []
     for line in "".join(buf).split("\n"):  # 层名就是 `{` 前面那句，不带 cfg 和可见性
@@ -1843,7 +1843,7 @@ def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pytho
                                 q = pre[q][0] - 1
                             else:
                                 q -= 1
-                        already = text in olds
+                        already = text.replace("\n", " ") in [t.replace("\n", " ") for t in olds]
                         break
             if "ignore" in text and ("cfg_attr" in text or text.startswith(("#[ignore", "#![ignore"))) and not allow_ignore:
                 issues.append(f"line {start + 1}: added #[ignore]")
@@ -2055,7 +2055,7 @@ def _external_mod_issues(before, after):
             def paths_in(a, conds=()):
                 a = a.strip(); m = re.fullmatch(r"#!?\[(.*)\]", a, re.S)
                 a, z = (m.group(1).strip(), norm(m.group(1))) if m else (a, norm(a))
-                cm = re.fullmatch(r"cfg_attr\s*\((.*)\)", z, re.S)
+                cm = re.fullmatch(r"(?:r#)?cfg_attr\s*\((.*)\)", z, re.S)
                 if cm and (ps := _split_cfg_args(cm.group(1))):
                     return [x for p in ps[1:] for x in paths_in(p, (*conds, norm(ps[0])))]
                 return [(tuple(conds), z)] if re.fullmatch(r'(?:r#)?path\s*=\s*r?#*"(?:\\.|[^"\\])*"#*', z) else []

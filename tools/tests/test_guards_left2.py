@@ -326,5 +326,32 @@ class GuardsLeft2Checks(unittest.TestCase):
                            path="crates/a/tests/os_x.rs"), [])
 
 
+    def test_499_external_mod_raw_cfg_attr_path_change_blocked(self):
+        g = mod("check_paths.py")["growth_issues"]
+        old = ('#[cfg_attr(all(), r#cfg_attr(all(), path = "a.rs"), '
+               'cfg_attr(any(), path = "unused.rs"))]\n// cases\nmod chaos;\n')
+        new = old.replace('"a.rs"', '"b.rs"')
+        out = g(old, new, path="crates/a/tests/os_x.rs")
+        self.assertTrue(any("external mod moved or removed" in x for x in out), out)
+
+    def test_499_multiline_attr_line_wrap_only_allowed(self):
+        g = mod("check_paths.py")["growth_issues"]
+        old = '#[test]\n#[allow(\nunused,\ndead_code\n)]\nfn t() {\n}\n'
+        new = old.replace("unused,\ndead_code", "unused, dead_code")
+        self.assertEqual(g(old, new, path="crates/a/tests/os_x.rs"), [])
+
+    def test_499_should_panic_cfg_attr_with_doc_predicate_moved_blocked(self):
+        g = mod("check_paths.py")["growth_issues"]
+        old = ('#[test]\n#[cfg_attr(all(), cfg(unix), doc = "platform")]\n'
+               '#[should_panic]\nfn t() {\n}\n'
+               '#[test]\n#[cfg_attr(all(), cfg(windows), doc = "platform")]\n'
+               'fn t() {\n}\n')
+        new = old.replace('#[should_panic]\nfn t() {\n}\n', 'fn t() {\n}\n', 1)
+        new = new.replace('#[cfg_attr(all(), cfg(windows), doc = "platform")]\nfn t() {\n}\n',
+                          '#[cfg_attr(all(), cfg(windows), doc = "platform")]\n#[should_panic]\nfn t() {\n}\n')
+        out = g(old, new, path="crates/a/tests/os_x.rs")
+        self.assertTrue(any("should_panic removed: t" in x for x in out), out)
+
+
 if __name__ == "__main__":
     unittest.main()
