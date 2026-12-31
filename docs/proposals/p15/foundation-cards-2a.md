@@ -174,7 +174,7 @@
 
 [外环，工具接起来](../../tasks/p15-2a-cross.json#L466) · 补验
 
-- 原有 pack_purge_reaches_the_real_table 已验普通卸载留数据、清数据及卸载后的迟到提交。
+- 原有 pack_purge_reaches_the_real_table 原例要求验普通卸载留数据、清数据及卸载后的迟到提交。
 - 建议 按已有 gone 时序，补清空后同名同版重装且旧任务仍在飞的交错。沿用旧任务完成但不保存过期数据的语义。
 - 理由 仅凭包名或版本识别会把旧数据写进新安装。
 - 验收 普通卸载重装仍读到旧键。清空后重装先写新值，再放开旧提交，重启只读到新值且另一包无变化，迟到结果标明未保存。
@@ -255,7 +255,7 @@
 
 [run_script，脚本里叫已有的工具](../../tasks/p15-2a-tools.json#L990) · 补验
 
-- 原有 cut_off_script_goes_on_where_it_was、settled_send_lets_the_script_go_on 与 tools_a_script_may_not_call 已验重放及禁派工。
+- 原有 cut_off_script_goes_on_where_it_was、settled_send_lets_the_script_go_on 与 tools_a_script_may_not_call 原例要求验重放及禁派工。
 - 建议 补中途收回后续工具这一种恢复时序，区分已完成结果、结果不明与尚未开始的新调用。
 - 理由 重放已记结果与允许下一笔产生副作用是分开的判断。
 - 验收 脚本第一笔发信已确认，第二笔等待时撤掉工具，断电重开。首笔服务累计一次，后笔零次并有拒绝原因。未撤对照后笔恰一次，结果不明者继续等对账。
