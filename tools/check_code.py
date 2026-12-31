@@ -631,63 +631,19 @@ def _dedent_text(lines):
     return "\n".join(line[cut:] for line in lines)
 
 
-def _rust_literals(text):
-    out, i, n = [], 0, len(text)
-    raw = re.compile(r'(?:b|c)?r(#*)"')
-    char = re.compile(r"'(?:\\.|[^'\\])'")
-    while i < n:
-        if text.startswith("//", i):
-            j = text.find("\n", i)
-            i = n if j < 0 else j
-            continue
-        if text.startswith("/*", i):
-            depth, j = 1, i + 2
-            while j < n and depth:
-                if text.startswith("/*", j):
-                    depth += 1; j += 2
-                elif text.startswith("*/", j):
-                    depth -= 1; j += 2
-                else:
-                    j += 1
-            i = j
-            continue
-        c = text[i]
-        if c in "rbc" and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
-            m = raw.match(text, i)
-            if m:
-                close = '"' + m.group(1)
-                end = text.find(close, m.end())
-                end = n if end < 0 else end + len(close)
-                out.append(text[i:end]); i = end; continue
-        if c == '"' or (c in "bc" and i + 1 < n and text[i + 1] == '"'):
-            j = i + (1 if c == '"' else 2)
-            while j < n:
-                if text[j] == "\\":
-                    j += 2
-                elif text[j] == '"':
-                    j += 1
-                    break
-                else:
-                    j += 1
-            j = min(j, n)
-            out.append(text[i:j]); i = j; continue
-        if c == "'":
-            m = char.match(text, i)
-            if m:
-                i = m.end(); continue
-        i += 1
-    return "\x00".join(out)
+def _scope_key(scope):
+    if not isinstance(scope, (list, tuple)):
+        return scope
+    return tuple(c for c in scope if _outer_component(c) is not None)
 
 
-def _not_grown(news, olds, skip=()):
+def _not_grown(news, olds):
     """哪些过百行的新函数没变长。整条 impl 头一字不差才算同一个：只删没加、或七成像，老的又不比它短，就配得上；
     一个老的只用一次，有一种配法让大家都配上就行。剩下的，头变了但源码一字没改，也算没变长。"""
     fits, taken = {}, {}
     for i, (name, _s, length, body, scope, _src) in enumerate(news):
-        if i in skip:
-            continue
         for j, (old_name, _os, old_len, old_body, old_scope, _osrc) in enumerate(olds):
-            if length <= 100 or length > old_len or (name, scope) != (old_name, old_scope):
+            if length <= 100 or length > old_len or (name, _scope_key(scope)) != (old_name, _scope_key(old_scope)):
                 continue
             was, now = ("", "") if body is None else (_dedent_text(old_body), _dedent_text(body))
             left = iter(was.split("\n"))
@@ -706,8 +662,6 @@ def _not_grown(news, olds, skip=()):
     for i in fits:
         place(i, set())
     for i, (name, _s, length, body, _scope, src) in enumerate(news):
-        if i in skip:
-            continue
         for j, old in enumerate(olds):
             if (length > 100 and body is not None and i not in taken.values() and j not in taken
                     and src == old[5] and name.rpartition(".")[2] == old[0].rpartition(".")[2]):
@@ -742,35 +696,29 @@ def _rule_function_len(root, mb, head, files, baseline=None, old_present=True):
             src = _source_lines(text)
             clean = [re.sub(r"^(\s*(?:pub(?:\([^)]*\))?\s+)?)extern\s+(?:\"[^\"]*\"\s+)?(fn\b)",
                             r"\1\2", x) for x in _strip_lines(src, "rs")]
-            out = []
-            for name, segs in _rust_funcs(clean).items():
-                for start, length, seg_lines, scope in segs:
-                    part = src[start:start + length]
-                    out.append((name, start, length, seg_lines, scope,
-                                _dedent_text(part) + "\x00" + _rust_literals("\n".join(part))))
-            return out
+            return [(name, *seg, src[seg[0]:seg[0] + seg[1]])
+                    for name, segs in _rust_funcs(clean).items() for seg in segs]
 
-        news = funcs(new)
-        skip = {i for i, item in enumerate(news)
-                if "长：" in _comment_text(new_lines[item[1] - 1] if item[1] > 0 else "", kind)}
-        olds = funcs(old) if old is not None else []; same = _not_grown(news, olds, skip)
-        ids = {(o[0], o[4]) for o in olds}
-        for i, (name, start, length, _body, _scope, *_rest) in enumerate(news):
+        news = []
+        for name, start, length, *rest in funcs(new):
             comment = _comment_text(new_lines[start - 1] if start > 0 else "", kind)
-            if "长：" in comment:
+            if "长：" in comment:  # 写了理由的先拿走，不占老函数的位置
                 reason = comment.split("长：", 1)[1].strip()
                 print(f"跳过：{path}:{start + 1}: function too long（{length} 行，{mark}{reason}）")
-                continue
+            else:
+                news.append((name, start, length, *rest))
+        olds = funcs(old) if old is not None else []
+        same, ids = _not_grown(news, olds), {(o[0], o[4]) for o in olds}
+        for i, (name, start, length, _body, scope, _src) in enumerate(news):
             limit = _listed_limit(allowed, path, name)
             over = limit is not None and length > limit
-            if limit is not None and not over and not old_present and (i in same or (name, _scope) in ids):
+            if limit is not None and not over and not old_present and (i in same or (name, scope) in ids):
                 continue
             if over or (length > 100 and i not in same):
                 cap = f"，名单上限 {limit}" if over else ""
                 errors.append(f"{path}:{start + 1}: function too long（{length} 行{cap}）："
                               f"拆小，或上一行写 {mark}<理由>")
     return errors
-
 
 def _rule_file_len(root, mb, head, files, baseline=None, old_present=True):
     errors = []
