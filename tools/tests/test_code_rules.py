@@ -438,6 +438,45 @@ class CodeRulesChecks(unittest.TestCase):
 
 
 class Issue500Checks(unittest.TestCase):
+    def test_changed_hunk_context_config_does_not_shift_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": {}},
+                      base_files={"README.md": "x=1\n\nz=1\n", "tools/a.py": "# old\n"})
+            git(tmp, "config", "diff.interHunkContext", "3")
+            git(tmp, "config", "diff.suppressBlankEmpty", "true")
+            write(tmp, "README.md", "x=2\n\nz=2\n")
+            write(tmp, "tools/a.py", 'y = "' + "a" * 130 + '"\n')
+            git(tmp, "add", "-A")
+            git(tmp, "commit", "-m", "change")
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("tools/a.py:1: line too long", r.stdout)
+
+    def test_changed_crlf_terminator_not_counted_in_width(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": {}})
+            rel = "crates/a/tests/data/a.py"
+            path = pathlib.Path(tmp) / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(("#" + "a" * 119 + "\r\n").encode("ascii"))
+            git(tmp, "add", rel)
+            git(tmp, "commit", "-m", "add crlf")
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_rust_outer_ignores_macro_scope_suffix(self):
+        key = "crates/a/src/a.rs::Foo.run"
+        head = "macro_rules! forward { ($($i:item)*) => { $($i)* }; }\n" + "struct Foo;\n"
+        base = head + "impl Foo {\n    fn run() {\n" + "        let x = 1;\n" * 110 + "    }\n}\n"
+        wrapped = (head + "impl Foo {\n    forward! {\n        fn run() {\n"
+                   + "            let x = 1;\n" * 110 + "        }\n    }\n}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": {key: 120}},
+                      base_files={"crates/a/src/a.rs": base})
+            commit(tmp, "crates/a/src/a.rs", wrapped)
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
     def test_changed_preserves_cr_in_diff_content(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp, {"files": {}, "functions": {}},

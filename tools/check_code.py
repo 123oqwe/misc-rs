@@ -41,7 +41,9 @@ def _changed(root, base, head):
     parents = r.stdout.split()[1:]
     mb = _git(root, "merge-base", base, head).stdout.strip()
     use_base = mb or (parents[0] if parents else base)
-    diff = _git_bytes(root, "diff", "--unified=0", "--no-color", "--no-renames", use_base, head)
+    diff = _git_bytes(root, "-c", "diff.interHunkContext=0", "-c", "diff.suppressBlankEmpty=false",
+                      "diff", "--unified=0", "--inter-hunk-context=0", "--no-color",
+                      "--no-renames", use_base, head)
     if diff.returncode:
         raise RuntimeError(diff.stderr.decode("utf-8", "replace").strip() or "git diff failed")
     files = {}
@@ -58,15 +60,21 @@ def _changed(root, base, head):
             if line.startswith("\\"):
                 continue
             if line.startswith("+"):
+                content = line[1:]
+                if content.endswith("\r"):
+                    content = content[:-1]
                 if cur is not None:
-                    files[cur].append((line_no, line[1:]))
-                    h_plus.append((cur, line_no, line[1:]))
+                    files[cur].append((line_no, content))
+                    h_plus.append((cur, line_no, content))
                 line_no += 1
                 remaining_new -= 1
             elif line.startswith("-"):
-                h_minus.append(line[1:])
+                content = line[1:]
+                if content.endswith("\r"):
+                    content = content[:-1]
+                h_minus.append(content)
                 remaining_old -= 1
-            elif line.startswith(" "):
+            elif line.startswith(" ") or line == "":
                 line_no += 1
                 remaining_old -= 1
                 remaining_new -= 1
@@ -524,7 +532,25 @@ def _rust_type_name(rest):
     return parts[-1] if parts else ""
 
 
+def _outer_component(component):
+    text = str(component or "").strip()
+    m = re.match(r"(impl|trait|mod)\b\s*(.*)$", text)
+    if not m:
+        return None
+    kind, rest = m.group(1), m.group(2).strip()
+    if kind == "impl":
+        return _rust_type_name(rest)
+    mm = re.match(r"([A-Za-z_][A-Za-z0-9_]*)", rest)
+    return mm.group(1) if mm else ""
+
+
 def _rust_outer(scope):
+    if isinstance(scope, (list, tuple)):
+        for component in reversed(scope):
+            found = _outer_component(component)
+            if found is not None:
+                return found
+        return ""
     text = str(scope or "")
     matches = list(re.finditer(r"(?:^|::)(impl|trait|mod)\b", text))
     if not matches:
@@ -539,7 +565,7 @@ def _rust_outer(scope):
 
 def _rust_funcs(lines):
     blocks = CP["_fn_blocks"](lines)
-    mods = CP["_module_paths"](lines)
+    mods = CP["_module_paths"](lines, True)
     out = {}
     for name, segs in blocks.items():
         for start, seg_lines, _t in segs:
@@ -590,6 +616,12 @@ def _baseline_grow_errors(old, new, old_present=None):
     return errors
 
 
+def _dedent_text(lines):
+    indents = [len(line) - len(line.lstrip(" \t")) for line in lines if line.strip()]
+    cut = min(indents) if indents else 0
+    return "\n".join(line[cut:] for line in lines)
+
+
 def _rule_function_len(root, mb, head, files, baseline=None, old_present=True):
     errors = []
     allowed = (baseline or {}).get("functions", {})
@@ -628,7 +660,7 @@ def _rule_function_len(root, mb, head, files, baseline=None, old_present=True):
                     for j, o in enumerate(olds):
                         if o[2] is None:
                             continue
-                        score = difflib.SequenceMatcher(None, "\n".join(o[2]), text).ratio()
+                        score = difflib.SequenceMatcher(None, _dedent_text(o[2]), _dedent_text(seg_lines)).ratio()
                         if score >= 0.7:
                             pairs.append((score, idx, j, o[1]))
                 for score, idx, j, oldn in sorted(pairs, key=lambda x: (-x[0], x[1], x[2])):
@@ -648,7 +680,8 @@ def _rule_function_len(root, mb, head, files, baseline=None, old_present=True):
                 elif olds:
                     if seg_lines is not None:
                         text = "\n".join(seg_lines)
-                        scored = [(difflib.SequenceMatcher(None, "\n".join(o[2]), text).ratio(), o[1])
+                        scored = [(difflib.SequenceMatcher(None, _dedent_text(o[2]),
+                                                          _dedent_text(seg_lines)).ratio(), o[1])
                                   for o in olds]
                         best_score, best_len = max(scored, key=lambda x: x[0])
                         old_len = best_len if best_score >= 0.7 else 0
