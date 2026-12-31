@@ -290,6 +290,7 @@ class NoSecretsRailsChecks(unittest.TestCase):
                 self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
                 self.assertIn("violation [no-secrets]", r.stdout)
                 self.assertIn("notes/leak.txt:", r.stdout)
+                self.assertNotIn(value, r.stdout + r.stderr)
 
     def test_short_examples_pass(self):
         short = "\n".join([
