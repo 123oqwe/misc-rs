@@ -416,35 +416,71 @@ def _rust_target_known(run_root, path, changed_file, changed_text):
     parts = pathlib.Path(path).parts
     ti = max(i for i, part in enumerate(parts) if part == "tests")
     after = parts[ti + 1:]
-    entries = []
     if after[0].endswith(".rs"):
-        entries.append((pathlib.Path(changed_file), ""))
+        root_file = root.joinpath(*parts)
+        tdir = root_file.parent
     else:
         tdir = root.joinpath(*parts[:ti + 2])
-        for src in sorted(tdir.rglob("*.rs")):
-            rel = src.relative_to(tdir)
-            if rel.parts == ("main.rs",):
-                pref = ""
-            else:
-                mods = list(rel.parts)
-                if mods[-1] == "mod.rs":
-                    mods = mods[:-1]
-                else:
-                    mods[-1] = mods[-1][:-3]
-                pref = "::".join(mods)
-            entries.append((src, pref))
+        root_file = tdir / "main.rs"
     known = set()
+    visited = set()
     changed = pathlib.Path(changed_file).resolve()
-    for src, pref in entries:
+    mod_re = re.compile(
+        r'(?:#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]\s*)?'
+        r'(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;')
+
+    def read_text(src):
         if src.resolve() == changed:
-            text = changed_text
-        else:
-            try:
-                text = src.read_text(encoding="utf-8")
-            except OSError:
-                continue
+            return changed_text
+        try:
+            return src.read_text(encoding="utf-8")
+        except OSError:
+            return None
+
+    def walk(src, prefix):
+        src = src.resolve()
+        if src in visited:
+            return
+        visited.add(src)
+        text = read_text(src)
+        if text is None:
+            return
         for key in rust_functions(text):
-            known.add("::".join(x for x in (pref, key) if x))
+            known.add("::".join(x for x in (prefix, key) if x))
+        for match in mod_re.finditer(text):
+            pathtext, name = match.group(1), match.group(2)
+            child = "::".join(x for x in (prefix, name) if x)
+            if pathtext:
+                cand = (src.parent / pathtext).resolve()
+                if cand.is_file():
+                    walk(cand, child)
+                continue
+            if src.name in ("main.rs", "lib.rs", "mod.rs"):
+                subdir = src.parent
+            else:
+                subdir = src.parent / src.stem
+            for cand in (subdir / f"{name}.rs", subdir / name / "mod.rs"):
+                if cand.is_file():
+                    walk(cand, child)
+                    break
+
+    if root_file.is_file():
+        walk(root_file, "")
+    fallback = [] if after[0].endswith(".rs") else sorted(tdir.rglob("*.rs"))
+    for src in fallback:
+        if src.resolve() in visited:
+            continue
+        rel = src.relative_to(tdir)
+        if rel.parts == ("main.rs",):
+            pref = ""
+        else:
+            mods = list(rel.parts)
+            if mods[-1] == "mod.rs":
+                mods = mods[:-1]
+            else:
+                mods[-1] = mods[-1][:-3]
+            pref = "::".join(mods)
+        walk(src, pref)
     return known
 
 
