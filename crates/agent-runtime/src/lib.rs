@@ -63,4 +63,4 @@ pub fn gate_clippy_two() -> bool {
     values.len() == 0
 }
 
-pub fn gate_rails_two() { let _ = std::env::var("X"); }
+pub fn gate_rails_two() { unsafe { std::env::set_var("X", "Y"); } }
