@@ -397,7 +397,7 @@ class GateAuditChecks(unittest.TestCase):
                 "    print(json.dumps({'workflow_runs': [{'id': 9001, 'head_sha': %r, 'status': 'completed',\n"
                 "        'conclusion': 'success', 'created_at': '2026-12-28T02:00:00Z'}]}))\n"
                 "elif '/actions/runs/9001/jobs' in ep:\n"
-                "    print(json.dumps({'jobs': [{'name': 'explore', 'conclusion': 'success'}]}))\n"
+                "    print(json.dumps({'total_count': 1, 'jobs': [{'name': 'explore', 'conclusion': 'success'}]}))\n"
                 "elif '/actions/runs/9001/artifacts' in ep:\n"
                 "    print(json.dumps({'artifacts': [\n"
                 "        {'id': 1, 'name': 'nightly-audit-ubuntu-24.04'},\n"
@@ -586,7 +586,7 @@ class GateAuditChecks(unittest.TestCase):
                 {"id": 9002, "head_sha": cand, "created_at": "2026-12-28T02:00:00Z",
                  "conclusion": "success"},
             ]}
-            jobs = {"jobs": [
+            jobs = {"total_count": 3, "jobs": [
                 {"name": "scenarios", "conclusion": "success"},
                 {"name": "crash", "conclusion": "success"},
                 {"name": "faults", "conclusion": "success"},
@@ -936,12 +936,12 @@ class GateAuditChecks(unittest.TestCase):
         try:
             for label, row, want in job_cases:
                 with self.subTest(job=label):
-                    mod._gh_json = lambda *a, **k: ({"jobs": [row]}, "")
+                    mod._gh_json = lambda *a, **k: ({"total_count": 1, "jobs": [row]}, "")
                     jobs, err = mod._run_jobs(TOOLS.parent, "o/r", 9001)
                     self.assertIsNone(jobs, label)
                     self.assertIn(want, err or "", (label, err))
-            mod._gh_json = lambda *a, **k: ({"jobs": [{"name": "scenarios", "conclusion": None,
-                                                       "status": "in_progress"}]}, "")
+            mod._gh_json = lambda *a, **k: ({"total_count": 1, "jobs": [
+                {"name": "scenarios", "conclusion": None, "status": "in_progress"}]}, "")
             jobs, err = mod._run_jobs(TOOLS.parent, "o/r", 9001)
             self.assertEqual(err, "")
             self.assertEqual(jobs.get("scenarios"), "in_progress")

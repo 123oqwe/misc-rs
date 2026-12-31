@@ -437,5 +437,30 @@ class CodeRulesChecks(unittest.TestCase):
                 self.assertEqual(spans.get("after_raw"), [(20, 3)])
 
 
+class Issue500Checks(unittest.TestCase):
+    def test_header_like_content_line_does_not_hide_later_changes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": {}})
+            text = "++ looks like a header\nx = \"" + "a" * 130 + "\"\n"
+            commit(tmp, "tools/a.py", text)
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("tools/a.py:2: line too long", r.stdout)
+
+    def test_rust_outer_handles_path_and_nested_generics(self):
+        key = "crates/a/src/a.rs::Foo.run"
+        base = "impl Foo {\n    fn run() {\n" + "        let x = 1;\n" * 110 + "    }\n}\n"
+        for head in (
+            base.replace("impl Foo", "impl crate::Foo", 1),
+            base.replace("impl Foo", "impl<T: Into<String>> Foo<T>", 1),
+        ):
+            with self.subTest(head=head.splitlines()[0]), tempfile.TemporaryDirectory() as tmp:
+                make_repo(tmp, {"files": {}, "functions": {key: 120}},
+                          base_files={"crates/a/src/a.rs": base})
+                commit(tmp, "crates/a/src/a.rs", head)
+                r = run_check(tmp)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

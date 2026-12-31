@@ -175,7 +175,7 @@ class SystemJobsLeft2Checks(unittest.TestCase):
         ng = load_tool_module("gate_nightly")
         oj = mod._gh_json
         def fake(root_arg, repo, endpoint, timeout=60):
-            return ({"jobs": [
+            return ({"total_count": 3, "jobs": [
                 {"name": "explore (ubuntu-24.04)", "conclusion": "success", "run_attempt": 1},
                 {"name": "explore (macos-15)", "conclusion": "success", "run_attempt": 1},
                 {"name": "explore (windows-2025)", "conclusion": "failure", "run_attempt": 1},
@@ -255,7 +255,7 @@ class LatestAttemptAndMarkerLeft2Checks(unittest.TestCase):
         ng = load_tool_module("gate_nightly")
         oj = mod._gh_json
         def fake(root_arg, repo, endpoint, timeout=60):
-            return ({"jobs": [
+            return ({"total_count": 4, "jobs": [
                 {"name": "explore (ubuntu-24.04)", "conclusion": "failure", "run_attempt": 1},
                 {"name": "explore (ubuntu-24.04)", "conclusion": "success", "run_attempt": 2},
                 {"name": "explore (macos-15)", "conclusion": "failure", "run_attempt": 1},
