@@ -109,7 +109,7 @@ def rust_functions(text):
         while mods and stripped.startswith("}") and indent <= mods[-1][0]:
             mods.pop()
         mmod = re.match(r"(?:pub\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{", stripped)
-        if mmod:
+        if mmod and stripped.count("{") > stripped.count("}"):
             mods.append((indent, mmod.group(1)))
         if re.match(r"#\[\s*should_panic\b", stripped):
             pending_should = True
@@ -151,7 +151,8 @@ def _rust_assertion_lines(text, fn):
         stripped = line.strip()
         if re.match(r"//", stripped):
             continue
-        if re.search(r"\b(?:debug_)?assert(?:_eq|_ne|_matches)?!\s*\(|\bpanic!\s*\(", line):
+        masked = re.sub(r'r#*".*?"#*|"(?:\\.|[^"\\])*"', '""', line)
+        if re.search(r"\b(?:debug_)?assert(?:_eq|_ne|_matches)?!\s*\(|\bpanic!\s*\(", masked):
             out.append((offset, line))
     return out
 
@@ -191,6 +192,8 @@ def _rust_run(root, path, pkg, target, timeout):
     if junit.exists():
         junit.unlink()
     cmd = ["cargo", "nextest", "run", "-p", pkg, "--test", target, "--profile", "ci"]
+    if (pathlib.Path(str(path)).name in ("testkit",) or "testkit" in pathlib.Path(str(path)).parts) and target.startswith("testkit"):
+        cmd += ["--features", "testkit"]
     try:
         proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=timeout,
                               env={**os.environ, "CARGO_TERM_COLOR": "never"})
@@ -210,7 +213,8 @@ def _rust_run(root, path, pkg, target, timeout):
             return {"error": f"bad junit: {exc}"}
     if proc.returncode != 0 and not cases:
         tail = (proc.stderr or proc.stdout).strip().splitlines()
-        return {"error": "compile/run failed: " + (tail[-1][:200] if tail else f"exit {proc.returncode}")}
+        detail = " | ".join(x.strip() for x in tail[-4:])[:400]
+        return {"error": "compile/run failed: " + (detail or f"exit {proc.returncode}")}
     return {"cases": cases, "rc": proc.returncode}
 
 
@@ -283,7 +287,10 @@ def _rust_edits(head_text, base_text, base_names, pick):
             if len(pairs) != len(old_asserts):
                 continue
             line_no = (pairs[0] if pick == "first" else pairs[-1])[0]
-            edits.append(("insert", line_no))
+            if line_no == hfn["line"]:
+                edits.append(("inline", hfn))
+            else:
+                edits.append(("insert", line_no))
         else:
             body = _rust_body_lines(head_text, hfn)
             if not body:
@@ -295,6 +302,11 @@ def _rust_edits(head_text, base_text, base_names, pick):
 
 
 def _apply_rust_edits(text, edits):
+    for kind, data in sorted(edits, key=lambda e: e[1].get("brace", 0) if e[0] == "inline" else 0,
+                             reverse=True):
+        if kind == "inline":
+            pos = data["brace"] + 1
+            text = text[:pos] + " " + CANARY + " " + text[pos:]
     for kind, data in sorted(edits, key=lambda e: (e[1]["end"] if e[0] == "body" else 0,
                                                    e[1]["brace"] if e[0] == "body" else 0),
                               reverse=True):
