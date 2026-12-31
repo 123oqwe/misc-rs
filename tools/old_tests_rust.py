@@ -152,13 +152,64 @@ def _line_bounds(text, pos):
     return start, end
 
 
+def _rust_zero_depth_lines(text, fn):
+    pairs = {")": "(", "]": "[", "}": "{"}
+    stack = []
+    zero = set()
+    line = text.count("\n", 0, fn["brace"] + 1) + 1
+    i = fn["brace"] + 1
+    end = fn["end"]
+    while i < end:
+        c = text[i]
+        if c == "/" and i + 1 < end and text[i + 1] == "/":
+            j = text.find("\n", i + 2, end)
+            i = end if j == -1 else j
+            continue
+        if c == "/" and i + 1 < end and text[i + 1] == "*":
+            j = i + 2
+            depth = 1
+            while j < end and depth:
+                if text.startswith("/*", j): depth += 1; j += 2
+                elif text.startswith("*/", j): depth -= 1; j += 2
+                else: j += 1
+            i = j
+            continue
+        if c == '"':
+            j = i + 1
+            while j < end:
+                if text[j] == "\\": j += 2
+                elif text[j] == '"': j += 1; break
+                else: j += 1
+            i = j
+            continue
+        if c == "'" and i + 1 < end:
+            j = text.find("'", i + 1, min(end, i + 8))
+            if j != -1:
+                i = j + 1
+                continue
+        if c == "\n":
+            line += 1
+            if not stack:
+                zero.add(line)
+            i += 1
+            continue
+        if c in "([{":
+            stack.append(c)
+        elif c in ")]}":
+            if stack and stack[-1] == pairs[c]:
+                stack.pop()
+        i += 1
+    return zero
+
+
 def _rust_assertion_lines(text, fn):
     body = text[fn["brace"] + 1:fn["end"]]
     base_line = text.count("\n", 0, fn["brace"] + 1) + 1
+    zero = _rust_zero_depth_lines(text, fn)
     out = []
     for offset, line in enumerate(body.splitlines(), base_line):
         stripped = line.strip()
-        if re.match(r"//", stripped):
+        if offset not in zero or re.match(r"//", stripped):
             continue
         masked = re.sub(r'r#*".*?"#*|"(?:\\.|[^"\\])*"', '""', line)
         if re.match(r"^\s*(?:debug_)?assert(?:_eq|_ne|_matches)?!\s*\(", masked):
