@@ -829,6 +829,31 @@ class Issue514Checks(unittest.TestCase):
         r = self.check(before, after)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_514_cfg_peer_both_valid_matches_allowed(self):
+        u = "#[cfg(unix)]\n" + self.fn(300)
+        w = "#[cfg(windows)]\n" + self.fn(110)
+        hu = "#[cfg(unix)]\n" + self.fn(110)
+        hw = "#[cfg(windows)]\n" + self.fn(110).replace("let x = 1", "let x = 2", 1)
+        r = self.check(u + w, hu + hw)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_514_changed_owner_literal_rewrite_blocked(self):
+        pre = "fn send(_: &str) {}\nstruct Foo;\nstruct Bar;\n"
+        f = lambda own, lit: (f"impl {own}\n{{\nfn run()\n{{\n"
+                              + f'    send("{lit}");\n' * 110 + "}\n}\n")
+        r = self.check(pre + f("Foo", "GET"), pre + f("Bar", "PUT"))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("function too long", r.stdout)
+
+    def test_514_competing_baseline_aliases_take_min(self):
+        p = "struct Foo;\n"
+        k = "crates/a/src/a.rs::"
+        before = p + self.impl("crate::Foo", 119)
+        after = before.replace("let x = 1", "let x = 2", 1)
+        r = self.check(before, after, {k + "Foo.run": 130, k + "crate::Foo.run": 110})
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("名单上限 110", r.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -633,31 +633,51 @@ def _dedent_text(lines):
 
 def _old_lens(news, olds):
     """每个新函数对上的老函数有多长。整条 impl 头一字不差才算同一个；头变了，函数体一字没改才算。一个老的只用一次。"""
-    groups, pairs, got, used = {}, [], {}, set()
-    for j, (name, _s, _n, body, scope) in enumerate(olds):
+    groups, edges, got, used = {}, {}, {}, {}
+    for j, item in enumerate(olds):
+        name, scope = item[0], item[4]
         groups.setdefault((name, scope), []).append(j)
     ranks = {}
-    for i, (name, _s, _n, body, scope) in enumerate(news):
-        rank = ranks[name, scope] = ranks.get((name, scope), -1) + 1  # 一样像的，先配同一个位置的
+    for i, item in enumerate(news):
+        name, _s, _n, body, scope = item[:5]
+        rank = ranks[name, scope] = ranks.get((name, scope), -1) + 1
+        cand = []
         for k, j in enumerate(groups.get((name, scope), [])):
             before = [] if body is None else iter(_dedent_text(olds[j][3]).split("\n"))
-            shrunk = body is not None and all(line in before for line in _dedent_text(body).split("\n"))  # 只删没加
+            shrunk = body is not None and all(line in before for line in _dedent_text(body).split("\n"))
             same = 1.0 if body is None else difflib.SequenceMatcher(
                 None, _dedent_text(olds[j][3]), _dedent_text(body)).ratio()
             if same >= 0.7 or shrunk:
-                pairs.append((-same, abs(rank - k), i, j))
-    for _same, _far, i, j in sorted(pairs):
-        if i not in got and j not in used:
-            got[i] = olds[j][2]
-            used.add(j)
-    for i, (name, _s, length, body, _scope) in enumerate(news):
-        if i in got or body is None or length <= 100:
+                cand.append((-same, abs(rank - k), j))
+        if cand:
+            edges[i] = [j for _s, _f, j in sorted(cand)]
+
+    def assign(i, seen):
+        for j in edges.get(i, []):
+            if j in seen:
+                continue
+            seen.add(j)
+            if j not in used or assign(used[j], seen):
+                used[j] = i
+                return True
+        return False
+
+    for i in sorted(edges):
+        assign(i, set())
+    for j, i in used.items():
+        got[i] = olds[j][2]
+    for i, item in enumerate(news):
+        name, _s, length, body, _scope = item[:5]
+        raw = item[5] if len(item) > 5 else None
+        if i in got or body is None or raw is None or length <= 100:
             continue
         for j, old in enumerate(olds):
-            if (j not in used and old[0].rpartition(".")[2] == name.rpartition(".")[2]
-                    and _dedent_text(old[3]) == _dedent_text(body)):
+            oldraw = old[5] if len(old) > 5 else None
+            if (j not in used and oldraw is not None
+                    and old[0].rpartition(".")[2] == name.rpartition(".")[2]
+                    and _dedent_text(oldraw.split("\n")) == _dedent_text(raw.split("\n"))):
                 got[i] = old[2]
-                used.add(j)
+                used[j] = i
                 break
     return got
 
@@ -684,14 +704,21 @@ def _rule_function_len(root, mb, head, files, baseline=None, old_present=True):
 
         def funcs(text):
             if kind == "py":
-                return [(_func_label(k), s, n, None, ()) for k, v in _py_functions(text).items() for s, _e, n in v]
+                return [(_func_label(k), s, n, None, (), None) for k, v in _py_functions(text).items()
+                        for s, _e, n in v]
+            raw_lines = _source_lines(text)
             clean = [re.sub(r"^(\s*(?:pub(?:\([^)]*\))?\s+)?)extern\s+(?:\"[^\"]*\"\s+)?(fn\b)",
-                            r"\1\2", x) for x in _strip_lines(_source_lines(text), "rs")]
-            return [(name, *seg) for name, segs in _rust_funcs(clean).items() for seg in segs]
+                            r"\1\2", x) for x in _strip_lines(raw_lines, "rs")]
+            out = []
+            for name, segs in _rust_funcs(clean).items():
+                for start, length, seg_lines, scope in segs:
+                    raw = CP["_rust_strip_comments"]("\n".join(raw_lines[start:start + length]))
+                    out.append((name, start, length, seg_lines, scope, raw))
+            return out
 
         news = funcs(new)
         old_lens = _old_lens(news, funcs(old) if old is not None else [])
-        for i, (name, start, length, _body, _scope) in enumerate(news):
+        for i, (name, start, length, _body, _scope, *_rest) in enumerate(news):
             comment = _comment_text(new_lines[start - 1] if start > 0 else "", kind)
             if "长：" in comment:
                 reason = comment.split("长：", 1)[1].strip()
