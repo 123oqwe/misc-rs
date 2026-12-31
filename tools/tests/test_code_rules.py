@@ -589,6 +589,22 @@ class Issue513Checks(unittest.TestCase):
         self.assertEqual(cc["_rust_outer"]("impl &_Foo"), "_Foo")
         self.assertEqual(cc["_rust_outer"]("impl &_Bar"), "_Bar")
         self.assertEqual(cc["_rust_outer"]("impl &mut _Foo"), "_Foo")
+        self.assertEqual(cc["_rust_outer"]("impl Trait for &'a _Foo"), "_Foo")
+        self.assertEqual(cc["_rust_outer"]("impl Trait for &'a mut _Foo"), "_Foo")
+
+    def test_duplicate_outer_methods_do_not_borrow_longer_old_length(self):
+        def block(trait, n):
+            return (f"impl {trait} for &crate::Foo {{\n    fn run()\n    {{\n"
+                    + "        let x = 1;\n" * n + "    }\n}\n")
+        base = block("TraitA", 120) + block("TraitB", 90)
+        head = block("TraitA", 120) + block("TraitB", 110)
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": {}},
+                      base_files={"crates/a/src/a.rs": base})
+            commit(tmp, "crates/a/src/a.rs", head)
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("function too long", r.stdout)
 
     def test_rust_outer_keeps_underscore_referenced_types_distinct(self):
         def block(name, n):

@@ -630,6 +630,33 @@ def _dedent_text(lines):
     return "\n".join(line[cut:] for line in lines)
 
 
+def _match_old_lens(segs, olds):
+    matched = {}
+    pairs = []
+    for idx, (_start, _length, seg_lines) in enumerate(segs):
+        if seg_lines is None:
+            continue
+        for j, old in enumerate(olds):
+            if old[2] is None:
+                continue
+            score = difflib.SequenceMatcher(None, _dedent_text(old[2]),
+                                             _dedent_text(seg_lines)).ratio()
+            if score >= 0.7:
+                pairs.append((score, idx, j, old[1]))
+    used_new, used_old = set(), set()
+    for _score, idx, j, oldn in sorted(pairs, key=lambda x: (-x[0], x[1], x[2])):
+        if idx in used_new or j in used_old:
+            continue
+        matched[idx] = oldn
+        used_new.add(idx)
+        used_old.add(j)
+    for idx in range(min(len(segs), len(olds))):
+        if (idx not in matched and idx not in used_new and idx not in used_old
+                and segs[idx][2] is None and olds[idx][2] is None):
+            matched[idx] = olds[idx][1]
+    return matched
+
+
 def _rule_function_len(root, mb, head, files, baseline=None, old_present=True):
     errors = []
     allowed = (baseline or {}).get("functions", {})
@@ -658,36 +685,15 @@ def _rule_function_len(root, mb, head, files, baseline=None, old_present=True):
         for name, segs in new_funcs.items():
             olds = old_funcs.get(name, [])
             extra_count = len(segs) > len(olds)
-            matched, used_new, used_old = {}, set(), set()
-            if extra_count:
-                pairs = []
-                for idx, (start, length, seg_lines) in enumerate(segs):
-                    if seg_lines is None:
-                        continue
-                    text = "\n".join(seg_lines)
-                    for j, o in enumerate(olds):
-                        if o[2] is None:
-                            continue
-                        score = difflib.SequenceMatcher(None, _dedent_text(o[2]), _dedent_text(seg_lines)).ratio()
-                        if score >= 0.7:
-                            pairs.append((score, idx, j, o[1]))
-                for score, idx, j, oldn in sorted(pairs, key=lambda x: (-x[0], x[1], x[2])):
-                    if idx in used_new or j in used_old:
-                        continue
-                    matched[idx] = oldn
-                    used_new.add(idx)
-                    used_old.add(j)
-                for idx in range(min(len(segs), len(olds))):
-                    if idx not in matched and segs[idx][2] is None and olds[idx][2] is None:
-                        matched[idx] = olds[idx][1]
+            many = extra_count or len(segs) > 1 or len(olds) > 1
+            matched = _match_old_lens(segs, olds) if many and olds else {}
             for idx, (start, length, seg_lines) in enumerate(segs):
                 is_extra = extra_count and idx not in matched
                 old_len = 0
-                if extra_count:
+                if many:
                     old_len = matched.get(idx, 0)
                 elif olds:
                     if seg_lines is not None:
-                        text = "\n".join(seg_lines)
                         scored = [(difflib.SequenceMatcher(None, _dedent_text(o[2]),
                                                           _dedent_text(seg_lines)).ratio(), o[1])
                                   for o in olds]
