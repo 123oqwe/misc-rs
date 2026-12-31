@@ -270,84 +270,46 @@ class Rail12FakeAssertChecks(unittest.TestCase):
 
 
 class NoSecretsRailsChecks(unittest.TestCase):
-    def _bad(self, value):
-        with tempfile.TemporaryDirectory() as tmp:
-            r = run_rails(tmp, {"notes/leak.txt": "key = " + value + "\n"})
-            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-            self.assertIn("violation [no-secrets]", r.stdout)
-            self.assertIn("notes/leak.txt:", r.stdout)
-            self.assertNotIn(value, r.stdout + r.stderr)
+    def test_each_format_blocks(self):
+        cases = {
+            "sk-ant": "sk-" + "ant-" + "A" * 24,
+            "sk-proj": "sk-" + "proj-" + "B" * 24,
+            "sk-hex": "sk-" + "0123456789abcdef" * 2,
+            "ghp": "ghp_" + "C" * 36,
+            "gho": "gho_" + "D" * 36,
+            "ghs": "ghs_" + "E" * 36,
+            "github_pat": "github_pat_" + "F" * 24,
+            "AKIA": "AKIA" + "ABCDEFGHIJKLMNOP",
+            "AIza": "AIza" + "G" * 35,
+            "xox": "xoxb-" + "H" * 24,
+            "pem": "-----BEGIN " + "RSA " + "PRIVATE KEY-----",
+        }
+        for name, value in cases.items():
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                r = run_rails(tmp, {"notes/leak.txt": "key = " + value + "\n"})
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("violation [no-secrets]", r.stdout)
+                self.assertIn("notes/leak.txt:", r.stdout)
+                self.assertNotIn(value, r.stdout + r.stderr)
 
-    def _short(self, value):
+    def test_short_examples_pass(self):
+        short = "\n".join([
+            "sk-ant-test",
+            "sk-proj-test",
+            "sk-" + "a" * 31,
+            "ghp_short",
+            "gho_short",
+            "ghs_short",
+            "github_pat_short",
+            "AKIA123",
+            "AIzaShort",
+            "xoxb-short",
+            "-----BEGIN " + "PRIVATE",
+        ])
         with tempfile.TemporaryDirectory() as tmp:
-            r = run_rails(tmp, {"notes/readme.txt": value + "\n"})
+            r = run_rails(tmp, {"notes/readme.txt": short + "\n"})
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    def test_sk_ant_blocks(self):
-        self._bad("sk-" + "ant-" + "A" * 24)
-
-    def test_sk_ant_short_passes(self):
-        self._short("sk-" + "ant-test")
-
-    def test_sk_proj_blocks(self):
-        self._bad("sk-" + "proj-" + "B" * 24)
-
-    def test_sk_proj_short_passes(self):
-        self._short("sk-" + "proj-test")
-
-    def test_sk_hex_blocks(self):
-        self._bad("sk-" + "0123456789abcdef" * 2)
-
-    def test_sk_hex_short_passes(self):
-        self._short("sk-" + "a" * 31)
-
-    def test_ghp_blocks(self):
-        self._bad("ghp_" + "C" * 36)
-
-    def test_ghp_short_passes(self):
-        self._short("ghp_short")
-
-    def test_gho_blocks(self):
-        self._bad("gho_" + "D" * 36)
-
-    def test_gho_short_passes(self):
-        self._short("gho_short")
-
-    def test_ghs_blocks(self):
-        self._bad("ghs_" + "E" * 36)
-
-    def test_ghs_short_passes(self):
-        self._short("ghs_short")
-
-    def test_github_pat_blocks(self):
-        self._bad("github_pat_" + "F" * 24)
-
-    def test_github_pat_short_passes(self):
-        self._short("github_pat_short")
-
-    def test_akia_blocks(self):
-        self._bad("AKIA" + "ABCDEFGHIJKLMNOP")
-
-    def test_akia_short_passes(self):
-        self._short("AKIA123")
-
-    def test_aiza_blocks(self):
-        self._bad("AIza" + "G" * 35)
-
-    def test_aiza_short_passes(self):
-        self._short("AIzaShort")
-
-    def test_xox_blocks(self):
-        self._bad("xoxb-" + "H" * 24)
-
-    def test_xox_short_passes(self):
-        self._short("xoxb-short")
-
-    def test_pem_blocks(self):
-        self._bad("-----BEGIN " + "RSA " + "PRIVATE KEY-----")
-
-    def test_pem_short_passes(self):
-        self._short("-----BEGIN " + "PRIVATE")
 
     def test_binary_tracked_file_blocks(self):
         with tempfile.TemporaryDirectory() as tmp:
