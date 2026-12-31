@@ -650,6 +650,48 @@ class ReviewCubicChecks(unittest.TestCase):
                                 check_runs=[cubic_check()], inline=[old_root, old_reply])
         self.assertTrue(ok, messages)
 
+    def test_cubic_carried_over_roots_cannot_replace_new_findings(self):
+        for n in range(1, 6):
+            word = "issue" if n == 1 else "issues"
+            with self.subTest(new=n):
+                review = cubic_review(
+                    800, f"**1 existing issue remains and {n} new {word} found** across 1 file",
+                    HEAD_ADDRESSED)
+                roots, replies = [], []
+                for i in range(n + 1):
+                    root_id, reply_id = 3000 + i, 4000 + i
+                    roots.append(_root("cubic-dev-ai[bot]", root_id, "P2: old",
+                                       "tools/outer.py", i + 1,
+                                       HEAD_ADDRESSED, HEAD_ADDRESSED, 700))
+                    replies.append(_reply(reply_id, root_id, "已改：abcdef1"))
+                ok, messages = evaluate(head=HEAD_ADDRESSED, reviews=[review],
+                                        check_runs=[cubic_check()],
+                                        inline=roots + replies)
+                self.assertFalse(ok)
+                self.assertTrue(any("Cubic 审查说发现了问题" in m for m in messages), messages)
+
+    def test_cubic_carried_over_bot_replies_not_counted(self):
+        for n in range(1, 6):
+            count = n + 1
+            with self.subTest(replies=n):
+                review = cubic_review(
+                    800, f"**{count} existing issues remain** across 1 file", HEAD_ADDRESSED)
+                root = _root("cubic-dev-ai[bot]", 5000, "P2: old", "tools/outer.py", 1,
+                             HEAD_ADDRESSED, HEAD_ADDRESSED, 700)
+                bot_replies = [{
+                    "id": 5010 + i, "in_reply_to_id": 5000,
+                    "user": {"login": "cubic-dev-ai[bot]", "type": "Bot"},
+                    "path": "tools/outer.py", "line": 1, "original_line": 1,
+                    "commit_id": HEAD_ADDRESSED, "original_commit_id": HEAD_ADDRESSED,
+                    "pull_request_review_id": 700, "body": "follow-up",
+                } for i in range(n)]
+                human = _reply(5100, 5000, "已改：abcdef1")
+                ok, messages = evaluate(
+                    head=HEAD_ADDRESSED, reviews=[review], check_runs=[cubic_check()],
+                    inline=[root, *bot_replies, human])
+                self.assertFalse(ok)
+                self.assertTrue(any(f"1/{count}" in m for m in messages), messages)
+
     def test_cubic_imposter_reviews_with_successful_check_are_red(self):
         base = cubic_review(920, "**No issues found** across 1 file", HEAD_ADDRESSED)
         for login, kind in (("cubic-dev-ai-fake[bot]", "Bot"),
