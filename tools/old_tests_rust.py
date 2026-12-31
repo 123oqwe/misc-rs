@@ -40,7 +40,8 @@ def _rust_test_attrs(line):
 
 
 def rust_test_names(text):
-    return list(rust_functions(text))
+    return [name for name, info in rust_functions(text).items()
+            if not info.get("ignore")]
 
 
 def _match_brace(text, open_idx):
@@ -102,6 +103,7 @@ def rust_functions(text):
     result = {}
     pending_test = False
     pending_should = False
+    pending_ignore = False
     mods = []
     for idx, line in enumerate(lines):
         stripped = line.strip()
@@ -115,6 +117,9 @@ def rust_functions(text):
             pending_should = True
             pending_test = True
             continue
+        if re.match(r"#\[\s*ignore\b", stripped):
+            pending_ignore = True
+            continue
         if re.match(r"#\[\s*(?:tokio::)?test\b", stripped):
             pending_test = True
             continue
@@ -126,14 +131,17 @@ def rust_functions(text):
             if brace == -1:
                 pending_test = False
                 pending_should = False
+                pending_ignore = False
                 continue
             end = _match_brace(text, brace)
             if end == -1:
                 end = len(text) - 1
             result[fname] = {"start": start, "brace": brace, "end": end,
-                             "line": idx + 1, "should_panic": pending_should}
+                             "line": idx + 1, "should_panic": pending_should,
+                             "ignore": pending_ignore}
             pending_test = False
             pending_should = False
+            pending_ignore = False
     return result
 def _line_bounds(text, pos):
     start = text.rfind("\n", 0, pos) + 1
