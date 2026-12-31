@@ -332,6 +332,16 @@ class NoSecretsRailsChecks(unittest.TestCase):
             self.assertIn("violation [no-secrets]", r.stdout)
             self.assertNotIn(value, r.stdout + r.stderr)
 
+    def test_two_credentials_in_filename_are_redacted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a = "sk-" + "ant-" + "A" * 24
+            b = "sk-" + "ant-" + "B" * 24
+            r = run_rails(tmp, {"notes/" + a + "/" + b + ".txt": "key = " + a + "\n"})
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("violation [no-secrets]", r.stdout)
+            self.assertNotIn(a, r.stdout + r.stderr)
+            self.assertNotIn(b, r.stdout + r.stderr)
+
 
 class RailsFixtureGitIsolationChecks(unittest.TestCase):
     def test_fixture_does_not_touch_caller_repo(self):
