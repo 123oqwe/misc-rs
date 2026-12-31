@@ -230,7 +230,7 @@ def _skip_lit(text, i):
         return i + 1
     return i + 1
 
-def _module_paths(lines):  # 每一行：(站在哪几层大括号里, 这几层和自己头上的 cfg, 是不是测试)
+def _module_paths(lines, raw=False):  # 每一行：(站在哪几层大括号里, 这几层和自己头上的 cfg, 是不是测试)
     src = _no_block_comments("\n".join(lines))
     buf = []; i = 0; n = len(src)
     while i < n:
@@ -251,8 +251,8 @@ def _module_paths(lines):  # 每一行：(站在哪几层大括号里, 这几层
     for line in "".join(buf).split("\n"):  # 层名就是 `{` 前面那句，不带 cfg 和可见性
         text = head + line
         inner = cfgs(text, "!")  # `#![cfg]` 管它所在的那一层，写在最外面就管整个文件
-        (path[-1][1] if path else top).extend(inner)
-        out.append(("::".join(p for p, _ in path), (*top, *(c for _, cs in path for c in cs), *cfgs(text)),
+        (path[-1][1] if path else top).extend(inner); layers = (tuple if raw else "::".join)(p for p, _ in path)
+        out.append((layers, (*top, *(c for _, cs in path for c in cs), *cfgs(text)),
                     bool(re.search(r"#\[(?:\w+::)*test\b", text) and re.search(r"\bfn\s", line))))
         if inner:
             head = ""; continue
