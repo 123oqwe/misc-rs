@@ -62,3 +62,5 @@ pub fn gate_clippy_two() -> bool {
     let mut values = vec![1];
     values.len() == 0
 }
+
+pub fn gate_rails_two() { let _ = std::env::var("X"); }
