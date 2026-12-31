@@ -1596,7 +1596,7 @@ def _sh_top_level_missing(bl, al):
         pos += 1
     return None
 
-
+# 长：#524 第9条 含断言的老帮手提前 return 判定也在这函数里
 def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pythonish=False,
                         strict_new=False, path="", skeleton=False, scaffold=()):
     issues = []
@@ -1647,6 +1647,15 @@ def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pytho
         for tag, i1, i2, j1, j2 in sm.get_opcodes():
             if tag in ("insert", "replace"):
                 added.update(range(j1, j2))
+        is_assert = lambda n: isinstance(n, ast.Assert) or (isinstance(n, ast.Call) and "assert" in ast.unparse(n.func))
+        old_helpers = {n.name for n in ast.walk(ast.parse(before))
+                       if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                       and not n.name.startswith("test_") and any(is_assert(x) for x in ast.walk(n))}
+        new_last = {}
+        for n in ast.walk(ast.parse(after)):
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in old_helpers:
+                new_last[n.name] = max(new_last.get(n.name, 0),
+                                       max((x.lineno for x in ast.walk(n) if is_assert(x)), default=0))
         cur_def, off = None, _switched_off(path, after)
         for n, l in enumerate(al):
             m = re.match(r"^\s*def (\w+)", l)
@@ -1657,8 +1666,8 @@ def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pytho
                 continue
             if re.search(SKIPS, s):
                 issues.append(f"line {n + 1}: skip added: {s}")
-            elif cur_def in old_defs and (re.match(r"^return\b", s) or re.match(r"^if\b", s) or
-                                          s in ('"""', "'''")):
+            elif (cur_def in old_defs or (cur_def in new_last and n + 1 < new_last[cur_def])) and (
+                    re.match(r"^return\b", s) or re.match(r"^if\b", s) or s in ('"""', "'''")):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
             elif n in off or re.match(r"^exit\s+0\b", s) and any(x.strip() for x in al[n + 1:]):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
@@ -1803,6 +1812,11 @@ def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pytho
         if tag in ("insert", "replace"):
             added.update(range(j1, j2))
     old_fn_names = set(ob)
+    old_an = {nm for st, _ in _assert_stmts(bl) for a, b, nm in ranges_old if a <= st < b}
+    new_a = [st for st, _ in _assert_stmts(al)]
+    helper_last = {nm: max(st for st in new_a if a <= st < b)
+                   for a, b, nm in ranges_new
+                   if nm in old_an and any(a <= st < b for st in new_a)}
     spans = _attr_spans(al)
     seen_attr = set()
     for n in sorted(added):
@@ -1853,11 +1867,11 @@ def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pytho
             continue
         if re.search(r"\bif\s+false\b", s) or re.match(r"^if\b", s):
             fn = next((nm for a, b, nm in ranges_new if a <= n < b), None)
-            if fn in tested_names or not re.match(r"^if\b", s):
+            if fn in tested_names or (fn in helper_last and n < helper_last[fn]) or not re.match(r"^if\b", s):
                 issues.append(f"line {n + 1}: disabled branch added: {s}")
         if re.match(r"^return\b", s):
             fn = next((nm for a, b, nm in ranges_new if a <= n < b), None)
-            if fn in tested_names:
+            if fn in tested_names or (fn in helper_last and n < helper_last[fn]):
                 issues.append(f"line {n + 1}: disabled branch added: {s}")
         if _no_block_comments(s) != s:
             issues.append(f"line {n + 1}: comment block added: {s}")
