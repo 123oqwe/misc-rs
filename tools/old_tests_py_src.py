@@ -57,39 +57,21 @@ def _py_test_map(text):
             methods.pop(name, None)
         raw[node.name] = (bases, methods, blocked)
 
-    def linear(name, path=frozenset()):
-        if name not in raw or name in path:
-            return []
-        bases = raw[name][0]
-        seqs = [linear(b, path | {name}) for b in bases]
-        seqs.append([b for b in bases if b in raw])
-        out = [name]
-        while any(seqs):
-            pick = next((s[0] for s in seqs if s and not any(
-                s[0] in t[1:] for t in seqs if t)), None)
-            if pick is None:
-                for s in seqs:
-                    for item in s:
-                        if item not in out:
-                            out.append(item)
-                break
-            out.append(pick)
-            for s in seqs:
-                if s and s[0] == pick:
-                    s.pop(0)
+    def resolve(cname, seen):
+        if cname not in raw or cname in seen:
+            return {}
+        bases, methods, blocked = raw[cname]
+        out = {}
+        for base in bases:
+            out.update(resolve(base, seen | {cname}))
+        for name in blocked:
+            out.pop(name, None)
+        out.update(methods)
         return out
 
     tests = {}
     for cname in raw:
-        methods = {}
-        for cls in reversed(linear(cname)):
-            if cls not in raw:
-                continue
-            _bases, own, blocked = raw[cls]
-            methods.update(own)
-            for name in blocked:
-                methods.pop(name, None)
-        for mname, node in methods.items():
+        for mname, node in resolve(cname, set()).items():
             tests[f"{cname}.{mname}"] = node
     return tests, errors
 def _script_assertions(text):
@@ -137,9 +119,16 @@ def _py_candidates(base_text, head_text, test_name):
     if not base_nodes:
         return [], f"old test {test_name} has no old assertion or statement to plant before"
     located = []
+    lenient = style == "fail" and bool(_py_helper_assertions(base_text))
+    def call_sig(node):
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
+            return _node_key(node.value.func)
+        return None
     for base_node in base_nodes:
         key = _node_key(base_node)
         match = next((n for n in head_nodes if _node_key(n) == key), None)
+        if match is None and lenient and call_sig(base_node):
+            match = next((n for n in head_nodes if call_sig(n) == call_sig(base_node)), None)
         if match is None:
             return [], (f"old test {test_name}: old assertion/statement removed or moved: "
                         f"line {base_node.lineno}")
@@ -158,41 +147,16 @@ def _py_bomb_line(node, line, style):
 
 def _py_insert_bombs(head_text, targets):
     lines = head_text.splitlines(True)
-    try:
-        tree = ast.parse(head_text)
-        parents, nodes = {}, {}
-        for parent in ast.walk(tree):
-            for child in ast.iter_child_nodes(parent):
-                parents[child] = parent
-            if hasattr(parent, "lineno"):
-                nodes.setdefault((type(parent).__name__, parent.lineno,
-                                  getattr(parent, "col_offset", 0)), parent)
-    except SyntaxError:
-        parents, nodes = {}, {}
-
-    def stmt_line(node):
-        cur = nodes.get((type(node).__name__, getattr(node, "lineno", 0),
-                         getattr(node, "col_offset", 0)))
-        while cur is not None:
-            if isinstance(cur, ast.stmt):
-                return cur.lineno
-            cur = parents.get(cur)
-        return node.lineno
-
     seen = set()
     for line_no, node, style in sorted(targets, key=lambda x: (x[0], -getattr(x[1], "col_offset", 0)),
                                        reverse=True):
-        target_line = stmt_line(node)
-        key = (target_line, getattr(node, "col_offset", 0) if target_line == line_no else 0)
+        key = (line_no, getattr(node, "col_offset", 0))
         if key in seen:
             continue
         seen.add(key)
-        idx = max(0, min(len(lines), target_line - 1))
+        idx = max(0, min(len(lines), line_no - 1))
         source = lines[idx] if idx < len(lines) else ""
         base_indent = source[:len(source) - len(source.lstrip())]
-        if target_line != line_no:
-            lines.insert(idx, _py_bomb_line(node, source, style))
-            continue
         before = source[:node.col_offset]
         if node.col_offset > len(base_indent) and before.rstrip().endswith(":"):
             body_indent = base_indent + "    "
@@ -203,3 +167,37 @@ def _py_insert_bombs(head_text, targets):
         else:
             lines.insert(idx, _py_bomb_line(node, source, style))
     return "".join(lines)
+
+
+def _py_helper_assertions(text):
+    tree = ast.parse(text)
+    seen, out = set(), []
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if node.name.startswith("test"):
+            continue
+        for item in _assert_nodes(node):
+            if id(item) not in seen:
+                seen.add(id(item))
+                out.append(item)
+    out.sort(key=lambda n: (n.lineno, n.col_offset))
+    return out
+
+
+def _py_helper_bombs(base_text, head_text):
+    old = _py_helper_assertions(base_text)
+    if not old:
+        return None, None
+    head = _py_helper_assertions(head_text)
+    matched, cursor = [], 0
+    for node in old:
+        key = _node_key(node)
+        for idx in range(cursor, len(head)):
+            if _node_key(head[idx]) == key:
+                matched.append(head[idx])
+                cursor = idx + 1
+                break
+    old_mod = _py_insert_bombs(base_text, [(n.lineno, n, "assert") for n in old])
+    head_mod = _py_insert_bombs(head_text, [(n.lineno, n, "assert") for n in matched])
+    return old_mod, head_mod

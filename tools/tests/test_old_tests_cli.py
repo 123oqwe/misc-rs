@@ -40,7 +40,7 @@ class JudgeReportChecks(unittest.TestCase):
         base = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"],
                                        text=True).strip()
         target.write_text(base_test.replace("self.assertEqual(1, 1)",
-                                            "self.assertEqual(1, 1)  # x"), encoding="utf-8")
+                                            "self.assertEqual(1, 2)"), encoding="utf-8")
         git("add", ".")
         git("commit", "-qm", "head")
         head = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"],

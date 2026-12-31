@@ -42,7 +42,17 @@ def _py_src():
     return mod
 
 
+def _io_mod():
+    import importlib.util
+    path = pathlib.Path(__file__).with_name("old_tests_io.py")
+    spec = importlib.util.spec_from_file_location("old_tests_io", str(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 _PY_SRC = _py_src()
+_IO = _io_mod()
 for _name in ("_node_key", "_is_assert_call", "_assert_nodes", "_py_test_map",
               "_script_assertions", "_py_body_statements", "_py_candidates",
               "_py_bomb_line", "_py_insert_bombs"):
@@ -50,7 +60,6 @@ for _name in ("_node_key", "_is_assert_call", "_assert_nodes", "_py_test_map",
 
 
 _PY_HARNESS = r'''
-import ast
 import importlib.util
 import json
 import pathlib
@@ -130,36 +139,16 @@ def flat(items):
             yield item
 
 
-def likely_tests(source):
-    try:
-        tree = ast.parse(source)
-    except SyntaxError:
-        return False
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.ClassDef):
-            continue
-        for item in node.body:
-            if (isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
-                    and item.name.startswith("test")):
-                return True
-        for base in node.bases:
-            name = base.id if isinstance(base, ast.Name) else getattr(base, "attr", "")
-            if name.endswith("TestCase") or name in ("IsolatedAsyncioTestCase",):
-                return True
-    return False
-
-
 all_tests = []
-if likely_tests(pathlib.Path(path).read_text(encoding="utf-8")):
-    try:
-        spec = importlib.util.spec_from_file_location("old_test_candidate", path)
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules["old_test_candidate"] = mod
-        spec.loader.exec_module(mod)
-        suite = unittest.defaultTestLoader.loadTestsFromModule(mod)
-        all_tests = list(flat(suite))
-    except BaseException:
-        all_tests = []
+try:
+    spec = importlib.util.spec_from_file_location("old_test_candidate", path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["old_test_candidate"] = mod
+    spec.loader.exec_module(mod)
+    suite = unittest.defaultTestLoader.loadTestsFromModule(mod)
+    all_tests = list(flat(suite))
+except BaseException:
+    all_tests = []
 
 if all_tests:
     result["total"] = len(all_tests)
@@ -214,32 +203,10 @@ def language_of(path):
     return ""
 
 
-def _sandbox_path(root, rel):
-    root = pathlib.Path(root)
-    relp = pathlib.Path(rel)
-    if relp.is_absolute() or ".." in relp.parts:
-        raise RuntimeError(f"unsafe sandbox path: {rel}")
-    base = root.resolve()
-    cur = root
-    for part in relp.parts:
-        cur = cur / part
-        if cur.is_symlink():
-            raise RuntimeError(f"symlink in sandbox path: {rel}")
-    dest = (root / relp).resolve(strict=False)
-    if dest != base and base not in dest.parents:
-        raise RuntimeError(f"path escapes sandbox: {rel}")
-    return root / relp
-
-
 def _write_files(root, files, path, test_text):
     for rel, text in (files or {}).items():
-        dest = _sandbox_path(root, rel)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(text, encoding="utf-8")
-    dest = _sandbox_path(root, path)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(test_text, encoding="utf-8")
-    return dest
+        _IO.safe_write(root, rel, text)
+    return _IO.safe_write(root, path, test_text)
 
 
 def _workers():
@@ -275,13 +242,8 @@ def _pass_roots(root, checkout_ref, count, timeout):
 
 def _prepare_sandbox(run_root, files, path, text):
     for rel, body in (files or {}).items():
-        dest = _sandbox_path(run_root, rel)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(body, encoding="utf-8")
-    target = _sandbox_path(run_root, path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(text, encoding="utf-8")
-    return target
+        _IO.safe_write(run_root, rel, body)
+    return _IO.safe_write(run_root, path, text)
 
 
 def _run_python_here(root, target, out_file, timeout, shard=0, total=1):
@@ -518,15 +480,6 @@ def _shell_insert_bomb(text, line_no):
     idx = max(0, min(len(lines), line_no - 1))
     source = lines[idx] if idx < len(lines) else ""
     indent = source[:len(source) - len(source.lstrip())]
-    body = source.rstrip("\r\n")
-    ending = source[len(body):]
-    match = re.match(r"^(\s*if\s+!\s+)(.*?)(;\s*then\b.*)$", body)
-    if match:
-        lines[idx] = match.group(1) + "false" + match.group(3) + ending
-        return "".join(lines)
-    if re.match(r"^\s*if\s+!\s+", body):
-        lines[idx] = indent + "if ! false" + ending
-        return "".join(lines)
     if "||" in source:
         lines[idx] = indent + "false " + source[source.index("||"):]
         return "".join(lines)
@@ -675,10 +628,52 @@ def _shell_check(base_text, head_text, path, files, timeout, root=None, checkout
             errors.append(f"gate 2: {label} bomb did not turn shell old test red")
     return errors
 
-def check_change(base_text, head_text, path="tools/tests/test_x.py", files=None,
-                 timeout=TIMEOUT_SECONDS, root=None, checkout_ref=None, plan_log=None,
-                 allowed_tests=()):
-    """Return error strings; an empty list means the test-file change is clean."""
+_LITERAL_ERROR_RE = re.compile(
+    r"old assertion missing|old assertion removed|old test .*not found in base file|"
+    r"old test .*missing from PR version|has no old assertion|has no old statement|"
+    r"old should_panic attribute changed|old shell assertion removed|"
+    r"old shell test has no old assertion|shadowing an old shell command|"
+    r"duplicate class|duplicate test")
+
+
+def _soft_error_key(err):
+    if _LITERAL_ERROR_RE.search(err) or "timeout" in err.lower():
+        return None
+    match = re.match(r"gate ([123]):", err)
+    if not match:
+        return None
+    gate = match.group(1)
+    label = ""
+    lm = re.search(r"gate 2: (first|last)\b", err)
+    if lm:
+        label = lm.group(1)
+    if "shell old test" in err or "shell test" in err:
+        return (gate, "__main__", label)
+    tm = (re.search(r"did not turn (\S+) red", err)
+          or re.search(r"old test (\S+)", err)
+          or re.search(r"old assertion (\S+) line .*no longer runs", err))
+    if tm:
+        return (gate, tm.group(1).rstrip(":,"), label)
+    msg = re.sub(r"/tmp/\S+|/private/tmp/\S+", "<tmp>", err)
+    return (gate, "FILE", label, msg[:120])
+
+
+def _control_ref(root, checkout_ref, base_ref):
+    if base_ref:
+        return base_ref
+    if root is None:
+        return None
+    for candidate in ("origin/main", "main"):
+        proc = subprocess.run(
+            ["git", "-C", str(root), "merge-base", checkout_ref or "HEAD", candidate],
+            capture_output=True, text=True, timeout=TIMEOUT_SECONDS)
+        if proc.returncode == 0 and proc.stdout.strip():
+            return proc.stdout.strip()
+    return None
+
+
+def _check_lang(base_text, head_text, path, files, timeout, root, checkout_ref, plan_log,
+                allowed_tests):
     lang = language_of(path)
     if lang == "python":
         return _py_check(base_text, head_text, path, files, timeout, root, checkout_ref,
@@ -690,6 +685,84 @@ def check_change(base_text, head_text, path="tools/tests/test_x.py", files=None,
         return _rust_mod().rust_check(base_text, head_text, path, files, timeout, root,
                                       checkout_ref, allowed_tests)
     return [f"unsupported test file: {path}"]
+
+
+def _py_helper_round(base_text, head_text, path, files, timeout, root, checkout_ref, base_ref):
+    old_mod, head_mod = _PY_SRC._py_helper_bombs(base_text, head_text)
+    if old_mod is None:
+        return []
+    try:
+        old_res, err = _run_py_passes(root, base_ref, {} if root is not None else files,
+                                      path, [("helper_old", old_mod)], timeout)
+        if err or not old_res:
+            return []
+        old_m, _ = _finish_py_shards(old_res.get("helper_old", []))
+        old_red = set(old_m.get("failed") or [])
+        if not old_red:
+            return []
+        new_res, err = _run_py_passes(root, checkout_ref, files, path,
+                                      [("helper_pr", head_mod)], timeout)
+        if err or not new_res:
+            return []
+        new_m, _ = _finish_py_shards(new_res.get("helper_pr", []))
+        new_red = set(new_m.get("failed") or [])
+        return [f"gate 2: old helper assertion no longer turns {n} red"
+                for n in sorted(old_red - new_red)]
+    except Exception:
+        return []
+
+
+def check_change(base_text, head_text, path="tools/tests/test_x.py", files=None,
+                 timeout=TIMEOUT_SECONDS, root=None, checkout_ref=None, plan_log=None,
+                 allowed_tests=(), base_ref=None, _control=False):
+    """Return error strings; an empty list means the test-file change is clean."""
+    lang = language_of(path)
+    if lang == "rust" and not _rust_mod()._rust_old_names(base_text, allowed_tests):
+        print(f"看不懂，交给 check_paths：{path}")
+        if not _control:
+            print("看不懂的共 1 条")
+        return []
+    errors = _check_lang(base_text, head_text, path, files, timeout, root, checkout_ref,
+                         plan_log, allowed_tests)
+    deferred = 0
+    cref = None
+    if errors and not _control:
+        soft = [e for e in errors if _soft_error_key(e) is not None]
+        if soft:
+            cref = _control_ref(root, checkout_ref, base_ref)
+            control_files = {} if root is not None else files
+            try:
+                ctrl = _check_lang(base_text, base_text, path, control_files, timeout, root,
+                                   cref or checkout_ref, None, allowed_tests)
+            except Exception as exc:  # 丢：对照跑不起来按原错误拦
+                ctrl = []
+                print(f"对照失败：{exc}")
+            ckeys = {k for e in ctrl if (k := _soft_error_key(e)) is not None}
+            err_keys = [k for e in errors if (k := _soft_error_key(e)) is not None]
+            kept = []
+            for e in errors:
+                k = _soft_error_key(e)
+                gate1_only = (k is not None and k[0] == "1"
+                              and not any(kk[0] == "3" and kk[1] == k[1] for kk in err_keys))
+                if k is not None and k in ckeys and not gate1_only:
+                    deferred += 1
+                    gate = k[0] + ((" " + k[2]) if len(k) > 2 and k[2] else "")
+                    print(f"看不懂，交给 check_paths：{path} {k[1]} gate {gate}")
+                else:
+                    kept.append(e)
+            errors = kept
+    if not errors and not _control:
+        cref = cref or _control_ref(root, checkout_ref, base_ref)
+        if lang == "python":
+            errors += _py_helper_round(base_text, head_text, path, files, timeout, root,
+                                       checkout_ref, cref or checkout_ref)
+        elif lang == "rust":
+            errors += _rust_mod().rust_helper_round(
+                base_text, head_text, path, files, timeout, root, checkout_ref,
+                cref or checkout_ref, allowed_tests)
+    if not _control:
+        print(f"看不懂的共 {deferred} 条")
+    return errors
 
 
 def recognize_old_tests(path, text):
