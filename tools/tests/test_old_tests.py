@@ -490,5 +490,31 @@ class InheritedDiscoveryChecks(OldTestsBase):
         self.check(b, h, True)
 
 
+class NextestConfigChecks(unittest.TestCase):
+    def test_existing_ci_profile_gets_fail_fast_false(self):
+        import tempfile
+        import old_tests_rust as ort
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            cfg = root / ".config" / "nextest.toml"
+            cfg.parent.mkdir(parents=True)
+            cfg.write_text('[profile.ci]\nslow-timeout = { period = "30s" }\n'
+                           '[profile.ci.junit]\npath = "junit.xml"\n')
+            ort._ensure_ci_config(root)
+            text = cfg.read_text()
+            self.assertIn("fail-fast = false", text)
+            self.assertIn("slow-timeout", text)
+            self.assertEqual(text.count('path = "junit.xml"'), 1)
+
+    def test_missing_ci_profile_is_created(self):
+        import tempfile
+        import old_tests_rust as ort
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            ort._ensure_ci_config(root)
+            text = (root / ".config" / "nextest.toml").read_text()
+            self.assertIn("[profile.ci]\nfail-fast = false", text)
+            self.assertIn('[profile.ci.junit]\npath = "junit.xml"', text)
+
 if __name__ == "__main__":
     unittest.main()
