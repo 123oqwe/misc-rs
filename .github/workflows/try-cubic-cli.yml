@@ -34,7 +34,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: install cubic cli
-        run: npm install -g @cubic-dev-ai/cli@1.14.2
+        run: npm i -g @cubic-dev-ai/cli@1.14.2
       - name: review old pr head
         env:
           CUBIC_API_KEY: ${{ secrets.CUBIC_API_KEY }}
