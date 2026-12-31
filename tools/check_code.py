@@ -631,55 +631,36 @@ def _dedent_text(lines):
     return "\n".join(line[cut:] for line in lines)
 
 
-def _old_lens(news, olds):
-    """每个新函数对上的老函数有多长。整条 impl 头一字不差才算同一个；头变了，函数体一字没改才算。一个老的只用一次。"""
-    groups, edges, got, used = {}, {}, {}, {}
-    for j, item in enumerate(olds):
-        name, scope = item[0], item[4]
-        groups.setdefault((name, scope), []).append(j)
-    ranks = {}
-    for i, item in enumerate(news):
-        name, _s, _n, body, scope = item[:5]
-        rank = ranks[name, scope] = ranks.get((name, scope), -1) + 1
-        cand = []
-        for k, j in enumerate(groups.get((name, scope), [])):
-            before = [] if body is None else iter(_dedent_text(olds[j][3]).split("\n"))
-            shrunk = body is not None and all(line in before for line in _dedent_text(body).split("\n"))
-            same = 1.0 if body is None else difflib.SequenceMatcher(
-                None, _dedent_text(olds[j][3]), _dedent_text(body)).ratio()
-            if same >= 0.7 or shrunk:
-                cand.append((-same, abs(rank - k), j))
-        if cand:
-            edges[i] = [j for _s, _f, j in sorted(cand)]
-
-    def assign(i, seen):
-        for j in edges.get(i, []):
-            if j in seen:
+def _not_grown(news, olds):
+    """哪些过百行的新函数没变长。整条 impl 头一字不差才算同一个：只删没加、或七成像，老的又不比它短，就配得上；
+    一个老的只用一次，有一种配法让大家都配上就行。剩下的，头变了但源码一字没改，也算没变长。"""
+    fits, taken = {}, {}
+    for i, (name, _s, length, body, scope, _src) in enumerate(news):
+        for j, (old_name, _os, old_len, old_body, old_scope, _osrc) in enumerate(olds):
+            if length <= 100 or length > old_len or (name, scope) != (old_name, old_scope):
                 continue
-            seen.add(j)
-            if j not in used or assign(used[j], seen):
-                used[j] = i
-                return True
-        return False
+            was, now = ("", "") if body is None else (_dedent_text(old_body), _dedent_text(body))
+            left = iter(was.split("\n"))
+            if (all(line in left for line in now.split("\n"))
+                    or difflib.SequenceMatcher(None, was, now).ratio() >= 0.7):
+                fits.setdefault(i, []).append(j)
 
-    for i in sorted(edges):
-        assign(i, set())
-    for j, i in used.items():
-        got[i] = olds[j][2]
-    for i, item in enumerate(news):
-        name, _s, length, body, _scope = item[:5]
-        raw = item[5] if len(item) > 5 else None
-        if i in got or body is None or raw is None or length <= 100:
-            continue
+    def place(i, seen):
+        for j in fits[i]:
+            if j not in seen:
+                seen.add(j)
+                if j not in taken or place(taken[j], seen):
+                    taken[j] = i
+                    return True
+        return False
+    for i in fits:
+        place(i, set())
+    for i, (name, _s, length, body, _scope, src) in enumerate(news):
         for j, old in enumerate(olds):
-            oldraw = old[5] if len(old) > 5 else None
-            if (j not in used and oldraw is not None
-                    and old[0].rpartition(".")[2] == name.rpartition(".")[2]
-                    and _dedent_text(oldraw.split("\n")) == _dedent_text(raw.split("\n"))):
-                got[i] = old[2]
-                used[j] = i
-                break
-    return got
+            if (length > 100 and body is not None and i not in taken.values() and j not in taken
+                    and src == old[5] and name.rpartition(".")[2] == old[0].rpartition(".")[2]):
+                taken[j] = i
+    return set(taken.values())
 
 
 def _listed_limit(allowed, path, name):
@@ -704,20 +685,16 @@ def _rule_function_len(root, mb, head, files, baseline=None, old_present=True):
 
         def funcs(text):
             if kind == "py":
-                return [(_func_label(k), s, n, None, (), None) for k, v in _py_functions(text).items()
-                        for s, _e, n in v]
-            raw_lines = _source_lines(text)
+                return [(_func_label(k), s, n, None, nth, "")
+                        for k, v in _py_functions(text).items() for nth, (s, _e, n) in enumerate(v)]
+            src = _source_lines(text)
             clean = [re.sub(r"^(\s*(?:pub(?:\([^)]*\))?\s+)?)extern\s+(?:\"[^\"]*\"\s+)?(fn\b)",
-                            r"\1\2", x) for x in _strip_lines(raw_lines, "rs")]
-            out = []
-            for name, segs in _rust_funcs(clean).items():
-                for start, length, seg_lines, scope in segs:
-                    raw = CP["_rust_strip_comments"]("\n".join(raw_lines[start:start + length]))
-                    out.append((name, start, length, seg_lines, scope, raw))
-            return out
+                            r"\1\2", x) for x in _strip_lines(src, "rs")]
+            return [(name, *seg, _dedent_text(src[seg[0]:seg[0] + seg[1]]))
+                    for name, segs in _rust_funcs(clean).items() for seg in segs]
 
         news = funcs(new)
-        old_lens = _old_lens(news, funcs(old) if old is not None else [])
+        olds = funcs(old) if old is not None else []; same = _not_grown(news, olds); ids = {(o[0], o[4]) for o in olds}
         for i, (name, start, length, _body, _scope, *_rest) in enumerate(news):
             comment = _comment_text(new_lines[start - 1] if start > 0 else "", kind)
             if "长：" in comment:
@@ -726,9 +703,9 @@ def _rule_function_len(root, mb, head, files, baseline=None, old_present=True):
                 continue
             limit = _listed_limit(allowed, path, name)
             over = limit is not None and length > limit
-            if limit is not None and not over and not old_present and i in old_lens:
+            if limit is not None and not over and not old_present and (i in same or (name, _scope) in ids):
                 continue
-            if over or (length > 100 and length > old_lens.get(i, 0)):
+            if over or (length > 100 and i not in same):
                 cap = f"，名单上限 {limit}" if over else ""
                 errors.append(f"{path}:{start + 1}: function too long（{length} 行{cap}）："
                               f"拆小，或上一行写 {mark}<理由>")

@@ -778,6 +778,26 @@ class Issue514Checks(unittest.TestCase):
         after = before.replace("let x = 1", "let x = 2", 1)
         return self.check(before, after, {k: 130}, {k: 110})
 
+    def test_514_15_changed_owner_unchanged_body_allowed(self):
+        pre = "fn send(_: &str) {}\nstruct Foo;\nstruct Bar;\n"
+        s = "fn run()\n{\n" + '    send("GET");\n' * 110 + "}\n"
+        r = self.check(pre + "impl Foo {\n" + s + "}\n",
+                       pre + "impl Bar {\n" + s + "}\n")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_514_17_short_cfg_growth_blocked(self):
+        def two(a, b):
+            return ("#[cfg(unix)]\n" + self.fn(a) + "#[cfg(windows)]\n" + self.fn(b))
+        r = self.check(two(120, 90), two(120, 110))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("function too long", r.stdout)
+
+    def test_514_18_cfg_order_swap_allowed(self):
+        old = "#[cfg(unix)]\n" + self.fn(120) + "#[cfg(windows)]\n" + self.fn(110)
+        new = "#[cfg(windows)]\n" + self.fn(110) + "#[cfg(unix)]\n" + self.fn(120)
+        r = self.check(old, new)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
     def test_514_baseline_cap_crate_path(self):
         r = self._baseline_case("crate::Foo")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
@@ -829,7 +849,7 @@ class Issue514Checks(unittest.TestCase):
         r = self.check(before, after)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    def test_514_cfg_peer_both_valid_matches_allowed(self):
+    def test_514_13_cfg_peer_both_valid_matches_allowed(self):
         u = "#[cfg(unix)]\n" + self.fn(300)
         w = "#[cfg(windows)]\n" + self.fn(110)
         hu = "#[cfg(unix)]\n" + self.fn(110)
@@ -837,7 +857,7 @@ class Issue514Checks(unittest.TestCase):
         r = self.check(u + w, hu + hw)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    def test_514_changed_owner_literal_rewrite_blocked(self):
+    def test_514_14_changed_owner_literal_rewrite_blocked(self):
         pre = "fn send(_: &str) {}\nstruct Foo;\nstruct Bar;\n"
         f = lambda own, lit: (f"impl {own}\n{{\nfn run()\n{{\n"
                               + f'    send("{lit}");\n' * 110 + "}\n}\n")
@@ -845,10 +865,10 @@ class Issue514Checks(unittest.TestCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("function too long", r.stdout)
 
-    def test_514_competing_baseline_aliases_take_min(self):
+    def test_514_16_competing_baseline_aliases_take_min(self):
         p = "struct Foo;\n"
         k = "crates/a/src/a.rs::"
-        before = p + self.impl("crate::Foo", 119)
+        before = p + self.impl("crate::Foo", 117)
         after = before.replace("let x = 1", "let x = 2", 1)
         r = self.check(before, after, {k + "Foo.run": 130, k + "crate::Foo.run": 110})
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
