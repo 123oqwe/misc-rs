@@ -705,6 +705,24 @@ class ReviewCubicChecks(unittest.TestCase):
                 self.assertFalse(ok)
                 self.assertTrue(any(f"1/{count}" in m for m in messages), messages)
 
+    def test_cubic_prior_roots_must_belong_to_cubic(self):
+        for n in range(1, 6):
+            word = "issue remains" if n == 1 else "issues remain"
+            with self.subTest(existing=n):
+                review = cubic_review(
+                    800, f"**{n} existing {word}** across 1 file", HEAD_ADDRESSED)
+                old = {"id": 700, "user": {"login": "coderabbitai[bot]", "type": "Bot"},
+                       "commit_id": HEAD_ADDRESSED, "state": "COMMENTED",
+                       "body": "old CodeRabbit review"}
+                roots = [_root("coderabbitai[bot]", 5000 + i, "P2: old",
+                               "tools/outer.py", i + 1, HEAD_ADDRESSED,
+                               HEAD_ADDRESSED, 700) for i in range(n)]
+                replies = [_reply(5100 + i, 5000 + i, "已回") for i in range(n)]
+                ok, messages = evaluate(head=HEAD_ADDRESSED, reviews=[old, review],
+                                        check_runs=[cubic_check()], inline=roots + replies)
+                self.assertFalse(ok)
+                self.assertTrue(any(f"0/{n}" in m for m in messages), messages)
+
     def test_cubic_imposter_reviews_with_successful_check_are_red(self):
         base = cubic_review(920, "**No issues found** across 1 file", HEAD_ADDRESSED)
         for login, kind in (("cubic-dev-ai-fake[bot]", "Bot"),
