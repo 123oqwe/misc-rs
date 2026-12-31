@@ -63,17 +63,24 @@ class Result(unittest.TestResult):
     def __init__(self):
         super().__init__()
         self.outcomes = {}
+        self.suite_errors = []
 
     def _set(self, test, val):
         self.outcomes[norm(test)] = val
 
     def addFailure(self, test, err):
         super().addFailure(test, err)
-        self._set(test, "fail")
+        if isinstance(test, unittest.TestCase):
+            self._set(test, "fail")
+        else:
+            self.suite_errors.append(norm(test))
 
     def addError(self, test, err):
         super().addError(test, err)
-        self._set(test, "error")
+        if isinstance(test, unittest.TestCase):
+            self._set(test, "error")
+        else:
+            self.suite_errors.append(norm(test))
 
     def addSubTest(self, test, subtest, err):
         super().addSubTest(test, subtest, err)
@@ -128,6 +135,7 @@ if all_tests:
         res = Result()
         unittest.TestSuite(selected).run(res)
         result["outcomes"] = res.outcomes
+        result["suite_errors"] = res.suite_errors
         bad = set()
         for item, _err in res.failures + res.errors:
             if hasattr(item, "test_case"):
@@ -226,14 +234,30 @@ def _run_python_here(root, target, out_file, timeout, shard=0, total=1):
     cmd = [sys.executable, "-I", "-c", _PY_HARNESS, str(target), str(out_file),
            str(root), str(shard), str(total)]
     try:
-        proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True,
-                              timeout=timeout)
+        proc = subprocess.Popen(cmd, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, start_new_session=True)
+    except FileNotFoundError:
+        return {"discovered": [], "outcomes": {}, "failed": [], "total": None,
+                "error": "python not available"}
+    try:
+        _stdout, stderr = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
+        if hasattr(os, "killpg"):
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:  # 丢：进程组已没了，退回只杀子进程
+                proc.kill()
+        else:
+            proc.kill()
+        try:
+            proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:  # 丢：已杀进程组，管道不开也罢
+            pass
         return {"discovered": [], "outcomes": {}, "failed": [], "total": None,
                 "error": f"timeout after {timeout}s"}
     if proc.returncode != 0 and not out_file.is_file():
         return {"discovered": [], "outcomes": {}, "failed": [], "total": None,
-                "error": f"harness exit {proc.returncode}: {proc.stderr.strip()[:200]}"}
+                "error": f"harness exit {proc.returncode}: {stderr.strip()[:200]}"}
     if not out_file.is_file():
         return {"discovered": [], "outcomes": {}, "failed": [], "total": None,
                 "error": "harness wrote no result"}
@@ -255,7 +279,8 @@ def _run_py_shard(run_root, path, timeout, shard, total):
 
 
 def _finish_py_shards(shards):
-    merged = {"discovered": [], "outcomes": {}, "failed": [], "total": None}
+    merged = {"discovered": [], "outcomes": {}, "failed": [], "total": None,
+              "suite_errors": []}
     errors = []
     for res in shards:
         if res is None:
@@ -272,7 +297,9 @@ def _finish_py_shards(shards):
         merged["discovered"].extend(res.get("discovered") or [])
         merged["outcomes"].update(res.get("outcomes") or {})
         merged["failed"].extend(res.get("failed") or [])
+        merged["suite_errors"].extend(res.get("suite_errors") or [])
     merged["failed"] = sorted(set(merged["failed"]))
+    merged["suite_errors"] = sorted(set(merged["suite_errors"]))
     if merged["total"] is not None and len(merged["discovered"]) != merged["total"]:
         errors.append(f"shard names count {len(merged['discovered'])} != total {merged['total']}")
     return merged, errors
@@ -464,22 +491,22 @@ def _last_test_name(name):
 
 def _run_py_passes(root, checkout_ref, files, path, passes, timeout):
     results = {}
+    tasks = [(name, shard, text) for name, text in passes for shard in range(4)]
     try:
-        with _pass_roots(root, checkout_ref, len(passes), timeout) as roots:
-            for (name, text), run_root in zip(passes, roots):
+        with _pass_roots(root, checkout_ref, len(tasks), timeout) as roots:
+            for (name, shard, text), run_root in zip(tasks, roots):
                 _prepare_sandbox(run_root, files, path, text)
             with concurrent.futures.ThreadPoolExecutor(max_workers=_workers()) as pool:
                 futures = {}
-                for shard in range(4):
-                    for idx, (name, _text) in enumerate(passes):
-                        fut = pool.submit(_run_py_shard, roots[idx], path, timeout, shard, 4)
-                        futures[(name, shard)] = fut
+                for idx, (name, shard, _text) in enumerate(tasks):
+                    fut = pool.submit(_run_py_shard, roots[idx], path, timeout, shard, 4)
+                    futures[(name, shard)] = fut
                 for (name, shard), fut in futures.items():
                     try:
                         res = fut.result()
                     except Exception as exc:
                         res = {"discovered": [], "outcomes": {}, "failed": [], "total": None,
-                               "error": f"worker failed: {exc}"}
+                               "suite_errors": [], "error": f"worker failed: {exc}"}
                     results.setdefault(name, [None] * 4)[shard] = res
                     elapsed = res.get("elapsed", 0.0) if isinstance(res, dict) else 0.0
                     print(f"PASS {name} shard {shard}/4 elapsed={elapsed:.1f}s", flush=True)
@@ -502,6 +529,7 @@ def _py_check(base_text, head_text, path, files, timeout, root=None, checkout_re
         return err
     gate1, gate1_err = _finish_py_shards(results1.get("gate1", []))
     errors.extend(f"gate 1: {e}" for e in gate1_err)
+    errors.extend(f"gate 1: suite error: {e}" for e in gate1.get("suite_errors", []))
     old_names = [n for n in gate1["discovered"]
                  if n not in allowed and _last_test_name(n) not in allowed]
     if not old_names:
@@ -538,6 +566,7 @@ def _py_check(base_text, head_text, path, files, timeout, root=None, checkout_re
         return errors + err
     gate3, gate3_err = _finish_py_shards(results.get("gate3", []))
     errors.extend(f"gate 3: {e}" for e in gate3_err)
+    errors.extend(f"gate 3: suite error: {e}" for e in gate3.get("suite_errors", []))
     for name in old_names:
         if gate3["outcomes"].get(name) != "pass":
             got = gate3["outcomes"].get(name, "not run")
@@ -587,6 +616,9 @@ def _shell_insert_bomb(text, line_no):
     idx = max(0, min(len(lines), line_no - 1))
     source = lines[idx] if idx < len(lines) else ""
     indent = source[:len(source) - len(source.lstrip())]
+    if "||" in source:
+        lines[idx] = indent + "false " + source[source.index("||"):]
+        return "".join(lines)
     lines.insert(idx, indent + "(exit 97)\n")
     return "".join(lines)
 
@@ -791,21 +823,28 @@ def _merge_base(root, base, head):
 def changed_old_test_files(root, base="origin/main", head="HEAD"):
     mb = _merge_base(root, base, head)
     proc = subprocess.run(
-        ["git", "-C", str(root), "diff", "--name-status", "--find-renames", mb, head],
+        ["git", "-C", str(root), "diff", "--name-status", "--find-renames", "-z", mb, head],
         capture_output=True, text=True, timeout=TIMEOUT_SECONDS)
     if proc.returncode != 0:
         raise RuntimeError(f"git diff failed: {proc.stderr.strip()[:300]}")
     files = []
-    for line in proc.stdout.splitlines():
-        parts = line.split("\t")
-        if len(parts) < 2:
+    tokens = proc.stdout.split("\0")
+    i = 0
+    while i < len(tokens):
+        status = tokens[i]
+        i += 1
+        if not status:
             continue
-        status, path = parts[0], parts[1]
-        if status.startswith(("R", "C")) and len(parts) >= 3:
-            old_path = parts[1]
+        if status.startswith(("R", "C")) and i + 1 < len(tokens):
+            old_path = tokens[i]
+            i += 2
             if _git_text(root, mb, old_path) is not None and _is_old_test_path(old_path):
                 files.append(old_path)
             continue
+        if i >= len(tokens):
+            break
+        path = tokens[i]
+        i += 1
         if status == "A":
             continue
         if not _is_old_test_path(path):

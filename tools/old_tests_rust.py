@@ -311,7 +311,8 @@ def _empty_body(text, fn):
     marker = '// assert_eq!(1, 2, "canary")'
     first = blanked.find("\n")
     if first == -1:
-        return text[:fn["brace"] + 1] + " " + marker + " " + text[fn["end"]:]
+        return (text[:fn["brace"] + 1] + ' /* assert_eq!(1, 2, "canary") */ '
+                + text[fn["end"]:])
     return text[:fn["brace"] + 1] + " " + marker + blanked[first:] + text[fn["end"]:]
 
 
@@ -330,27 +331,73 @@ def _has_feature(root, pkg, feature):
     return False
 
 
+def _toml_header_parts(line):
+    raw = line.strip()
+    if not raw.startswith("[") or raw.startswith("[["):
+        return None
+    quote = None
+    end = None
+    for i, ch in enumerate(raw[1:], 1):
+        if quote:
+            if ch == quote and raw[i - 1] != "\\":
+                quote = None
+        elif ch in "\"'":
+            quote = ch
+        elif ch == "]":
+            end = i
+            break
+    if end is None:
+        return None
+    inner = raw[1:end]
+    parts, cur, quote = [], [], None
+    for ch in inner:
+        if quote:
+            cur.append(ch)
+            if ch == quote:
+                quote = None
+        elif ch in "\"'":
+            quote = ch
+            cur.append(ch)
+        elif ch == ".":
+            parts.append("".join(cur).strip().strip("\"'"))
+            cur = []
+        else:
+            cur.append(ch)
+    parts.append("".join(cur).strip().strip("\"'"))
+    return tuple(parts)
+
+
+def _toml_section(lines, key):
+    for i, line in enumerate(lines):
+        if _toml_header_parts(line) == key:
+            j = i + 1
+            while j < len(lines) and _toml_header_parts(lines[j]) is None:
+                j += 1
+            return i, j
+    return None
+
+
+def _set_toml_value(lines, section_key, key_name, value):
+    bounds = _toml_section(lines, section_key)
+    rx = re.compile(r'^\s*(?:"' + re.escape(key_name) + r'"|\'' + re.escape(key_name)
+                    + r'\'|' + re.escape(key_name) + r')\s*=')
+    if bounds is None:
+        lines.extend(["[" + ".".join(section_key) + "]", f"{key_name} = {value}"])
+        return
+    start, end = bounds
+    for i in range(start + 1, end):
+        if rx.match(lines[i]):
+            lines[i] = f"{key_name} = {value}"
+            return
+    lines.insert(start + 1, f"{key_name} = {value}")
+
+
 def _ensure_ci_config(root):
     cfg = root / ".config" / "nextest.toml"
     text = cfg.read_text(encoding="utf-8") if cfg.is_file() else ""
     lines = text.splitlines()
-    try:
-        i = lines.index("[profile.ci]")
-    except ValueError:
-        lines += ["[profile.ci]", "fail-fast = false"]
-    else:
-        j = i + 1
-        seen = False
-        while j < len(lines) and not lines[j].lstrip().startswith("["):
-            if lines[j].strip().startswith("fail-fast"):
-                lines[j] = "fail-fast = false"
-                seen = True
-                break
-            j += 1
-        if not seen:
-            lines.insert(i + 1, "fail-fast = false")
-    if "[profile.ci.junit]" not in lines:
-        lines += ["[profile.ci.junit]", 'path = "junit.xml"']
+    _set_toml_value(lines, ("profile", "ci"), "fail-fast", "false")
+    _set_toml_value(lines, ("profile", "ci", "junit"), "path", '"junit.xml"')
     cfg.parent.mkdir(parents=True, exist_ok=True)
     cfg.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -629,20 +676,30 @@ def _rust_edits(head_text, base_text, base_names, pick):
 
 
 def _apply_rust_edits(text, edits):
-    for kind, data in sorted(edits, key=lambda e: e[1].get("brace", 0) if e[0] == "inline" else 0,
-                             reverse=True):
+    ops = []
+    lines = text.splitlines(True)
+    for kind, data in edits:
         if kind == "inline":
             pos = data["brace"] + 1
-            text = text[:pos] + " " + CANARY + " " + text[pos:]
-    for kind, data in sorted(edits, key=lambda e: (e[1]["end"] if e[0] == "body" else 0,
-                                                   e[1]["brace"] if e[0] == "body" else 0),
-                              reverse=True):
-        if kind == "body":
-            text = _empty_body(text, data)
-    for kind, data in sorted(edits, key=lambda e: e[1] if e[0] == "insert" else 0,
-                             reverse=True):
-        if kind == "insert":
-            text = _insert_before_line(text, data, CANARY)
+            ops.append((pos, pos, " " + CANARY + " "))
+        elif kind == "body":
+            start, end = data["brace"] + 1, data["end"]
+            middle = text[start:end]
+            blanked = re.sub(r"[^\n]", " ", middle)
+            first = blanked.find("\n")
+            if first == -1:
+                repl = ' /* assert_eq!(1, 2, "canary") */ '
+            else:
+                repl = ' // assert_eq!(1, 2, "canary")' + blanked[first:]
+            ops.append((start, end, repl))
+        elif kind == "insert":
+            idx = max(0, min(len(lines), data - 1))
+            pos = sum(len(line) for line in lines[:idx])
+            source = lines[idx] if idx < len(lines) else ""
+            indent = source[:len(source) - len(source.lstrip())]
+            ops.append((pos, pos, indent + CANARY + "\n"))
+    for start, end, repl in sorted(ops, key=lambda op: (op[0], op[1]), reverse=True):
+        text = text[:start] + repl + text[end:]
     return text
 
 

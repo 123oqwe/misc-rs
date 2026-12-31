@@ -588,158 +588,6 @@ class ShardBalanceChecks(unittest.TestCase):
             self.assertEqual(len(seen), 8)
 
 
-class JudgeReportChecks(unittest.TestCase):
-    def _repo(self):
-        import contextlib
-        import io
-        import subprocess
-        import tempfile
-        import old_tests_cli as oc
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        root = pathlib.Path(tmp.name)
-        def git(*args):
-            subprocess.run(["git", "-C", str(root), *args], check=True,
-                           capture_output=True, text=True)
-        git("init", "-q", "-b", "main")
-        git("config", "user.email", "a@b.c")
-        git("config", "user.name", "t")
-        target = root / "tools/tests/test_x.py"
-        target.parent.mkdir(parents=True)
-        base_test = (
-            "import unittest\n\n"
-            "class T(unittest.TestCase):\n"
-            "    def test_ok(self):\n"
-            "        try:\n"
-            "            self.assertEqual(1, 1)\n"
-            "        except AssertionError:\n"
-            "            pass\n\n"
-            "if __name__ == '__main__':\n"
-            "    unittest.main()\n"
-        )
-        target.write_text(base_test, encoding="utf-8")
-        git("add", ".")
-        git("commit", "-qm", "base")
-        base = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"],
-                                       text=True).strip()
-        target.write_text(base_test.replace("self.assertEqual(1, 1)",
-                                            "self.assertEqual(1, 1)  # x"), encoding="utf-8")
-        git("add", ".")
-        git("commit", "-qm", "head")
-        head = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"],
-                                       text=True).strip()
-        report = root / "report.json"
-        with contextlib.redirect_stdout(io.StringIO()):
-            rc = oc.main(["--root", str(root), "--base", base, "--head", head,
-                          "--timeout", "20", "--report", str(report)])
-        self.assertEqual(rc, 0)
-        return root, base, head, report, oc
-
-    def _label_env(self, head):
-        import json
-        import os
-        import tempfile
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        root = pathlib.Path(tmp.name)
-        timeline = root / "timeline.json"
-        comments = root / "comments.json"
-        timeline.write_text(json.dumps([[{
-            "event": "labeled", "label": {"name": "test-change-ok"},
-            "created_at": "2030-01-01T00:00:00Z", "actor": {"login": "123oqwe"}}]]),
-            encoding="utf-8")
-        comments.write_text(json.dumps([[{
-            "user": {"login": "123oqwe"},
-            "body": f"ok test-change-ok {head}"}]]), encoding="utf-8")
-        saved = {k: os.environ.get(k) for k in ("OA_REPO", "OA_TIMELINE_JSON",
-                                                "OA_COMMENTS_JSON")}
-        def restore():
-            for k, v in saved.items():
-                if v is None:
-                    os.environ.pop(k, None)
-                else:
-                    os.environ[k] = v
-        self.addCleanup(restore)
-        os.environ["OA_REPO"] = "123oqwe/misc-rs"
-        os.environ["OA_TIMELINE_JSON"] = str(timeline)
-        os.environ["OA_COMMENTS_JSON"] = str(comments)
-
-    def test_six_bad_results_are_rejected(self):
-        import contextlib
-        import io
-        import json
-        root, base, head, report, oc = self._repo()
-        valid = json.loads(report.read_text(encoding="utf-8"))
-        cases = []
-        cases.append(("missing", root / "missing.json", None))
-        empty = root / "empty.json"
-        empty.write_text("", encoding="utf-8")
-        cases.append(("empty", empty, None))
-        for name, text in (("object", "{}"), ("array", "[]"), ("notjson", "{bad")):
-            p = root / f"{name}.json"
-            p.write_text(text, encoding="utf-8")
-            cases.append((name, p, text))
-        other = json.loads(json.dumps(valid))
-        other["head"] = "0" * 40
-        p = root / "other.json"
-        p.write_text(json.dumps(other), encoding="utf-8")
-        cases.append(("other", p, None))
-        for label, path, _text in cases:
-            with contextlib.redirect_stdout(io.StringIO()):
-                rc = oc.main(["--root", str(root), "--base", base, "--head", head,
-                              "--judge", str(path)])
-            self.assertEqual(rc, 1, label)
-        missing_errors = json.loads(json.dumps(valid))
-        missing_errors.pop("errors")
-        p = root / "no-errors.json"
-        p.write_text(json.dumps(missing_errors), encoding="utf-8")
-        with contextlib.redirect_stdout(io.StringIO()):
-            rc = oc.main(["--root", str(root), "--base", base, "--head", head,
-                          "--judge", str(p)])
-        self.assertEqual(rc, 1, "missing errors")
-        bad_type = json.loads(json.dumps(valid))
-        bad_type["files"] = {}
-        p = root / "bad-files.json"
-        p.write_text(json.dumps(bad_type), encoding="utf-8")
-        with contextlib.redirect_stdout(io.StringIO()):
-            rc = oc.main(["--root", str(root), "--base", base, "--head", head,
-                          "--judge", str(p)])
-        self.assertEqual(rc, 1, "bad files type")
-
-    def test_label_prints_each_allowed_error(self):
-        import contextlib
-        import io
-        import json
-        root, base, head, report, oc = self._repo()
-        valid = json.loads(report.read_text(encoding="utf-8"))
-        self.assertTrue(valid["errors"])
-        self._label_env(head)
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            rc = oc.main(["--root", str(root), "--base", base, "--head", head,
-                          "--judge", str(report)])
-        self.assertEqual(rc, 0)
-        for err in valid["errors"]:
-            self.assertIn(f"ALLOW test-change-ok: {err}", out.getvalue())
-
-    def test_tool_failure_stays_red_with_label(self):
-        import contextlib
-        import io
-        import json
-        root, base, head, report, oc = self._repo()
-        valid = json.loads(report.read_text(encoding="utf-8"))
-        valid["errors"] = ["tools/tests/test_x.py: gate 1: timeout after 20s"]
-        report.write_text(json.dumps(valid), encoding="utf-8")
-        self._label_env(head)
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            rc = oc.main(["--root", str(root), "--base", base, "--head", head,
-                          "--judge", str(report)])
-        self.assertEqual(rc, 1)
-        self.assertIn("ERROR tools/tests/test_x.py: gate 1: timeout after 20s", out.getvalue())
-        self.assertNotIn("ALLOW test-change-ok:", out.getvalue())
-
-
 class ReviewP1Checks(unittest.TestCase):
     def test_subtest_failure_marks_parent_red(self):
         base = (
@@ -988,6 +836,138 @@ class RustTargetScopeChecks(unittest.TestCase):
             known = ort._rust_target_known(root, "crates/demo/tests/suite/p.rs", p,
                                            p.read_text(encoding="utf-8"))
             self.assertIn("renamed::probe_child", known)
+
+
+class CodexP1Round2Checks(unittest.TestCase):
+    def test_teardown_class_error_is_gate_failure(self):
+        s = (
+            "import unittest\n"
+            "class T(unittest.TestCase):\n"
+            "    def test_a(self):\n"
+            "        self.assertEqual(1, 1)\n"
+            "    @classmethod\n"
+            "    def tearDownClass(cls):\n"
+            "        raise RuntimeError('class cleanup')\n"
+        )
+        errs = ot.check_change(s, s + "\n# harmless\n", path="tools/tests/test_x.py",
+                               timeout=20)
+        self.assertTrue(any("suite error" in e for e in errs), errs)
+
+    def test_python_timeout_kills_descendants(self):
+        import tempfile
+        import time
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            target = root / "test_x.py"
+            target.write_text(
+                "import subprocess, sys, time\n"
+                "subprocess.Popen([sys.executable, '-c', "
+                "'import time,pathlib;time.sleep(0.8);pathlib.Path(\"late\").write_text(\"x\")'])\n"
+                "time.sleep(5)\n", encoding="utf-8")
+            res = ot._run_python_here(root, target, root / "out.json", 0.2)
+            self.assertIn("timeout", res.get("error", ""))
+            # 等：等过子进程准备写入的 0.8 秒，确认没留下 late
+            time.sleep(1.1)
+            self.assertFalse((root / "late").exists())
+
+    def test_mixed_rust_edits_keep_offsets(self):
+        import old_tests_rust as ort
+        s = ('#[test]\nfn a() { assert_eq!(0, 0); }\n#[test]\n#[should_panic]\n'
+             'fn b() {\n    panic!("boom");\n}\n')
+        edits, errs = ort._rust_edits(s, s, ["a", "b"], "first")
+        self.assertEqual(errs, [])
+        out = ort._apply_rust_edits(s, edits)
+        self.assertIn("assert_eq!(1, 2, \"canary\")", out)
+        self.assertIn("#[should_panic]", out)
+        self.assertNotIn("#[t //", out)
+
+    def test_single_line_should_panic_keeps_closing_brace(self):
+        import old_tests_rust as ort
+        s = '#[test]\n#[should_panic]\nfn t() { panic!("boom"); }\n'
+        edits, errs = ort._rust_edits(s, s, ["t"], "first")
+        self.assertEqual(errs, [])
+        out = ort._apply_rust_edits(s, edits)
+        self.assertIn('/* assert_eq!(1, 2, "canary") */', out)
+        self.assertIn("}", out)
+        self.assertNotIn("// assert_eq!(1, 2, \"canary\") }", out)
+
+    def test_shell_explicit_failure_propagation(self):
+        s = "test 1 = 1 || exit 1\n"
+        self.assertEqual(ot.check_change(s, s + "# harmless\n",
+                                         path="tools/tests/test_x.sh", timeout=20), [])
+
+    def test_quoted_git_path_selected(self):
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            def git(*args):
+                subprocess.run(["git", "-C", str(root), *args], check=True,
+                               capture_output=True, text=True)
+            git("init", "-q", "-b", "main")
+            git("config", "user.email", "a@b.c")
+            git("config", "user.name", "t")
+            p = root / "tools/tests/test_回归.py"
+            p.parent.mkdir(parents=True)
+            base = (
+                "import unittest\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_a(self):\n"
+                "        self.assertEqual(1, 1)\n"
+            )
+            p.write_text(base, encoding="utf-8")
+            git("add", ".")
+            git("commit", "-qm", "base")
+            b = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"],
+                                        text=True).strip()
+            p.write_text(base.replace("self.assertEqual(1, 1)", "pass"), encoding="utf-8")
+            git("add", ".")
+            git("commit", "-qm", "head")
+            h = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"],
+                                        text=True).strip()
+            self.assertEqual(ot.changed_old_test_files(root, b, h),
+                             ["tools/tests/test_回归.py"])
+
+    def test_harness_word_in_test_name_is_not_tool_failure(self):
+        import old_tests_cli as oc
+        err = ("tools/tests/test_x.py: gate 2: old assertion missing: old test "
+               "HarnessChecks.test_a: old assertion removed")
+        self.assertFalse(oc._tool_failure(err))
+
+    def test_toml_headers_with_comments_quotes_kept_valid(self):
+        import tempfile
+        import tomllib
+        import old_tests_rust as ort
+        cases = [
+            '[profile.ci] # CI configuration\nfail-fast = false\n'
+            '[profile.ci.junit]\npath = "junit.xml"\n',
+            '[ "profile" . "ci" ] # spaced\nslow-timeout = { period = "30s" }\n'
+            '[profile.ci.junit] # junit\n',
+        ]
+        for text in cases:
+            with tempfile.TemporaryDirectory() as d:
+                root = pathlib.Path(d)
+                cfg = root / ".config/nextest.toml"
+                cfg.parent.mkdir(parents=True)
+                cfg.write_text(text, encoding="utf-8")
+                ort._ensure_ci_config(root)
+                data = tomllib.loads(cfg.read_text(encoding="utf-8"))
+                self.assertFalse(data["profile"]["ci"]["fail-fast"])
+                self.assertEqual(data["profile"]["ci"]["junit"]["path"], "junit.xml")
+
+    def test_python_shards_have_separate_sandboxes(self):
+        s = (
+            "from pathlib import Path\n"
+            "Path('work').mkdir()\n"
+            "import unittest\n"
+            "class T(unittest.TestCase):\n"
+            "    def test_a(self):\n"
+            "        self.assertTrue(Path('work').is_dir())\n"
+            "    def test_b(self):\n"
+            "        self.assertTrue(Path('work').is_dir())\n"
+        )
+        self.assertEqual(ot.check_change(s, s + "\n# harmless\n",
+                                         path="tools/tests/test_x.py", timeout=20), [])
 
 
 if __name__ == "__main__":

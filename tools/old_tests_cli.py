@@ -69,7 +69,8 @@ def _tool_failure(err):
     markers = ("timeout after", "compile/run failed", "list failed",
                "names differ from source", "no old tests discovered",
                "missing shard result", "shard total mismatch", "shard names count",
-               "harness", "bad junit", "sandbox failed", "unsupported test file",
+               "harness exit", "bad harness result", "harness wrote no result",
+               "worker failed", "bad junit", "sandbox failed", "unsupported test file",
                "old test file missing", "deleted or renamed", "run failed",
                "no unittest tests discovered")
     low = str(err).lower()
