@@ -6,7 +6,7 @@ import collections
 import re
 
 TOKEN = re.compile(r'\s+|r(#*)".*?"\1|"(?:\\.|[^"\\])*"|(?:r#)?\w+(?:\s*::\s*\w+)*|[(),=]', re.S)
-ITEM = re.compile(r"\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|unsafe|const(?=\s+(?:unsafe\s+)?fn))\s+)*"
+ITEM = re.compile(r"\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:async|unsafe|const(?=\s+(?:unsafe\s+)?fn))\s+)*"
                   r"(fn|mod|const|static|struct|enum|type|trait|union)\s+(?:mut\s+)?(?:r#)?(\w+)")
 RISKY = re.compile(r"macro|\bimpl\b|#!|no_mangle|export_name|\blink|\bextern\b|\binclude|\bpath\b|\bstatic\b")
 
@@ -88,7 +88,8 @@ def _expand(toks):
 def plain_attrs(text, tools):
     """整行都是属性的 `cfg`、`cfg_attr` 换成最简写法；带注释的、看不懂的不动。`#!` 和 `#` 分开，不混。"""
     lines = text.splitlines()
-    spans = {s: (body, e) for s, body, e in tools["_attr_spans"](lines).values()}
+    clean = tools["_rust_strip_lines"](lines)
+    spans = {s: (body, e) for s, body, e in tools["_attr_spans"](clean).values()}
     out, n = [], 0
     while n < len(lines):
         body, end = spans.get(n, ("", n))
@@ -171,6 +172,25 @@ def moved_class(before, after):
     same = lambda x, y: head(x) == head(y) and [*map(ast.dump, x.body)] == [*map(ast.dump, y.body)]
     once = lambda name, text: len(re.findall(rf"\b{name}\b", text)) == 1
     was, now = top(old), top(new)
+    top_names = {t.id for n in old.body if isinstance(n, ast.Assign)
+                 for t in n.targets if isinstance(t, ast.Name)}
+    top_names |= {n.target.id for n in old.body if isinstance(n, ast.AnnAssign)
+                  and isinstance(n.target, ast.Name)}
+    by_name = collections.defaultdict(set)
+    for cname, cls in was.items():
+        for sub in ast.walk(cls):
+            if isinstance(sub, ast.Global):
+                for name in sub.names:
+                    by_name[name].add(cname)
+            elif isinstance(sub, ast.Name) and sub.id in top_names and isinstance(sub.ctx, (ast.Load, ast.Store)):
+                by_name[sub.id].add(cname)
+    shared = {name for name, cls in by_name.items() if len(cls) > 1}
+
+    def order_changes(a, c):
+        olds = sorted(n.name for n in old.body if isinstance(n, ast.ClassDef))
+        news = [a if n == c else n for n in sorted(n.name for n in new.body
+                                                   if isinstance(n, ast.ClassDef))]
+        return olds != news
     for a, node in was.items():
         left = now.get(a)
         if not once(a, before) or left and (not once(a, after) or [type(x) for x in left.body] != [ast.Pass]):
@@ -180,6 +200,8 @@ def moved_class(before, after):
         for c, to in now.items():
             if (not re.search(rf"\b{c}\b", before) and once(c, after) and same(to, node)
                     and a.startswith("Test") == c.startswith("Test")):
+                if left is None and shared and order_changes(a, c):
+                    continue
                 text = re.sub(rf"\bclass {a}\b", "class Emptied_" + a, after)
                 yield before, re.sub(rf"\bclass {c}\b", "class " + a, text)
 

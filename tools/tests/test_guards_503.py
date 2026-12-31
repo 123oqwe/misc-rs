@@ -204,6 +204,25 @@ class Guards503Checks(unittest.TestCase):
                 expect="test line changed or removed: def test_x(self):")
 
 
+    def test_codex_round4_tightened(self):
+        old = ("import unittest\nenabled = False\nclass A(unittest.TestCase):\n"
+               "    def test_x(self):\n        self.assertTrue(enabled)\n"
+               "class B(unittest.TestCase):\n    def test_x(self):\n"
+               "        global enabled\n        enabled = True\nunittest.main()\n")
+        self.go("拦", "改名不改发现顺序致结果变", old, old.replace("class A(", "class Z("),
+                Y, expect="test line changed or removed: class A(unittest.TestCase):")
+        old2 = ('fn fixture() -> &\'static str {\n    r#"\n#[cfg(all())]\n"#\n}\n'
+                '#[test]\nfn t() {\n    assert!(fixture().contains("cfg(all(all()))"));\n}\n')
+        self.go("拦", "字符串里的属性形", old2,
+                old2.replace("#[cfg(all())]", "#[cfg(all(all()))]"), X,
+                expect="helper value changed or removed in fixture")
+        old3 = ('#[cfg(windows)]\nmod hidden {\n}\n#[test]\npub (crate) fn t() {\n'
+                '    assert!(false);\n}\n')
+        new3 = ('#[cfg(all(windows))]\nmod hidden {\n    #[test]\n    pub (crate) fn t() {\n'
+                '        assert!(false);\n    }\n}\n')
+        self.go("拦", "pub (crate) 空格", old3, new3, O,
+                expect="test condition added: #[cfg(all(windows))]")
+
 
 if __name__ == "__main__":
     unittest.main()
