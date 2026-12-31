@@ -308,5 +308,23 @@ class GuardsLeft2Checks(unittest.TestCase):
         self.assertTrue(any("external mod moved or removed" in x for x in out), out)
 
 
+    def test_499_should_panic_multiline_attr_line_comment(self):
+        g = mod("check_paths.py")["growth_issues"]
+        old = '#[allow(\n dead_code, // shared\n)] #[should_panic]\n#[test]\n// cases\nfn t() {\n}\n'
+        new = old.replace(" #[should_panic]", "")
+        out = g(old, new, path="crates/a/tests/os_x.rs")
+        self.assertTrue(any("should_panic removed: t" in x for x in out), out)
+
+    def test_499_external_mod_raw_ident_path_partial(self):
+        g = mod("check_paths.py")["growth_issues"]
+        old = '#[cfg_attr(all(), r#path = "a.rs", cfg_attr(any(), path = "unused.rs"))]\n// cases\nmod chaos;\n'
+        new = old.replace('"a.rs"', '"b.rs"')
+        out = g(old, new, path="crates/a/tests/os_x.rs")
+        self.assertTrue(any("external mod moved or removed" in x for x in out), out)
+        doc = '#[cfg_attr(all(), r#path = "a.rs", doc = "old")]\n// cases\nmod chaos;\n'
+        self.assertEqual(g(doc, doc.replace('"old"', '"new"'),
+                           path="crates/a/tests/os_x.rs"), [])
+
+
 if __name__ == "__main__":
     unittest.main()

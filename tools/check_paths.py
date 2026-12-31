@@ -1102,7 +1102,7 @@ def _attr_spans(lines):
                 buf.append(lines[j].strip())
                 c = _clean(lines[j])
                 bal += c.count("[") - c.count("]")
-            text = " ".join(buf)
+            text = "\n".join(buf)
             for k in range(start, j + 1):
                 spans[k] = (start, text, j)
             i = j + 1
@@ -2032,7 +2032,7 @@ def _rust_strip_comments(text):
     return "".join(out)
 
 def _split_attr_text(text):
-    b, out = _rust_strip_lines([text])[0], []
+    b, out = "\n".join(_rust_strip_lines(text.splitlines())), []
     for m in re.finditer(r"#\s*!?\s*\[", b):
         k, d = m.end(), 1
         while k < len(b) and d: d += (b[k] == "[") - (b[k] == "]"); k += 1
@@ -2058,10 +2058,10 @@ def _external_mod_issues(before, after):
                 cm = re.fullmatch(r"cfg_attr\s*\((.*)\)", z, re.S)
                 if cm and (ps := _split_cfg_args(cm.group(1))):
                     return [x for p in ps[1:] for x in paths_in(p, (*conds, norm(ps[0])))]
-                return [(tuple(conds), z)] if re.fullmatch(r'path\s*=\s*r?#*"(?:\\.|[^"\\])*"#*', z) else []
+                return [(tuple(conds), z)] if re.fullmatch(r'(?:r#)?path\s*=\s*r?#*"(?:\\.|[^"\\])*"#*', z) else []
             paths = [x for a0 in reversed(attrs) for a in _split_attr_text(a0)
-                     for x in (paths_in(a) or ([((), norm(a))]
-                              if re.search(r"\bpath\s*=", _rust_strip_lines([a])[0]) else []))]
+                     for x in (paths_in(a) or ([((), norm(a))] if re.search(
+                         r"\bpath\s*=", "\n".join(_rust_strip_lines(a.splitlines()))) else []))]
             out[(mods[n][0], tuple(paths), (m.group(1) or "") + m.group(2))] += 1
         return out
     old, new = decls(before), decls(after)
