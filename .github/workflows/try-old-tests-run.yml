@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   history-old-tests:
-    if: (github.event_name == 'workflow_dispatch' || (github.head_ref == 'try/old-tests-run' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.event_name != 'workflow_dispatch' || inputs.only == '' || contains(inputs.only, matrix.label))
+    if: github.event_name == 'workflow_dispatch' || (github.head_ref == 'try/old-tests-run' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
@@ -113,11 +113,25 @@ jobs:
             base: 5496b3082cdcca602f759153bc5b55b14ff4512e
             head: d2c5f5d57a47e4978840f88d711e84fe0cf274fa
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: sel
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "$ONLY" ]; then
+            case ",$ONLY," in
+              *",${{ matrix.label }},"*) echo "run=true" >> "$GITHUB_OUTPUT" ;;
+              *) echo "run=false" >> "$GITHUB_OUTPUT" ;;
+            esac
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.sel.outputs.run == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: run old tests on historical merge
+        if: steps.sel.outputs.run == 'true'
         run: |
           set +e
           python3 -I tools/old_tests.py --root . --base "${{ matrix.base }}" --head "${{ matrix.head }}" --timeout 900 > old-tests.log 2>&1
@@ -126,7 +140,7 @@ jobs:
           echo "exit_code=$rc"
           exit $rc
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always()
+        if: always() && steps.sel.outputs.run == 'true'
         with:
           name: old-tests-${{ matrix.label }}
           path: old-tests.log
