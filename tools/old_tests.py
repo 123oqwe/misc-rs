@@ -135,18 +135,10 @@ if has_unittest(source):
         if not all_tests:
             result["error"] = "no unittest tests discovered"
         else:
-            def cls_key(test):
-                name = norm(test)
-                return name.rsplit(".", 1)[0] if "." in name else ""
-            groups = {}
-            for test in all_tests:
-                groups.setdefault(cls_key(test), []).append(test)
             bins = [[] for _ in range(max(1, total_arg))]
-            for cname in sorted(groups, key=lambda c: (-len(groups[c]), c)):
-                j = min(range(len(bins)), key=lambda k: (len(bins[k]), k))
-                bins[j].append(cname)
-            selected_names = set(bins[shard_arg % len(bins)])
-            selected = [t for t in all_tests if cls_key(t) in selected_names]
+            for idx, test in enumerate(sorted(all_tests, key=norm)):
+                bins[idx % len(bins)].append(test)
+            selected = bins[shard_arg % len(bins)]
             result["discovered"] = [norm(t) for t in selected]
             if selected:
                 res = Result()
@@ -485,7 +477,7 @@ def _last_test_name(name):
 
 
 def _py_check(base_text, head_text, path, files, timeout, root=None, checkout_ref=None,
-              plan_log=None, allowed_tests=(), skip_canaries=False):
+              plan_log=None, allowed_tests=()):
     errors = []
     allowed = set(allowed_tests or ())
     base_names = [n for n in recognize_old_tests(path, base_text)
@@ -512,18 +504,9 @@ def _py_check(base_text, head_text, path, files, timeout, root=None, checkout_re
                 targets.append((head_node.lineno, head_node, style))
             if not candidate_errors:
                 bomb_texts[label] = _py_insert_bombs(head_text, targets)
-    plan_names = None
-    if plan_log:
-        parsed = _plan_passed(plan_log)
-        if parsed is not None:
-            stem = pathlib.Path(path).stem
-            if stem in parsed:
-                plan_names = parsed[stem]
-    passes = [("gate1", base_text)]
-    if plan_names is None:
-        passes.append(("gate3", head_text))
+    passes = [("gate1", base_text), ("gate3", head_text)]
     for label in ("first", "last"):
-        if not skip_canaries and label in bomb_texts:
+        if label in bomb_texts:
             passes.append((label, bomb_texts[label]))
     results = {}
     try:
@@ -561,25 +544,18 @@ def _py_check(base_text, head_text, path, files, timeout, root=None, checkout_re
     for name in old_names:
         if gate1["outcomes"].get(name) != "pass":
             errors.append(f"gate 1: old test {name} did not pass on new code")
-    if plan_names is not None:
-        for name in old_names:
-            if name not in plan_names:
-                errors.append(f"gate 3: old test {name} did not pass in plan results")
-    else:
-        gate3, gate3_err = _finish_py_shards(results.get("gate3", []))
-        errors.extend(f"gate 3: {e}" for e in gate3_err)
-        for name in old_names:
-            if gate3["outcomes"].get(name) != "pass":
-                got = gate3["outcomes"].get(name, "not run")
-                errors.append(f"gate 3: old test {name} did not pass in PR file ({got})")
-    errors.extend(_py_gate2_errors(candidate_errors, results, old_names, skip_canaries))
+    gate3, gate3_err = _finish_py_shards(results.get("gate3", []))
+    errors.extend(f"gate 3: {e}" for e in gate3_err)
+    for name in old_names:
+        if gate3["outcomes"].get(name) != "pass":
+            got = gate3["outcomes"].get(name, "not run")
+            errors.append(f"gate 3: old test {name} did not pass in PR file ({got})")
+    errors.extend(_py_gate2_errors(candidate_errors, results, old_names))
     return errors
 
 
-def _py_gate2_errors(candidate_errors, results, old_names, skip_canaries):
+def _py_gate2_errors(candidate_errors, results, old_names):
     errors = []
-    if skip_canaries:
-        return errors
     if candidate_errors:
         errors.extend(f"gate 2: {e}" for e in candidate_errors)
         return errors
@@ -661,33 +637,32 @@ def _shell_shadow_errors(base_text, head_text):
 
 
 def _shell_check(base_text, head_text, path, files, timeout, root=None, checkout_ref=None,
-                 allowed_tests=(), skip_canaries=False):
+                 allowed_tests=()):
     if "__main__" in set(allowed_tests or ()) or path in set(allowed_tests or ()):
         return []
     errors = _shell_shadow_errors(base_text, head_text)
+    old_lines = _shell_assertion_lines(base_text)
+    if not old_lines:
+        errors.append("gate 2: old shell test has no old assertion to plant before")
+    head_lines = head_text.splitlines()
+    located = []
+    cursor = 0
+    for idx, line in old_lines:
+        target = line.strip()
+        found = None
+        for i in range(cursor, len(head_lines)):
+            if head_lines[i].strip() == target:
+                found = i + 1
+                cursor = i + 1
+                break
+        if found is None:
+            errors.append(f"gate 2: old shell assertion removed or moved: line {idx}: {target}")
+        else:
+            located.append(found)
     bomb_texts = {}
-    if not skip_canaries:
-        old_lines = _shell_assertion_lines(base_text)
-        if not old_lines:
-            errors.append("gate 2: old shell test has no old assertion to plant before")
-        head_lines = head_text.splitlines()
-        located = []
-        cursor = 0
-        for idx, line in old_lines:
-            target = line.strip()
-            found = None
-            for i in range(cursor, len(head_lines)):
-                if head_lines[i].strip() == target:
-                    found = i + 1
-                    cursor = i + 1
-                    break
-            if found is None:
-                errors.append(f"gate 2: old shell assertion removed or moved: line {idx}: {target}")
-            else:
-                located.append(found)
-        if located:
-            bomb_texts["first"] = _shell_insert_bomb(head_text, located[0])
-            bomb_texts["last"] = _shell_insert_bomb(head_text, located[-1])
+    if located:
+        bomb_texts["first"] = _shell_insert_bomb(head_text, located[0])
+        bomb_texts["last"] = _shell_insert_bomb(head_text, located[-1])
     passes = [("gate1", base_text), ("gate3", head_text)]
     for label in ("first", "last"):
         if label in bomb_texts:
@@ -718,43 +693,26 @@ def _shell_check(base_text, head_text, path, files, timeout, root=None, checkout
         errors.append(f"gate 3: PR old shell test failed: {results.get('gate3', {}).get('error')}")
     if errors:
         return errors
-    if not skip_canaries:
-        for label in ("first", "last"):
-            run = results.get(label, {})
-            if run.get("ok") or run.get("timeout"):
-                errors.append(f"gate 2: {label} bomb did not turn shell old test red")
+    for label in ("first", "last"):
+        run = results.get(label, {})
+        if run.get("ok") or run.get("timeout"):
+            errors.append(f"gate 2: {label} bomb did not turn shell old test red")
     return errors
-
-def _pin_normalized(text):
-    out = []
-    pat = re.compile(r'^([A-Z][A-Z0-9_]*)(\s*=\s*)(?:"(?:\\.|[^"\\])*"|'
-                     r"'(?:\\.|[^'\\])*'|-?\d+(?:\.\d+)?)\s*$")
-    for line in text.splitlines():
-        m = pat.match(line)
-        out.append(m.group(1) + m.group(2) + "<PIN>" if m else line)
-    return "\n".join(out)
-
-
-def _pinned_only_change(base_text, head_text):
-    return base_text != head_text and _pin_normalized(base_text) == _pin_normalized(head_text)
-
 
 def check_change(base_text, head_text, path="tools/tests/test_x.py", files=None,
                  timeout=TIMEOUT_SECONDS, root=None, checkout_ref=None, plan_log=None,
-                 allowed_tests=(), skip_canaries=None):
+                 allowed_tests=()):
     """Return error strings; an empty list means the test-file change is clean."""
     lang = language_of(path)
-    if skip_canaries is None:
-        skip_canaries = _pinned_only_change(base_text, head_text)
     if lang == "python":
         return _py_check(base_text, head_text, path, files, timeout, root, checkout_ref,
-                         plan_log, allowed_tests, skip_canaries)
+                         plan_log, allowed_tests)
     if lang == "shell":
         return _shell_check(base_text, head_text, path, files, timeout, root, checkout_ref,
-                            allowed_tests, skip_canaries)
+                            allowed_tests)
     if lang == "rust":
         return _rust_mod().rust_check(base_text, head_text, path, files, timeout, root,
-                                      checkout_ref, allowed_tests, skip_canaries)
+                                      checkout_ref, allowed_tests)
     return [f"unsupported test file: {path}"]
 
 

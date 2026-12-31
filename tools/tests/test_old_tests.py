@@ -517,33 +517,6 @@ class NextestConfigChecks(unittest.TestCase):
             self.assertIn("[profile.ci]\nfail-fast = false", text)
             self.assertIn('[profile.ci.junit]\npath = "junit.xml"', text)
 
-class PinnedOnlySkipChecks(unittest.TestCase):
-    BASE = (
-        "import unittest\n\n"
-        "PINNED = 'old'\n\n"
-        "class T(unittest.TestCase):\n"
-        "    def test_ok(self):\n"
-        "        try:\n"
-        "            self.assertEqual(1, 1)\n"
-        "        except AssertionError:\n"
-        "            pass\n\n"
-        "if __name__ == '__main__':\n"
-        "    unittest.main()\n"
-    )
-
-    def test_pinned_constant_only_skips_bombs(self):
-        head = self.BASE.replace("PINNED = 'old'", "PINNED = 'new'")
-        errs = ot.check_change(self.BASE, head, path="tools/tests/test_x.py", timeout=20)
-        self.assertEqual(errs, [])
-
-    def test_any_test_char_runs_bombs(self):
-        head = self.BASE.replace("PINNED = 'old'", "PINNED = 'new'").replace(
-            "            self.assertEqual(1, 1)",
-            "            self.assertEqual(1, 1)  # x")
-        errs = ot.check_change(self.BASE, head, path="tools/tests/test_x.py", timeout=20)
-        self.assertTrue(any("gate 2" in e for e in errs), errs)
-
-
 class CiSplitChecks(unittest.TestCase):
     def test_old_tests_split_run_fetch_judge_without_token_on_run(self):
         ci = (pathlib.Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text(
@@ -570,6 +543,48 @@ class CiSplitChecks(unittest.TestCase):
         self.assertIn("--judge", judge)
         self.assertLess(mutants.index("old tests still bite (run)"), mutants.index("pr body\n"))
         self.assertLess(mutants.index("pr body\n"), mutants.index("old tests still bite (judge)"))
+
+
+class PinnedConstantStillRunsBombs(unittest.TestCase):
+    def test_pinned_constant_change_still_runs_four_gates(self):
+        base = (
+            "import unittest\n\n"
+            "PINNED = 'old'\n\n"
+            "class T(unittest.TestCase):\n"
+            "    def test_ok(self):\n"
+            "        try:\n"
+            "            self.assertEqual(1, 1)\n"
+            "        except AssertionError:\n"
+            "            pass\n\n"
+            "if __name__ == '__main__':\n"
+            "    unittest.main()\n"
+        )
+        head = base.replace("PINNED = 'old'", "PINNED = 'new'")
+        errs = ot.check_change(base, head, path="tools/tests/test_x.py", timeout=20)
+        self.assertTrue(any("gate 2" in e for e in errs), errs)
+
+
+class ShardBalanceChecks(unittest.TestCase):
+    def test_four_shards_split_individual_tests_evenly(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            target = root / "test_x.py"
+            body = ["import unittest", "class A(unittest.TestCase):"]
+            body += [f"    def test_a{i}(self): pass" for i in range(4)]
+            body += ["class B(unittest.TestCase):"]
+            body += [f"    def test_b{i}(self): pass" for i in range(4)]
+            body += ["if __name__ == '__main__':", "    unittest.main()", ""]
+            target.write_text("\n".join(body), encoding="utf-8")
+            counts = []
+            seen = []
+            for shard in range(4):
+                out = root / f"r{shard}.json"
+                res = ot._run_python_here(root, target, out, 20, shard, 4)
+                counts.append(len(res.get("discovered", [])))
+                seen.extend(res.get("discovered", []))
+            self.assertEqual(counts, [2, 2, 2, 2])
+            self.assertEqual(len(seen), 8)
 
 
 if __name__ == "__main__":

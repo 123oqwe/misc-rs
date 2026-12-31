@@ -539,7 +539,7 @@ def _rust_sandbox(root, checkout_ref, files, path, tmp):
 
 
 def rust_check(base_text, head_text, path, files, timeout, root,
-               checkout_ref=None, allowed_tests=(), skip_canaries=False):
+               checkout_ref=None, allowed_tests=()):
     base_names = _rust_old_names(base_text, allowed_tests)
     if not base_names:
         return []
@@ -557,8 +557,6 @@ def rust_check(base_text, head_text, path, files, timeout, root,
                 if broke:
                     return errors
                 if errors:
-                    return errors
-                if skip_canaries:
                     return errors
                 for label, pick in (("first", "first"), ("last", "last")):
                     edits, edit_errors = _rust_edits(head_text, base_text, base_names, pick)
