@@ -229,5 +229,32 @@ class GuardsLeft2Checks(unittest.TestCase):
         self.assertTrue(any("should_panic removed: t" in x for x in out), out)
 
 
+    def test_499_should_panic_plain_narrows_cfg_with_panic_elsewhere_blocked(self):
+        g = mod("check_paths.py")["growth_issues"]
+        old = ('mod a {\n#[test]\n#[should_panic]\n// cases\nfn t() {\n}\n}\n'
+               'mod b {\n}\n')
+        new = ('mod a {\n#[test]\n#[cfg(unix)]\n// cases\nfn t() {\n}\n}\n'
+               'mod b {\n#[test]\n#[should_panic]\n// cases\nfn t() {\n}\n}\n')
+        out = g(old, new, path="crates/a/tests/os_x.rs")
+        self.assertTrue(any("should_panic removed: t" in x for x in out), out)
+
+    def test_499_external_mod_doc_before_path_change_allowed(self):
+        g = mod("check_paths.py")["growth_issues"]
+        old = '#[cfg_attr(unix, doc = "old", path = "a.rs")]\n// cases\nmod chaos;\n'
+        new = old.replace('"old"', '"new"')
+        self.assertEqual(g(old, new, path="crates/a/tests/os_x.rs"), [])
+
+    def test_499_assert_generic_line_comment_keeps_line_boundaries(self):
+        g = mod("check_paths.py")["growth_issues"]
+        old = ('#[test]\nfn t() {\n    assert_true::<\n'
+               '        { 1 < 2 // compare\n        }\n'
+               '    >();\n    setup();\n}\n'
+               'fn assert_true<const B: bool>() { assert!(B); }\n'
+               'fn setup() {}\nfn prepare() {}\n')
+        new = old.replace('    setup();', '    prepare();')
+        self.assertEqual(g(old, new, pythonish=False,
+                           path="crates/a/tests/x.rs"), [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1155,7 +1155,7 @@ def _assert_stmts(lines):
             if not head_ok and i + 1 < len(lines):
                 i += 1
                 buf.append(lines[i].strip())
-            c = _clean(" ".join(buf))
+            c = " ".join(_clean(x) for x in buf)
             bal = sum(c.count(x) for x in "({[") - sum(c.count(x) for x in ")}]")
             while bal > 0 and i + 1 < len(lines):
                 i += 1
@@ -2034,27 +2034,27 @@ def _rust_strip_comments(text):
 def _external_mod_issues(before, after):
     def decls(text):
         lines = _rust_strip_comments(text).splitlines()
-        mods = _module_paths(lines)
-        spans = _attr_spans(lines)
+        mods = _module_paths(lines); spans = _attr_spans(lines)
         out = collections.Counter()
         for n, line in enumerate(lines):
             m = re.match(r"\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(r#)?(\w+)\s*;", line)
-            if not m:
-                continue
+            if not m: continue
             attrs, j = [], n - 1
             while j >= 0:
                 s = lines[j].strip()
-                if not s or s.startswith("//"):
-                    j -= 1
-                    continue
-                if j not in spans:
-                    break
-                start, text, _end = spans[j]
-                attrs.append(text)
-                j = start - 1
-            hits = [re.match(r'(?:"(?:\\.|[^"\\])*"|[^"])*?\bpath\s*=\s*r?#*"(?:\\.|[^"\\])*"'
-                             r'|.*?\bpath\s*=\s*"(?:\\.|[^"\\])*"', a, re.S) for a in reversed(attrs)]
-            paths = [re.sub(r'("(?:\\.|[^"\\])*")|\s+', lambda m: m[1] or "", h[0]) for h in hits if h]
+                if not s or s.startswith("//"): j -= 1; continue
+                if j not in spans: break
+                start, text, _end = spans[j]; attrs.append(text); j = start - 1
+            paths = []
+            for a in reversed(attrs):
+                cm = re.fullmatch(r"#!?\[\s*cfg_attr\s*\((.*)\)\s*\]", a.strip(), re.S)
+                ps = _split_cfg_args(cm.group(1)) if cm else []
+                for p in (ps[1:] if cm else [a]):
+                    z = re.sub(r'("(?:\\.|[^"\\])*")|\s+', lambda m: m[1] or "", p.strip() if cm else p)
+                    if re.fullmatch(r'path\s*=\s*r?#*"(?:\\.|[^"\\])*"#*|'
+                                    r'#!?\[\s*path\s*=\s*r?#*"(?:\\.|[^"\\])*"#*\s*\]', z):
+                        c0 = re.sub(r'("(?:\\.|[^"\\])*")|\s+', lambda m: m[1] or "", ps[0]) if cm and ps else ""
+                        paths.append((c0, z))
             name = (m.group(1) or "") + m.group(2)
             out[(mods[n][0], tuple(paths), name)] += 1
         return out
@@ -2358,7 +2358,7 @@ def _should_panic_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
             for c in {c for c, _ in [*was, *now]}:
                 more, more_plain = now[c, True] - was[c, True], now[c, False] - was[c, False]
                 sure |= more_plain > 0 and (more < 0 or place not in old or any(
-                    set(c) <= set(k[0]) for k in was if k[1] and was[k] > now[k]))
+                    _on([*c, *k[0]]) for k in was if k[1] and was[k] > now[k]))
                 (gained if more > 0 else lost)[c] += abs(more); plain += max(0, more_plain)
         gone = lost - gained
         if (+lost and sure) or (plain and gone) or any(not any(set(g) <= set(c) for g in gained - lost) for c in gone):
