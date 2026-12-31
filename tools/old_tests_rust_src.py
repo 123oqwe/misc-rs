@@ -1,5 +1,6 @@
 """Read-only Rust source scanning helpers for tools/old_tests_rust.py (#512)."""
 import functools
+import pathlib
 import re
 
 
@@ -404,3 +405,75 @@ def _empty_body(text, fn):
         return (text[:fn["brace"] + 1] + ' /* assert_eq!(1, 2, "canary") */ '
                 + text[fn["end"]:])
     return text[:fn["brace"] + 1] + " " + marker + blanked[first:] + text[fn["end"]:]
+
+
+def _declared_module_prefix(run_root, path):
+    root = pathlib.Path(run_root)
+    parts = pathlib.Path(path).parts
+    if "tests" not in parts:
+        return None
+    ti = max(i for i, p in enumerate(parts) if p == "tests")
+    after = parts[ti + 1:]
+    if not after or after[0].endswith(".rs"):
+        return ""
+    tdir = root.joinpath(*parts[:ti + 2])
+    root_file = tdir / "main.rs"
+    if not root_file.is_file():
+        return None
+    target = (root / path).resolve()
+    found = []
+    seen = set()
+    def walk(src, mods):
+        src = src.resolve()
+        if src in seen:
+            return
+        seen.add(src)
+        if src == target:
+            found.append(tuple(mods))
+            return
+        try:
+            text = src.read_text(encoding="utf-8")
+        except OSError:
+            return
+        for match, _m, _nc in _mod_matches(text):
+            pathtext, name = match.group(1), match.group(2)
+            if pathtext:
+                cand = (src.parent / pathtext).resolve()
+            else:
+                sub = (src.parent if src.name in ("main.rs", "lib.rs", "mod.rs")
+                       else src.parent / src.stem)
+                cand = (sub / f"{name}.rs").resolve()
+                if not cand.is_file():
+                    cand = (sub / name / "mod.rs").resolve()
+            if cand.is_file():
+                walk(cand, mods + [name])
+    walk(root_file, [])
+    if found:
+        return "::".join(found[0])
+    return None
+
+
+def _rust_module_prefix(path, root=None):
+    if root is not None:
+        declared = _declared_module_prefix(root, path)
+        if declared is not None:
+            return declared
+    parts = pathlib.Path(path).parts
+    if "tests" not in parts:
+        return ""
+    ti = max(i for i, p in enumerate(parts) if p == "tests")
+    after = parts[ti + 1:]
+    if len(after) <= 1 or after[0].endswith(".rs"):
+        return ""
+    rel = after[1:]
+    mods = []
+    for idx, part in enumerate(rel):
+        if part.endswith(".rs"):
+            stem = part[:-3]
+            if idx != len(rel) - 1:
+                return ""
+            if stem not in ("main", "mod"):
+                mods.append(stem)
+        else:
+            mods.append(part)
+    return "::".join(mods)

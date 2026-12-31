@@ -237,3 +237,114 @@ def _py_helper_bombs(base_text, head_text):
     old_mod = _py_insert_bombs(base_text, [(n.lineno, n, "assert") for n in old])
     head_mod = _py_insert_bombs(head_text, [(n.lineno, n, "assert") for n in matched])
     return old_mod, head_mod
+
+
+def _shell_assertion_lines(text):
+    lines = text.splitlines()
+    result = []
+    skip = re.compile(
+        r"^(?:#|set\s|export\s|echo\s|printf\s|exit\s|cd\s|unset\s|trap\s|"
+        r"(?:fi|done|esac|then|do|else|elif|in|\{?\})\b|"
+        r"[A-Za-z_][A-Za-z0-9_]*=|(?:function\s+)?[A-Za-z_][A-Za-z0-9_]*\s*\(\))")
+    for idx, line in enumerate(lines, 1):
+        stripped = line.strip()
+        if not stripped or skip.match(stripped):
+            continue
+        result.append((idx, line))
+    if result:
+        return result
+    for idx, line in enumerate(lines, 1):
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#"):
+            result.append((idx, line))
+    return result
+
+
+def _shell_insert_bomb(text, line_no):
+    lines = text.splitlines(True)
+    idx = max(0, min(len(lines), line_no - 1))
+    source = lines[idx] if idx < len(lines) else ""
+    indent = source[:len(source) - len(source.lstrip())]
+    if "||" in source:
+        lines[idx] = indent + "false " + source[source.index("||"):]
+        return "".join(lines)
+    lines.insert(idx, indent + "(exit 97)\n")
+    return "".join(lines)
+
+
+def _shell_function_names(text):
+    names = set()
+    for line in text.splitlines():
+        stripped = line.split("#", 1)[0].strip()
+        match = re.match(r"^(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*\)", stripped)
+        if match:
+            names.add(match.group(1))
+        match = re.match(r"^function\s+([A-Za-z_][A-Za-z0-9_]*)", stripped)
+        if match:
+            names.add(match.group(1))
+    return names
+
+
+def _shell_command_words(text):
+    words = set()
+    keywords = {"if", "then", "else", "elif", "while", "until", "do", "fi", "done", "{", "}", "!"}
+    for line in text.splitlines():
+        segments, cur, buf = [], [], []
+        quote = None
+        i, n = 0, len(line)
+        while i < n:
+            c = line[i]
+            if quote:
+                buf.append(c)
+                if c == "\\" and quote == '"' and i + 1 < n:
+                    buf.append(line[i + 1]); i += 2; continue
+                if c == quote:
+                    quote = None
+                i += 1
+                continue
+            if c in "'\"":
+                quote = c; buf.append(c); i += 1; continue
+            if c == "#":
+                break
+            if c == "\\" and i + 1 < n:
+                buf.append(c); buf.append(line[i + 1]); i += 2; continue
+            if c in ";|&":
+                if buf:
+                    cur.append("".join(buf)); buf = []
+                if cur:
+                    segments.append(cur); cur = []
+                if line[i:i + 2] in ("||", "&&"):
+                    i += 2
+                else:
+                    i += 1
+                continue
+            if c.isspace():
+                if buf:
+                    cur.append("".join(buf)); buf = []
+                i += 1
+                continue
+            buf.append(c); i += 1
+        if buf:
+            cur.append("".join(buf))
+        if cur:
+            segments.append(cur)
+        for toks in segments:
+            while toks and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", toks[0]):
+                toks = toks[1:]
+            while toks and toks[0] in keywords:
+                toks = toks[1:]
+            if not toks:
+                continue
+            word = toks[0]
+            if len(word) >= 2 and word[0] == word[-1] and word[0] in "'\"":
+                word = word[1:-1]
+            if re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", word):
+                words.add(word)
+    return words
+
+
+def _shell_shadow_errors(base_text, head_text):
+    new_funcs = _shell_function_names(head_text) - _shell_function_names(base_text)
+    old_words = _shell_command_words(base_text)
+    return [f"gate 2: PR adds shell function {name} shadowing an old shell command"
+            for name in sorted(new_funcs & old_words)]

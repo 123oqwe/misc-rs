@@ -206,6 +206,29 @@ class FinalFixChecks(unittest.TestCase):
         self.assertFalse(ort._rust_helpers_unchanged(
             b, b + "mod m {\n    fn check(x: i32) { assert_eq!(x, 1); }\n}\n"))
 
+    def test_control_plan_targets_only_failed_test(self):
+        plan = ot._control_plan([
+            "gate 1: old test T.test_a did not pass on new code",
+            "gate 2: first bomb did not turn T.test_b red (pass)",
+            "gate 2: last bomb did not turn T.test_c red (pass)"])
+        self.assertEqual(plan["gate1"], {"T.test_a"})
+        self.assertEqual(plan["bombs"]["first"], {"T.test_b"})
+        self.assertEqual(plan["bombs"]["last"], {"T.test_c"})
+        self.assertFalse(plan["fallback"])
+        self.assertTrue(ot._control_plan(["gate 1: suite error: boom"])["fallback"])
+
+    def test_py_selected_filter_runs_only_named_test(self):
+        s = ("import unittest\nclass T(unittest.TestCase):\n"
+             "    def test_a(self):\n        self.fail('a')\n"
+             "    def test_b(self):\n        self.assertTrue(True)\n")
+        res, err = ot._run_py_passes(None, None, {}, "tools/tests/test_x.py",
+                                     [("gate1", s, ["T.test_b"])], 20)
+        self.assertEqual(err, [])
+        merged, shard_errs = ot._finish_py_shards(res["gate1"])
+        self.assertEqual(shard_errs, [])
+        self.assertEqual(merged["discovered"], ["T.test_b"])
+        self.assertEqual(merged["outcomes"], {"T.test_b": "pass"})
+
     def test_toml_headers_with_comments_quotes_kept_valid(self):
         import tomllib
         cases = [

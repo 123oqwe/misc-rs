@@ -35,6 +35,8 @@ _SRC = _load_src()
 _IO = _load_io()
 _MOD_RE = _SRC._MOD_RE
 _mod_matches = _SRC._mod_matches
+_declared_module_prefix = _SRC._declared_module_prefix
+_rust_module_prefix = _SRC._rust_module_prefix
 _rust_test_attrs = _SRC._rust_test_attrs
 rust_test_names = _SRC.rust_test_names
 _match_brace = _SRC._match_brace
@@ -253,7 +255,7 @@ def _run_capture(cmd, cwd, timeout, env=None):
         return None, "", "", True
 
 
-def _rust_run(root, path, pkg, target, timeout):
+def _rust_run(root, path, pkg, target, timeout, selected=None):
     root = pathlib.Path(root)
     _ensure_ci_config(root)
     junit = root / "target" / "nextest" / "ci" / "junit.xml"
@@ -262,6 +264,8 @@ def _rust_run(root, path, pkg, target, timeout):
     cmd = ["cargo", "nextest", "run", "-p", pkg, "--test", target, "--profile", "ci"]
     if _has_feature(root, pkg, "testkit"):
         cmd += ["--features", "testkit"]
+    if selected:
+        cmd += [str(name) for name in selected]
     rc, out, err, timed = _run_capture(cmd, root, timeout,
                                        env={**os.environ, "CARGO_TERM_COLOR": "never"})
     if rc is None and not timed and not out and not err:
@@ -339,78 +343,6 @@ def _rust_list_names(root, pkg, target, timeout):
                 walk(value)
     walk(data)
     return names, ""
-
-
-def _declared_module_prefix(run_root, path):
-    root = pathlib.Path(run_root)
-    parts = pathlib.Path(path).parts
-    if "tests" not in parts:
-        return None
-    ti = max(i for i, p in enumerate(parts) if p == "tests")
-    after = parts[ti + 1:]
-    if not after or after[0].endswith(".rs"):
-        return ""
-    tdir = root.joinpath(*parts[:ti + 2])
-    root_file = tdir / "main.rs"
-    if not root_file.is_file():
-        return None
-    target = (root / path).resolve()
-    found = []
-    seen = set()
-    def walk(src, mods):
-        src = src.resolve()
-        if src in seen:
-            return
-        seen.add(src)
-        if src == target:
-            found.append(tuple(mods))
-            return
-        try:
-            text = src.read_text(encoding="utf-8")
-        except OSError:
-            return
-        for match, _m, _nc in _mod_matches(text):
-            pathtext, name = match.group(1), match.group(2)
-            if pathtext:
-                cand = (src.parent / pathtext).resolve()
-            else:
-                sub = (src.parent if src.name in ("main.rs", "lib.rs", "mod.rs")
-                       else src.parent / src.stem)
-                cand = (sub / f"{name}.rs").resolve()
-                if not cand.is_file():
-                    cand = (sub / name / "mod.rs").resolve()
-            if cand.is_file():
-                walk(cand, mods + [name])
-    walk(root_file, [])
-    if found:
-        return "::".join(found[0])
-    return None
-
-
-def _rust_module_prefix(path, root=None):
-    if root is not None:
-        declared = _declared_module_prefix(root, path)
-        if declared is not None:
-            return declared
-    parts = pathlib.Path(path).parts
-    if "tests" not in parts:
-        return ""
-    ti = max(i for i, p in enumerate(parts) if p == "tests")
-    after = parts[ti + 1:]
-    if len(after) <= 1 or after[0].endswith(".rs"):
-        return ""
-    rel = after[1:]
-    mods = []
-    for idx, part in enumerate(rel):
-        if part.endswith(".rs"):
-            stem = part[:-3]
-            if idx != len(rel) - 1:
-                return ""
-            if stem not in ("main", "mod"):
-                mods.append(stem)
-        else:
-            mods.append(part)
-    return "::".join(mods)
 
 
 def _rust_target_known(run_root, path, changed_file, changed_text):
@@ -967,3 +899,57 @@ def rust_check(base_text, head_text, path, files, timeout, root,
                 return errors
     except RuntimeError as exc:
         return [f"gate 1: {exc}"]
+
+
+def rust_check_control(base_text, path, files, timeout, root, checkout_ref, allowed_tests,
+                       plan):
+    base_names = _rust_old_names(base_text, allowed_tests)
+    if not base_names:
+        return []
+    errors = []
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            with _rust_sandbox(root, checkout_ref, files, path, tmp) as (run_root, target_file):
+                try:
+                    pkg, target = rust_package_target(run_root, path)
+                except ValueError as exc:
+                    return [f"gate 1: {exc}"]
+
+                def run_code(text, seq, selected):
+                    _write_rust_file(run_root, path, text, seq)
+                    return _rust_run(run_root, target_file, pkg, target, timeout, selected)
+
+                if plan["gate1"]:
+                    names = sorted(plan["gate1"])
+                    run = run_code(base_text, 1, names)
+                    if run.get("error"):
+                        errors.append(f"gate 1: {run['error']}")
+                    else:
+                        for name in names:
+                            if _case_for(run["cases"], name, path, run_root) is not True:
+                                errors.append(f"gate 1: old test {name} did not pass on new code")
+                if plan["gate3"]:
+                    names = sorted(plan["gate3"])
+                    run = run_code(base_text, 2, names)
+                    if run.get("error"):
+                        errors.append(f"gate 3: {run['error']}")
+                    else:
+                        for name in names:
+                            if _case_for(run["cases"], name, path, run_root) is not True:
+                                errors.append(f"gate 3: old test {name} did not pass in PR file")
+                for label in ("first", "last"):
+                    names = sorted(plan["bombs"][label])
+                    if not names:
+                        continue
+                    edits, _edit_errors = _rust_edits(base_text, base_text, base_names, label)
+                    modified = _apply_rust_edits(base_text, edits)
+                    run = run_code(modified, 3 if label == "first" else 4, names)
+                    if run.get("error"):
+                        errors.append(f"gate 2: {label} bomb run failed: {run['error']}")
+                    else:
+                        for name in names:
+                            if _case_for(run["cases"], name, path, run_root) is not False:
+                                errors.append(f"gate 2: {label} bomb did not turn {name} red")
+    except RuntimeError as exc:
+        return [f"gate 1: {exc}"]
+    return errors

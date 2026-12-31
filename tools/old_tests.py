@@ -55,7 +55,9 @@ _PY_SRC = _py_src()
 _IO = _io_mod()
 for _name in ("_node_key", "_is_assert_call", "_assert_nodes", "_py_test_map",
               "_script_assertions", "_py_body_statements", "_py_candidates",
-              "_py_bomb_line", "_py_insert_bombs"):
+              "_py_bomb_line", "_py_insert_bombs", "_shell_assertion_lines",
+              "_shell_insert_bomb", "_shell_function_names", "_shell_command_words",
+              "_shell_shadow_errors"):
     globals()[_name] = getattr(_PY_SRC, _name)
 
 
@@ -72,6 +74,7 @@ out_path = sys.argv[2]
 root_arg = sys.argv[3] if len(sys.argv) > 3 else ""
 shard_arg = int(sys.argv[4]) if len(sys.argv) > 4 else 0
 total_arg = int(sys.argv[5]) if len(sys.argv) > 5 else 1
+selected_arg = sys.argv[6] if len(sys.argv) > 6 else ""
 sys.path.insert(0, str(pathlib.Path(path).parent))
 if root_arg:
     sys.path.insert(0, str(pathlib.Path(root_arg) / "tools"))
@@ -150,6 +153,10 @@ try:
 except BaseException:
     all_tests = []
 
+loaded_tests = bool(all_tests)
+if selected_arg and all_tests:
+    wanted = set(json.loads(selected_arg))
+    all_tests = [t for t in all_tests if norm(t) in wanted]
 if all_tests:
     result["total"] = len(all_tests)
     bins = [[] for _ in range(max(1, total_arg))]
@@ -170,6 +177,8 @@ if all_tests:
         result["failed"] = sorted(bad)
         for name in result["discovered"]:
             result["outcomes"].setdefault(name, "not_run")
+elif loaded_tests:
+    result["total"] = 0
 else:
     result["total"] = 1
     if shard_arg % max(1, total_arg) == 0:
@@ -246,9 +255,11 @@ def _prepare_sandbox(run_root, files, path, text):
     return _IO.safe_write(run_root, path, text)
 
 
-def _run_python_here(root, target, out_file, timeout, shard=0, total=1):
+def _run_python_here(root, target, out_file, timeout, shard=0, total=1, selected=None):
     cmd = [sys.executable, "-I", "-c", _PY_HARNESS, str(target), str(out_file),
            str(root), str(shard), str(total)]
+    if selected is not None:
+        cmd.append(json.dumps(list(selected)))
     try:
         proc = subprocess.Popen(cmd, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 text=True, start_new_session=True)
@@ -284,11 +295,11 @@ def _run_python_here(root, target, out_file, timeout, shard=0, total=1):
                 "error": f"bad harness result: {exc}"}
 
 
-def _run_py_shard(run_root, path, timeout, shard, total):
+def _run_py_shard(run_root, path, timeout, shard, total, selected=None):
     started = time.monotonic()
     with tempfile.TemporaryDirectory() as tmp:
         res = _run_python_here(run_root, run_root / path, pathlib.Path(tmp) / "r.json",
-                               timeout, shard, total)
+                               timeout, shard, total, selected)
     if isinstance(res, dict):
         res["elapsed"] = time.monotonic() - started
     return res
@@ -355,15 +366,21 @@ def _last_test_name(name):
 
 def _run_py_passes(root, checkout_ref, files, path, passes, timeout):
     results = {}
-    tasks = [(name, shard, text) for name, text in passes for shard in range(4)]
+    tasks = []
+    for item in passes:
+        name, text = item[0], item[1]
+        selected = item[2] if len(item) > 2 else None
+        for shard in range(4):
+            tasks.append((name, shard, text, selected))
     try:
         with _pass_roots(root, checkout_ref, len(tasks), timeout) as roots:
-            for (name, shard, text), run_root in zip(tasks, roots):
+            for (name, shard, text, _selected), run_root in zip(tasks, roots):
                 _prepare_sandbox(run_root, files, path, text)
             with concurrent.futures.ThreadPoolExecutor(max_workers=_workers()) as pool:
                 futures = {}
-                for idx, (name, shard, _text) in enumerate(tasks):
-                    fut = pool.submit(_run_py_shard, roots[idx], path, timeout, shard, 4)
+                for idx, (name, shard, _text, selected) in enumerate(tasks):
+                    fut = pool.submit(_run_py_shard, roots[idx], path, timeout, shard, 4,
+                                      selected)
                     futures[(name, shard)] = fut
                 for (name, shard), fut in futures.items():
                     try:
@@ -454,115 +471,62 @@ def _py_gate2_errors(candidate_errors, results, old_names):
                 errors.append(f"gate 2: {label} bomb did not turn {name} red ({got})")
     return errors
 
-def _shell_assertion_lines(text):
-    lines = text.splitlines()
-    result = []
-    skip = re.compile(
-        r"^(?:#|set\s|export\s|echo\s|printf\s|exit\s|cd\s|unset\s|trap\s|"
-        r"(?:fi|done|esac|then|do|else|elif|in|\{?\})\b|"
-        r"[A-Za-z_][A-Za-z0-9_]*=|(?:function\s+)?[A-Za-z_][A-Za-z0-9_]*\s*\(\))")
-    for idx, line in enumerate(lines, 1):
-        stripped = line.strip()
-        if not stripped or skip.match(stripped):
+def _py_control_errors(base_text, path, files, timeout, root, checkout_ref, plan):
+    gate1_names = sorted(plan["gate1"])
+    gate3_names = sorted(plan["gate3"])
+    passes = []
+    if gate1_names:
+        passes.append(("gate1", base_text, gate1_names))
+    if gate3_names:
+        passes.append(("gate3", base_text, gate3_names))
+    bomb_names = {}
+    for label in ("first", "last"):
+        names = sorted(plan["bombs"][label])
+        bomb_names[label] = names
+        if not names:
             continue
-        result.append((idx, line))
-    if result:
-        return result
-    for idx, line in enumerate(lines, 1):
-        stripped = line.strip()
-        if stripped and not stripped.startswith("#"):
-            result.append((idx, line))
-    return result
-
-
-def _shell_insert_bomb(text, line_no):
-    lines = text.splitlines(True)
-    idx = max(0, min(len(lines), line_no - 1))
-    source = lines[idx] if idx < len(lines) else ""
-    indent = source[:len(source) - len(source.lstrip())]
-    if "||" in source:
-        lines[idx] = indent + "false " + source[source.index("||"):]
-        return "".join(lines)
-    lines.insert(idx, indent + "(exit 97)\n")
-    return "".join(lines)
-
-
-def _shell_function_names(text):
-    names = set()
-    for line in text.splitlines():
-        stripped = line.split("#", 1)[0].strip()
-        match = re.match(r"^(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*\)", stripped)
-        if match:
-            names.add(match.group(1))
-        match = re.match(r"^function\s+([A-Za-z_][A-Za-z0-9_]*)", stripped)
-        if match:
-            names.add(match.group(1))
-    return names
-
-
-def _shell_command_words(text):
-    words = set()
-    keywords = {"if", "then", "else", "elif", "while", "until", "do", "fi", "done", "{", "}", "!"}
-    for line in text.splitlines():
-        segments, cur, buf = [], [], []
-        quote = None
-        i, n = 0, len(line)
-        while i < n:
-            c = line[i]
-            if quote:
-                buf.append(c)
-                if c == "\\" and quote == '"' and i + 1 < n:
-                    buf.append(line[i + 1]); i += 2; continue
-                if c == quote:
-                    quote = None
-                i += 1
+        targets = []
+        for name in names:
+            located, err = _py_candidates(base_text, base_text, name)
+            if err or not located:
                 continue
-            if c in "'\"":
-                quote = c; buf.append(c); i += 1; continue
-            if c == "#":
-                break
-            if c == "\\" and i + 1 < n:
-                buf.append(c); buf.append(line[i + 1]); i += 2; continue
-            if c in ";|&":
-                if buf:
-                    cur.append("".join(buf)); buf = []
-                if cur:
-                    segments.append(cur); cur = []
-                if line[i:i + 2] in ("||", "&&"):
-                    i += 2
-                else:
-                    i += 1
-                continue
-            if c.isspace():
-                if buf:
-                    cur.append("".join(buf)); buf = []
-                i += 1
-                continue
-            buf.append(c); i += 1
-        if buf:
-            cur.append("".join(buf))
-        if cur:
-            segments.append(cur)
-        for toks in segments:
-            while toks and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", toks[0]):
-                toks = toks[1:]
-            while toks and toks[0] in keywords:
-                toks = toks[1:]
-            if not toks:
-                continue
-            word = toks[0]
-            if len(word) >= 2 and word[0] == word[-1] and word[0] in "'\"":
-                word = word[1:-1]
-            if re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", word):
-                words.add(word)
-    return words
-
-
-def _shell_shadow_errors(base_text, head_text):
-    new_funcs = _shell_function_names(head_text) - _shell_function_names(base_text)
-    old_words = _shell_command_words(base_text)
-    return [f"gate 2: PR adds shell function {name} shadowing an old shell command"
-            for name in sorted(new_funcs & old_words)]
+            _base_node, head_node, style = located[0 if label == "first" else -1]
+            targets.append((head_node.lineno, head_node, style))
+        if targets:
+            passes.append((label, _py_insert_bombs(base_text, targets), names))
+    if not passes:
+        return []
+    results, err = _run_py_passes(root, checkout_ref, files, path, passes, timeout)
+    if err:
+        return err
+    errors = []
+    if gate1_names:
+        gate1, gate1_err = _finish_py_shards(results.get("gate1", []))
+        errors.extend(f"gate 1: {e}" for e in gate1_err)
+        errors.extend(f"gate 1: suite error: {e}" for e in gate1.get("suite_errors", []))
+        for name in gate1_names:
+            if gate1["outcomes"].get(name) != "pass":
+                errors.append(f"gate 1: old test {name} did not pass on new code")
+    if gate3_names:
+        gate3, gate3_err = _finish_py_shards(results.get("gate3", []))
+        errors.extend(f"gate 3: {e}" for e in gate3_err)
+        errors.extend(f"gate 3: suite error: {e}" for e in gate3.get("suite_errors", []))
+        for name in gate3_names:
+            if gate3["outcomes"].get(name) != "pass":
+                got = gate3["outcomes"].get(name, "not run")
+                errors.append(f"gate 3: old test {name} did not pass in PR file ({got})")
+    for label in ("first", "last"):
+        names = bomb_names[label]
+        if not names:
+            continue
+        run, shard_errs = _finish_py_shards(results.get(label, []))
+        errors.extend(f"gate 2: {label} {e}" for e in shard_errs)
+        failed = set(run["failed"])
+        for name in names:
+            if name not in failed:
+                got = run["outcomes"].get(name, "not run")
+                errors.append(f"gate 2: {label} bomb did not turn {name} red ({got})")
+    return errors
 
 
 def _shell_check(base_text, head_text, path, files, timeout, root=None, checkout_ref=None,
@@ -687,6 +651,43 @@ def _check_lang(base_text, head_text, path, files, timeout, root, checkout_ref, 
     return [f"unsupported test file: {path}"]
 
 
+def _control_plan(errors):
+    plan = {"gate1": set(), "gate3": set(),
+            "bombs": {"first": set(), "last": set()}, "fallback": False}
+    for err in errors:
+        if _soft_error_key(err) is None:
+            continue
+        match = re.match(r"gate 1: old test (\S+) did not pass on new code", err)
+        if match:
+            plan["gate1"].add(match.group(1))
+            continue
+        match = re.match(r"gate 3: old test (\S+) did not pass in PR file", err)
+        if match:
+            plan["gate3"].add(match.group(1))
+            continue
+        match = re.match(r"gate 2: (first|last) bomb did not turn (\S+) red", err)
+        if match:
+            plan["bombs"][match.group(1)].add(match.group(2))
+            continue
+        if re.match(r"gate 2: old assertion \S+ line \d+ no longer runs under its condition",
+                    err):
+            continue
+        plan["fallback"] = True
+    return plan
+
+
+def _check_lang_control(base_text, path, files, timeout, root, checkout_ref, allowed_tests,
+                        plan):
+    lang = language_of(path)
+    if lang == "python":
+        return _py_control_errors(base_text, path, files, timeout, root, checkout_ref, plan)
+    if lang == "rust":
+        return _rust_mod().rust_check_control(base_text, path, files, timeout, root,
+                                              checkout_ref, allowed_tests, plan)
+    return _check_lang(base_text, base_text, path, files, timeout, root, checkout_ref,
+                       None, allowed_tests)
+
+
 def _py_helper_round(base_text, head_text, path, files, timeout, root, checkout_ref, base_ref):
     old_mod, head_mod = _PY_SRC._py_helper_bombs(base_text, head_text)
     if old_mod is None:
@@ -741,9 +742,16 @@ def check_change(base_text, head_text, path="tools/tests/test_x.py", files=None,
         if soft:
             cref = _control_ref(root, checkout_ref, base_ref)
             control_files = {} if root is not None else files
+            plan = _control_plan(errors) if lang in ("python", "rust") else None
+            if plan is not None and plan["fallback"]:
+                plan = None
             try:
-                ctrl = _check_lang(base_text, base_text, path, control_files, timeout, root,
-                                   cref or checkout_ref, None, allowed_tests)
+                if plan is not None:
+                    ctrl = _check_lang_control(base_text, path, control_files, timeout, root,
+                                               cref or checkout_ref, allowed_tests, plan)
+                else:
+                    ctrl = _check_lang(base_text, base_text, path, control_files, timeout, root,
+                                       cref or checkout_ref, None, allowed_tests)
             except Exception as exc:  # 丢：对照跑不起来按原错误拦
                 ctrl = []
                 print(f"对照失败：{exc}")
