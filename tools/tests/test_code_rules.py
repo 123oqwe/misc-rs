@@ -508,29 +508,81 @@ class Issue500Checks(unittest.TestCase):
     def test_rust_outer_ignores_return_impl_in_function_scope(self):
         cc = runpy.run_path(str(CHECK))
         self.assertEqual(cc["_rust_outer"]("mod m::fn f() -> impl Foo"), "m")
-        self.assertEqual(cc["_rust_outer"]("mod m::impl crate::Foo"), "Foo")
+        self.assertEqual(cc["_rust_outer"]("mod m::impl crate::Foo"), "crate::Foo")
+        self.assertEqual(cc["_rust_outer"]("impl a::Foo"), "a::Foo")
         self.assertEqual(cc["_rust_outer"]("impl Foo<fn() -> u8>"), "Foo")
         self.assertEqual(cc["_rust_outer"]("impl Foo<fn()->u8>"), "Foo")
         self.assertEqual(cc["_rust_outer"]("impl Foo<fn() -> Vec<u8>>"), "Foo")
 
     def test_rust_outer_handles_path_and_nested_generics(self):
-        key = "crates/a/src/a.rs::Foo.run"
-        base = "impl Foo {\n    fn run() {\n" + "        let x = 1;\n" * 110 + "    }\n}\n"
-        for head in (
-            base.replace("impl Foo", "impl crate::Foo", 1),
-            base.replace("impl Foo", "impl<T: Into<String>> Foo<T>", 1),
-            base.replace("impl Foo", "impl<T: Fn() -> u8> Foo<T>", 1),
-            base.replace("impl Foo", "impl Foo::<u8>", 1),
-            base.replace("impl Foo", "impl crate::Foo::<u8>", 1),
-            base.replace("impl Foo", "impl Foo<fn() -> u8>", 1),
-            base.replace("impl Foo", "impl Foo<fn()->u8>", 1),
-        ):
-            with self.subTest(head=head.splitlines()[0]), tempfile.TemporaryDirectory() as tmp:
-                make_repo(tmp, {"files": {}, "functions": {key: 120}},
-                          base_files={"crates/a/src/a.rs": base})
-                commit(tmp, "crates/a/src/a.rs", head)
+        cc = runpy.run_path(str(CHECK))
+
+        def body(decl, n):
+            return (f"{decl} {{\n    fn run() {{\n"
+                    + "        let x = 1;\n" * n + "    }\n}\n")
+
+        cases = (
+            ("impl crate::Foo", "crate::Foo"),
+            ("impl<T: Into<String>> Foo<T>", "Foo"),
+            ("impl<T: Fn() -> u8> Foo<T>", "Foo"),
+            ("impl Foo::<u8>", "Foo"),
+            ("impl crate::Foo::<u8>", "crate::Foo"),
+            ("impl Foo<fn() -> u8>", "Foo"),
+            ("impl Foo<fn()->u8>", "Foo"),
+        )
+        for decl, outer in cases:
+            key = f"crates/a/src/a.rs::{outer}.run"
+            self.assertIn(f"{outer}.run", cc["_rust_funcs"](body(decl, 110).splitlines()))
+            with self.subTest(head=decl), tempfile.TemporaryDirectory() as tmp:
+                make_repo(tmp, None, base_files={"crates/a/src/a.rs": body(decl, 110)})
+                commit(tmp, "crates/a/src/a.rs", body(decl, 115))
+                commit(tmp, BASELINE, json.dumps({"files": {}, "functions": {key: 120}}))
                 r = run_check(tmp)
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
+class Issue513Checks(unittest.TestCase):
+    def test_qualified_self_types_stay_distinct(self):
+        def run_block(name, n):
+            return (f"impl {name}::Foo {{\n    fn run()\n    {{\n"
+                    + "        let x = 1;\n" * n + "    }\n}\n")
+        head = ("mod a { pub struct Foo; }\nmod b { pub struct Foo; }\n"
+                + run_block("a", 120) + run_block("b", 90))
+        changed = ("mod a { pub struct Foo; }\nmod b { pub struct Foo; }\n"
+                   + run_block("a", 120) + run_block("b", 110))
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": {}},
+                      base_files={"crates/a/src/a.rs": head})
+            commit(tmp, "crates/a/src/a.rs", changed)
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("function too long", r.stdout)
+
+    def test_source_lines_lf_only_for_rules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": {}}, base_files={"tools/a.py": "# old\n"})
+            commit(tmp, "tools/a.py", 's = "a\u2028 b"\ntry: raise ValueError()\nexcept ValueError: pass\n')
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("tools/a.py:3: dropped error without reason", r.stdout)
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": {}}, base_files={"crates/a/src/a.rs": "// old\n"})
+            commit(tmp, "crates/a/src/a.rs", 'let s = "a\u2028 b";\npanic!("boom");\n')
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("crates/a/src/a.rs:2: crash-prone `panic!`", r.stdout)
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": {}}, base_files={"tools/tests/test_x.py": "# old\n"})
+            commit(tmp, "tools/tests/test_x.py", 's = "a\u2028 b"\nimport time\ntime.sleep(1)\n')
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("tools/tests/test_x.py:3: sleep in test without reason", r.stdout)
+
+    def test_rust_outer_strips_reference_lifetimes(self):
+        cc = runpy.run_path(str(CHECK))
+        self.assertEqual(cc["_rust_outer"]("impl Trait for &_a Foo"), "Foo")
+        self.assertEqual(cc["_rust_outer"]("impl Trait for &_a mut Foo"), "Foo")
+        self.assertEqual(cc["_rust_outer"]("impl<_a> T for &_a crate::Foo<T>"), "crate::Foo")
 
 
 if __name__ == "__main__":

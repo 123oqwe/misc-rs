@@ -33,6 +33,15 @@ def _show(root, rev, path):
     return r.stdout if r.returncode == 0 else None
 
 
+def _source_lines(text):
+    if not text:
+        return []
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return lines
+
+
 def _changed(root, base, head):
     for ref in (base, head):
         if _git(root, "rev-parse", "--verify", "--quiet", ref).returncode:
@@ -511,7 +520,7 @@ def _rust_type_name(rest):
                 return ""
             rest = rest[end + 1:].lstrip()
     rest = rest.split(" where ")[0].strip()
-    rest = re.sub(r"^(?:&(?:\s*'[_A-Za-z]\w*)?\s*)+", "", rest).strip()
+    rest = re.sub(r"^(?:&\s*(?:(?:'|_)[A-Za-z_]\w*\s*)?(?:mut\s+)?)+", "", rest).strip()
     out, depth = [], 0
     for idx, ch in enumerate(rest):
         if ch == "<":
@@ -527,9 +536,8 @@ def _rust_type_name(rest):
         if ch in " {\t\r\n":
             break
         out.append(ch)
-    name = "".join(out).strip("&'")
-    parts = [part for part in name.split("::") if part]
-    return parts[-1] if parts else ""
+    name = "".join(out).strip("&'").strip(":")
+    return name
 
 
 def _outer_component(component):
@@ -632,14 +640,14 @@ def _rule_function_len(root, mb, head, files, baseline=None, old_present=True):
         new = _show(root, head, path)
         if new is None:
             continue
-        new_lines = new.splitlines()
+        new_lines = _source_lines(new)
         if path.endswith(".rs"):
             def rs_lines(src_lines):
                 clean = _strip_lines(src_lines, "rs")
                 return [re.sub(r"^(\s*(?:pub(?:\([^)]*\))?\s+)?)extern\s+(?:\"[^\"]*\"\s+)?(fn\b)",
                                r"\1\2", x) for x in clean]
             new_funcs = _rust_funcs(rs_lines(new_lines))
-            old_funcs = _rust_funcs(rs_lines(old.splitlines())) if old is not None else {}
+            old_funcs = _rust_funcs(rs_lines(_source_lines(old))) if old is not None else {}
             mark = "// 长："
         else:
             new_funcs = {_func_label(k): [(s, ln, None) for s, _e, ln in v]
@@ -719,8 +727,8 @@ def _rule_file_len(root, mb, head, files, baseline=None, old_present=True):
         new = _show(root, head, path)
         if new is None or not path.endswith((".rs", ".py", ".sh")):
             continue
-        n = len(new.splitlines())
-        oldn = len(old.splitlines()) if old is not None else 0
+        n = len(_source_lines(new))
+        oldn = len(_source_lines(old)) if old is not None else 0
         if n > 1000:
             limit = allowed.get(path)
             if limit is not None and n > limit:
@@ -757,7 +765,7 @@ def _rule_crash(root, mb, head, files):
         if not path.startswith("crates/") or "/src/" not in path or "/src/testkit/" in path or not path.endswith(".rs"):
             continue
         new = _show(root, head, path) or ""
-        lines = new.splitlines()
+        lines = _source_lines(new)
         code_lines = _strip_lines(lines, "rs")
         test_lines = _rust_test_lines(lines)
         for line_no, line in added:
@@ -785,7 +793,7 @@ def _rule_dropped(root, mb, head, files):
         if not lang:
             continue
         new = _show(root, head, path) or ""
-        lines = new.splitlines()
+        lines = _source_lines(new)
         code_lines = _strip_lines(lines, lang)
         for line_no, line in added:
             code = code_lines[line_no - 1] if line_no - 1 < len(code_lines) else _strip_code(line, lang)
@@ -824,7 +832,7 @@ def _rule_test_sleep(root, mb, head, files):
                 else "sh" if path.endswith(".sh") else None)
         if not lang:
             continue
-        lines = (_show(root, head, path) or "").splitlines()
+        lines = _source_lines(_show(root, head, path))
         code_lines = _strip_lines(lines, lang)
         for line_no, line in added:
             if lang == "sh":
