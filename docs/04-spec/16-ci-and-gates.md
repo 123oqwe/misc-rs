@@ -1873,7 +1873,7 @@ jobs:
           gh run download "$run_id" --repo "$GITHUB_REPOSITORY" -D target/tdd/first -p 'junit-*' || true
           if [ -z "$(find target/tdd/first -name '*.xml' -print -quit)" ]; then echo "no first-round run for ${first:0:7}"; exit 1; fi
       - name: pr body
-        if: steps.card.outputs.id != ''
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
