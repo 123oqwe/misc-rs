@@ -756,7 +756,6 @@ def _py_disables(body):
                     return True
     return False
 
-
 def _py_owner_fn(node, parents):
     cur = parents.get(node)
     while cur is not None:
@@ -765,22 +764,18 @@ def _py_owner_fn(node, parents):
         cur = parents.get(cur)
     return None
 
-
 def _py_direct_top_call(node, parents, tree):
     p = parents.get(node)
     return isinstance(p, ast.Expr) and p in tree.body
-
 
 def _py_matches_skip(fn, skip_names):
     if fn == "unittest.skipTest":
         return False
     return fn.startswith(skip_names) or fn == "self.skipTest"
 
-
 def _py_is_decorator(n, parents):
     p = parents.get(n)
     return isinstance(p, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n in p.decorator_list
-
 
 def _py_marker_in(node, env, skip_names):
     if isinstance(node, ast.Call) and any(_py_matches_skip(fn, skip_names) for fn in _py_resolve(node.func, env)):
@@ -789,7 +784,6 @@ def _py_marker_in(node, env, skip_names):
             _py_matches_skip(fn, skip_names) for fn in _py_resolve(node, env)):
         return True
     return any(_py_marker_in(c, env, skip_names) for c in ast.iter_child_nodes(node))
-
 
 def _py_effective_name(node, name, parents):
     cur, fn = parents.get(node), None
@@ -811,7 +805,6 @@ def _py_effective_name(node, name, parents):
             return True
         stack.extend(ast.iter_child_nodes(x))
     return False
-
 
 def _py_analyze(n, env, state):
     parents, tree, path, off = state["parents"], state["tree"], state["path"], state["off"]
@@ -868,7 +861,6 @@ def _py_analyze(n, env, state):
         elif any(_py_matches_skip(fn, skip_names) for fn in names):
             off.add(n.lineno - 1)
 
-
 def _py_visit(n, env, state):
     if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
         for d in n.decorator_list:
@@ -886,7 +878,6 @@ def _py_visit(n, env, state):
     _py_analyze(n, env, state)
     for c in ast.iter_child_nodes(n):
         _py_visit(c, env, state)
-
 
 def _switched_off_python(path, text):
     try:
@@ -1196,7 +1187,6 @@ def scaffold_for(card, path):  # 卡的 `how.change` 在这个文件里点了名
 def _helper_kind(scope):
     return (re.findall(r"\bimpl\b(?:<[^{}]*?>)?\s+(?:[^{}]*?\bfor\s+)?&?(\w+)", scope)
             or [None])[-1]
-
 
 def _helper_uses(text):
     owpat = (r"\blet\s+(?:mut\s+)?(\w+)|\blet\s*\(([^)]*)\)|"
@@ -1511,9 +1501,19 @@ def _helper_issues(bl, ob, nb, mods_old, mods_new, ranges_old, allow_funcs, scaf
                         rest = _words([re.sub(rf"\b{c}\s*\((?:[^()]|\([^()]*\))*\)", "", "\n".join(l)) for _, l, _ in nb[name]])
                         got += [body(c) + rest, rest + body(c)]
                 elif name in nb:
-                    gone = [given_old[o][p] for p in given_old[o] if p[1] == name and p not in given_new[o]]
-                    got = [want] if _helper_fresh_ok(name, o, gone, used, given_old, given_new,
-                                                     tests, ob, nb, mods_old, mods_new) else []
+                    gone = [p for p in given_old[o] if p[1] == name and p not in given_new[o]]
+                    new_at = [(p, v) for p, v in given_new[o].items() if p[1] == name and p not in given_old[o]] or \
+                        [(p, v) for p, v in given_new[o].items() if p[1] == name]
+                    pick = [(p, v) for p, v in new_at
+                            if p[0] in _helper_kept_mods(used, tests, ob, nb, mods_old, mods_new)]
+                    new_at = pick or new_at
+                    new_vals = [v for _, v in new_at]
+                    if not new_vals:
+                        got = []
+                    elif len(new_vals) == len(gone):
+                        got = [new_vals[gone.index(place) if place in gone else 0]]
+                    else:
+                        got = [] if any(not _holds(v, want) for v in new_vals) else new_vals
                 elif used:  # 换了名字，看下面那条
                     got = [want]
                 else:  # `common/` 里的、顶上的 `const` 叫的：有返回值一样的新帮手，就当是它换了名；没有就是删了
@@ -1846,7 +1846,7 @@ def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pytho
                                 q = pre[q][0] - 1
                             else:
                                 q -= 1
-                        already = any(_attr_same(text, t) for t in olds)
+                        already = any(t == text or len(ob.get(nxt, [])) == 1 and _attr_same(text, t) for t in olds)
                         break
             if "ignore" in text and ("cfg_attr" in text or text.startswith(("#[ignore", "#![ignore"))) and not allow_ignore:
                 issues.append(f"line {start + 1}: added #[ignore]")

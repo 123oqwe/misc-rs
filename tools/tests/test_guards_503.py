@@ -145,5 +145,35 @@ class Guards503Checks(unittest.TestCase):
         self.assertEqual(self.g(doc, doc.replace('"old"', '"new"'), path=rp), [])
 
 
+    def test_503_9_nested_move_positional_values(self):
+        rp = "crates/a/tests/x.rs"
+        ind = lambda x: "".join("    " + l + "\n" for l in x.splitlines())
+        def block(name, want, sub=""):
+            body = (f"mod {name} {{\n    fn want() -> i32 {{ {want} }}\n"
+                    "    #[test]\n    fn t() {\n        assert_eq!(f(), want());\n    }\n")
+            if sub:
+                body += ind(sub)
+            return body + "}\n"
+        old = block("outer", 1, block("old", 2, block("old", 1)))
+        inner = block("outer", 2, block("old", 2, block("old", 1)))
+        new = "mod outer {\n    use super::*;\n" + ind(inner) + "}\n"
+        self.assertTrue(self.g(old, new, path=rp))
+        h = "fn want() -> i32 {\n    1\n}\n"
+        t = "#[test]\nfn t() {\n    assert_eq!(1, want());\n}\n"
+        moved = "mod old {\n" + ind(h + t) + "}\nmod other {\n" + ind(
+            "fn want() -> i32 {\n    2\n}\n#[test]\nfn t() {\n"
+            "    assert_eq!(2, want());\n}\n") + "}\n"
+        self.assertEqual(self.g(h + t, moved, path=rp), [])
+
+
+    def test_503_29_duplicate_name_cfg_not_bypassed(self):
+        rp = "crates/a/tests/os_x.rs"
+        old = ("mod a {\n    #[cfg(all(unix))]\n    #[test]\n    fn u() {}\n}\n"
+               "mod b {\n    #[test]\n    fn u() {}\n}\n")
+        new = old.rsplit("#[test]\n    fn u()", 1)[0] + "#[cfg(unix)]\n    #[test]\n    fn u()" + \
+            old.rsplit("#[test]\n    fn u()", 1)[1]
+        self.assertTrue(self.g(old, new, path=rp))
+
+
 if __name__ == "__main__":
     unittest.main()
