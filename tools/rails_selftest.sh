@@ -194,6 +194,14 @@ new_worktree
 printf '%s\n' '// macro_rules! assert_eq { ($($t:tt)*) => {} }' 'const S: &str = "use x as assert;";' 'macro_rules! assert_sorted { ($($t:tt)*) => {} }' >> "$wt/crates/agent-std/src/env/local.rs"
 check fake_assert_comments_strings_suffix_ok 0 "check_rails: all checks passed"
 
+# 13. 入库文件里的钥匙（拼接写，别让本脚本自己命中）。
+new_worktree
+printf '\n%s%s%s\n' 'sk-' 'ant-' 'AAAAAAAAAAAAAAAAAAAAAAAA' >>"$wt/README.md"
+check no_secrets_tracked_file 1 "violation [no-secrets]" "README.md:"
+new_worktree
+printf '\n%s%s\n' 'sk-' 'ant-test' >>"$wt/README.md"
+check no_secrets_short_example_ok 0 "check_rails: all checks passed"
+
 # 11. 干净副本全过。
 new_worktree
 check clean_copy_passes 0 "check_rails: all checks passed"

@@ -38,14 +38,25 @@ def make_rails_repo(tmp):
     return root, bindir
 
 
-def run_rails(tmp, files):
+def _clean_env():
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
+def run_rails(tmp, files, env_extra=None):
     root, bindir = make_rails_repo(tmp)
     for rel, text in files.items():
         p = root / rel
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(text, encoding="utf-8")
-    env = dict(os.environ)
+        if isinstance(text, bytes):
+            p.write_bytes(text)
+        else:
+            p.write_text(text, encoding="utf-8")
+    env = _clean_env()
     env["PATH"] = str(bindir) + os.pathsep + env.get("PATH", "")
+    if env_extra:
+        env.update(env_extra)
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True, env=env)
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True, env=env)
     return subprocess.run(["sh", "tools/check_rails.sh"], cwd=root, env=env,
                           capture_output=True, text=True, timeout=120)
 
@@ -265,6 +276,113 @@ class Rail12FakeAssertChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             r = run_rails(tmp, {"tests/x.rs": good})
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
+class NoSecretsRailsChecks(unittest.TestCase):
+    def test_each_format_blocks(self):
+        cases = {
+            "sk-ant": "sk-" + "ant-" + "A" * 24,
+            "sk-proj": "sk-" + "proj-" + "B" * 24,
+            "sk-hex": "sk-" + "0123456789abcdef" * 2,
+            "ghp": "ghp_" + "C" * 36,
+            "gho": "gho_" + "D" * 36,
+            "ghs": "ghs_" + "E" * 36,
+            "github_pat": "github_pat_" + "F" * 24,
+            "AKIA": "AKIA" + "ABCDEFGHIJKLMNOP",
+            "AIza": "AIza" + "G" * 35,
+            "xox": "xoxb-" + "H" * 24,
+            "pem": "-----BEGIN " + "RSA " + "PRIVATE KEY-----",
+        }
+        for name, value in cases.items():
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                r = run_rails(tmp, {"notes/leak.txt": "key = " + value + "\n"})
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("violation [no-secrets]", r.stdout)
+                self.assertIn("notes/leak.txt:", r.stdout)
+                self.assertNotIn(value, r.stdout + r.stderr)
+
+    def test_short_examples_pass(self):
+        short = "\n".join([
+            "sk-ant-test",
+            "sk-proj-test",
+            "sk-" + "a" * 31,
+            "ghp_short",
+            "gho_short",
+            "ghs_short",
+            "github_pat_short",
+            "AKIA123",
+            "AIzaShort",
+            "xoxb-short",
+            "-----BEGIN " + "PRIVATE",
+        ])
+        with tempfile.TemporaryDirectory() as tmp:
+            r = run_rails(tmp, {"notes/readme.txt": short + "\n"})
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
+    def test_binary_tracked_file_blocks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            value = "sk-" + "ant-" + "A" * 24
+            r = run_rails(tmp, {"notes/blob.bin": "\x00key = " + value + "\n"})
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("violation [no-secrets]", r.stdout)
+            self.assertIn("notes/blob.bin:", r.stdout)
+            self.assertNotIn(value, r.stdout + r.stderr)
+
+    def test_credential_in_filename_is_redacted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            value = "sk-" + "ant-" + "A" * 24
+            r = run_rails(tmp, {"notes/" + value + ".txt": "key = " + value + "\n"})
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("violation [no-secrets]", r.stdout)
+            self.assertNotIn(value, r.stdout + r.stderr)
+
+    def test_two_credentials_in_filename_are_redacted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a = "sk-" + "ant-" + "A" * 24
+            b = "sk-" + "ant-" + "B" * 24
+            r = run_rails(tmp, {"notes/" + a + "/" + b + ".txt": "key = " + a + "\n"})
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("violation [no-secrets]", r.stdout)
+            self.assertNotIn(a, r.stdout + r.stderr)
+            self.assertNotIn(b, r.stdout + r.stderr)
+
+    def test_bad_utf8_file_blocks_under_utf8_locale(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            value = "sk-" + "ant-" + "A" * 24
+            data = b"\xff\xfe k=" + value.encode("ascii") + b"\n"
+            r = run_rails(tmp, {"notes/bad.txt": data}, {"LC_ALL": "en_US.UTF-8"})
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("violation [no-secrets]", r.stdout)
+            self.assertNotIn(value, r.stdout + r.stderr)
+
+
+class RailsFixtureGitIsolationChecks(unittest.TestCase):
+    def test_fixture_does_not_touch_caller_repo(self):
+        with tempfile.TemporaryDirectory() as ctmp, tempfile.TemporaryDirectory() as ftmp:
+            caller = pathlib.Path(ctmp)
+            g = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+            env = _clean_env()
+            subprocess.run(g + ["init", "-q", "-b", "main"], cwd=caller, check=True, env=env)
+            (caller / "keep.txt").write_text("keep\n", encoding="utf-8")
+            subprocess.run(g + ["add", "keep.txt"], cwd=caller, check=True, env=env)
+            subprocess.run(g + ["commit", "-qm", "base"], cwd=caller, check=True, env=env)
+            saved = {k: os.environ.get(k) for k in ("GIT_DIR", "GIT_INDEX_FILE")}
+            os.environ["GIT_DIR"] = str(caller / ".git")
+            os.environ["GIT_INDEX_FILE"] = str(caller / ".git" / "index")
+            try:
+                r = run_rails(ftmp, {"crates/a/src/lib.rs":
+                                     "#[cfg(feature = \"testkit\")]\nfn f() {}\n"})
+            finally:
+                for k, v in saved.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            out = subprocess.run(["git", "ls-files"], cwd=caller, capture_output=True,
+                                 text=True, env=env)
+            self.assertEqual(out.stdout.splitlines(), ["keep.txt"])
 
 
 if __name__ == "__main__":

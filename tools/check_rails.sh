@@ -522,6 +522,37 @@ report no-set-var "crates/ must not name set_var or remove_var (call, full path,
 cat "$tmp/fake_assert" >>"$tmp/hits"
 report no-fake-assert "no fake assert-like macros or renamed imports under crates/, tests/, evals/ (docs/04-spec/16-ci-and-gates.md#ci-rails)" "$tmp/hits"
 
+# 13. 入库文件里不许有钥匙：GitHub 上传时也会拦，提前在本地和 PR 的 rails 作业里拦。
+#     用 LC_ALL=C git grep -naE 扫入库文件（含 binary），只印 文件:行号（不印整行）；
+#     短例子（sk-ant-test 等）不算，后面要够长。
+#     sk- 加 32 位以上十六进制、GitHub 三类至少 36 位后缀、GitHub 细粒度 PAT 至少 20 位后缀、
+#     AKIA 后 16 位以上、AIza 后至少 30 位、Slack xox?- 后至少 20 位、PEM 私钥头。
+: >"$tmp/hits"
+secret_body='(sk-ant-[A-Za-z0-9_-]{20,}'
+secret_body="$secret_body"'|sk-proj-[A-Za-z0-9_-]{20,}'
+secret_body="$secret_body"'|sk-[0-9A-Fa-f]{32,}'
+secret_body="$secret_body"'|ghp_[A-Za-z0-9]{36,}'
+secret_body="$secret_body"'|gho_[A-Za-z0-9]{36,}'
+secret_body="$secret_body"'|ghs_[A-Za-z0-9]{36,}'
+secret_body="$secret_body"'|github_pat_[A-Za-z0-9_]{20,}'
+secret_body="$secret_body"'|AKIA[0-9A-Z]{16,}'
+secret_body="$secret_body"'|AIza[0-9A-Za-z_-]{30,}'
+secret_body="$secret_body"'|xox[a-z]-[A-Za-z0-9-]{20,}'
+secret_body="$secret_body"'|-----BEGIN ([A-Z0-9]+ )?PRIVATE KEY-----)'
+secret_re='(^|[^A-Za-z0-9_])'
+secret_re="$secret_re$secret_body"
+secret_re="$secret_re"'([^A-Za-z0-9_]|$)'
+if LC_ALL=C git grep -naE -e "$secret_re" >"$tmp/grep.out" 2>"$tmp/grep.err"; then
+  LC_ALL=C cut -d: -f1,2 "$tmp/grep.out" | LC_ALL=C sed -E "s/$secret_body/[REDACTED]/g" >"$tmp/hits"
+else
+  rc=$?
+  if [ "$rc" -ne 1 ]; then
+    cat "$tmp/grep.err" >&2
+    broken no-secrets "git grep failed"
+  fi
+fi
+report no-secrets "tracked files must not contain API keys or private key headers" "$tmp/hits"
+
 # 门槛 G1 另加的五条。
 if [ "$gate" = g1 ]; then
   : >"$tmp/hits"
