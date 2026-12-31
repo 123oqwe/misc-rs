@@ -54,3 +54,11 @@ pub use traits::{
     ThinkingFormat, ThinkingReplay, Timeouts, Tool, ToolCtx, ToolSpec, Verdict, WriterLock,
     KIND_ASSEMBLY, KIND_HOOK_FAILED, KIND_MODEL_SWITCH,
 };
+
+
+pub fn gate_fmt_two( )->i32{2}
+
+pub fn gate_clippy_two() -> bool {
+    let mut values = vec![1];
+    values.len() == 0
+}
