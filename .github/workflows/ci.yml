@@ -1251,26 +1251,28 @@ jobs:
               return grouped
 
           CUBIC_QUOTA = ("can't start this review", "monthly review limit", "usage limit")
-          CUBIC_FAILED = ("couldn't run", "could not run", "failed to run", "unable to review")
+          CUBIC_FAILED = ("couldn't run", "could not run", "can't run", "cannot run",
+                          "failed to run", "unable to run", "unable to review", "skipping", "skipped")
+          CUBIC_OK_TITLE = "AI review completed"
 
           def cubic_summary(review):
               body = re.sub(r"<!--.*?-->", "", review.get("body") or "", flags=re.S).strip()
               line = body.split("\n", 1)[0].strip().lower()
-              if re.match(r"^\*\*[^*]*\bissues? (found|remains?|were addressed)\*\*", line):
+              if re.match(r"^\*\*[^*]*\bissues?\s+(?:found|remains?|were addressed)\b[^*]*\*\*", line):
                   return line
               return ""
 
           def cubic_found(review):
-              m = re.search(r"(\d+)\s+(?:new\s+)?issues?\s+(?:found|remains?)",
-                            cubic_summary(review))
-              return int(m.group(1)) if m else 0
+              line = cubic_summary(review)
+              return sum(int(n) for n in re.findall(
+                  r"(\d+)\s+(?:existing\s+|new\s+)?issues?\s+(?:found|remains?)\b", line))
 
           def cubic_quota_text(text):
-              low = (text or "").lower()
+              low = (text or "").replace("\u2019", "'").lower()
               return any(w in low for w in CUBIC_QUOTA)
 
           def cubic_failed_text(text):
-              low = (text or "").lower()
+              low = (text or "").replace("\u2019", "'").lower()
               return any(w in low for w in CUBIC_FAILED)
 
           def cubic_cancelled_text(text):
@@ -1281,69 +1283,86 @@ jobs:
               out = (latest or {}).get("output") or {}
               return " ".join(str(out.get(k) or "") for k in ("title", "summary", "text")).strip()
 
+          def cubic_check_ok(latest):
+              if latest is None:
+                  return False
+              out = latest.get("output") or {}
+              return (latest.get("status") == "completed"
+                      and latest.get("conclusion") == "success"
+                      and out.get("title") == CUBIC_OK_TITLE)
+
           def cubic_state(row, reviews, comments):
-              head_reviews = sorted(
-                  [r for r in reviews if is_bot(r.get("user"), row) and r.get("commit_id") == head],
+              valid = sorted(
+                  [r for r in reviews if is_bot(r.get("user"), row)
+                   and r.get("commit_id") == head and cubic_summary(r)],
                   key=lambda r: r.get("id", 0))
-              valid, review_bad = None, None
-              for r in head_reviews:
-                  body = r.get("body") or ""
-                  if cubic_quota_text(body):
-                      review_bad, valid = "quota", None
-                  elif cubic_cancelled_text(body):
-                      review_bad, valid = "cancelled", None
-                  elif cubic_failed_text(body):
-                      review_bad, valid = "failed", None
-                  elif cubic_summary(r):
-                      valid, review_bad = r, None
-              check_kind, check_detail = None, ""
+              review = valid[-1] if valid else None
               cbs = check_runs_for(row)
               latest = max(cbs, key=lambda c: c.get("id", 0)) if cbs else None
-              if latest is not None:
-                  text = cubic_check_text(latest)
-                  if cubic_quota_text(text):
-                      check_kind, check_detail = "quota", text
-                  elif cubic_cancelled_text(text) or latest.get("conclusion") == "cancelled":
-                      check_kind, check_detail = "cancelled", text
-                  elif latest.get("status") != "completed":
-                      check_kind, check_detail = "running", text
-                  elif (latest.get("conclusion") in ("failure", "timed_out", "action_required",
-                                                     "startup_failure", "skipped")
-                        or cubic_failed_text(text)):
-                      check_detail = text or ("conclusion=" + str(latest.get("conclusion")))
-                      check_kind = "failed"
+              if cubic_check_ok(latest) and review is not None:
+                  return True, "审过", review, [], []
+              cubic_comments = [c for c in comments if is_bot(c.get("user"), row)]
+              latest_comment = max(cubic_comments, key=lambda c: c.get("id", 0)) if cubic_comments else None
+              comment_text = (latest_comment or {}).get("body") or ""
+              check_text = cubic_check_text(latest)
+              out = (latest or {}).get("output") or {}
+              status = (latest or {}).get("status")
+              conclusion = (latest or {}).get("conclusion")
 
-              def bad_state(kind, detail):
+              def bad_state(kind, detail=""):
                   if kind == "quota":
-                      detail = "Cubic 没审这一版：额度用完了（can't start this review / monthly review limit）"
-                      return False, "额度用完", None, [detail], ["Cubic 额度用完了，要 owner 定"]
+                      msg = "Cubic 没审这一版：额度用完了（can't start this review / monthly review limit）"
+                      return False, "额度用完", None, [msg], ["Cubic 额度用完了，要 owner 定"]
                   if kind == "cancelled":
                       return False, "取消了", None, ["Cubic 审查取消了，这一版没有审过"], []
                   if kind == "running":
                       return False, "在跑", None, ["Cubic 还在跑这一版"], []
-                  detail_text = "Cubic 没跑成，这一版没有审过"
+                  msg = "Cubic 没跑成，这一版没有审过"
                   if detail:
-                      detail_text += "：" + re.sub(r"\s+", " ", detail)[:160]
-                  return False, "没跑成", None, [detail_text], []
+                      msg += "：" + re.sub(r"\s+", " ", detail)[:160]
+                  return False, "没跑成", None, [msg], []
 
-              if check_kind is not None:
-                  return bad_state(check_kind, check_detail)
-              if review_bad is not None:
-                  return bad_state(review_bad, "")
-              if valid is not None:
-                  return True, "审过", valid, [], []
-              cubic_comments = [c for c in comments if is_bot(c.get("user"), row)]
-              latest_comment = max(cubic_comments, key=lambda c: c.get("id", 0)) if cubic_comments else None
-              if latest_comment and cubic_quota_text(latest_comment.get("body")):
-                  return bad_state("quota", "")
-              if latest_comment and cubic_failed_text(latest_comment.get("body")):
-                  return bad_state("failed", latest_comment.get("body") or "")
+              if latest is not None:
+                  if cubic_quota_text(check_text):
+                      return bad_state("quota")
+                  if status != "completed":
+                      return bad_state("running")
+                  if conclusion == "cancelled":
+                      return bad_state("cancelled")
+                  if not cubic_check_ok(latest):
+                      if conclusion != "success":
+                          return bad_state("failed", f"conclusion={conclusion} title={out.get('title')!r}")
+                      return bad_state("failed", f"title={out.get('title')!r} 不是 {CUBIC_OK_TITLE!r}")
+                  if review is None:
+                      if cubic_quota_text(comment_text):
+                          return bad_state("quota")
+                      if cubic_cancelled_text(comment_text):
+                          return bad_state("cancelled")
+                      if cubic_failed_text(comment_text):
+                          return bad_state("failed", comment_text)
+                      old = [r for r in reviews if is_bot(r.get("user"), row)
+                             and r.get("commit_id") != head and cubic_summary(r)]
+                      if old:
+                          old_sha = max(old, key=lambda r: r.get("id", 0)).get("commit_id")
+                          return False, "只审了旧头", None, [
+                              f"Cubic 只审了旧头（{str(old_sha)[:12]}），没审这一版（{head[:12]}）"], []
+                      return False, "没请", None, [
+                          "Cubic 有本版成功检查但缺少这一版认得的审查摘要"], []
+              if cubic_quota_text(comment_text):
+                  return bad_state("quota")
+              if cubic_cancelled_text(comment_text):
+                  return bad_state("cancelled")
+              if cubic_failed_text(comment_text):
+                  return bad_state("failed", comment_text)
               old = [r for r in reviews if is_bot(r.get("user"), row)
                      and r.get("commit_id") != head and cubic_summary(r)]
               if old:
                   old_sha = max(old, key=lambda r: r.get("id", 0)).get("commit_id")
                   return False, "只审了旧头", None, [
                       f"Cubic 只审了旧头（{str(old_sha)[:12]}），没审这一版（{head[:12]}）"], []
+              if review is not None:
+                  return False, "没审", None, [
+                      "Cubic 有本版审查记录但缺少 completed、success、标题 AI review completed 的检查"], []
               return False, "没请", None, ["Cubic 没请这一版（没有这一版的真实审查）"], []
 
 

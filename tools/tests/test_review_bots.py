@@ -76,6 +76,13 @@ def evaluate(**kwargs):
             reviews.append(cubic_review("**No issues found** across 1 file",
                                         commit=kwargs.get("head", HEAD)))
             kwargs["reviews"] = reviews
+        checks = list(kwargs.get("check_runs", ()))
+        if not any((c.get("app") or {}).get("slug") == "cubic-dev-ai" for c in checks):
+            checks.append({"id": 9000, "name": "cubic · AI code reviewer",
+                           "app": {"slug": "cubic-dev-ai"}, "status": "completed",
+                           "conclusion": "success",
+                           "output": {"title": "AI review completed"}})
+            kwargs["check_runs"] = checks
     return _raw_evaluate(**kwargs)
 
 
@@ -228,25 +235,28 @@ class ReviewBotsChecks(unittest.TestCase):
         self.assertTrue(any("Cubic" in m and "没请" in m for m in messages), messages)
 
     def test_check_title_must_be_finished(self):
+        def cubic_result(conclusion, summary):
+            return {"id": 2, "name": "cubic · AI code reviewer",
+                    "app": {"slug": "cubic-dev-ai"}, "status": "completed",
+                    "conclusion": conclusion,
+                    "output": {"title": "AI review completed", "summary": summary}}
         ok, messages = evaluate(
-            check_runs=[cb_check(run_id=10)],
-            reviews=[cubic_review("Cubic couldn't run on this PR")],
+            check_runs=[cb_check(run_id=10),
+                        cubic_result("failure", "Cubic couldn't run on this PR")],
+            reviews=[],
         )
         self.assertFalse(ok)
         self.assertTrue(any("没跑成" in m for m in messages), messages)
         ok, messages = evaluate(
-            check_runs=[cb_check(run_id=10)],
-            reviews=[cubic_review("monthly review limit")],
+            check_runs=[cb_check(run_id=10),
+                        cubic_result("failure", "monthly review limit")],
+            reviews=[],
         )
         self.assertFalse(ok)
         self.assertTrue(any("额度用完" in m for m in messages), messages)
-        cancelled = {
-            "id": 2, "name": "cubic · AI code reviewer", "app": {"slug": "cubic-dev-ai"},
-            "status": "completed", "conclusion": "cancelled",
-            "output": {"title": "Cubic"},
-        }
         ok, messages = evaluate(
-            check_runs=[cb_check(run_id=10), cancelled],
+            check_runs=[cb_check(run_id=10), cubic_result("cancelled", "cancelled")],
+            reviews=[cubic_review("**No issues found** across 1 file")],
             inject_cubic=False,
         )
         self.assertFalse(ok)

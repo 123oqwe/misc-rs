@@ -510,7 +510,7 @@ gh api --paginate 'repos/{owner}/{repo}/pulls/<PR 号>/reviews?per_page=100' \
 ```
 
 判据：
-- 看完了 = 有一条 `cubic-dev-ai[bot]` 的审查 `commit_id` 等于 `<sha>`，正文第一行是审查摘要（全量 `across N files` 和增量 `and verified against the latest diff` 都算），不是失败/额度不足/取消文案。只是检查项 `completed` 不够；额度用完（`can't start this review`、`monthly review limit`）、`skipping`、`Cubic couldn't run`、取消、只审旧头或根本没有审查，都算“没看”，**不许合并**。
+- 看完了 = 两样都有：① `<sha>` 上 `cubic-dev-ai` 最新一次检查 `status == completed`、`conclusion == success`、标题正好 `AI review completed`；② 有一条 `cubic-dev-ai[bot]` 的审查 `commit_id == <sha>`，正文第一行是审查摘要（`issues found` / `issue remains` / `issues were addressed`，全量 `across N files` 和增量 `and verified against the latest diff` 都算）。差一样就不算；额度用完（`can't start this review`、`monthly review limit`）、`skipping`、`Cubic couldn't run`、取消、在跑、只审旧头等只写进报错，不算审过，**不许合并**；审查正文不整段扫。
 - 触发方式：`cubic.yaml` 关闭自动审查；等 12 项非 review checks 全绿、Codex 深查之后，头一次在 PR 评论 **一次** `@cubic-dev-ai review this PR`，改完再叫只评论 `@cubic-dev-ai incremental review`，再只重跑 `cubic-review` 这个 job（不要重跑整套 CI，不要每次 push 触发）。等不到或额度用完先报 Harry。
 - 审查之后要有一条非机器人 PR 评论，写明已看 Cubic 审查并对发现作出决定（修 / 不修的理由）。机器门禁 `cubic-review` 校验真实审查和每条行内发现的线内回复。
 - 没处理的评论 = `cubic-dev-ai[bot]` 的行内根评论里 `original_commit_id` 等于 `<sha>`、且线程里没有非机器人回复的那些。每条都要在线程里回复：修了给提交，不修给具体理由。旧版本上的评论不算：它们在前几轮已经喂给模型处理过。
