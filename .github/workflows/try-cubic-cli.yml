@@ -13,17 +13,229 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      max-parallel: 12
       matrix:
         include:
+          - pr: 426
+            head: b0185b84
+            version: pr426
+            focus: plain
+          - pr: 426
+            head: b0185b84
+            version: pr426
+            focus: bypass
+          - pr: 426
+            head: b0185b84
+            version: pr426
+            focus: falsepass
+          - pr: 426
+            head: b0185b84
+            version: pr426
+            focus: falseblock
+          - pr: 426
+            head: b0185b84
+            version: pr426
+            focus: tests
+          - pr: 469
+            head: 2760c84e
+            version: pr469-2760
+            focus: plain
+          - pr: 469
+            head: 2760c84e
+            version: pr469-2760
+            focus: bypass
+          - pr: 469
+            head: 2760c84e
+            version: pr469-2760
+            focus: falsepass
+          - pr: 469
+            head: 2760c84e
+            version: pr469-2760
+            focus: falseblock
+          - pr: 469
+            head: 2760c84e
+            version: pr469-2760
+            focus: tests
+          - pr: 469
+            head: d307193c
+            version: pr469-d307
+            focus: plain
+          - pr: 469
+            head: d307193c
+            version: pr469-d307
+            focus: bypass
+          - pr: 469
+            head: d307193c
+            version: pr469-d307
+            focus: falsepass
+          - pr: 469
+            head: d307193c
+            version: pr469-d307
+            focus: falseblock
+          - pr: 469
+            head: d307193c
+            version: pr469-d307
+            focus: tests
           - pr: 478
             head: 401eb9eb
-            label: pr478
+            version: pr478
+            focus: plain
+          - pr: 478
+            head: 401eb9eb
+            version: pr478
+            focus: bypass
+          - pr: 478
+            head: 401eb9eb
+            version: pr478
+            focus: falsepass
+          - pr: 478
+            head: 401eb9eb
+            version: pr478
+            focus: falseblock
+          - pr: 478
+            head: 401eb9eb
+            version: pr478
+            focus: tests
+          - pr: 485
+            head: 174be6b1
+            version: pr485-174b
+            focus: plain
+          - pr: 485
+            head: 174be6b1
+            version: pr485-174b
+            focus: bypass
+          - pr: 485
+            head: 174be6b1
+            version: pr485-174b
+            focus: falsepass
+          - pr: 485
+            head: 174be6b1
+            version: pr485-174b
+            focus: falseblock
+          - pr: 485
+            head: 174be6b1
+            version: pr485-174b
+            focus: tests
+          - pr: 485
+            head: 5456f250
+            version: pr485-5456
+            focus: plain
+          - pr: 485
+            head: 5456f250
+            version: pr485-5456
+            focus: bypass
+          - pr: 485
+            head: 5456f250
+            version: pr485-5456
+            focus: falsepass
+          - pr: 485
+            head: 5456f250
+            version: pr485-5456
+            focus: falseblock
+          - pr: 485
+            head: 5456f250
+            version: pr485-5456
+            focus: tests
+          - pr: 485
+            head: 672f6b01
+            version: pr485-672f
+            focus: plain
+          - pr: 485
+            head: 672f6b01
+            version: pr485-672f
+            focus: bypass
+          - pr: 485
+            head: 672f6b01
+            version: pr485-672f
+            focus: falsepass
+          - pr: 485
+            head: 672f6b01
+            version: pr485-672f
+            focus: falseblock
+          - pr: 485
+            head: 672f6b01
+            version: pr485-672f
+            focus: tests
+          - pr: 485
+            head: 6d097155
+            version: pr485-6d09
+            focus: plain
+          - pr: 485
+            head: 6d097155
+            version: pr485-6d09
+            focus: bypass
+          - pr: 485
+            head: 6d097155
+            version: pr485-6d09
+            focus: falsepass
+          - pr: 485
+            head: 6d097155
+            version: pr485-6d09
+            focus: falseblock
+          - pr: 485
+            head: 6d097155
+            version: pr485-6d09
+            focus: tests
           - pr: 489
             head: 8b68ee22
-            label: pr489
+            version: pr489
+            focus: plain
+          - pr: 489
+            head: 8b68ee22
+            version: pr489
+            focus: bypass
+          - pr: 489
+            head: 8b68ee22
+            version: pr489
+            focus: falsepass
+          - pr: 489
+            head: 8b68ee22
+            version: pr489
+            focus: falseblock
+          - pr: 489
+            head: 8b68ee22
+            version: pr489
+            focus: tests
           - pr: 494
             head: c0ed7e97
-            label: pr494
+            version: pr494
+            focus: plain
+          - pr: 494
+            head: c0ed7e97
+            version: pr494
+            focus: bypass
+          - pr: 494
+            head: c0ed7e97
+            version: pr494
+            focus: falsepass
+          - pr: 494
+            head: c0ed7e97
+            version: pr494
+            focus: falseblock
+          - pr: 494
+            head: c0ed7e97
+            version: pr494
+            focus: tests
+          - pr: 499
+            head: 84c52eb3
+            version: pr499
+            focus: plain
+          - pr: 499
+            head: 84c52eb3
+            version: pr499
+            focus: bypass
+          - pr: 499
+            head: 84c52eb3
+            version: pr499
+            focus: falsepass
+          - pr: 499
+            head: 84c52eb3
+            version: pr499
+            focus: falseblock
+          - pr: 499
+            head: 84c52eb3
+            version: pr499
+            focus: tests
     env:
       CUBIC_DISABLE_AUTOUPDATE: "1"
       CUBIC_DISABLE_LSP_DOWNLOAD: "1"
@@ -47,9 +259,21 @@ jobs:
           git fetch origin refs/pull/${{ matrix.pr }}/head
           git checkout --detach "${{ matrix.head }}"
           base=$(git merge-base origin/main "${{ matrix.head }}")
+          declare -A PROMPTS=(
+            [plain]=""
+            [bypass]="For every check or guard changed here, try three equivalent ways to write the same thing (aliases, line breaks, nesting, other syntax). Report each one that slips through, with the exact input."
+            [falsepass]="Find every path where a failure, a missing or stale record, a rerun, a null value or evidence from another commit is treated as success. Give the concrete input."
+            [falseblock]="Find valid, ordinary inputs that the changed code would reject or misread. Give the exact input."
+            [tests]="For each test changed here, say what product bug it would still miss. Report tests that pass even when the code under test is broken, and state leaked between tests."
+          )
+          prompt="${PROMPTS[${{ matrix.focus }}]}"
           start=$(date +%s)
           rc=0
-          cubic review --base "$base" --json > out.json 2> err.log || rc=$?
+          if [ -n "$prompt" ]; then
+            cubic review --base "$base" --prompt "$prompt" --json > out.json 2> err.log || rc=$?
+          else
+            cubic review --base "$base" --json > out.json 2> err.log || rc=$?
+          fi
           elapsed=$(( $(date +%s) - start ))
           echo "exit_code=$rc elapsed_seconds=$elapsed base=$base head=$(git rev-parse HEAD)"
           python3 - "$rc" "$elapsed" <<'PY'
@@ -112,7 +336,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: cubic-cli-${{ matrix.label }}
+          name: cubic-cli-${{ matrix.version }}-${{ matrix.head }}-${{ matrix.focus }}
           path: out.json
           if-no-files-found: warn
           retention-days: 7
