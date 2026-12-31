@@ -518,30 +518,23 @@ class Issue500Checks(unittest.TestCase):
         cc = runpy.run_path(str(CHECK))
         key = "crates/a/src/a.rs::Foo.run"
         base = "impl Foo {\n    fn run() {\n" + "        let x = 1;\n" * 110 + "    }\n}\n"
-        for decl in (
-            "impl<T: Into<String>> Foo<T>",
-            "impl<T: Fn() -> u8> Foo<T>",
-            "impl Foo::<u8>",
-            "impl Foo<fn() -> u8>",
-            "impl Foo<fn()->u8>",
+        for decl, label in (
+            ("impl crate::Foo", "crate::Foo.run"),
+            ("impl<T: Into<String>> Foo<T>", "Foo.run"),
+            ("impl<T: Fn() -> u8> Foo<T>", "Foo.run"),
+            ("impl Foo::<u8>", "Foo.run"),
+            ("impl crate::Foo::<u8>", "crate::Foo.run"),
+            ("impl Foo<fn() -> u8>", "Foo.run"),
+            ("impl Foo<fn()->u8>", "Foo.run"),
         ):
             head = base.replace("impl Foo", decl, 1)
-            self.assertIn("Foo.run", cc["_rust_funcs"](head.splitlines()))
+            self.assertIn(label, cc["_rust_funcs"](head.splitlines()))
             with self.subTest(head=decl), tempfile.TemporaryDirectory() as tmp:
                 make_repo(tmp, {"files": {}, "functions": {key: 120}},
                           base_files={"crates/a/src/a.rs": base})
                 commit(tmp, "crates/a/src/a.rs", head)
                 r = run_check(tmp)
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        for decl in ("impl crate::Foo", "impl crate::Foo::<u8>"):
-            head = base.replace("impl Foo", decl, 1)
-            with self.subTest(head=decl), tempfile.TemporaryDirectory() as tmp:
-                make_repo(tmp, {"files": {}, "functions": {key: 120}},
-                          base_files={"crates/a/src/a.rs": base})
-                commit(tmp, "crates/a/src/a.rs", head)
-                r = run_check(tmp)
-                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-                self.assertIn("function too long", r.stdout)
 
 
 class Issue513Checks(unittest.TestCase):
@@ -662,6 +655,13 @@ class Issue513Checks(unittest.TestCase):
             r = run_check(tmp)
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn("function too long", r.stdout)
+        keep_base = block("TraitA", 120) + block("TraitB", 110)
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": {}},
+                      base_files={"crates/a/src/a.rs": keep_base})
+            commit(tmp, "crates/a/src/a.rs", "// touch\n" + keep_base)
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_rust_outer_keeps_underscore_referenced_types_distinct(self):
         def block(name, n):
@@ -676,6 +676,93 @@ class Issue513Checks(unittest.TestCase):
             r = run_check(tmp)
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn("function too long", r.stdout)
+
+
+class Issue514Checks(unittest.TestCase):
+    @staticmethod
+    def fn(n):
+        return "fn run()\n{\n" + "    let x = 1;\n" * n + "}\n"
+
+    @staticmethod
+    def impl(header, n, pre=""):
+        return f"impl {header} {{\n{pre}" + Issue514Checks.fn(n) + "}\n"
+
+    def check(self, before, after, base=None, head=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": base or {}},
+                      base_files={"crates/a/src/a.rs": before})
+            commit(tmp, "crates/a/src/a.rs", after)
+            if head is not None:
+                commit(tmp, BASELINE, json.dumps({"files": {}, "functions": head}))
+            return run_check(tmp)
+
+    def test_514_shrink_a_keep_b_allowed(self):
+        p = "struct Foo;\n"
+        r = self.check(p + self.impl("A for Foo", 300) + self.impl("B for Foo", 110),
+                       "// A was simplified.\n" + p + self.impl("A for Foo", 110)
+                       + self.impl("B for Foo", 110))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_514_mut_and_shared_swap_blocked(self):
+        p = "struct Foo;\n"
+        r = self.check(p + self.impl("TraitA for &mut Foo", 120) + self.impl("TraitA for &Foo", 90),
+                       p + self.impl("TraitA for &mut Foo", 90) + self.impl("TraitA for &Foo", 110))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
+    def test_514_exempt_growth_keeps_unchanged_allowed(self):
+        p = "struct Foo;\n"
+        r = self.check(p + self.impl("TraitA for Foo", 10) + self.impl("TraitB for Foo", 110),
+                       p + self.impl("TraitA for Foo", 110, "// 长：generated compatibility adapter\n")
+                       + self.impl("TraitB for Foo", 110))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def _baseline_case(self, header):
+        p = "struct Foo;\n"
+        k = "crates/a/src/a.rs::Foo.run"
+        before = p + self.impl(header, 119)
+        after = before.replace("let x = 1", "let x = 2", 1)
+        return self.check(before, after, {k: 130}, {k: 110})
+
+    def test_514_baseline_cap_crate_path(self):
+        r = self._baseline_case("crate::Foo")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("名单上限 110", r.stdout)
+
+    def test_514_baseline_cap_self_path(self):
+        r = self._baseline_case("self::Foo")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("名单上限 110", r.stdout)
+
+    def test_514_baseline_cap_a_path(self):
+        r = self._baseline_case("a::Foo")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("名单上限 110", r.stdout)
+
+    def test_514_plain_to_crate_path_cap(self):
+        p = "struct Foo;\n"
+        k = "crates/a/src/a.rs::Foo.run"
+        r = self.check(p + self.impl("Foo", 119), p + self.impl("crate::Foo", 119), {k: 130}, {k: 110})
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("名单上限 110", r.stdout)
+
+    def test_514_move_function_a_to_b_allowed(self):
+        p = "struct Foo;\n"
+        r = self.check(p + self.impl("A for Foo", 110) + "impl B for Foo {\n}\n",
+                       p + "impl A for Foo {\n}\n" + self.impl("B for Foo", 110))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_514_duplicate_function_copy_blocked(self):
+        p = "struct Foo;\n"
+        r = self.check(p + self.impl("A for Foo", 110) + "impl B for Foo {\n}\n",
+                       p + self.impl("A for Foo", 110) + self.impl("B for Foo", 110))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
+    def test_514_changed_line_same_length_allowed(self):
+        p = "struct Foo;\n"
+        before = p + self.impl("Foo", 112)
+        after = before.replace("let x = 1", "let x = 2", 1)
+        r = self.check(before, after)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
 if __name__ == "__main__":
