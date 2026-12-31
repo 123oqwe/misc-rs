@@ -500,6 +500,82 @@ class RustExamples(OldTestsBase):
         self.rcheck(b, b, False)
 
 
+    def test_gate1_compile_field_added_guarded(self):
+        import contextlib, io
+        files = _rust_files()
+        files["crates/demo/src/lib.rs"] = (
+            "pub struct P { pub a: i32, pub b: i32 }\n"
+            "pub fn ok() -> i32 { 1 }\n")
+        b = ("#[test]\nfn t() {\n    let p = demo::P { a: 1 };\n"
+             "    assert_eq!(p.a, 1);\n}\n")
+        h = b.replace("P { a: 1 }", "P { a: 1, b: 2 }")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            errs = ot.check_change(b, h, path=RT, files=files, timeout=180)
+        self.assertEqual(errs, [])
+        self.assertIn("第一关没跑", out.getvalue())
+        self.assertIn("E0063", out.getvalue())
+
+    def test_gate1_compile_arg_added_guarded(self):
+        files = _rust_files()
+        files["crates/demo/src/lib.rs"] = (
+            "pub fn f(x: i32, y: i32) -> i32 { x + y }\n")
+        b = ("#[test]\nfn t() {\n    let v = demo::f(1);\n"
+             "    assert_eq!(v, 1);\n}\n")
+        h = b.replace("demo::f(1)", "demo::f(1, 0)")
+        self.assertEqual(ot.check_change(b, h, path=RT, files=files, timeout=180), [])
+
+    def test_gate1_compile_field_added_return_blocks(self):
+        files = _rust_files()
+        files["crates/demo/src/lib.rs"] = (
+            "pub struct P { pub a: i32, pub b: i32 }\n"
+            "pub fn ok() -> i32 { 1 }\n")
+        b = ("#[test]\nfn t() {\n    let p = demo::P { a: 1 };\n"
+             "    assert_eq!(p.a, 1);\n}\n")
+        h = b.replace("P { a: 1 }", "P { a: 1, b: 2 }").replace(
+            "    assert_eq!", "    return;\n    assert_eq!")
+        errs = ot.check_change(b, h, path=RT, files=files, timeout=180)
+        self.assertTrue(errs, errs)
+        self.assertFalse(any("compile/run failed" in e for e in errs), errs)
+
+    def test_gate1_compile_field_added_assert_dropped_blocks(self):
+        files = _rust_files()
+        files["crates/demo/src/lib.rs"] = (
+            "pub struct P { pub a: i32, pub b: i32 }\n"
+            "pub fn ok() -> i32 { 1 }\n")
+        b = ("#[test]\nfn t() {\n    let p = demo::P { a: 1 };\n"
+             "    assert_eq!(p.a, 1);\n}\n")
+        h = b.replace("P { a: 1 }", "P { a: 1, b: 2 }").replace(
+            "    assert_eq!(p.a, 1);\n", "")
+        self.assertTrue(ot.check_change(b, h, path=RT, files=files, timeout=180))
+
+    def test_gate1_compile_pr_compile_fail_blocks(self):
+        import subprocess, tempfile
+        import old_tests_cli as oc
+        with tempfile.TemporaryDirectory() as d:
+            r = pathlib.Path(d)
+            files = _rust_files()
+            files["crates/demo/src/lib.rs"] = "pub struct P { pub a: i32 }\npub fn ok() -> i32 { 1 }\n"
+            b = ("#[test]\nfn t() {\n    let p = demo::P { a: 1 };\n"
+                 "    assert_eq!(p.a, 1);\n}\n")
+            files[RT] = b
+            for rel, txt in files.items():
+                q = r / rel; q.parent.mkdir(parents=True, exist_ok=True); q.write_text(txt)
+            g = lambda *a: subprocess.run(["git", "-C", d, *a], check=True, capture_output=True)
+            g("init", "-q", "-b", "main"); g("config", "user.email", "a@b")
+            g("config", "user.name", "t"); g("add", "."); g("commit", "-qm", "b")
+            base = subprocess.check_output(["git", "-C", d, "rev-parse", "HEAD"], text=True).strip()
+            (r / "crates/demo/src/lib.rs").write_text(
+                "pub struct P { pub a: i32, pub b: i32 }\npub fn ok() -> i32 { 1 }\n")
+            g("commit", "-qam", "h")
+            errs = ot.check_change(b, b, path=RT, root=r, checkout_ref="HEAD",
+                                   base_ref=base, timeout=180)
+            self.assertTrue(errs, errs)
+            self.assertTrue(any("gate 1:" in e for e in errs), errs)
+            self.assertTrue(any("gate 3:" in e for e in errs), errs)
+            self.assertTrue(all(oc._tool_failure(e) for e in errs), errs)
+
+
 class InheritedDiscoveryChecks(OldTestsBase):
     def test_inherited_same_file_tests_are_allowed(self):
         b = ("import unittest\nclass Base(unittest.TestCase):\n"
@@ -514,79 +590,6 @@ class InheritedDiscoveryChecks(OldTestsBase):
         h = b.replace("class Child(Base):\n    pass\n",
                       "class Child(Base):\n    test_a = None\n")
         self.check(b, h, True)
-
-
-class NextestConfigChecks(unittest.TestCase):
-    def test_existing_ci_profile_gets_fail_fast_false(self):
-        import tempfile
-        import old_tests_rust as ort
-        with tempfile.TemporaryDirectory() as d:
-            root = pathlib.Path(d)
-            cfg = root / ".config" / "nextest.toml"
-            cfg.parent.mkdir(parents=True)
-            cfg.write_text('[profile.ci]\nslow-timeout = { period = "30s" }\n'
-                           '[profile.ci.junit]\npath = "junit.xml"\n')
-            ort._ensure_ci_config(root)
-            text = cfg.read_text()
-            self.assertIn("fail-fast = false", text)
-            self.assertIn("slow-timeout", text)
-            self.assertEqual(text.count('path = "junit.xml"'), 1)
-
-    def test_missing_ci_profile_is_created(self):
-        import tempfile
-        import old_tests_rust as ort
-        with tempfile.TemporaryDirectory() as d:
-            root = pathlib.Path(d)
-            ort._ensure_ci_config(root)
-            text = (root / ".config" / "nextest.toml").read_text()
-            self.assertIn("[profile.ci]\nfail-fast = false", text)
-            self.assertIn('[profile.ci.junit]\npath = "junit.xml"', text)
-
-class CiSplitChecks(unittest.TestCase):
-    def test_old_tests_split_run_fetch_judge_without_token_on_run(self):
-        ci = (pathlib.Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text(
-            encoding="utf-8")
-        blocks = re.split(r"(?m)^(?=  [a-z0-9-]+:\s*$)", ci)
-        mutants = next(x for x in blocks if x.startswith("  mutants:"))
-        steps = re.split(r"(?m)^      - name: ", mutants)
-        run_step = next(x for x in steps if x.startswith("old tests still bite (run)\n"))
-        fetch = next(x for x in steps if x.startswith("pr body\n"))
-        judge = next(x for x in steps if x.startswith("old tests still bite (judge)\n"))
-        self.assertNotIn("GH_TOKEN", run_step)
-        self.assertNotIn("github.token", run_step)
-        self.assertNotIn("OA_TIMELINE_JSON", run_step)
-        self.assertNotIn("OA_COMMENTS_JSON", run_step)
-        self.assertIn("old_tests_cli.py", run_step)
-        self.assertIn("--report", run_step)
-        self.assertIn("GH_TOKEN: ${{ github.token }}", fetch)
-        self.assertIn("timeline", fetch)
-        self.assertIn("comments", fetch)
-        self.assertNotIn("GH_TOKEN", judge)
-        self.assertNotIn("github.token", judge)
-        self.assertIn("OA_TIMELINE_JSON", judge)
-        self.assertIn("OA_COMMENTS_JSON", judge)
-        self.assertIn("--judge", judge)
-        self.assertLess(mutants.index("old tests still bite (run)"), mutants.index("pr body\n"))
-        self.assertLess(mutants.index("pr body\n"), mutants.index("old tests still bite (judge)"))
-
-
-class PinnedConstantStillRunsBombs(unittest.TestCase):
-    def test_pinned_constant_change_still_runs_four_gates(self):
-        base = (
-            "import unittest\n\n"
-            "PINNED = 'old'\n\n"
-            "class T(unittest.TestCase):\n"
-            "    def test_ok(self):\n"
-            "        try:\n"
-            "            self.assertEqual(1, 1)\n"
-            "        except AssertionError:\n"
-            "            pass\n\n"
-            "if __name__ == '__main__':\n"
-            "    unittest.main()\n"
-        )
-        head = base.replace("PINNED = 'old'", "PINNED = 'new'")
-        errs = ot.check_change(base, head, path="tools/tests/test_x.py", timeout=20)
-        self.assertEqual(errs, [])
 
 
 class ShardBalanceChecks(unittest.TestCase):

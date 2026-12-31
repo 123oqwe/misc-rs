@@ -66,6 +66,11 @@ def _expected_names(path, base_text, allowed):
 
 
 def _tool_failure(err):
+    text = str(err)
+    for marker in ("test line changed or removed:", "removed or moved:"):
+        pos = text.find(marker)
+        if pos >= 0:
+            text = text[:pos + len(marker)]
     markers = ("timeout after", "compile/run failed", "list failed",
                "names differ from source", "no old tests discovered",
                "missing shard result", "shard total mismatch", "shard names count",
@@ -73,7 +78,7 @@ def _tool_failure(err):
                "worker failed", "bad junit", "sandbox failed", "unsupported test file",
                "old test file missing", "deleted or renamed", "run failed",
                "no unittest tests discovered")
-    low = str(err).lower()
+    low = text.lower()
     return any(m in low for m in markers)
 
 

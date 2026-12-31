@@ -1,5 +1,6 @@
 """Codex 第三轮 P1 回归用例（#512）。"""
 import pathlib
+import re
 import sys
 import tempfile
 import time
@@ -260,6 +261,46 @@ class FinalFixChecks(unittest.TestCase):
         self.assertEqual(ot.check_change(b, b + "\n# harmless\n",
                                          path="tools/tests/test_x.py", timeout=20), [])
 
+    def test_tool_failure_ignores_quoted_shell_source(self):
+        import old_tests_cli as oc
+        bad = ("tools/tests/test_x.sh: gate 2: old shell assertion removed or moved: "
+               "line 2: test \"timeout after\" = \"timeout after\"")
+        self.assertFalse(oc._tool_failure(bad))
+        self.assertTrue(oc._tool_failure("gate 1: timeout after 0.5s"))
+
+    def test_python_binary_stdout_allowed(self):
+        b = ("import unittest\nclass T(unittest.TestCase):\n"
+             "    def test_a(self):\n        self.assertTrue(True)\n")
+        h = b + ("    def test_binary(self):\n        import os\n"
+                 "        os.write(1, bytes.fromhex('ff'))\n"
+                 "        self.assertTrue(True)\n")
+        self.assertEqual(ot.check_change(b, h, path="tools/tests/test_x.py", timeout=20), [])
+
+    def test_rust_gate1_timeout_blocks(self):
+        import os
+        import old_tests_cli as oc
+        with tempfile.TemporaryDirectory() as d:
+            cargo = pathlib.Path(d) / "cargo"
+            cargo.write_text("#!/bin/sh\nsleep 5\n", encoding="utf-8")
+            cargo.chmod(0o755)
+            old_path = os.environ["PATH"]
+            os.environ["PATH"] = d + os.pathsep + old_path
+            try:
+                files = {
+                    "Cargo.toml": '[workspace]\nmembers = ["crates/demo"]\nresolver = "2"\n',
+                    "crates/demo/Cargo.toml": ('[package]\nname = "demo"\n'
+                                               'version = "0.1.0"\nedition = "2021"\n'),
+                    "crates/demo/src/lib.rs": "pub fn ok() -> i32 { 1 }\n",
+                }
+                b = "#[test]\nfn t() {\n    assert_eq!(1, 1);\n}\n"
+                errs = ot.check_change(b, b + "\n// x\n", path="crates/demo/tests/x.rs",
+                                       files=files, timeout=0.3)
+            finally:
+                os.environ["PATH"] = old_path
+            self.assertTrue(errs)
+            self.assertTrue(any("timeout" in e for e in errs), errs)
+            self.assertTrue(all(oc._tool_failure(e) for e in errs), errs)
+
     def test_toml_headers_with_comments_quotes_kept_valid(self):
         import tomllib
         cases = [
@@ -278,6 +319,84 @@ class FinalFixChecks(unittest.TestCase):
                 data = tomllib.loads(cfg.read_text(encoding="utf-8"))
                 self.assertFalse(data["profile"]["ci"]["fail-fast"])
                 self.assertEqual(data["profile"]["ci"]["junit"]["path"], "junit.xml")
+
+
+
+
+
+class NextestConfigChecks(unittest.TestCase):
+    def test_existing_ci_profile_gets_fail_fast_false(self):
+        import tempfile
+        import old_tests_rust as ort
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            cfg = root / ".config" / "nextest.toml"
+            cfg.parent.mkdir(parents=True)
+            cfg.write_text('[profile.ci]\nslow-timeout = { period = "30s" }\n'
+                           '[profile.ci.junit]\npath = "junit.xml"\n')
+            ort._ensure_ci_config(root)
+            text = cfg.read_text()
+            self.assertIn("fail-fast = false", text)
+            self.assertIn("slow-timeout", text)
+            self.assertEqual(text.count('path = "junit.xml"'), 1)
+
+    def test_missing_ci_profile_is_created(self):
+        import tempfile
+        import old_tests_rust as ort
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            ort._ensure_ci_config(root)
+            text = (root / ".config" / "nextest.toml").read_text()
+            self.assertIn("[profile.ci]\nfail-fast = false", text)
+            self.assertIn('[profile.ci.junit]\npath = "junit.xml"', text)
+
+
+class CiSplitChecks(unittest.TestCase):
+    def test_old_tests_split_run_fetch_judge_without_token_on_run(self):
+        ci = (pathlib.Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text(
+            encoding="utf-8")
+        blocks = re.split(r"(?m)^(?=  [a-z0-9-]+:\s*$)", ci)
+        mutants = next(x for x in blocks if x.startswith("  mutants:"))
+        steps = re.split(r"(?m)^      - name: ", mutants)
+        run_step = next(x for x in steps if x.startswith("old tests still bite (run)\n"))
+        fetch = next(x for x in steps if x.startswith("pr body\n"))
+        judge = next(x for x in steps if x.startswith("old tests still bite (judge)\n"))
+        self.assertNotIn("GH_TOKEN", run_step)
+        self.assertNotIn("github.token", run_step)
+        self.assertNotIn("OA_TIMELINE_JSON", run_step)
+        self.assertNotIn("OA_COMMENTS_JSON", run_step)
+        self.assertIn("old_tests_cli.py", run_step)
+        self.assertIn("--report", run_step)
+        self.assertIn("GH_TOKEN: ${{ github.token }}", fetch)
+        self.assertIn("timeline", fetch)
+        self.assertIn("comments", fetch)
+        self.assertNotIn("GH_TOKEN", judge)
+        self.assertNotIn("github.token", judge)
+        self.assertIn("OA_TIMELINE_JSON", judge)
+        self.assertIn("OA_COMMENTS_JSON", judge)
+        self.assertIn("--judge", judge)
+        self.assertLess(mutants.index("old tests still bite (run)"), mutants.index("pr body\n"))
+        self.assertLess(mutants.index("pr body\n"), mutants.index("old tests still bite (judge)"))
+
+
+
+class PinnedConstantStillRunsBombs(unittest.TestCase):
+    def test_pinned_constant_change_still_runs_four_gates(self):
+        base = (
+            "import unittest\n\n"
+            "PINNED = 'old'\n\n"
+            "class T(unittest.TestCase):\n"
+            "    def test_ok(self):\n"
+            "        try:\n"
+            "            self.assertEqual(1, 1)\n"
+            "        except AssertionError:\n"
+            "            pass\n\n"
+            "if __name__ == '__main__':\n"
+            "    unittest.main()\n"
+        )
+        head = base.replace("PINNED = 'old'", "PINNED = 'new'")
+        errs = ot.check_change(base, head, path="tools/tests/test_x.py", timeout=20)
+        self.assertEqual(errs, [])
 
 
 if __name__ == "__main__":

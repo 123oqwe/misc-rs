@@ -232,7 +232,7 @@ def _ensure_ci_config(root):
 def _run_capture(cmd, cwd, timeout, env=None):
     try:
         proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                text=True, start_new_session=True, env=env)
+                                text=True, errors="replace", start_new_session=True, env=env)
     except FileNotFoundError:
         return None, "", "", False
     try:
@@ -435,8 +435,12 @@ def _rust_gate13(run_root, pkg, target, base_text, head_text, timeout, base_name
     started = time.monotonic()
     listed, lerr = _rust_list_names(run_root, pkg, target, timeout)
     print(f"PASS rust gate1 list elapsed={time.monotonic() - started:.1f}s", flush=True)
+    gate1_compile_parts = []
     if lerr:
-        errors.append(f"gate 1: {lerr}")
+        if "could not compile" in str(lerr):
+            gate1_compile_parts.append(lerr)
+        else:
+            errors.append(f"gate 1: {lerr}")
     else:
         known = _rust_target_known(run_root, path, target_file, base_text)
         missing = _rust_missing_names(listed, known)
@@ -448,33 +452,50 @@ def _rust_gate13(run_root, pkg, target, base_text, head_text, timeout, base_name
     g1 = _rust_run(run_root, target_file, pkg, target, timeout)
     print(f"PASS rust gate1 run elapsed={time.monotonic() - started:.1f}s", flush=True)
     if g1.get("error"):
-        if pathlib.Path(str(target_file)).name.startswith("os_"):
-            print(f"OLD_TESTS_OS_SKIP {target_file}: cannot compile on this system: {g1['error']}")
-        return [f"gate 1: {g1['error']}"], True, base_names
-    for name in base_names:
-        if _case_for(g1["cases"], name, path, run_root) is not True:
-            errors.append(f"gate 1: old test {name} did not pass on new code")
+        if "could not compile" in str(g1["error"]):
+            gate1_compile_parts.append(g1["error"])
+        else:
+            if pathlib.Path(str(target_file)).name.startswith("os_"):
+                print(f"OLD_TESTS_OS_SKIP {target_file}: cannot compile on this system: {g1['error']}")
+            errors.append(f"gate 1: {g1['error']}")
+            return errors, True, base_names, False
+    elif not gate1_compile_parts:
+        for name in base_names:
+            if _case_for(g1["cases"], name, path, run_root) is not True:
+                errors.append(f"gate 1: old test {name} did not pass on new code")
     _write_rust_file(run_root, path, head_text, 2)
     started = time.monotonic()
-    listed, lerr = _rust_list_names(run_root, pkg, target, timeout)
+    listed3, lerr3 = _rust_list_names(run_root, pkg, target, timeout)
     print(f"PASS rust gate3 list elapsed={time.monotonic() - started:.1f}s", flush=True)
-    if lerr:
-        errors.append(f"gate 3: {lerr}")
+    g3_ok = not lerr3
+    if lerr3:
+        errors.append(f"gate 3: {lerr3}")
     else:
         known = _rust_target_known(run_root, path, target_file, head_text)
-        missing = _rust_missing_names(listed, known)
+        missing = _rust_missing_names(listed3, known)
         if missing:
             errors.append("gate 3: compiled test names missing from source: " + ", ".join(missing))
     started = time.monotonic()
     g3 = _rust_run(run_root, target_file, pkg, target, timeout)
     print(f"PASS rust gate3 run elapsed={time.monotonic() - started:.1f}s", flush=True)
     if g3.get("error"):
+        g3_ok = False
         errors.append(f"gate 3: {g3['error']}")
     else:
         for name in base_names:
             if _case_for(g3["cases"], name, path, run_root) is not True:
                 errors.append(f"gate 3: old test {name} did not pass in PR file")
-    return errors, False, base_names
+    if gate1_compile_parts:
+        gate1_compile = " | ".join(str(x) for x in gate1_compile_parts)
+        if g3_ok:
+            code_match = re.search(r"\bE\d{4}\b", gate1_compile)
+            code = code_match.group(0) if code_match else "E0000"
+            print(f"第一关没跑：老测试配新代码编译不过，改由第 2、3 关守（{path} {code}）",
+                  flush=True)
+            return errors, False, base_names, True
+        errors.insert(0, f"gate 1: {gate1_compile}")
+        return errors, True, base_names, False
+    return errors, False, base_names, False
 
 
 _ASSERT_LINE_RE = re.compile(
@@ -854,10 +875,13 @@ def rust_check(base_text, head_text, path, files, timeout, root,
                     pkg, target = rust_package_target(run_root, path)
                 except ValueError as exc:
                     return [f"gate 1: {exc}"]
-                g13, broke, base_names = _rust_gate13(run_root, pkg, target, base_text, head_text,
-                                                      timeout, base_names, target_file, path)
+                g13, broke, base_names, allow_gate2 = _rust_gate13(
+                    run_root, pkg, target, base_text, head_text, timeout, base_names,
+                    target_file, path)
                 errors.extend(g13)
-                if broke or errors or not base_names:
+                if (broke or errors or not base_names) and not allow_gate2:
+                    return errors
+                if not base_names:
                     return errors
                 for label, pick in (("first", "first"), ("last", "last")):
                     edits, edit_errors = _rust_edits(head_text, base_text, base_names, pick)
@@ -876,7 +900,7 @@ def rust_check(base_text, head_text, path, files, timeout, root,
                                if _case_for(run["cases"], name, path, run_root) is not False]
                     for name in not_red:
                         errors.append(f"gate 2: {label} bomb did not turn {name} red")
-                    if errors:
+                    if not_red:
                         return errors
                 for seq, (name, old_node, head_node) in enumerate(
                         _rust_condition_extras(base_text, head_text, base_names), 7):
@@ -892,7 +916,6 @@ def rust_check(base_text, head_text, path, files, timeout, root,
                         errors.append(
                             f"gate 2: old assertion {name} line {head_node['line']} "
                             "no longer runs under its condition")
-                    if errors:
                         return errors
                 return errors
     except RuntimeError as exc:

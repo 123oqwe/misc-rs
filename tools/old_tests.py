@@ -262,7 +262,7 @@ def _run_python_here(root, target, out_file, timeout, shard=0, total=1, selected
         cmd.append(json.dumps(list(selected)))
     try:
         proc = subprocess.Popen(cmd, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                text=True, start_new_session=True)
+                                text=True, errors="replace", start_new_session=True)
     except FileNotFoundError:
         return {"discovered": [], "outcomes": {}, "failed": [], "total": None,
                 "error": "python not available"}
@@ -336,7 +336,8 @@ def _run_shell_here(run_root, target, timeout):
     started = time.monotonic()
     try:
         proc = subprocess.Popen(["sh", str(target)], cwd=run_root, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True, start_new_session=True)
+                                stderr=subprocess.PIPE, text=True, errors="replace",
+                                start_new_session=True)
     except FileNotFoundError:
         return {"ok": False, "timeout": False, "elapsed": time.monotonic() - started,
                 "error": "sh not found"}
