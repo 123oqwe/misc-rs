@@ -1775,6 +1775,7 @@
         "tools/tests/test_rails_left.py",
         "tools/tests/test_old_tests.py",
         "tools/tests/test_old_tests_cli.py",
+        "tools/tests/test_old_tests_review.py",
         "tools/tests/test_review_cubic.py"
       ],
       "read": [

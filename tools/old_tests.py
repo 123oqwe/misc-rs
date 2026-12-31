@@ -470,7 +470,13 @@ def _py_bomb_line(node, line, style):
 
 def _py_insert_bombs(head_text, targets):
     lines = head_text.splitlines(True)
-    for line_no, node, style in sorted(targets, key=lambda x: x[0], reverse=True):
+    seen = set()
+    for line_no, node, style in sorted(targets, key=lambda x: (x[0], -getattr(x[1], "col_offset", 0)),
+                                       reverse=True):
+        key = (line_no, getattr(node, "col_offset", 0))
+        if key in seen:
+            continue
+        seen.add(key)
         idx = max(0, min(len(lines), line_no - 1))
         source = lines[idx] if idx < len(lines) else ""
         base_indent = source[:len(source) - len(source.lstrip())]
@@ -640,17 +646,57 @@ def _shell_command_words(text):
     words = set()
     keywords = {"if", "then", "else", "elif", "while", "until", "do", "fi", "done", "{", "}", "!"}
     for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        for segment in re.split(r"\|\||&&|[;|]", stripped):
-            part = segment.strip()
-            part = re.sub(r"^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)+", "", part)
-            tokens = part.split()
-            while tokens and tokens[0] in keywords:
-                tokens.pop(0)
-            if tokens:
-                words.add(tokens[0])
+        segments, cur, buf = [], [], []
+        quote = None
+        i, n = 0, len(line)
+        while i < n:
+            c = line[i]
+            if quote:
+                buf.append(c)
+                if c == "\\" and quote == '"' and i + 1 < n:
+                    buf.append(line[i + 1]); i += 2; continue
+                if c == quote:
+                    quote = None
+                i += 1
+                continue
+            if c in "'\"":
+                quote = c; buf.append(c); i += 1; continue
+            if c == "#":
+                break
+            if c == "\\" and i + 1 < n:
+                buf.append(c); buf.append(line[i + 1]); i += 2; continue
+            if c in ";|&":
+                if buf:
+                    cur.append("".join(buf)); buf = []
+                if cur:
+                    segments.append(cur); cur = []
+                if line[i:i + 2] in ("||", "&&"):
+                    i += 2
+                else:
+                    i += 1
+                continue
+            if c.isspace():
+                if buf:
+                    cur.append("".join(buf)); buf = []
+                i += 1
+                continue
+            buf.append(c); i += 1
+        if buf:
+            cur.append("".join(buf))
+        if cur:
+            segments.append(cur)
+        for toks in segments:
+            while toks and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", toks[0]):
+                toks = toks[1:]
+            while toks and toks[0] in keywords:
+                toks = toks[1:]
+            if not toks:
+                continue
+            word = toks[0]
+            if len(word) >= 2 and word[0] == word[-1] and word[0] in "'\"":
+                word = word[1:-1]
+            if re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", word):
+                words.add(word)
     return words
 
 

@@ -5,6 +5,7 @@ import json
 import os
 import pathlib
 import re
+import signal
 import subprocess
 import tempfile
 import time
@@ -92,7 +93,7 @@ def _split_attr_args(text):
     return out
 
 def _test_attr(stripped):
-    match = re.match(r"#\[\s*(.+?)\s*\]\s*$", stripped)
+    match = re.match(r"#\[\s*(.+?)\s*\]\s*$", stripped, re.S)
     if not match:
         return ""
     inner = match.group(1).strip()
@@ -122,34 +123,62 @@ def rust_functions(text):
     for line in lines:
         offsets.append(pos)
         pos += len(line)
+    masked = _mask_rust(text)
+    attrs = []
+    i, n = 0, len(masked)
+    while True:
+        j = masked.find("#[", i)
+        if j < 0:
+            break
+        k, depth = j + 2, 1
+        while k < n and depth:
+            if masked[k] == "[":
+                depth += 1
+            elif masked[k] == "]":
+                depth -= 1
+            k += 1
+        if depth:
+            break
+        attrs.append((j, k, masked[j:k]))
+        i = k
+    code = list(masked)
+    attrs_by_line = {}
+    for start, end, attr in attrs:
+        for p in range(start, end):
+            if code[p] != "\n":
+                code[p] = " "
+        end_line = text.count("\n", 0, max(0, end - 1))
+        attrs_by_line.setdefault(end_line, []).append(attr)
+    code_lines = "".join(code).splitlines(True)
     result = {}
     pending_test = False
     pending_should = False
     pending_ignore = False
     mods = []
     for idx, line in enumerate(lines):
-        stripped = line.strip()
+        code_line = code_lines[idx] if idx < len(code_lines) else ""
+        stripped = code_line.strip()
         indent = len(line) - len(line.lstrip())
         while mods and stripped.startswith("}") and indent <= mods[-1][0]:
             mods.pop()
         mmod = re.match(r"(?:pub\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{", stripped)
         if mmod and stripped.count("{") > stripped.count("}"):
             mods.append((indent, mmod.group(1)))
-        attr = _test_attr(stripped)
-        if attr == "should_panic":
-            pending_should = True
-            pending_test = True
-            continue
-        if attr == "ignore":
-            pending_ignore = True
-            continue
-        if attr == "test":
-            pending_test = True
+        for attr in attrs_by_line.get(idx, []):
+            kind = _test_attr(attr.strip())
+            if kind == "should_panic":
+                pending_should = True
+                pending_test = True
+            elif kind == "ignore":
+                pending_ignore = True
+            elif kind == "test":
+                pending_test = True
+        if not stripped:
             continue
         m = re.match(r"(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)", stripped)
         if m and pending_test:
             fname = "::".join([x[1] for x in mods] + [m.group(1)])
-            start = offsets[idx]
+            start = offsets[idx] + m.start()
             brace = text.find("{", start)
             if brace == -1:
                 pending_test = False
@@ -159,7 +188,7 @@ def rust_functions(text):
             end = _match_brace(text, brace)
             if end == -1:
                 end = len(text) - 1
-            result[fname] = {"start": start, "brace": brace, "end": end,
+            result[fname] = {"start": offsets[idx], "brace": brace, "end": end,
                              "line": idx + 1, "should_panic": pending_should,
                              "ignore": pending_ignore}
             pending_test = False
@@ -402,6 +431,30 @@ def _ensure_ci_config(root):
     cfg.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def _run_capture(cmd, cwd, timeout, env=None):
+    try:
+        proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, start_new_session=True, env=env)
+    except FileNotFoundError:
+        return None, "", "", False
+    try:
+        out, err = proc.communicate(timeout=timeout)
+        return proc.returncode, out, err, False
+    except subprocess.TimeoutExpired:
+        if hasattr(os, "killpg"):
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:  # 丢：进程组已没了，退回只杀子进程
+                proc.kill()
+        else:
+            proc.kill()
+        try:
+            proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:  # 丢：已杀进程组，管道不开也罢
+            pass
+        return None, "", "", True
+
+
 def _rust_run(root, path, pkg, target, timeout):
     root = pathlib.Path(root)
     _ensure_ci_config(root)
@@ -411,12 +464,11 @@ def _rust_run(root, path, pkg, target, timeout):
     cmd = ["cargo", "nextest", "run", "-p", pkg, "--test", target, "--profile", "ci"]
     if _has_feature(root, pkg, "testkit"):
         cmd += ["--features", "testkit"]
-    try:
-        proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=timeout,
-                              env={**os.environ, "CARGO_TERM_COLOR": "never"})
-    except FileNotFoundError:
+    rc, out, err, timed = _run_capture(cmd, root, timeout,
+                                       env={**os.environ, "CARGO_TERM_COLOR": "never"})
+    if rc is None and not timed and not out and not err:
         return {"error": "cargo not available"}
-    except subprocess.TimeoutExpired:
+    if timed:
         return {"error": f"timeout after {timeout}s"}
     cases = {}
     if junit.is_file():
@@ -428,20 +480,26 @@ def _rust_run(root, path, pkg, target, timeout):
                 cases[name] = ok if name not in cases else cases[name] and ok
         except (OSError, ET.ParseError) as exc:
             return {"error": f"bad junit: {exc}"}
-    if proc.returncode != 0 and not cases:
-        tail = (proc.stderr or proc.stdout).strip().splitlines()
+    if rc != 0 and not cases:
+        tail = (err or out).strip().splitlines()
         detail = " | ".join(x.strip() for x in tail[-4:])[:400]
-        return {"error": "compile/run failed: " + (detail or f"exit {proc.returncode}")}
-    return {"cases": cases, "rc": proc.returncode}
+        return {"error": "compile/run failed: " + (detail or f"exit {rc}")}
+    return {"cases": cases, "rc": rc}
 
 
-def _case_for(cases, name):
+def _case_for(cases, name, path=None):
+    qualified = name
+    if path:
+        prefix = _rust_module_prefix(path)
+        if prefix and not name.startswith(prefix + "::"):
+            qualified = prefix + "::" + name
+    if qualified in cases:
+        return cases[qualified]
     if name in cases:
         return cases[name]
-    for key, val in cases.items():
-        if key.endswith("::" + name):
-            return val
-    return None
+    hits = [val for key, val in cases.items()
+            if key == qualified or key.endswith("::" + qualified)]
+    return hits[0] if len(hits) == 1 else None
 
 
 def _write_rust_file(path, text, seq=1):
@@ -458,18 +516,17 @@ def _rust_list_names(root, pkg, target, timeout):
     cmd = ["cargo", "nextest", "list", "-p", pkg, "--test", target, "--message-format", "json"]
     if _has_feature(root, pkg, "testkit"):
         cmd += ["--features", "testkit"]
-    try:
-        proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=timeout,
-                              env={**os.environ, "CARGO_TERM_COLOR": "never"})
-    except FileNotFoundError:
+    rc, out, err, timed = _run_capture(cmd, root, timeout,
+                                       env={**os.environ, "CARGO_TERM_COLOR": "never"})
+    if rc is None and not timed and not out and not err:
         return None, "cargo not available"
-    except subprocess.TimeoutExpired:
+    if timed:
         return None, f"timeout after {timeout}s"
-    if proc.returncode != 0:
-        tail = (proc.stderr or proc.stdout).strip().splitlines()
+    if rc != 0:
+        tail = (err or out).strip().splitlines()
         return None, "list failed: " + " | ".join(x.strip() for x in tail[-3:])[:300]
     try:
-        data = json.loads(proc.stdout)
+        data = json.loads(out)
     except ValueError as exc:
         return None, f"list JSON bad: {exc}"
     names = set()
@@ -484,6 +541,28 @@ def _rust_list_names(root, pkg, target, timeout):
                 walk(value)
     walk(data)
     return names, ""
+
+
+def _rust_module_prefix(path):
+    parts = pathlib.Path(path).parts
+    if "tests" not in parts:
+        return ""
+    ti = max(i for i, p in enumerate(parts) if p == "tests")
+    after = parts[ti + 1:]
+    if len(after) <= 1 or after[0].endswith(".rs"):
+        return ""
+    rel = after[1:]
+    mods = []
+    for idx, part in enumerate(rel):
+        if part.endswith(".rs"):
+            stem = part[:-3]
+            if idx != len(rel) - 1:
+                return ""
+            if stem not in ("main", "mod"):
+                mods.append(stem)
+        else:
+            mods.append(part)
+    return "::".join(mods)
 
 
 def _rust_target_known(run_root, path, changed_file, changed_text):
@@ -598,7 +677,7 @@ def _rust_gate13(run_root, pkg, target, base_text, head_text, timeout, base_name
             print(f"OLD_TESTS_OS_SKIP {target_file}: cannot compile on this system: {g1['error']}")
         return [f"gate 1: {g1['error']}"], True, base_names
     for name in base_names:
-        if _case_for(g1["cases"], name) is not True:
+        if _case_for(g1["cases"], name, path) is not True:
             errors.append(f"gate 1: old test {name} did not pass on new code")
     _write_rust_file(target_file, head_text, 2)
     started = time.monotonic()
@@ -618,7 +697,7 @@ def _rust_gate13(run_root, pkg, target, base_text, head_text, timeout, base_name
         errors.append(f"gate 3: {g3['error']}")
     else:
         for name in base_names:
-            if _case_for(g3["cases"], name) is not True:
+            if _case_for(g3["cases"], name, path) is not True:
                 errors.append(f"gate 3: old test {name} did not pass in PR file")
     return errors, False, base_names
 
@@ -671,7 +750,10 @@ def _rust_edits(head_text, base_text, base_names, pick):
                 errors.append(f"gate 2: old test {name} has no old statement to plant before")
                 continue
             line_no = (body[0] if pick == "first" else body[-1])[0]
-            edits.append(("insert", line_no))
+            if line_no == hfn["line"] or line_no not in _rust_zero_depth_lines(head_text, hfn):
+                edits.append(("inline", hfn))
+            else:
+                edits.append(("insert", line_no))
     return edits, errors
 
 
@@ -760,14 +842,14 @@ def rust_check(base_text, head_text, path, files, timeout, root,
                         errors.append(f"gate 2: {label} bomb run failed: {run['error']}")
                         return errors
                     not_red = [name for name in base_names
-                               if _case_for(run["cases"], name) is not False]
+                               if _case_for(run["cases"], name, path) is not False]
                     if not_red:
                         base_edits, _be = _rust_edits(base_text, base_text, base_names, pick)
                         base_mod = _apply_rust_edits(base_text, base_edits)
                         _write_rust_file(target_file, base_mod, 5 if pick == "first" else 6)
                         brun = _rust_run(run_root, target_file, pkg, target, timeout)
                         for name in not_red:
-                            if _case_for(brun.get("cases", {}), name) is False:
+                            if _case_for(brun.get("cases", {}), name, path) is False:
                                 errors.append(f"gate 2: {label} bomb did not turn {name} red")
                             else:
                                 print(f"OLD_TESTS_RUST_NOOP {name}: base test also did not execute canary")
