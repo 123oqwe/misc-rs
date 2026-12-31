@@ -1805,6 +1805,7 @@ def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pytho
         if tag in ("insert", "replace"):
             added.update(range(j1, j2))
     old_fn_names = set(ob)
+    mods_old, mods_new = _module_paths(bl), _module_paths(al)
     oa, na = _assert_stmts(bl), _assert_stmts(al)
     old_an = {(mods_old[a][0], nm) for st, _ in oa for a, b, nm in ranges_old if a <= st < b}
     helper_last = {(mods_new[a][0], nm): max(st for st, _ in na if a <= st < b)
