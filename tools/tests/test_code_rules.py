@@ -554,19 +554,23 @@ class Issue513Checks(unittest.TestCase):
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn("function too long", r.stdout)
 
-    def test_source_lines_lf_only_for_rules(self):
+    def test_source_lines_lf_only_dropped(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp, {"files": {}, "functions": {}}, base_files={"tools/a.py": "# old\n"})
             commit(tmp, "tools/a.py", 's = "a\u2028 b"\ntry: raise ValueError()\nexcept ValueError: pass\n')
             r = run_check(tmp)
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn("tools/a.py:3: dropped error without reason", r.stdout)
+
+    def test_source_lines_lf_only_crash(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp, {"files": {}, "functions": {}}, base_files={"crates/a/src/a.rs": "// old\n"})
             commit(tmp, "crates/a/src/a.rs", 'let s = "a\u2028 b";\npanic!("boom");\n')
             r = run_check(tmp)
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn("crates/a/src/a.rs:2: crash-prone `panic!`", r.stdout)
+
+    def test_source_lines_lf_only_sleep(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp, {"files": {}, "functions": {}}, base_files={"tools/tests/test_x.py": "# old\n"})
             commit(tmp, "tools/tests/test_x.py", 's = "a\u2028 b"\nimport time\ntime.sleep(1)\n')
@@ -574,12 +578,14 @@ class Issue513Checks(unittest.TestCase):
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn("tools/tests/test_x.py:3: sleep in test without reason", r.stdout)
 
-    def test_source_lines_lf_only_file_len_boundary(self):
+    def test_source_lines_lf_only_file_len_allowed(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp, {"files": {}, "functions": {}}, base_files={"tools/a.py": "# old\n"})
             commit(tmp, "tools/a.py", "# \u2028\n" + "x = 1\n" * 999)
             r = run_check(tmp)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_source_lines_lf_only_file_len_over(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp, {"files": {}, "functions": {}}, base_files={"tools/a.py": "# old\n"})
             commit(tmp, "tools/a.py", "# \u2028\n" + "x = 1\n" * 1000)

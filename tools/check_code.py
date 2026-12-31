@@ -720,7 +720,9 @@ def _rule_function_len(root, mb, head, files, baseline=None, old_present=True):
             clean = [re.sub(r"^(\s*(?:pub(?:\([^)]*\))?\s+)?)extern\s+(?:\"[^\"]*\"\s+)?(fn\b)",
                             r"\1\2", x) for x in _strip_lines(src, "rs")]
             spans = CP["_attr_spans"](src)  # 外层头上的 cfg 要连引号里的字一起比，别的行里的字符串照旧抹掉
-            mods = CP["_module_paths"]([src[i] if i in spans else x for i, x in enumerate(clean)], True)
+            mask = lambda t: re.sub(r'"(?:\\.|[^"\\])*"',
+                                    lambda m: '"' + m[0][1:-1].encode().hex() + '"', t)
+            mods = CP["_module_paths"]([mask(src[i]) if i in spans else x for i, x in enumerate(clean)], True)
 
             def attrs_of(seg):
                 attrs = _head_attrs(src, seg[0])
@@ -737,7 +739,7 @@ def _rule_function_len(root, mb, head, files, baseline=None, old_present=True):
                 reason = reasons[i].split("长：", 1)[1].strip()
                 print(f"跳过：{path}:{start + 1}: function too long（{length} 行，{mark}{reason}）")
                 continue
-            limit = _listed_limit(allowed, path, name)
+            limit = _listed_limit(allowed, path, name) if i in known else None
             over = limit is not None and length > limit
             if limit is not None and not over and not old_present and i in same | known:
                 continue

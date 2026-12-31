@@ -17,6 +17,8 @@ import shlex
 import subprocess
 import sys
 DEFAULT_ROOT = pathlib.Path(__file__).resolve().parent.parent
+_CFG_PATH = pathlib.Path(__file__).with_name("check_test_cfg.py")
+_TEST_CFG = runpy.run_path(str(_CFG_PATH)) if _CFG_PATH.is_file() else {}
 ID_PAT = r"(?:P[0-3]-[KRSCXG][0-9]{2}[a-z]?|P15-[ABCDEFGKLMNPRSTVWX][0-9]{2}[a-z]?)"
 BRANCH_RE = re.compile(r"task/(" + ID_PAT + r")")
 OLD_ID_RE = re.compile(r"^P[0-3]-")
@@ -1594,8 +1596,7 @@ def _sh_top_level_missing(bl, al):
             return i
         pos += 1
     return None
-
-
+# 长：#524 第9条 含断言的老帮手提前 return 判定也在这函数里
 def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pythonish=False,
                         strict_new=False, path="", skeleton=False, scaffold=()):
     issues = []
@@ -1646,6 +1647,8 @@ def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pytho
         for tag, i1, i2, j1, j2 in sm.get_opcodes():
             if tag in ("insert", "replace"):
                 added.update(range(j1, j2))
+        new_last = (_TEST_CFG["py_assert_helper_last"](before, after)
+                    if path.endswith(".py") else {})
         cur_def, off = None, _switched_off(path, after)
         for n, l in enumerate(al):
             m = re.match(r"^\s*def (\w+)", l)
@@ -1656,8 +1659,8 @@ def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pytho
                 continue
             if re.search(SKIPS, s):
                 issues.append(f"line {n + 1}: skip added: {s}")
-            elif cur_def in old_defs and (re.match(r"^return\b", s) or re.match(r"^if\b", s) or
-                                          s in ('"""', "'''")):
+            elif (cur_def in old_defs or any(a <= n + 1 < b for a, b in new_last)) and (
+                    re.match(r"^return\b", s) or re.match(r"^if\b", s) or s in ('"""', "'''")):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
             elif n in off or re.match(r"^exit\s+0\b", s) and any(x.strip() for x in al[n + 1:]):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
@@ -1802,6 +1805,12 @@ def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pytho
         if tag in ("insert", "replace"):
             added.update(range(j1, j2))
     old_fn_names = set(ob)
+    mods_old, mods_new = _module_paths(bl), _module_paths(al)
+    oa, na = _assert_stmts(bl), _assert_stmts(al)
+    old_an = {(mods_old[a][0], nm) for st, _ in oa for a, b, nm in ranges_old if a <= st < b}
+    helper_last = {(mods_new[a][0], nm): max(st for st, _ in na if a <= st < b)
+                   for a, b, nm in ranges_new
+                   if (mods_new[a][0], nm) in old_an and any(a <= st < b for st, _ in na)}
     spans = _attr_spans(al)
     seen_attr = set()
     for n in sorted(added):
@@ -1851,12 +1860,13 @@ def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pytho
                 issues.append(f"line {start + 1}: test condition added: {text}")
             continue
         if re.search(r"\bif\s+false\b", s) or re.match(r"^if\b", s):
-            fn = next((nm for a, b, nm in ranges_new if a <= n < b), None)
-            if fn in tested_names or not re.match(r"^if\b", s):
+            fn = next(((mods_new[a][0], nm) for a, b, nm in ranges_new if a <= n < b), None)
+            if ((fn and fn[1] in tested_names) or (fn in helper_last and n < helper_last[fn])
+                    or not re.match(r"^if\b", s)):
                 issues.append(f"line {n + 1}: disabled branch added: {s}")
         if re.match(r"^return\b", s):
-            fn = next((nm for a, b, nm in ranges_new if a <= n < b), None)
-            if fn in tested_names:
+            fn = next(((mods_new[a][0], nm) for a, b, nm in ranges_new if a <= n < b), None)
+            if (fn and fn[1] in tested_names) or (fn in helper_last and n < helper_last[fn]):
                 issues.append(f"line {n + 1}: disabled branch added: {s}")
         if _no_block_comments(s) != s:
             issues.append(f"line {n + 1}: comment block added: {s}")
@@ -2037,7 +2047,7 @@ def _split_attr_text(text):
     return out
 def _external_mod_issues(before, after):
     bare = lambda s: re.sub(r'("(?:\\.|[^"\\])*")|\s+', lambda m: m[1] or "", s)  # 去掉引号外面的空白
-    text_or_path = re.compile(r'(\bpath\s*=\s*)?(?:r(#*)".*?"\2|"(?:\\.|[^"\\])*")', re.S)
+    text_or_path = re.compile(r'(\b(?:path|feature|panic|target_\w+)\s*=\s*)?(?:r(#*)".*?"\2|"(?:\\.|[^"\\])*")', re.S)
     def sign(attr):  # 带 path 的属性整条比：别的文字说明换成空的，空白去掉。不解析，认不出的写法也比得到
         keep = bare(text_or_path.sub(lambda m: m[0] if m[1] else '""', attr)).replace("r#path=", "path=")
         return re.sub(r',?\bdoc=""', "", keep)
@@ -2798,15 +2808,8 @@ def main() -> int:
                         for issue in issues:
                             errors.append(f"{p}: {issue}")
                 if in_base and before_b != after_b and (p.endswith("Cargo.toml") or p == ".config/nextest.toml"):
-                    bt, at = before_b.decode("utf-8", "replace"), after_b.decode("utf-8", "replace")
-                    oldset = {l.strip() for l in bt.splitlines()}
-                    for line in at.splitlines():
-                        s = line.strip()
-                        if not s or s in oldset:
-                            continue
-                        if "default-filter" in s or re.search(r"\bautotests\s*=\s*false", s) or \
-                                re.search(r"\btest\s*=\s*false", s) or (s.startswith("required-features") and "testkit" not in s):
-                            errors.append(f"{p}: disabling tests is not allowed: {s}")
+                    for err in _TEST_CFG["disabled_config"](before_b, after_b, p):
+                        errors.append(f"{p}: disabling tests is not allowed: {err}")
                 if pathlib.PurePosixPath(p).name == "RESULT.json":
                     errors.append(f"RESULT.json is not allowed in main: {p}")
             for sub in gout(root, "rev-list", "--reverse", f"{mb}..{a.head}").splitlines():
@@ -2999,15 +3002,8 @@ def main() -> int:
                                            p.endswith((".py", ".sh")), path=p):
                     errors.append(f"{p}: {issue}")
             if in_base and changed_now and (p.endswith("Cargo.toml") or p == ".config/nextest.toml"):
-                bt, at = before_b.decode("utf-8", "replace"), after_b.decode("utf-8", "replace")
-                oldset = {l.strip() for l in bt.splitlines()}
-                for line in at.splitlines():
-                    s = line.strip()
-                    if not s or s in oldset:
-                        continue
-                    if "default-filter" in s or re.search(r"\bautotests\s*=\s*false", s) or \
-                            re.search(r"\btest\s*=\s*false", s) or (s.startswith("required-features") and "testkit" not in s):
-                        errors.append(f"{p}: disabling tests is not allowed: {s}")
+                for err in _TEST_CFG["disabled_config"](before_b, after_b, p):
+                    errors.append(f"{p}: disabling tests is not allowed: {err}")
             if pathlib.PurePosixPath(p).name == "RESULT.json":
                 errors.append(f"RESULT.json is not allowed in main: {p}")
         char = tid.split("-", 1)[1][0]

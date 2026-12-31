@@ -135,7 +135,7 @@ class GuardsLeft2Checks(unittest.TestCase):
         old = self._panic_mod("b", self._panic_block("windows", True)) + keep
         new = self._panic_mod("c", self._panic_block("unix", True)) + keep
         out = g(old, new, pythonish=False, path="crates/a/tests/x.rs")
-        self.assertTrue(out, out)
+        self.assertTrue(any("test condition added" in x for x in out), out)
 
     def test_497_external_mod_ignores_attr_comment_change(self):
         g = mod("check_paths.py")["growth_issues"]
