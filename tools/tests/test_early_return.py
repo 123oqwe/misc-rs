@@ -62,5 +62,21 @@ class EarlyReturnChecks(unittest.TestCase):
 
 
 
+    def test_rust_same_named_helper_in_other_module_not_scoped(self):
+        r = ('mod a {\nfn check(x: i32) {\n    println!("{x}");\n}\n}\n'
+             'mod b {\nfn check(x: i32) {\n    assert_eq!(x, 1);\n}\n}\n')
+        new = r.replace("    println!", "    if x == 0 { return; }\n    println!")
+        self.assertEqual(G(r, new, path=RS, scaffold=("check",)), [])
+
+    def test_python_same_named_method_in_other_class_not_scoped(self):
+        p = ("class A:\n    def check(self, x):\n        return str(x)\n"
+             "class B:\n    def check(self, x):\n        assert x == 1\n")
+        new = p.replace("        return str(x)",
+                        "        if x is None: return None\n        return str(x)")
+        self.assertEqual(G(p, new, pythonish=True, path=PY, scaffold=("check",)), [])
+
+
+
+
 if __name__ == "__main__":
     unittest.main()

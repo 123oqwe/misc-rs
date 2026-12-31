@@ -22,7 +22,13 @@ def _false_paths(doc, keys):
                 walk(val, here)
         elif isinstance(value, list):
             for idx, val in enumerate(value):
-                walk(val, path + (idx,))
+                comp = idx
+                if isinstance(val, dict):
+                    if isinstance(val.get("name"), str):
+                        comp = ("name", val["name"])
+                    elif isinstance(val.get("path"), str):
+                        comp = ("path", val["path"])
+                walk(val, path + (comp,))
     walk(doc, ())
     return out
 
@@ -141,15 +147,27 @@ def py_assert_helper_last(before, after):
     try:
         old_tree, new_tree = ast.parse(before), ast.parse(after)
     except (SyntaxError, ValueError):
-        return {}
+        return []
+    def funcs(tree):
+        out = []
+        def walk(body, scope):
+            for n in body:
+                if isinstance(n, ast.ClassDef):
+                    walk(n.body, scope + (n.name,))
+                elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    key = scope + (n.name,)
+                    out.append((key, n))
+                    walk(n.body, key)
+        walk(tree.body, ())
+        return out
     is_assert = lambda n: isinstance(n, ast.Assert) or (
         isinstance(n, ast.Call) and "assert" in ast.unparse(n.func))
-    old_helpers = {n.name for n in ast.walk(old_tree)
-                   if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
-                   and not n.name.startswith("test_") and any(is_assert(x) for x in ast.walk(n))}
-    new_last = {}
-    for n in ast.walk(new_tree):
-        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in old_helpers:
-            new_last[n.name] = max(new_last.get(n.name, 0),
-                                   max((x.lineno for x in ast.walk(n) if is_assert(x)), default=0))
-    return new_last
+    old_helpers = {key for key, n in funcs(old_tree)
+                   if not n.name.startswith("test_") and any(is_assert(x) for x in ast.walk(n))}
+    ranges = []
+    for key, n in funcs(new_tree):
+        if key in old_helpers:
+            last = max((x.lineno for x in ast.walk(n) if is_assert(x)), default=0)
+            if last:
+                ranges.append((n.lineno, last))
+    return ranges

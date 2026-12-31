@@ -1659,7 +1659,7 @@ def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pytho
                 continue
             if re.search(SKIPS, s):
                 issues.append(f"line {n + 1}: skip added: {s}")
-            elif (cur_def in old_defs or (cur_def in new_last and n + 1 < new_last[cur_def])) and (
+            elif (cur_def in old_defs or any(a <= n + 1 < b for a, b in new_last)) and (
                     re.match(r"^return\b", s) or re.match(r"^if\b", s) or s in ('"""', "'''")):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
             elif n in off or re.match(r"^exit\s+0\b", s) and any(x.strip() for x in al[n + 1:]):
@@ -1805,10 +1805,11 @@ def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pytho
         if tag in ("insert", "replace"):
             added.update(range(j1, j2))
     old_fn_names = set(ob)
-    old_an = {nm for st, _ in _assert_stmts(bl) for a, b, nm in ranges_old if a <= st < b}
-    helper_last = {nm: max(st for st, _ in _assert_stmts(al) if a <= st < b)
+    oa, na = _assert_stmts(bl), _assert_stmts(al)
+    old_an = {(mods_old[a][0], nm) for st, _ in oa for a, b, nm in ranges_old if a <= st < b}
+    helper_last = {(mods_new[a][0], nm): max(st for st, _ in na if a <= st < b)
                    for a, b, nm in ranges_new
-                   if nm in old_an and any(a <= st < b for st, _ in _assert_stmts(al))}
+                   if (mods_new[a][0], nm) in old_an and any(a <= st < b for st, _ in na)}
     spans = _attr_spans(al)
     seen_attr = set()
     for n in sorted(added):
@@ -1858,12 +1859,13 @@ def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pytho
                 issues.append(f"line {start + 1}: test condition added: {text}")
             continue
         if re.search(r"\bif\s+false\b", s) or re.match(r"^if\b", s):
-            fn = next((nm for a, b, nm in ranges_new if a <= n < b), None)
-            if fn in tested_names or (fn in helper_last and n < helper_last[fn]) or not re.match(r"^if\b", s):
+            fn = next(((mods_new[a][0], nm) for a, b, nm in ranges_new if a <= n < b), None)
+            if ((fn and fn[1] in tested_names) or (fn in helper_last and n < helper_last[fn])
+                    or not re.match(r"^if\b", s)):
                 issues.append(f"line {n + 1}: disabled branch added: {s}")
         if re.match(r"^return\b", s):
-            fn = next((nm for a, b, nm in ranges_new if a <= n < b), None)
-            if fn in tested_names or (fn in helper_last and n < helper_last[fn]):
+            fn = next(((mods_new[a][0], nm) for a, b, nm in ranges_new if a <= n < b), None)
+            if (fn and fn[1] in tested_names) or (fn in helper_last and n < helper_last[fn]):
                 issues.append(f"line {n + 1}: disabled branch added: {s}")
         if _no_block_comments(s) != s:
             issues.append(f"line {n + 1}: comment block added: {s}")

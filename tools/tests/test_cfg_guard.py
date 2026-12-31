@@ -76,6 +76,13 @@ class CfgGuardChecks(unittest.TestCase):
                  "default-filter change")
         self.bad({"Cargo.toml": CARGO}, {"Cargo.toml": "[package\n"}, "unreadable toml")
 
+    def test_reordering_named_targets_keeps_false_setting(self):
+        base = ('[package]\nname = "demo"\nversion = "0.1.0"\n[[bin]]\nname = "a"\n'
+                'test = false\n[[bin]]\nname = "b"\n')
+        head = ('[package]\nname = "demo"\nversion = "0.1.0"\n[[bin]]\nname = "b"\n'
+                '[[bin]]\nname = "a"\ntest = false\n')
+        self.good({"Cargo.toml": base}, {"Cargo.toml": head}, "reorder bins")
+
     def test_allowed_controls(self):
         self.good({"Cargo.toml": CARGO},
                   {"Cargo.toml": CARGO + '\n[dependencies]\nserde = "1"\n'}, "add dependency")
