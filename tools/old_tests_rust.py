@@ -238,7 +238,8 @@ def _insert_before_line(text, line_no, payload):
 
 
 def _empty_body(text, fn):
-    return text[:fn["brace"] + 1] + " }" + text[fn["end"] + 1:]
+    middle = text[fn["brace"] + 1:fn["end"]]
+    return text[:fn["brace"] + 1] + re.sub(r"[^\n]", " ", middle) + text[fn["end"]:]
 
 
 def _has_feature(root, pkg, feature):
