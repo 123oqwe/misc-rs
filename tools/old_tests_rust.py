@@ -200,7 +200,8 @@ def _file_zero_depth(text):
                         or prefix.rstrip().endswith(("=>", ")", "]", "|")))
             if "macro_rules!" in prefix or prefix.rstrip().endswith("!"):
                 is_block = False
-            if re.search(r"[A-Za-z0-9_]\s*$", prefix) and not block_kw.search(prefix) and not prefix.rstrip().endswith("=>"):
+            if (re.search(r"[A-Za-z0-9_]\s*$", prefix) and not block_kw.search(prefix)
+                    and not prefix.rstrip().endswith("=>")):
                 is_block = False
             braces.append(is_block)
         elif c == "}":
