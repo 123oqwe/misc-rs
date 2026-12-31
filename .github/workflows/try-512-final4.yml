@@ -1,0 +1,82 @@
+name: try 512 final4
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rust-examples:
+    if: github.head_ref == 'try/512-final4' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal
+          rustup run "$channel" rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: rust examples
+        env:
+          OA_OLD_TESTS_RUST: "1"
+        run: python3 -I tools/tests/test_old_tests.py RustExamples RustAttackChecks > rust-examples.log 2>&1 || (cat rust-examples.log; exit 1)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: rust-examples
+          path: rust-examples.log
+          if-no-files-found: warn
+          retention-days: 7
+
+  history:
+    if: github.head_ref == 'try/512-final4' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+          - label: r19-34a3a259
+            base: 11f97418a54082785a18d352866d29bfe0ce85e4
+            head: 34a3a259dbb096b26972f0b7e324e22d38219050
+          - label: r20-11f97418
+            base: 56a9c3658602287125736c374a58be7b74f05247
+            head: 11f97418a54082785a18d352866d29bfe0ce85e4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          if [ -n "$channel" ]; then rustup toolchain install "$channel" --profile minimal; fi
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: run old tests
+        run: |
+          set +e
+          python3 -I tools/old_tests_cli.py --root . --base "${{ matrix.base }}" --head "${{ matrix.head }}" --timeout 1800 > old-tests.log 2>&1
+          rc=$?
+          cat old-tests.log
+          echo "exit_code=$rc"
+          exit $rc
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: old-tests-${{ matrix.label }}
+          path: old-tests.log
+          if-no-files-found: warn
+          retention-days: 7
