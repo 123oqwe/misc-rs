@@ -592,6 +592,48 @@ class Issue513Checks(unittest.TestCase):
         self.assertEqual(cc["_rust_outer"]("impl Trait for &'a _Foo"), "_Foo")
         self.assertEqual(cc["_rust_outer"]("impl Trait for &'a mut _Foo"), "_Foo")
 
+    def test_mut_and_shared_impl_allowances_do_not_swap(self):
+        def block(trait, ref, n):
+            return (f"impl {trait} for {ref}Foo {{\n    fn run()\n    {{\n"
+                    + "        let x = 1;\n" * n + "    }\n}\n")
+        base = "struct Foo;\n" + block("TraitA", "&mut ", 120) + block("TraitB", "&", 90)
+        head = "struct Foo;\n" + block("TraitA", "&mut ", 90) + block("TraitB", "&", 110)
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": {}},
+                      base_files={"crates/a/src/a.rs": base})
+            commit(tmp, "crates/a/src/a.rs", head)
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("function too long", r.stdout)
+
+    def test_exempt_duplicate_method_does_not_steal_unchanged_match(self):
+        def block(trait, n, exempt=False):
+            comment = "    // 长：generated compatibility adapter\n" if exempt else ""
+            return (f"impl {trait} for Foo {{\n{comment}    fn run()\n    {{\n"
+                    + "        let x = 1;\n" * n + "    }\n}\n")
+        decl = "struct Foo;\ntrait TraitA { fn run(); }\ntrait TraitB { fn run(); }\n"
+        base = decl + block("TraitA", 10) + block("TraitB", 110)
+        head = decl + block("TraitA", 110, True) + block("TraitB", 110)
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": {}},
+                      base_files={"crates/a/src/a.rs": base})
+            commit(tmp, "crates/a/src/a.rs", head)
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_baseline_cap_survives_qualified_outer_identity(self):
+        body = "struct Foo;\nimpl crate::Foo {\n    fn run() {\n" + "        let x = 1;\n" * 120 + "    }\n}\n"
+        head = body.replace("let x = 1;", "let x = 2;", 1)
+        key = "crates/a/src/a.rs::Foo.run"
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": {key: 130}},
+                      base_files={"crates/a/src/a.rs": body})
+            commit(tmp, "crates/a/src/a.rs", head)
+            commit(tmp, BASELINE, json.dumps({"files": {}, "functions": {key: 110}}))
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("名单上限 110", r.stdout)
+
     def test_unchanged_duplicate_method_not_flagged_when_peer_shrinks(self):
         def block(trait, n):
             return (f"impl {trait} for Foo {{\n    fn run(&self)\n    {{\n"

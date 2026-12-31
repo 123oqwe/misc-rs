@@ -631,6 +631,8 @@ def _dedent_text(lines):
 
 
 def _match_old_lens(segs, olds):
+    if len(segs) == len(olds):
+        return {idx: olds[idx][1] for idx in range(len(segs))}
     matched = {}
     used_new, used_old = set(), set()
     for idx in range(min(len(segs), len(olds))):
@@ -724,6 +726,9 @@ def _rule_function_len(root, mb, head, files, baseline=None, old_present=True):
                 if limit is None and "." in name and not is_extra:
                     outer, short = name.rsplit(".", 1)
                     limit = allowed.get(f"{path}::{outer}::{short}")
+                    if limit is None and "::" in outer:
+                        simple = outer.rsplit("::", 1)[-1]
+                        limit = allowed.get(f"{path}::{simple}.{short}")
                 if limit is not None and length > limit:
                     msg = f"{path}:{start + 1}: function too long（{length} 行，名单上限 {limit}）："
                     errors.append(f"{msg}拆小，或上一行写 {mark}<理由>")
