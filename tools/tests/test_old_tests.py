@@ -388,6 +388,20 @@ class RustExamples(OldTestsBase):
              "        assert_eq!(1, 1);\n    });\n}\n")
         self.rcheck(b, h, True)
 
+    def test_attr_raw_test_allowed(self):
+        h = TBASE.replace("#[test]", "#[r#test]", 1)
+        self.rcheck(TBASE, h, False)
+
+    def test_attr_qualified_test_allowed(self):
+        h = TBASE.replace("#[test]", "#[::core::prelude::v1::test]", 1)
+        self.rcheck(TBASE, h, False)
+
+    def test_attr_raw_should_panic_allowed(self):
+        b = ("#[test]\n#[should_panic]\nfn t() {\n    panic!(\"expected\");\n}\n"
+             "#[test]\nfn u() {\n    assert_eq!(1, 1);\n}\n")
+        h = b.replace("#[should_panic]", "#[r#should_panic]", 1)
+        self.rcheck(b, h, False)
+
     def test_413_1_rebind_old_variable_blocks(self):
         b = ("fn want() -> i32 { 1 }\nfn f() -> i32 { 1 }\n#[test]\nfn t() {\n"
              "    let w = want();\n    assert_eq!(f(), w);\n}\n")

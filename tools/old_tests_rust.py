@@ -1,5 +1,6 @@
 """Rust old-test true-run support for tools/old_tests.py (#503/#413)."""
 import contextlib
+import json
 import os
 import pathlib
 import re
@@ -94,6 +95,23 @@ def _match_brace(text, open_idx):
     return -1
 
 
+def _test_attr(stripped):
+    match = re.match(r"#\[\s*(.+?)\s*\]\s*$", stripped)
+    if not match:
+        return ""
+    inner = match.group(1)
+    head = inner.split("(", 1)[0].strip()
+    parts = [part.strip() for part in head.split("::") if part.strip()]
+    if not parts:
+        return ""
+    last = parts[-1]
+    if last.startswith("r#"):
+        last = last[2:]
+    if last in ("test", "should_panic", "ignore"):
+        return last
+    return ""
+
+
 def rust_functions(text):
     lines = text.splitlines(True)
     offsets = []
@@ -114,14 +132,15 @@ def rust_functions(text):
         mmod = re.match(r"(?:pub\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{", stripped)
         if mmod and stripped.count("{") > stripped.count("}"):
             mods.append((indent, mmod.group(1)))
-        if re.match(r"#\[\s*should_panic\b", stripped):
+        attr = _test_attr(stripped)
+        if attr == "should_panic":
             pending_should = True
             pending_test = True
             continue
-        if re.match(r"#\[\s*ignore\b", stripped):
+        if attr == "ignore":
             pending_ignore = True
             continue
-        if re.match(r"#\[\s*(?:tokio::)?test\b", stripped):
+        if attr == "test":
             pending_test = True
             continue
         m = re.match(r"(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)", stripped)
@@ -311,10 +330,47 @@ def _rust_old_names(base_text, allowed_tests):
     return [n for n in rust_test_names(base_text) if n not in allowed]
 
 
+def _rust_list_names(root, pkg, target, timeout):
+    cmd = ["cargo", "nextest", "list", "-p", pkg, "--test", target, "--message-format", "json"]
+    try:
+        proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=timeout,
+                              env={**os.environ, "CARGO_TERM_COLOR": "never"})
+    except FileNotFoundError:
+        return None, "cargo not available"
+    except subprocess.TimeoutExpired:
+        return None, f"timeout after {timeout}s"
+    if proc.returncode != 0:
+        tail = (proc.stderr or proc.stdout).strip().splitlines()
+        return None, "list failed: " + " | ".join(x.strip() for x in tail[-3:])[:300]
+    try:
+        data = json.loads(proc.stdout)
+    except ValueError as exc:
+        return None, f"list JSON bad: {exc}"
+    names = set()
+    def walk(obj):
+        if isinstance(obj, dict):
+            if isinstance(obj.get("testcases"), dict):
+                names.update(str(k).split(" ")[0].split("::")[-1] for k in obj["testcases"])
+            for value in obj.values():
+                walk(value)
+        elif isinstance(obj, list):
+            for value in obj:
+                walk(value)
+    walk(data)
+    return names, ""
+
+
 def _rust_gate13(run_root, pkg, target, base_text, head_text, timeout, base_names, target_file):
     errors = []
     target_file.parent.mkdir(parents=True, exist_ok=True)
     _write_rust_file(target_file, base_text, 1)
+    listed, lerr = _rust_list_names(run_root, pkg, target, timeout)
+    if lerr:
+        errors.append(f"gate 1: {lerr}")
+    else:
+        missing = sorted(listed - {k.split("::")[-1] for k in rust_functions(base_text)})
+        if missing:
+            errors.append("gate 1: compiled test names missing from source: " + ", ".join(missing))
     g1 = _rust_run(run_root, target_file, pkg, target, timeout)
     if g1.get("error"):
         if pathlib.Path(str(target_file)).name.startswith("os_"):
@@ -324,6 +380,13 @@ def _rust_gate13(run_root, pkg, target, base_text, head_text, timeout, base_name
         if _case_for(g1["cases"], name) is not True:
             errors.append(f"gate 1: old test {name} did not pass on new code")
     _write_rust_file(target_file, head_text, 2)
+    listed, lerr = _rust_list_names(run_root, pkg, target, timeout)
+    if lerr:
+        errors.append(f"gate 3: {lerr}")
+    else:
+        missing = sorted(listed - {k.split("::")[-1] for k in rust_functions(head_text)})
+        if missing:
+            errors.append("gate 3: compiled test names missing from source: " + ", ".join(missing))
     g3 = _rust_run(run_root, target_file, pkg, target, timeout)
     if g3.get("error"):
         errors.append(f"gate 3: {g3['error']}")
