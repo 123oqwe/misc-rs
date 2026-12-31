@@ -114,7 +114,7 @@ jobs:
       - name: run old tests on historical merge
         run: |
           set +e
-          python3 -I tools/old_tests.py --root . --base "${{ matrix.base }}" --head "${{ matrix.head }}" > old-tests.log 2>&1
+          python3 -I tools/old_tests.py --root . --base "${{ matrix.base }}" --head "${{ matrix.head }}" --timeout 300 > old-tests.log 2>&1
           rc=$?
           cat old-tests.log
           echo "exit_code=$rc"

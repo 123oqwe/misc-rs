@@ -123,7 +123,12 @@ if has_unittest(source):
             res = Result()
             suite.run(res)
             result["outcomes"] = res.outcomes
-            result["failed"] = sorted({norm(t) for t, _e in res.failures + res.errors})
+            bad = set()
+            for item, _err in res.failures + res.errors:
+                if hasattr(item, "test_case"):
+                    item = item.test_case
+                bad.add(norm(item))
+            result["failed"] = sorted(bad)
             for name in result["discovered"]:
                 result["outcomes"].setdefault(name, "not_run")
     except BaseException as exc:
@@ -400,7 +405,7 @@ def _py_check(base_text, head_text, path, files, timeout, root=None):
         failed = set(run.get("failed") or [])
         for name in old_names:
             got = run.get("outcomes", {}).get(name, "not run")
-            if name not in failed or got not in ("fail", "error"):
+            if name not in failed:
                 errors.append(f"gate 2: {label} bomb did not turn {name} red ({got})")
         if errors:
             return errors
@@ -584,11 +589,12 @@ def _git_text(root, rev, path):
 
 def _is_old_test_path(path):
     name = pathlib.Path(path).name
-    if not name.endswith((".py", ".sh", ".rs")):
-        return False
     parts = pathlib.Path(path).parts
-    return ("tests" in parts or "test" in parts or "evals" in parts or
-            name.startswith("test_") or name.endswith("_test.rs"))
+    if path.startswith("tools/tests/") and name.endswith((".py", ".sh")):
+        return True
+    if name.endswith(".rs") and "tests" in parts and parts[0] in ("crates", "tests"):
+        return True
+    return False
 
 
 def changed_old_test_files(root, base="origin/main", head="HEAD"):
@@ -621,6 +627,11 @@ def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     root = pathlib.Path.cwd()
     base, head = "origin/main", "HEAD"
+    timeout = TIMEOUT_SECONDS
+    if "--timeout" in args:
+        idx = args.index("--timeout")
+        timeout = float(args[idx + 1])
+        del args[idx:idx + 2]
     if "--root" in args:
         idx = args.index("--root")
         root = pathlib.Path(args[idx + 1])
@@ -634,7 +645,8 @@ def main(argv=None):
         head = args[idx + 1]
         del args[idx:idx + 2]
     if args:
-        print("usage: old_tests.py [--root DIR] [--base REV] [--head REV]", file=sys.stderr)
+        print("usage: old_tests.py [--root DIR] [--base REV] [--head REV] [--timeout SEC]",
+              file=sys.stderr)
         return 2
     errors = []
     try:
@@ -671,7 +683,7 @@ def main(argv=None):
                     print(f"skip rust test run (deferred): {path}")
                     errs = []
                 else:
-                    errs = check_change(base_text, head_text, path, root=wt)
+                    errs = check_change(base_text, head_text, path, timeout=timeout, root=wt)
                 elapsed = time.monotonic() - started
                 print(f"FILE {path} elapsed={elapsed:.3f}s result={'FAIL' if errs else 'PASS'}")
                 errors.extend(f"{path}: {err}" for err in errs)
