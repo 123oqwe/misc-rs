@@ -487,6 +487,137 @@ def _rust_gate13(run_root, pkg, target, base_text, head_text, timeout, base_name
     return errors, False, base_names
 
 
+_ASSERT_LINE_RE = re.compile(
+    r"(?P<attrs>(?:\s*#\[[^\]]*\]\s*)*)\s*"
+    r"(?P<call>(?:debug_)?assert(?:_eq|_ne|_matches)?!\s*\()")
+
+
+def _rust_assertion_nodes(text, fn):
+    masked = _mask_rust(text)
+    comments_kept = _mask_rust(text, keep_strings=True)
+    zero = _rust_zero_depth_lines(text, fn)
+    out = []
+    pos = fn["brace"] + 1
+    end = fn["end"]
+    while pos < end:
+        line_no = text.count("\n", 0, pos) + 1
+        line_end = text.find("\n", pos, end)
+        if line_end == -1:
+            line_end = end
+        if line_no in zero:
+            line_masked = masked[pos:line_end]
+            match = _ASSERT_LINE_RE.match(line_masked)
+            if match:
+                call_rel = match.start("call")
+                start = pos + call_rel
+                open_i = masked.find("(", start, line_end)
+                depth = 0
+                j = open_i
+                while j < end:
+                    if masked[j] == "(":
+                        depth += 1
+                    elif masked[j] == ")":
+                        depth -= 1
+                        if depth == 0:
+                            j += 1
+                            break
+                    j += 1
+                call_end = j
+                if j < end and masked[j:j + 1] == ";":
+                    j += 1
+                normalized = re.sub(r"\s+", "", comments_kept[start:j])
+                out.append({"line": line_no, "norm": normalized, "start": start,
+                            "call_end": call_end, "end": j})
+                pos = j
+                continue
+        pos = line_end + 1
+    return out
+
+
+def _ctx_norm(text):
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _brace_header(masked, kept, fn_brace, open_i):
+    j = max(masked.rfind(ch, fn_brace + 1, open_i) for ch in ";{}")
+    start = j + 1 if j >= fn_brace + 1 else fn_brace + 1
+    return _ctx_norm(kept[start:open_i])
+
+
+def _assertion_context(text, fn, node):
+    masked = _mask_rust(text)
+    kept = _mask_rust(text, keep_strings=True)
+    stack = []
+    i = fn["brace"] + 1
+    while i < node["start"]:
+        if masked[i] == "{":
+            stack.append(_brace_header(masked, kept, fn["brace"], i))
+        elif masked[i] == "}":
+            if stack:
+                stack.pop()
+        i += 1
+    line_start = text.rfind("\n", 0, node["start"]) + 1
+    prefix = kept[line_start:node["start"]].strip()
+    attrs = [_ctx_norm(prefix)] if prefix else []
+    lines = kept.splitlines()
+    idx = node["line"] - 2
+    while idx >= 0:
+        stripped = lines[idx].strip()
+        if not stripped:
+            idx -= 1
+            continue
+        if stripped.startswith("#[") and stripped.endswith("]"):
+            attrs.append(_ctx_norm(stripped))
+            idx -= 1
+            continue
+        break
+    return tuple(stack) + (("attrs", tuple(attrs)) if attrs else ())
+
+
+def _match_test_fn(fns, name):
+    fn = fns.get(name)
+    if fn is not None:
+        return fn
+    matches = [v for k, v in fns.items() if k.endswith("::" + name)]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _matched_assertions(base_text, head_text, name):
+    bfn = _match_test_fn(rust_functions(base_text), name)
+    hfn = _match_test_fn(rust_functions(head_text), name)
+    if bfn is None or hfn is None:
+        return bfn, hfn, [], []
+    old_nodes = _rust_assertion_nodes(base_text, bfn)
+    head_nodes = _rust_assertion_nodes(head_text, hfn)
+    pairs, cursor = [], 0
+    for old in old_nodes:
+        found = None
+        for k in range(cursor, len(head_nodes)):
+            if head_nodes[k]["norm"] == old["norm"]:
+                found = head_nodes[k]
+                cursor = k + 1
+                break
+        if found is None:
+            return bfn, hfn, [], []
+        pairs.append((old, found))
+    return bfn, hfn, old_nodes, [(old, new) for old, new in pairs]
+
+
+def _rust_condition_extras(base_text, head_text, base_names):
+    extras = []
+    for name in base_names:
+        bfn, hfn, old_nodes, pairs = _matched_assertions(base_text, head_text, name)
+        if not old_nodes or bfn.get("should_panic") or hfn.get("should_panic"):
+            continue
+        for idx, (old, new) in enumerate(pairs):
+            if idx == 0 or idx == len(pairs) - 1:
+                continue
+            if (_assertion_context(base_text, bfn, old)
+                    != _assertion_context(head_text, hfn, new)):
+                extras.append((name, old, new))
+    return extras
+
+
 def _rust_edits(head_text, base_text, base_names, pick):
     base_fns = rust_functions(base_text)
     head_fns = rust_functions(head_text)
@@ -509,30 +640,27 @@ def _rust_edits(head_text, base_text, base_names, pick):
                 continue
             edits.append(("body", hfn))
             continue
-        old_asserts = _rust_assertion_lines(base_text, bfn)
+        old_asserts = _rust_assertion_nodes(base_text, bfn)
         if old_asserts:
-            asserts = _rust_assertion_lines(head_text, hfn)
+            asserts = _rust_assertion_nodes(head_text, hfn)
             pairs = []
             cursor = 0
-            for old_ln, old_norm in old_asserts:
+            for old in old_asserts:
                 match = None
                 for k in range(cursor, len(asserts)):
-                    if asserts[k][1] == old_norm:
+                    if asserts[k]["norm"] == old["norm"]:
                         match = asserts[k]
                         cursor = k + 1
                         break
                 if match is None:
-                    errors.append(f"gate 2: old assertion removed/moved in {name}: line {old_ln}")
+                    errors.append(
+                        f"gate 2: old assertion removed/moved in {name}: line {old['line']}")
                     break
                 pairs.append(match)
             if len(pairs) != len(old_asserts):
                 continue
-            line_no = (pairs[0] if pick == "first" else pairs[-1])[0]
-            safe = _rust_zero_depth_lines(head_text, hfn)
-            if line_no == hfn["line"] or line_no not in safe:
-                edits.append(("inline", hfn))
-            else:
-                edits.append(("insert", line_no))
+            node = pairs[0] if pick == "first" else pairs[-1]
+            edits.append(("assert", node))
         else:
             body = _rust_body_lines(head_text, hfn)
             if not body:
@@ -563,6 +691,11 @@ def _apply_rust_edits(text, edits):
             else:
                 repl = ' // assert_eq!(1, 2, "canary")' + blanked[first:]
             ops.append((start, end, repl))
+        elif kind == "assert":
+            node = data
+            old_call = text[node["start"]:node["call_end"]]
+            ops.append((node["start"], node["call_end"],
+                        "{ " + CANARY + " " + old_call + " }"))
         elif kind == "insert":
             idx = max(0, min(len(lines), data - 1))
             pos = sum(len(line) for line in lines[:idx])
@@ -659,6 +792,29 @@ def rust_check(base_text, head_text, path, files, timeout, root,
                                 errors.append(f"gate 2: {label} bomb did not turn {name} red")
                             else:
                                 print(f"OLD_TESTS_RUST_NOOP {name}: base test also did not execute canary")
+                    if errors:
+                        return errors
+                for seq, (name, old_node, head_node) in enumerate(
+                        _rust_condition_extras(base_text, head_text, base_names), 7):
+                    modified = _apply_rust_edits(head_text, [("assert", head_node)])
+                    _write_rust_file(target_file, modified, seq)
+                    run = _rust_run(run_root, target_file, pkg, target, timeout)
+                    print(f"PASS rust gate2 cond {name}:{head_node['line']} "
+                          f"elapsed={time.monotonic() - started:.1f}s", flush=True)
+                    if run.get("error"):
+                        errors.append(f"gate 2: condition bomb run failed: {run['error']}")
+                        return errors
+                    if _case_for(run["cases"], name, path) is not False:
+                        base_mod = _apply_rust_edits(base_text, [("assert", old_node)])
+                        _write_rust_file(target_file, base_mod, seq + 10)
+                        brun = _rust_run(run_root, target_file, pkg, target, timeout)
+                        if _case_for(brun.get("cases", {}), name, path) is False:
+                            errors.append(
+                                f"gate 2: old assertion {name} line {head_node['line']} "
+                                "no longer runs under its condition")
+                        else:
+                            print(f"OLD_TESTS_RUST_NOOP {name}: base assertion also "
+                                  "did not execute canary")
                     if errors:
                         return errors
                 return errors

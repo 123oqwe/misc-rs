@@ -62,6 +62,32 @@ class CodexRound3Checks(unittest.TestCase):
         s2 = 'set -e\ntest "a|helper" = "a|helper" # comment ;helper\n'
         self.assertNotIn("helper", ot._shell_command_words(s2))
 
+    def test_rust_condition_canary_under_same_condition(self):
+        base = ('fn f() -> bool { true }\n#[test]\nfn t() {\n'
+                '    assert_eq!(1, 1);\n    assert!(f());\n'
+                '    assert_eq!(2, 2);\n}\n')
+        wraps = [
+            '#[cfg(windows)] assert!(f());',
+            '#[cfg(windows)]\n    assert!(f());',
+            '#[cfg(any())] assert!(f());',
+            '#[cfg(feature = "x")] assert!(f());',
+            'if false {\n        assert!(f());\n    }',
+            'if cfg!(windows) {\n        assert!(f());\n    }',
+            'for _ in 0..0 {\n        assert!(f());\n    }',
+            'match 0 {\n        1 => {\n            assert!(f());\n        }\n'
+            '        _ => {}\n    }',
+            'let _ = || {\n        assert!(f());\n    };',
+            '#[cfg(windows)] {\n        assert!(f());\n    }',
+        ]
+        for rep in wraps:
+            head = base.replace('    assert!(f());', '    ' + rep)
+            extras = ort._rust_condition_extras(base, head, ["t"])
+            self.assertEqual(len(extras), 1, rep)
+            edits, errs = ort._rust_edits(head, base, ["t"], "first")
+            self.assertEqual(errs, [], rep)
+            out = ort._apply_rust_edits(head, [("assert", extras[0][2])])
+            self.assertIn('{ assert_eq!(1, 2, "canary"); assert!(f()) }', out, rep)
+
 
 if __name__ == "__main__":
     unittest.main()
