@@ -17,7 +17,8 @@ import shlex
 import subprocess
 import sys
 DEFAULT_ROOT = pathlib.Path(__file__).resolve().parent.parent
-_TEST_CFG = runpy.run_path(str(pathlib.Path(__file__).with_name("check_test_cfg.py")))
+_CFG_PATH = pathlib.Path(__file__).with_name("check_test_cfg.py")
+_TEST_CFG = runpy.run_path(str(_CFG_PATH)) if _CFG_PATH.is_file() else {}
 ID_PAT = r"(?:P[0-3]-[KRSCXG][0-9]{2}[a-z]?|P15-[ABCDEFGKLMNPRSTVWX][0-9]{2}[a-z]?)"
 BRANCH_RE = re.compile(r"task/(" + ID_PAT + r")")
 OLD_ID_RE = re.compile(r"^P[0-3]-")
@@ -1646,15 +1647,8 @@ def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pytho
         for tag, i1, i2, j1, j2 in sm.get_opcodes():
             if tag in ("insert", "replace"):
                 added.update(range(j1, j2))
-        is_assert = lambda n: isinstance(n, ast.Assert) or (isinstance(n, ast.Call) and "assert" in ast.unparse(n.func))
-        old_helpers = {n.name for n in ast.walk(ast.parse(before))
-                       if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
-                       and not n.name.startswith("test_") and any(is_assert(x) for x in ast.walk(n))}
-        new_last = {}
-        for n in ast.walk(ast.parse(after)):
-            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in old_helpers:
-                new_last[n.name] = max(new_last.get(n.name, 0),
-                                       max((x.lineno for x in ast.walk(n) if is_assert(x)), default=0))
+        new_last = (_TEST_CFG["py_assert_helper_last"](before, after)
+                    if path.endswith(".py") else {})
         cur_def, off = None, _switched_off(path, after)
         for n, l in enumerate(al):
             m = re.match(r"^\s*def (\w+)", l)
@@ -1812,10 +1806,9 @@ def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pytho
             added.update(range(j1, j2))
     old_fn_names = set(ob)
     old_an = {nm for st, _ in _assert_stmts(bl) for a, b, nm in ranges_old if a <= st < b}
-    new_a = [st for st, _ in _assert_stmts(al)]
-    helper_last = {nm: max(st for st in new_a if a <= st < b)
+    helper_last = {nm: max(st for st, _ in _assert_stmts(al) if a <= st < b)
                    for a, b, nm in ranges_new
-                   if nm in old_an and any(a <= st < b for st in new_a)}
+                   if nm in old_an and any(a <= st < b for st, _ in _assert_stmts(al))}
     spans = _attr_spans(al)
     seen_attr = set()
     for n in sorted(added):

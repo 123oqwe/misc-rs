@@ -1,4 +1,5 @@
 """Guard Cargo.toml / nextest.toml changes that disable old tests (#524)."""
+import ast
 import tomllib
 
 
@@ -134,3 +135,21 @@ def disabled_config(before_b, after_b, path):
     if path == ".config/nextest.toml":
         return _nextest_errors(old, new)
     return []
+
+
+def py_assert_helper_last(before, after):
+    try:
+        old_tree, new_tree = ast.parse(before), ast.parse(after)
+    except (SyntaxError, ValueError):
+        return {}
+    is_assert = lambda n: isinstance(n, ast.Assert) or (
+        isinstance(n, ast.Call) and "assert" in ast.unparse(n.func))
+    old_helpers = {n.name for n in ast.walk(old_tree)
+                   if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                   and not n.name.startswith("test_") and any(is_assert(x) for x in ast.walk(n))}
+    new_last = {}
+    for n in ast.walk(new_tree):
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in old_helpers:
+            new_last[n.name] = max(new_last.get(n.name, 0),
+                                   max((x.lineno for x in ast.walk(n) if is_assert(x)), default=0))
+    return new_last
