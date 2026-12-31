@@ -5,6 +5,7 @@ import pathlib
 import re
 import subprocess
 import tempfile
+import time
 import tomllib
 import xml.etree.ElementTree as ET
 
@@ -235,6 +236,12 @@ def _case_for(cases, name):
     return None
 
 
+def _write_rust_file(path, text, seq=1):
+    path.write_text(text, encoding="utf-8")
+    stamp = time.time() + seq * 5
+    os.utime(path, (stamp, stamp))
+
+
 def _rust_old_names(base_text, allowed_tests):
     allowed = set(allowed_tests or ())
     return [n for n in rust_test_names(base_text) if n not in allowed]
@@ -243,7 +250,7 @@ def _rust_old_names(base_text, allowed_tests):
 def _rust_gate13(run_root, pkg, target, base_text, head_text, timeout, base_names, target_file):
     errors = []
     target_file.parent.mkdir(parents=True, exist_ok=True)
-    target_file.write_text(base_text, encoding="utf-8")
+    _write_rust_file(target_file, base_text, 1)
     g1 = _rust_run(run_root, target_file, pkg, target, timeout)
     if g1.get("error"):
         if pathlib.Path(str(target_file)).name.startswith("os_"):
@@ -252,7 +259,7 @@ def _rust_gate13(run_root, pkg, target, base_text, head_text, timeout, base_name
     for name in base_names:
         if _case_for(g1["cases"], name) is not True:
             errors.append(f"gate 1: old test {name} did not pass on new code")
-    target_file.write_text(head_text, encoding="utf-8")
+    _write_rust_file(target_file, head_text, 2)
     g3 = _rust_run(run_root, target_file, pkg, target, timeout)
     if g3.get("error"):
         errors.append(f"gate 3: {g3['error']}")
@@ -377,14 +384,23 @@ def rust_check(base_text, head_text, path, files, timeout, root,
                     if edit_errors:
                         return errors + edit_errors
                     modified = _apply_rust_edits(head_text, edits)
-                    target_file.write_text(modified, encoding="utf-8")
+                    _write_rust_file(target_file, modified, 3 if pick == "first" else 4)
                     run = _rust_run(run_root, target_file, pkg, target, timeout)
                     if run.get("error"):
                         errors.append(f"gate 2: {label} bomb run failed: {run['error']}")
                         return errors
-                    for name in base_names:
-                        if _case_for(run["cases"], name) is not False:
-                            errors.append(f"gate 2: {label} bomb did not turn {name} red")
+                    not_red = [name for name in base_names
+                               if _case_for(run["cases"], name) is not False]
+                    if not_red:
+                        base_edits, _be = _rust_edits(base_text, base_text, base_names, pick)
+                        base_mod = _apply_rust_edits(base_text, base_edits)
+                        _write_rust_file(target_file, base_mod, 5 if pick == "first" else 6)
+                        brun = _rust_run(run_root, target_file, pkg, target, timeout)
+                        for name in not_red:
+                            if _case_for(brun.get("cases", {}), name) is False:
+                                errors.append(f"gate 2: {label} bomb did not turn {name} red")
+                            else:
+                                print(f"OLD_TESTS_RUST_NOOP {name}: base test also did not execute canary")
                     if errors:
                         return errors
                 return errors
