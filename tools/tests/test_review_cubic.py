@@ -774,6 +774,76 @@ class ReviewCubicChecks(unittest.TestCase):
                         cubic_check(run_id=5, conclusion="success")])
         self.assertTrue(ok, messages)
 
+    def test_cubic_check_status_must_be_completed(self):
+        for status in ("queued", "in_progress", "waiting", "pending", "requested"):
+            with self.subTest(status=status):
+                ok, messages = evaluate(
+                    head=HEAD_ADDRESSED, reviews=[CUBIC_ADDRESSED],
+                    check_runs=[cubic_check(status=status, conclusion="success")])
+                self.assertFalse(ok)
+                self.assertTrue(any("Cubic" in m and "在跑" in m for m in messages), messages)
+
+    def test_cubic_comment_failure_and_cancelled_classified(self):
+        cases = (
+            ("failed", "Cubic couldn't run on this PR", "没跑成"),
+            ("failed-curly", "Cubic couldn\u2019t run on this PR", "没跑成"),
+            ("failed-cannot", "Cubic cannot run this review", "没跑成"),
+            ("failed-skipping", "Cubic is skipping this review", "没跑成"),
+            ("failed-unable", "Cubic was unable to run this review", "没跑成"),
+            ("cancelled", "Cubic cancelled this review", "取消了"),
+            ("canceled", "Cubic canceled this review", "取消了"),
+            ("cancelled-upper", "Review CANCELLED", "取消了"),
+            ("canceled-upper", "Review CANCELED", "取消了"),
+            ("cancelled-owner", "The review was cancelled by the owner", "取消了"),
+        )
+        for name, text, word in cases:
+            with self.subTest(case=name):
+                comment = dict(QUOTA_COMMENT, body=text)
+                ok, messages = evaluate(head=HEAD_ADDRESSED, reviews=[],
+                                        check_runs=[cubic_check()],
+                                        issue_comments=[comment])
+                self.assertFalse(ok)
+                self.assertTrue(any("Cubic" in m and word in m for m in messages), messages)
+
+    def test_cubic_unbracketed_account_reply_does_not_resolve(self):
+        root = _root(
+            "cubic-dev-ai[bot]", 8800, "P2: reply must not waive", "tools/outer.py",
+            1, HEAD_ADDRESSED, HEAD_ADDRESSED, CUBIC_ADDRESSED["id"])
+        for idx, body in enumerate(("fixed", "done", "resolved", "not a bug", "已改：abc1234")):
+            with self.subTest(body=body):
+                reply = {"id": 8810 + idx, "in_reply_to_id": 8800,
+                         "user": {"login": "cubic-dev-ai", "type": "User"}, "body": body}
+                ok, messages = evaluate(
+                    head=HEAD_ADDRESSED, reviews=[CUBIC_ADDRESSED],
+                    check_runs=[cubic_check()], inline=[root, reply])
+                self.assertFalse(ok)
+                self.assertTrue(any("Cubic 行内意见没有别人回复" in m for m in messages), messages)
+
+    def test_cubic_bot_replies_not_counted_as_findings(self):
+        for n in range(1, 6):
+            expected = n + 1
+            with self.subTest(replies=n):
+                review = cubic_review(
+                    800, f"**{expected} issues found** across 1 file", HEAD_ADDRESSED)
+                root = _root(
+                    "cubic-dev-ai[bot]", 1000, "P2: root", "tools/outer.py", 1,
+                    HEAD_ADDRESSED, HEAD_ADDRESSED, 800)
+                bot_replies = [{
+                    "id": 1010 + i, "in_reply_to_id": 1000,
+                    "user": {"login": "cubic-dev-ai[bot]", "type": "Bot"},
+                    "path": "tools/outer.py", "line": 1, "original_line": 1,
+                    "commit_id": HEAD_ADDRESSED, "original_commit_id": HEAD_ADDRESSED,
+                    "pull_request_review_id": 800, "body": "follow-up",
+                } for i in range(n)]
+                human = {"id": 1099, "in_reply_to_id": 1000,
+                         "user": {"login": "123oqwe", "type": "User"},
+                         "body": "已改：abcdef1"}
+                ok, messages = evaluate(
+                    head=HEAD_ADDRESSED, reviews=[review], check_runs=[cubic_check()],
+                    inline=[root, *bot_replies, human])
+                self.assertFalse(ok)
+                self.assertTrue(any(f"1/{expected}" in m for m in messages), messages)
+
     def test_cubic_newer_failure_comment_ignored_when_credentials_present(self):
         good = dict(cubic_review(100, "**No issues found** across 1 file", HEAD_ADDRESSED),
                     submitted_at="2026-12-30T01:00:00Z")
