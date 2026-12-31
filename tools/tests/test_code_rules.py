@@ -838,33 +838,6 @@ class Issue514Checks(unittest.TestCase):
         r = self.check(old, new)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    def test_514_enclosing_cfg_quoted_and_first_baseline(self):
-        b = lambda c, n: ("#[cfg(" + c + ")]\nimpl Foo {\nfn run()\n{\n"
-                          + "    let x = 1;\n" * n + "}\n}\n")
-        pairs = (("unix", "windows"), ('target_os = "linux"', 'target_os = "windows"'),
-                 ('feature = "a"', 'feature = "b"'),
-                 ('target_arch = "x86_64"', 'target_arch = "aarch64"'))
-        for a, c in pairs:
-            old = "struct Foo;\n" + b(a, 300) + b(c, 110)
-            new = "struct Foo;\n" + b(a, 110) + b(c, 110).replace("let x = 1", "let x = 2", 1)
-            r = self.check(old, new)
-            self.assertEqual(r.returncode, 0, (a, c, r.stdout, r.stderr))
-            old2 = "struct Foo;\n" + b(a, 110)
-            new2 = old2 + b(c, 110)
-            r = self.check(old2, new2)
-            self.assertEqual(r.returncode, 1, (a, c, r.stdout, r.stderr))
-            self.assertIn("function too long", r.stdout)
-        x, y = "#[cfg(unix)]\n", "#[cfg(windows)]\n"
-        for before, after, lim, rc in ((x + self.fn(120), x + self.fn(120) + y + self.fn(110), 150, 1),
-                                       (x + self.fn(105), x + self.fn(120), 150, 0),
-                                       (x + self.fn(105), x + self.fn(160), 150, 1)):
-            with tempfile.TemporaryDirectory() as tmp:
-                make_repo(tmp, None, base_files={"crates/a/src/a.rs": before})
-                commit(tmp, "crates/a/src/a.rs", after)
-                commit(tmp, BASELINE, json.dumps({"files": {}, "functions": {"crates/a/src/a.rs::run": lim}}))
-                r = run_check(tmp)
-                self.assertEqual(r.returncode, rc, (lim, before.count("let x"), after.count("let x"), r.stdout))
-
     def test_514_cfg_identity_cases(self):
         x = "#[cfg(unix)]\n"
         y = "#[cfg(windows)]\n"

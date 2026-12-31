@@ -924,5 +924,47 @@ class GuardsLeft3Checks(unittest.TestCase):
         self.assertEqual(g(old, old, path="crates/a/tests/x.rs"), [])
 
 
+class GuardsLeftCodeRules(unittest.TestCase):
+    fn = staticmethod(lambda n: "fn run()\n{\n" + "    let x = 1;\n" * n + "}\n")
+
+    def _check(self, before, after):
+        from test_code_rules import commit, make_repo, run_check
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": {}},
+                      base_files={"crates/a/src/a.rs": before})
+            commit(tmp, "crates/a/src/a.rs", after)
+            return run_check(tmp)
+
+    def test_514_enclosing_cfg_quoted_and_first_baseline(self):
+        import json
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+        from test_code_rules import BASELINE, commit, make_repo, run_check
+        b = lambda c, n: ("#[cfg(" + c + ")]\nimpl Foo {\nfn run()\n{\n"
+                          + "    let x = 1;\n" * n + "}\n}\n")
+        pairs = (("unix", "windows"), ('target_os = "linux"', 'target_os = "windows"'),
+                 ('feature = "a"', 'feature = "b"'),
+                 ('target_arch = "x86_64"', 'target_arch = "aarch64"'))
+        for a, c in pairs:
+            old = "struct Foo;\n" + b(a, 300) + b(c, 110)
+            new = "struct Foo;\n" + b(a, 110) + b(c, 110).replace("let x = 1", "let x = 2", 1)
+            r = self._check(old, new)
+            self.assertEqual(r.returncode, 0, (a, c, r.stdout, r.stderr))
+            r = self._check("struct Foo;\n" + b(a, 110), "struct Foo;\n" + b(a, 110) + b(c, 110))
+            self.assertEqual(r.returncode, 1, (a, c, r.stdout, r.stderr))
+            self.assertIn("function too long", r.stdout)
+        x, y = "#[cfg(unix)]\n", "#[cfg(windows)]\n"
+        cases = ((x + self.fn(120), x + self.fn(120) + y + self.fn(110), 1),
+                 (x + self.fn(105), x + self.fn(120), 0),
+                 (x + self.fn(105), x + self.fn(160), 1))
+        for before, after, rc in cases:
+            with tempfile.TemporaryDirectory() as tmp:
+                make_repo(tmp, None, base_files={"crates/a/src/a.rs": before})
+                commit(tmp, "crates/a/src/a.rs", after)
+                commit(tmp, BASELINE, json.dumps({"files": {}, "functions": {"crates/a/src/a.rs::run": 150}}))
+                r = run_check(tmp)
+                self.assertEqual(r.returncode, rc, (before.count("let x"), after.count("let x"), r.stdout))
+
+
+
 if __name__ == "__main__":
     unittest.main()
