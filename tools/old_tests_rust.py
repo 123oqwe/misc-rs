@@ -196,7 +196,8 @@ def _file_zero_depth(text):
         elif c == "{":
             ls = masked.rfind("\n", 0, i) + 1
             prefix = masked[ls:i]
-            is_block = (not prefix.strip()) or bool(block_kw.search(prefix)) or prefix.rstrip().endswith(("=>", ")", "]", "|"))
+            is_block = ((not prefix.strip()) or bool(block_kw.search(prefix))
+                        or prefix.rstrip().endswith(("=>", ")", "]", "|")))
             if "macro_rules!" in prefix or prefix.rstrip().endswith("!"):
                 is_block = False
             if re.search(r"[A-Za-z0-9_]\s*$", prefix) and not block_kw.search(prefix) and not prefix.rstrip().endswith("=>"):
