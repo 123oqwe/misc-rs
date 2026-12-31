@@ -473,14 +473,6 @@ jobs:
           rc=$?
           cat "$RUNNER_TEMP/plan-selftest.log"
           exit $rc
-      - name: upload plan selftest log
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: plan-selftest
-          path: ${{ runner.temp }}/plan-selftest.log
-          if-no-files-found: warn
-          retention-days: 7
 
   task-branch:
     # 要读 PR 的分支名和 PR 自己的提交；main 上没有这些，整个作业跳过（算通过）。
@@ -1872,12 +1864,6 @@ jobs:
           mkdir -p target/tdd/first
           gh run download "$run_id" --repo "$GITHUB_REPOSITORY" -D target/tdd/first -p 'junit-*' || true
           if [ -z "$(find target/tdd/first -name '*.xml' -print -quit)" ]; then echo "no first-round run for ${first:0:7}"; exit 1; fi
-      - name: download plan selftest
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: plan-selftest
-          path: ${{ runner.temp }}/plan-selftest
       - name: old tests still bite (run)
         if: runner.os == 'Linux'
         timeout-minutes: 30
@@ -1885,7 +1871,7 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           OA_REPO: ${{ github.repository }}
         run: |
-          python3 -I tools/old_tests_cli.py --root . --base "origin/$BASE_REF" --head HEAD --timeout 900 --plan-log "$RUNNER_TEMP/plan-selftest/plan-selftest.log" --card "${{ steps.card.outputs.id }}" --report "$RUNNER_TEMP/old-tests-report.json"
+          python3 -I tools/old_tests_cli.py --root . --base "origin/$BASE_REF" --head HEAD --timeout 900 --card "${{ steps.card.outputs.id }}" --report "$RUNNER_TEMP/old-tests-report.json"
       - name: pr body
         if: always()
         env:
