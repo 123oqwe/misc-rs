@@ -70,11 +70,39 @@ def _match_brace(text, open_idx):
             if depth == 0:
                 return j
     return -1
+def _split_attr_args(text):
+    out, cur, depth, quote = [], [], 0, None
+    for ch in text:
+        if quote:
+            cur.append(ch)
+            if ch == quote: quote = None
+            continue
+        if ch in "\"'":
+            quote = ch; cur.append(ch); continue
+        if ch in "([{": depth += 1
+        elif ch in ")]}": depth -= 1
+        if ch == "," and depth == 0:
+            item = "".join(cur).strip()
+            if item: out.append(item)
+            cur = []
+        else:
+            cur.append(ch)
+    item = "".join(cur).strip()
+    if item: out.append(item)
+    return out
+
 def _test_attr(stripped):
     match = re.match(r"#\[\s*(.+?)\s*\]\s*$", stripped)
     if not match:
         return ""
-    inner = match.group(1)
+    inner = match.group(1).strip()
+    m = re.fullmatch(r"(?:r#)?cfg_attr\s*\((.*)\)", inner, re.S)
+    if m:
+        parts = _split_attr_args(m.group(1))
+        for part in parts[1:]:
+            attr = _test_attr("#[" + part + "]")
+            if attr: return attr
+        return ""
     head = inner.split("(", 1)[0].strip()
     parts = [part.strip() for part in head.split("::") if part.strip()]
     if not parts:
@@ -513,13 +541,15 @@ def _rust_gate13(run_root, pkg, target, base_text, head_text, timeout, base_name
         missing = _rust_missing_names(listed, known)
         if missing:
             errors.append("gate 1: compiled test names missing from source: " + ", ".join(missing))
+        base_names = [n for n in base_names
+                      if any(x == n or x.endswith("::" + n) for x in listed)]
     started = time.monotonic()
     g1 = _rust_run(run_root, target_file, pkg, target, timeout)
     print(f"PASS rust gate1 run elapsed={time.monotonic() - started:.1f}s", flush=True)
     if g1.get("error"):
         if pathlib.Path(str(target_file)).name.startswith("os_"):
             print(f"OLD_TESTS_OS_SKIP {target_file}: cannot compile on this system: {g1['error']}")
-        return [f"gate 1: {g1['error']}"], True
+        return [f"gate 1: {g1['error']}"], True, base_names
     for name in base_names:
         if _case_for(g1["cases"], name) is not True:
             errors.append(f"gate 1: old test {name} did not pass on new code")
@@ -543,7 +573,7 @@ def _rust_gate13(run_root, pkg, target, base_text, head_text, timeout, base_name
         for name in base_names:
             if _case_for(g3["cases"], name) is not True:
                 errors.append(f"gate 3: old test {name} did not pass in PR file")
-    return errors, False
+    return errors, False, base_names
 
 
 def _rust_edits(head_text, base_text, base_names, pick):
@@ -654,12 +684,10 @@ def rust_check(base_text, head_text, path, files, timeout, root,
                     pkg, target = rust_package_target(run_root, path)
                 except ValueError as exc:
                     return [f"gate 1: {exc}"]
-                g13, broke = _rust_gate13(run_root, pkg, target, base_text, head_text,
-                                          timeout, base_names, target_file, path)
+                g13, broke, base_names = _rust_gate13(run_root, pkg, target, base_text, head_text,
+                                                      timeout, base_names, target_file, path)
                 errors.extend(g13)
-                if broke:
-                    return errors
-                if errors:
+                if broke or errors or not base_names:
                     return errors
                 for label, pick in (("first", "first"), ("last", "last")):
                     edits, edit_errors = _rust_edits(head_text, base_text, base_names, pick)

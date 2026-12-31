@@ -292,6 +292,7 @@ def _rust_files():
 RT = "crates/demo/tests/x.rs"
 TBASE = "#[test]\nfn t() {\n    assert_eq!(1, 1);\n}\n"
 TIND = "    #[test]\n    fn t() {\n        assert_eq!(1, 1);\n    }\n"
+PRE = "fn f() -> i32 { 1 }\nfn g() -> i32 { 2 }\nfn h() -> i32 { 3 }\n"
 
 
 @unittest.skipUnless(os.environ.get("OA_OLD_TESTS_RUST") == "1", "cargo runs only in cloud")
@@ -402,41 +403,41 @@ class RustExamples(OldTestsBase):
         self.rcheck(b, h, True)
 
     def test_512_loss_second_multiline_assert_blocks(self):
-        h = ("#[test]\nfn t() {\n    assert!(\n        f() == 1,\n        \"one\"\n    );\n}\n")
-        b = ("#[test]\nfn t() {\n    assert!(\n        f() == 1,\n        \"one\"\n    );\n"
+        h = PRE + ("#[test]\nfn t() {\n    assert!(\n        f() == 1,\n        \"one\"\n    );\n}\n")
+        b = PRE + ("#[test]\nfn t() {\n    assert!(\n        f() == 1,\n        \"one\"\n    );\n"
              "    assert!(\n        g() == 2,\n        \"two\"\n    );\n}\n")
         self.rcheck(b, h, True)
 
     def test_512_change_second_multiline_assert_blocks(self):
-        b = ("#[test]\nfn t() {\n    assert!(\n        f() == 1,\n        \"one\"\n    );\n"
+        b = PRE + ("#[test]\nfn t() {\n    assert!(\n        f() == 1,\n        \"one\"\n    );\n"
              "    assert!(\n        g() == 2,\n        \"two\"\n    );\n}\n")
         h = b.replace("g() == 2", "true", 1)
         self.rcheck(b, h, True)
 
     def test_512_change_first_condition_blocks(self):
-        b = ("#[test]\nfn t() {\n    assert!(\n        f() == 1,\n        \"one\"\n    );\n"
+        b = PRE + ("#[test]\nfn t() {\n    assert!(\n        f() == 1,\n        \"one\"\n    );\n"
              "    assert!(\n        g() == 2,\n        \"two\"\n    );\n}\n")
         h = b.replace("f() == 1", "true", 1)
         self.rcheck(b, h, True)
 
     def test_512_delete_single_line_assert_blocks(self):
-        b = ("#[test]\nfn t() {\n    assert!(\n        f() == 1,\n        \"one\"\n    );\n"
+        b = PRE + ("#[test]\nfn t() {\n    assert!(\n        f() == 1,\n        \"one\"\n    );\n"
              "    assert_eq!(h(), 3);\n}\n")
         h = b.replace("    assert_eq!(h(), 3);\n", "", 1)
         self.rcheck(b, h, True)
 
     def test_512_delete_duplicate_single_line_blocks(self):
-        b = "#[test]\nfn t() {\n    assert_eq!(h(), 3);\n    assert_eq!(h(), 3);\n}\n"
-        h = "#[test]\nfn t() {\n    assert_eq!(h(), 3);\n}\n"
+        b = PRE + "#[test]\nfn t() {\n    assert_eq!(h(), 3);\n    assert_eq!(h(), 3);\n}\n"
+        h = PRE + "#[test]\nfn t() {\n    assert_eq!(h(), 3);\n}\n"
         self.rcheck(b, h, True)
 
     def test_512_unchanged_allowed(self):
-        b = ("#[test]\nfn t() {\n    assert!(\n        f() == 1,\n        \"one\"\n    );\n"
+        b = PRE + ("#[test]\nfn t() {\n    assert!(\n        f() == 1,\n        \"one\"\n    );\n"
              "    assert!(\n        g() == 2,\n        \"two\"\n    );\n}\n")
         self.rcheck(b, b, False)
 
     def test_512_middle_new_assert_allowed(self):
-        b = ("#[test]\nfn t() {\n    assert!(\n        f() == 1,\n        \"one\"\n    );\n"
+        b = PRE + ("#[test]\nfn t() {\n    assert!(\n        f() == 1,\n        \"one\"\n    );\n"
              "    assert!(\n        g() == 2,\n        \"two\"\n    );\n}\n")
         h = b.replace("    assert!(\n        g()", "    assert_eq!(h(), 3);\n    assert!(\n        g()", 1)
         self.rcheck(b, h, False)
