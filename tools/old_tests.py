@@ -653,9 +653,15 @@ def _shell_check(base_text, head_text, path, files, timeout, root=None, checkout
         errors.append("gate 2: old shell test has no old assertion to plant before")
     head_lines = head_text.splitlines()
     located = []
+    cursor = 0
     for idx, line in old_lines:
         target = line.strip()
-        found = next((i for i, hl in enumerate(head_lines, 1) if hl.strip() == target), None)
+        found = None
+        for i in range(cursor, len(head_lines)):
+            if head_lines[i].strip() == target:
+                found = i + 1
+                cursor = i + 1
+                break
         if found is None:
             errors.append(f"gate 2: old shell assertion removed or moved: line {idx}: {target}")
         else:
