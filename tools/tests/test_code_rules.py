@@ -798,6 +798,25 @@ class Issue514Checks(unittest.TestCase):
         r = self.check(old, new)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_514_exempt_does_not_consume_peer_match(self):
+        old = "#[cfg(unix)]\n" + self.fn(10) + "#[cfg(windows)]\n" + self.fn(110)
+        new = ("#[cfg(unix)]\n// 长：generated compatibility adapter\n" + self.fn(110)
+               + "#[cfg(windows)]\n" + self.fn(110))
+        r = self.check(old, new)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_514_moved_multiline_literal_whitespace_blocked(self):
+        def impl_raw(owner, ind):
+            lines = ["fn run()", "{", '    let s = r#"hello', 'world"#;']
+            lines += ["    let x = 1;"] * 106 + ["}"]
+            return "".join(" " * ind + line + "\n" for line in lines)
+        pre = "struct Foo;\nstruct Bar;\n"
+        old = pre + "impl Foo\n{\n" + impl_raw("Foo", 2) + "}\n"
+        new = pre + "impl Bar\n{\n" + impl_raw("Bar", 4) + "}\n"
+        r = self.check(old, new)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("function too long", r.stdout)
+
     def test_514_baseline_cap_crate_path(self):
         r = self._baseline_case("crate::Foo")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
