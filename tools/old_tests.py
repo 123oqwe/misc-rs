@@ -358,8 +358,9 @@ def _py_test_map(text):
                 for target in item.targets:
                     if isinstance(target, ast.Name) and target.id.startswith("test"):
                         blocked.add(target.id)
-            elif isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name) and item.target.id.startswith("test"):
-                blocked.add(item.target.id)
+            elif isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
+                if item.target.id.startswith("test"):
+                    blocked.add(item.target.id)
         for name in blocked:
             methods.pop(name, None)
         raw[node.name] = (bases, methods, blocked)
