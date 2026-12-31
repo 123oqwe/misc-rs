@@ -2033,6 +2033,7 @@ def _rust_strip_comments(text):
 
 def _external_mod_issues(before, after):
     def decls(text):
+        norm = lambda s: re.sub(r'("(?:\\.|[^"\\])*")|\s+', lambda m: m[1] or "", s)
         lines = _rust_strip_comments(text).splitlines()
         mods = _module_paths(lines); spans = _attr_spans(lines)
         out = collections.Counter()
@@ -2045,16 +2046,17 @@ def _external_mod_issues(before, after):
                 if not s or s.startswith("//"): j -= 1; continue
                 if j not in spans: break
                 start, text, _end = spans[j]; attrs.append(text); j = start - 1
-            paths = []
-            for a in reversed(attrs):
-                cm = re.fullmatch(r"#!?\[\s*cfg_attr\s*\((.*)\)\s*\]", a.strip(), re.S)
-                ps = _split_cfg_args(cm.group(1)) if cm else []
-                for p in (ps[1:] if cm else [a]):
-                    z = re.sub(r'("(?:\\.|[^"\\])*")|\s+', lambda m: m[1] or "", p.strip() if cm else p)
-                    if re.fullmatch(r'path\s*=\s*r?#*"(?:\\.|[^"\\])*"#*|'
-                                    r'#!?\[\s*path\s*=\s*r?#*"(?:\\.|[^"\\])*"#*\s*\]', z):
-                        c0 = re.sub(r'("(?:\\.|[^"\\])*")|\s+', lambda m: m[1] or "", ps[0]) if cm and ps else ""
-                        paths.append((c0, z))
+            def paths_in(a, conds=()):
+                a = a.strip()
+                m = re.fullmatch(r"#!?\[(.*)\]", a, re.S)
+                if m: a = m.group(1).strip()
+                z = norm(a)
+                cm = re.fullmatch(r"cfg_attr\s*\((.*)\)", z, re.S)
+                if cm:
+                    ps = _split_cfg_args(cm.group(1))
+                    if ps: return [x for p in ps[1:] for x in paths_in(p, (*conds, norm(ps[0])))]
+                return [(tuple(conds), z)] if re.fullmatch(r'path\s*=\s*r?#*"(?:\\.|[^"\\])*"#*', z) else []
+            paths = [x for a in reversed(attrs) for x in paths_in(a)]
             name = (m.group(1) or "") + m.group(2)
             out[(mods[n][0], tuple(paths), name)] += 1
         return out
@@ -2343,8 +2345,8 @@ def _should_panic_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs):
     head = lambda lines, spans, s, what: any(re.match(what, a) for a in _header_attrs(lines, spans, s))
     old_all = [(s, name, tested) for name, segs in ob.items() for s, _ls, tested in segs]
     new_all = [(s, name) for name, segs in nb.items() for s, _ls, _t in segs]
-    panics_old = {s: head(bl, spans_old, s, r"#\[.*\bshould_panic\b") for s, _n, _t in old_all}
-    panics_new = {s: head(al, spans_new, s, r"#\[.*\bshould_panic\b") for s, _n in new_all}
+    panics_old = {s: head(bl, spans_old, s, r"#\[\s*(?:\w+::)*(?:r#)?should_panic\b") for s, _n, _t in old_all}
+    panics_new = {s: head(al, spans_new, s, r"#\[\s*(?:\w+::)*(?:r#)?should_panic\b") for s, _n in new_all}
     old_places, issues = {(mods_old[s][0], name) for s, name, _t in old_all}, []
     for start, name, tested in old_all:
         tested = tested or head(bl, spans_old, start, r"#\[\s*(?:\w+::)*test\b")  # 中间隔几行注释也算测试
