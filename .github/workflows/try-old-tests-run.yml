@@ -1,0 +1,128 @@
+name: try old tests run
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  history-old-tests:
+    if: github.head_ref == 'try/old-tests-run' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        include:
+          - label: m01-3d6f1109
+            base: e3ea8338487edc958e744dae92ae0401f47c68da
+            head: 3d6f11097758f9eefa355b86d84d6b14780acc4a
+          - label: m02-e3ea8338
+            base: 07f854a2e01c82c40811a112bc0160ba40c8ae8e
+            head: e3ea8338487edc958e744dae92ae0401f47c68da
+          - label: m03-07f854a2
+            base: b07e01abd489bbd3e85e64ec73f5f88f61afe995
+            head: 07f854a2e01c82c40811a112bc0160ba40c8ae8e
+          - label: m04-b07e01ab
+            base: 42cc3211106b0ea0346ce3259ecfc6062ac533ed
+            head: b07e01abd489bbd3e85e64ec73f5f88f61afe995
+          - label: m05-42cc3211
+            base: dbccdeaa40103a062dcd762c72c75f506e4fb923
+            head: 42cc3211106b0ea0346ce3259ecfc6062ac533ed
+          - label: m06-dbccdeaa
+            base: 749fb410213e5bbff3c5c991a8780d66c15a800f
+            head: dbccdeaa40103a062dcd762c72c75f506e4fb923
+          - label: m07-749fb410
+            base: fd4808c466be8301fadcbe4c42272d3c5e68ef83
+            head: 749fb410213e5bbff3c5c991a8780d66c15a800f
+          - label: m08-1e94b616
+            base: 809ac0ec7fc3b291b6589406317a23687e445843
+            head: 1e94b61624e05563636171934ebed6005c9e2ced
+          - label: m09-5677d715
+            base: 2dde4c079b386b2e75a53d0066aa7f0275fdc5a8
+            head: 5677d715b81a890ea9d463777152e58adfdac321
+          - label: m10-6a05b7ea
+            base: 386846a21f4ebe260a90ab68a12712c782df6a0b
+            head: 6a05b7ea4c1b8f38c51fb53c0b36dca2b926fa6c
+          - label: m11-386846a2
+            base: d0b25039fd103d1f97741310edc4be6fea908867
+            head: 386846a21f4ebe260a90ab68a12712c782df6a0b
+          - label: m12-d0b25039
+            base: f4ad114404bc5b7ea134332703376770bd4fd600
+            head: d0b25039fd103d1f97741310edc4be6fea908867
+          - label: m13-f4ad1144
+            base: 0e24915898b27b21f1606355f987ed4893254cbb
+            head: f4ad114404bc5b7ea134332703376770bd4fd600
+          - label: m14-0e249158
+            base: dbbd56f569540576a2d3c4c5400207855aae3259
+            head: 0e24915898b27b21f1606355f987ed4893254cbb
+          - label: m15-dbbd56f5
+            base: f0b56009f4d63bf372e454c97151d4ab5a05efa5
+            head: dbbd56f569540576a2d3c4c5400207855aae3259
+          - label: m16-f0b56009
+            base: 369ea879d5864ee2054825a0baa688fed7c52fa3
+            head: f0b56009f4d63bf372e454c97151d4ab5a05efa5
+          - label: m17-369ea879
+            base: 52e4469d1d5a77dc186862a825d58609a1264567
+            head: 369ea879d5864ee2054825a0baa688fed7c52fa3
+          - label: m18-52e4469d
+            base: 2d0191ec75e615bc0ee085afa73a24b26e894892
+            head: 52e4469d1d5a77dc186862a825d58609a1264567
+          - label: m19-51f2eae3
+            base: bef419639eec2f8c15e51564899b905e87e38cf9
+            head: 51f2eae3e2cadefbd8f8edc8e21a18134ed2e2fe
+          - label: m20-d657b4ae
+            base: 07deb2bc68e20a1acb0f1e008971ee78c66665d6
+            head: d657b4ae2d9d5e5f1644682a221095c256fe4df3
+          - label: m21-07deb2bc
+            base: 52f0edd8c03bbb73dc769d8cc757ea48d1c476c2
+            head: 07deb2bc68e20a1acb0f1e008971ee78c66665d6
+          - label: m22-52f0edd8
+            base: ee63fafff34c9ca15eb340a371d65df3967599a2
+            head: 52f0edd8c03bbb73dc769d8cc757ea48d1c476c2
+          - label: m23-9f93836f
+            base: 48fc6a5140a2f9d5763a3691e75571ac98add0dd
+            head: 9f93836feaab30a779dba19f385046500cceb45e
+          - label: m24-48fc6a51
+            base: 48df8a3a2de27363815249beea814d6aaaade7ba
+            head: 48fc6a5140a2f9d5763a3691e75571ac98add0dd
+          - label: m25-48df8a3a
+            base: e508db73a0728b99fefcbf411f8fae7df5e1ec9c
+            head: 48df8a3a2de27363815249beea814d6aaaade7ba
+          - label: m26-e508db73
+            base: 46510cc37edb72cbe70bdbeba32fce8fbb1d2083
+            head: e508db73a0728b99fefcbf411f8fae7df5e1ec9c
+          - label: m27-46510cc3
+            base: 2d1b51d9d0a995f94fe8a9655b0520fea0076523
+            head: 46510cc37edb72cbe70bdbeba32fce8fbb1d2083
+          - label: m28-2d1b51d9
+            base: daa8c617503b85dc2b0adb84d9e3ef5cc9142889
+            head: 2d1b51d9d0a995f94fe8a9655b0520fea0076523
+          - label: m29-daa8c617
+            base: d2c5f5d57a47e4978840f88d711e84fe0cf274fa
+            head: daa8c617503b85dc2b0adb84d9e3ef5cc9142889
+          - label: m30-d2c5f5d5
+            base: 5496b3082cdcca602f759153bc5b55b14ff4512e
+            head: d2c5f5d57a47e4978840f88d711e84fe0cf274fa
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: run old tests on historical merge
+        run: |
+          set +e
+          python3 -I tools/old_tests.py --root . --base "${{ matrix.base }}" --head "${{ matrix.head }}" > old-tests.log 2>&1
+          rc=$?
+          cat old-tests.log
+          echo "exit_code=$rc"
+          exit $rc
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: old-tests-${{ matrix.label }}
+          path: old-tests.log
+          if-no-files-found: warn
+          retention-days: 7
