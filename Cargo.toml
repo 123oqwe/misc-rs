@@ -33,7 +33,7 @@ clap = { version = "=4.6.10", features = ["derive"] }
 reqwest = { version = "=0.13.5", default-features = false, features = ["rustls", "stream", "json", "socks"] }
 # D5：只开 tokio1、process-group、job-object、kill-on-drop。
 process-wrap = { version = "=11.1.0", default-features = false, features = ["tokio1", "process-group", "job-object", "kill-on-drop"] }
-sha2 = "=0.11.3"
+sha2 = "=0.11.4"
 # G7、G8：权限档 `paths` 的通配、`overflow_pattern` 的正则、路径的 NFC 归一。只给 agent-std 用。
 globset = "=0.4.22"
 regex = "=1.13.2"
