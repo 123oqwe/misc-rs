@@ -347,6 +347,8 @@ def _rust_old_names(base_text, allowed_tests):
 
 def _rust_list_names(root, pkg, target, timeout):
     cmd = ["cargo", "nextest", "list", "-p", pkg, "--test", target, "--message-format", "json"]
+    if _has_feature(root, pkg, "testkit"):
+        cmd += ["--features", "testkit"]
     try:
         proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=timeout,
                               env={**os.environ, "CARGO_TERM_COLOR": "never"})
