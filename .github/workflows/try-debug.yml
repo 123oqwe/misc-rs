@@ -1,0 +1,35 @@
+name: debug store_blobs
+on: pull_request:
+permissions:
+  contents: read
+jobs:
+  dbg:
+    if: github.head_ref == 'try/r17-debug' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457
+        with: {tool: cargo-nextest@0.9.152}
+      - name: dbg
+        run: |
+          python3 -I - <<'PY2'
+          import sys,subprocess
+          sys.path.insert(0,'tools'); import old_tests_rust as r
+          head='1261ab98'; base='aac8052b'; p='crates/agent-std/tests/store_blobs.rs'
+          b=subprocess.check_output(['git','show',f'{base}:{p}'],text=True)
+          h=subprocess.check_output(['git','show',f'{head}:{p}'],text=True)
+          orig=r._rust_run
+          def run(*a,**k):
+              z=orig(*a,**k)
+              print('DBG',a[2],a[3],'rc',z.get('rc'),'err',z.get('error'),'put',{kk:vv for kk,vv in z.get('cases',{}).items() if 'put_check_order' in kk},flush=True)
+              return z
+          r._rust_run=run
+          print('RESULT',r.rust_check(b,h,p,[p],600,'.',head,()),flush=True)
+          PY2
