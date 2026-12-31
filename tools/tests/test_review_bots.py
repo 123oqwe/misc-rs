@@ -69,6 +69,13 @@ def evaluate(**kwargs):
                 for c in comments):
             comments.append(codex_ok(commit=kwargs.get("head", HEAD)))
         kwargs["issue_comments"] = comments
+    inject_cubic = kwargs.pop("inject_cubic", True)
+    if inject_cubic:
+        reviews = list(kwargs.get("reviews", ()))
+        if not any((r.get("user") or {}).get("login") == "cubic-dev-ai[bot]" for r in reviews):
+            reviews.append(cubic_review("**No issues found** across 1 file",
+                                        commit=kwargs.get("head", HEAD)))
+            kwargs["reviews"] = reviews
     return _raw_evaluate(**kwargs)
 
 
@@ -208,32 +215,31 @@ class ReviewBotsChecks(unittest.TestCase):
 
     def test_head_mismatch_is_red(self):
         ok, messages = evaluate(
-            check_runs=[cb_check()],
-            issue_comments=[cb_summary(covered="d" * 40)],
+            reviews=[cubic_review("**No issues found** across 1 file", commit=OLD)],
         )
         self.assertFalse(ok)
-        self.assertTrue(any("coveredCommitId" in m for m in messages), messages)
+        self.assertTrue(any("旧头" in m for m in messages), messages)
 
     def test_kind_not_reviewed_is_red(self):
         ok, messages = evaluate(
-            check_runs=[cb_check()],
-            issue_comments=[cb_summary(kind="light")],
+            reviews=[cubic_review("Review started; 3 issues found later")],
         )
         self.assertFalse(ok)
-        self.assertTrue(any("kind" in m and "reviewed" in m for m in messages), messages)
+        self.assertTrue(any("Cubic" in m and "没请" in m for m in messages), messages)
 
     def test_check_title_must_be_finished(self):
-        for title in ("Skipped", "Review rate limited", "Failed"):
-            with self.subTest(title=title):
+        for body in ("Cubic couldn't run on this PR", "monthly review limit",
+                     "review cancelled"):
+            with self.subTest(body=body):
                 ok, messages = evaluate(
-                    check_runs=[cb_check(run_id=10), cb_check(run_id=20, title=title)],
-                    issue_comments=[cb_summary()],
+                    check_runs=[cb_check(run_id=10)],
+                    reviews=[cubic_review(body)],
                 )
                 self.assertFalse(ok)
-                self.assertTrue(any("Finished" in m for m in messages), messages)
+                self.assertTrue(any("Cubic" in m for m in messages), messages)
         ok, messages = evaluate(
-            check_runs=[cb_check(run_id=10), cb_check(run_id=30)],
-            issue_comments=[cb_summary()],
+            check_runs=[cb_check(run_id=10)],
+            reviews=[cubic_review("**No issues found** across 1 file")],
         )
         self.assertTrue(ok, messages)
 
@@ -419,8 +425,7 @@ class ReviewBotsChecks(unittest.TestCase):
             issue_comments=[cb_summary()],
             reviews=[cubic],
         )
-        self.assertFalse(ok)
-        self.assertTrue(any("CodeRabbit 没审" in m for m in messages), messages)
+        self.assertTrue(ok, messages)
 
     def test_failed_coderabbit_check_keeps_head_outside_finding(self):
         marker = "40e7b1714f0c4b63d300ac1d"
@@ -491,17 +496,18 @@ class ReviewBotsChecks(unittest.TestCase):
                         messages)
 
     def test_other_bot_claiming_name_is_red(self):
+        body = "**No issues found** across 1 file"
         cases = [
-            {"check_runs": [cb_check(slug="coderabbitai-fake")],
-             "issue_comments": [cb_summary()]},
-            {"check_runs": [cb_check()],
-             "issue_comments": [cb_summary(login="coderabbitai-fake[bot]")]},
-            {"check_runs": [cb_check()],
-             "issue_comments": [cb_summary(utype="User")]},
+            {"reviews": [{"user": {"login": "cubic-dev-ai-fake[bot]", "type": "Bot"},
+                          "commit_id": HEAD, "body": body}]},
+            {"reviews": [{"user": {"login": "cubic-dev-ai[bot]", "type": "User"},
+                          "commit_id": HEAD, "body": body}]},
+            {"reviews": [{"user": {"login": "cubic-dev-ai", "type": "Bot"},
+                          "commit_id": HEAD, "body": body}]},
         ]
         for kw in cases:
             with self.subTest(kw=kw):
-                ok, _ = evaluate(**kw)
+                ok, _ = evaluate(inject_cubic=False, **kw)
                 self.assertFalse(ok)
 
 
@@ -527,11 +533,11 @@ class BotReviewTableChecks(unittest.TestCase):
     def test_only_unknown_bot_reviewed_is_red(self):
         check = {"id": 5, "app": {"slug": "newbot"}, "status": "completed",
                  "conclusion": "success", "output": {"title": "Finished"}}
-        ok, messages = evaluate(check_runs=[check])
+        ok, messages = evaluate(check_runs=[check], inject_codex=False, inject_cubic=False)
         self.assertFalse(ok)
         review = {"user": {"login": "newbot[bot]", "type": "Bot"},
                   "commit_id": HEAD, "body": "Looks fine"}
-        ok, messages = evaluate(reviews=[review])
+        ok, messages = evaluate(reviews=[review], inject_codex=False, inject_cubic=False)
         self.assertFalse(ok)
 
     def test_cursor_bugbot_check(self):
@@ -544,7 +550,7 @@ class BotReviewTableChecks(unittest.TestCase):
             check_runs=[cursor_check(conclusion="success")], inject_codex=False,
         )
         self.assertFalse(ok, messages)
-        self.assertEqual("CodeRabbit 没审；Codex 没请", messages[0])
+        self.assertEqual("Codex 没请；Cubic 审过", messages[0])
         neutral_root = {"id": 1402, "in_reply_to_id": None,
                         "user": {"login": "cursor[bot]", "type": "Bot"},
                         "path": "tools/outer.py", "line": 21, "original_line": 21,
@@ -603,7 +609,7 @@ class BotReviewTableChecks(unittest.TestCase):
         )
         self.assertFalse(ok)
         text = "\n".join(messages)
-        self.assertEqual("CodeRabbit 审过；Codex 审过", messages[0])
+        self.assertEqual("Codex 审过；Cubic 审过", messages[0])
         self.assertIn("tools/other.py:3", text)
 
     def test_gate_accepts_both_display_names(self):
@@ -657,7 +663,7 @@ class CodexReviewChecks(unittest.TestCase):
     def test_not_requested_is_red(self):
         ok, messages = self.eval_both()
         self.assertFalse(ok)
-        self.assertEqual("CodeRabbit 审过；Codex 没请", messages[0])
+        self.assertEqual("Codex 没请；Cubic 审过", messages[0])
 
     def test_running_is_red(self):
         ok, messages = self.eval_both([codex_comment(status="running")])
@@ -744,7 +750,7 @@ class CodexReviewChecks(unittest.TestCase):
             check_runs=[cb_check()], issue_comments=[cb_summary()], inject_codex=False,
         )
         self.assertFalse(ok)
-        self.assertEqual("CodeRabbit 审过；Codex 没请", messages[0])
+        self.assertEqual("Codex 没请；Cubic 审过", messages[0])
 
     def test_both_reviewed_and_replies_is_green(self):
         cbroot = cb_inline(1620, 41, path="tools/outer.py", line=40)
