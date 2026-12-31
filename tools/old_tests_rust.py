@@ -161,7 +161,7 @@ def _rust_assertion_lines(text, fn):
         if re.match(r"//", stripped):
             continue
         masked = re.sub(r'r#*".*?"#*|"(?:\\.|[^"\\])*"', '""', line)
-        if re.search(r"\b(?:debug_)?assert(?:_eq|_ne|_matches)?!\s*\(|\bpanic!\s*\(", masked):
+        if re.search(r"\b(?:debug_)?assert(?:_eq|_ne|_matches)?!\s*\(", masked):
             out.append((offset, line))
     return out
 
@@ -190,6 +190,19 @@ def _empty_body(text, fn):
     return text[:fn["brace"] + 1] + " }" + text[fn["end"] + 1:]
 
 
+def _has_feature(root, pkg, feature):
+    for cfg in (pathlib.Path(root) / "crates").glob("*/Cargo.toml"):
+        try:
+            data = tomllib.loads(cfg.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if ((data.get("package") or {}).get("name")) != pkg:
+            continue
+        features = data.get("features") or {}
+        return isinstance(features, dict) and feature in features
+    return False
+
+
 def _rust_run(root, path, pkg, target, timeout):
     root = pathlib.Path(root)
     cfg = root / ".config" / "nextest.toml"
@@ -201,7 +214,7 @@ def _rust_run(root, path, pkg, target, timeout):
     if junit.exists():
         junit.unlink()
     cmd = ["cargo", "nextest", "run", "-p", pkg, "--test", target, "--profile", "ci"]
-    if (pathlib.Path(str(path)).name in ("testkit",) or "testkit" in pathlib.Path(str(path)).parts) and target.startswith("testkit"):
+    if _has_feature(root, pkg, "testkit"):
         cmd += ["--features", "testkit"]
     try:
         proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=timeout,
