@@ -1595,7 +1595,6 @@ def _sh_top_level_missing(bl, al):
             return i
         pos += 1
     return None
-
 # 长：#524 第9条 含断言的老帮手提前 return 判定也在这函数里
 def _growth_issues_base(before, after, allow_funcs=(), allow_ignore=False, pythonish=False,
                         strict_new=False, path="", skeleton=False, scaffold=()):
@@ -2052,7 +2051,7 @@ def _split_attr_text(text):
     return out
 def _external_mod_issues(before, after):
     bare = lambda s: re.sub(r'("(?:\\.|[^"\\])*")|\s+', lambda m: m[1] or "", s)  # 去掉引号外面的空白
-    text_or_path = re.compile(r'(\bpath\s*=\s*)?(?:r(#*)".*?"\2|"(?:\\.|[^"\\])*")', re.S)
+    text_or_path = re.compile(r'(\b(?:path|feature|panic|target_\w+)\s*=\s*)?(?:r(#*)".*?"\2|"(?:\\.|[^"\\])*")', re.S)
     def sign(attr):  # 带 path 的属性整条比：别的文字说明换成空的，空白去掉。不解析，认不出的写法也比得到
         keep = bare(text_or_path.sub(lambda m: m[0] if m[1] else '""', attr)).replace("r#path=", "path=")
         return re.sub(r',?\bdoc=""', "", keep)

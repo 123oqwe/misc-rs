@@ -48,5 +48,19 @@ class EarlyReturnChecks(unittest.TestCase):
         self.assertEqual(G(p, new, pythonish=True, path=PY), [])
 
 
+    def test_external_attr_feature_change_blocks(self):
+        old = '#[cfg_attr(feature = "a", path = "a.rs")]\n// cases\nmod cases;\n'
+        out = G(old, old.replace('feature = "a"', 'feature = "b"'), path="crates/a/tests/os_x.rs")
+        self.assertTrue(any("external mod moved or removed" in x for x in out), out)
+
+    def test_external_attr_target_os_change_blocks(self):
+        old = '#[cfg_attr(target_os = "linux", path = "a.rs")]\n// cases\nmod cases;\n'
+        out = G(old, old.replace('target_os = "linux"', 'target_os = "macos"'),
+                path="crates/a/tests/os_x.rs")
+        self.assertTrue(any("external mod moved or removed" in x for x in out), out)
+
+
+
+
 if __name__ == "__main__":
     unittest.main()
