@@ -1,5 +1,7 @@
 """Rust old-test true-run support for tools/old_tests.py (#503/#413)."""
 import contextlib
+import functools
+import json
 import os
 import pathlib
 import re
@@ -46,52 +48,32 @@ def rust_test_names(text):
 
 
 def _match_brace(text, open_idx):
+    masked = _mask_rust(text)
     depth = 0
-    i = open_idx
-    n = len(text)
-    while i < n:
-        c = text[i]
-        if c == "/" and i + 1 < n and text[i + 1] == "/":
-            j = text.find("\n", i + 2)
-            i = n if j == -1 else j
-            continue
-        if c == "/" and i + 1 < n and text[i + 1] == "*":
-            j = i + 2
-            depth_c = 1
-            while j < n and depth_c:
-                if text.startswith("/*", j):
-                    depth_c += 1; j += 2
-                elif text.startswith("*/", j):
-                    depth_c -= 1; j += 2
-                else:
-                    j += 1
-            i = j
-            continue
-        if c == '"':
-            j = i + 1
-            while j < n:
-                if text[j] == "\\":
-                    j += 2
-                elif text[j] == '"':
-                    j += 1
-                    break
-                else:
-                    j += 1
-            i = j
-            continue
-        if c == "'" and i + 1 < n:
-            j = text.find("'", i + 1)
-            if j != -1 and j - i <= 6:
-                i = j + 1
-                continue
+    for j in range(open_idx, len(masked)):
+        c = masked[j]
         if c == "{":
             depth += 1
         elif c == "}":
             depth -= 1
             if depth == 0:
-                return i
-        i += 1
+                return j
     return -1
+def _test_attr(stripped):
+    match = re.match(r"#\[\s*(.+?)\s*\]\s*$", stripped)
+    if not match:
+        return ""
+    inner = match.group(1)
+    head = inner.split("(", 1)[0].strip()
+    parts = [part.strip() for part in head.split("::") if part.strip()]
+    if not parts:
+        return ""
+    last = parts[-1]
+    if last.startswith("r#"):
+        last = last[2:]
+    if last in ("test", "should_panic", "ignore"):
+        return last
+    return ""
 
 
 def rust_functions(text):
@@ -114,14 +96,15 @@ def rust_functions(text):
         mmod = re.match(r"(?:pub\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{", stripped)
         if mmod and stripped.count("{") > stripped.count("}"):
             mods.append((indent, mmod.group(1)))
-        if re.match(r"#\[\s*should_panic\b", stripped):
+        attr = _test_attr(stripped)
+        if attr == "should_panic":
             pending_should = True
             pending_test = True
             continue
-        if re.match(r"#\[\s*ignore\b", stripped):
+        if attr == "ignore":
             pending_ignore = True
             continue
-        if re.match(r"#\[\s*(?:tokio::)?test\b", stripped):
+        if attr == "test":
             pending_test = True
             continue
         m = re.match(r"(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)", stripped)
@@ -144,79 +127,125 @@ def rust_functions(text):
             pending_should = False
             pending_ignore = False
     return result
-def _line_bounds(text, pos):
-    start = text.rfind("\n", 0, pos) + 1
-    end = text.find("\n", pos)
-    if end == -1:
-        end = len(text)
-    return start, end
 
+@functools.lru_cache(maxsize=16)
+def _mask_rust(text, keep_strings=False):
+    out = list(text)
+    n = len(text)
 
-def _rust_zero_depth_lines(text, fn):
-    paren = bracket = 0
-    braces = []
-    zero = set()
-    line = text.count("\n", 0, fn["brace"] + 1) + 1
-    i, end = fn["brace"] + 1, fn["end"]
-    block_kw = re.compile(r"\b(?:fn|if|else|for|while|loop|match|unsafe|async|try|impl|mod)\b")
-    while i < end:
+    def blank(a, b):
+        for k in range(a, min(b, n)):
+            if out[k] != "\n":
+                out[k] = " "
+
+    i = 0
+    while i < n:
         c = text[i]
-        if c == "/" and i + 1 < end and text[i + 1] == "/":
-            j = text.find("\n", i + 2, end); i = end if j == -1 else j; continue
-        if c == "/" and i + 1 < end and text[i + 1] == "*":
-            j, d = i + 2, 1
-            while j < end and d:
-                if text.startswith("/*", j): d += 1; j += 2
-                elif text.startswith("*/", j): d -= 1; j += 2
+        if c == "/" and i + 1 < n and text[i + 1] == "/":
+            j = text.find("\n", i + 2); j = n if j == -1 else j
+            blank(i, j); i = j; continue
+        if c == "/" and i + 1 < n and text[i + 1] == "*":
+            j, depth = i + 2, 1
+            while j < n and depth:
+                if text.startswith("/*", j): depth += 1; j += 2
+                elif text.startswith("*/", j): depth -= 1; j += 2
                 else: j += 1
-            i = j; continue
+            blank(i, j); i = j; continue
+        if c in "rbc" and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
+            m = re.match(r"(?:br|cr|r)(#*)\"", text[i:])
+            if m:
+                end = '"' + m.group(1)
+                j = text.find(end, i + m.end()); j = n if j == -1 else j + len(end)
+                if not keep_strings: blank(i, j)
+                i = j; continue
         if c == '"':
             j = i + 1
-            while j < end:
+            while j < n:
                 if text[j] == "\\": j += 2
                 elif text[j] == '"': j += 1; break
                 else: j += 1
+            if not keep_strings: blank(i, j)
             i = j; continue
-        if c == "'" and i + 1 < end:
-            j = text.find("'", i + 1, min(end, i + 8))
-            if j != -1: i = j + 1; continue
+        if c == "'":
+            mc = re.match(r"'(?:\\x[0-9A-Fa-f]{2}|\\u\{[0-9A-Fa-f_]+\}|\\.|[^'\\\n])'", text[i:])
+            if mc:
+                if not keep_strings: blank(i, i + mc.end())
+                i += mc.end(); continue
+        i += 1
+    return "".join(out)
+
+
+@functools.lru_cache(maxsize=16)
+def _file_zero_depth(text):
+    masked = _mask_rust(text)
+    paren = bracket = 0
+    braces = []
+    zero = set()
+    line = 1
+    block_kw = re.compile(r"\b(?:fn|if|else|for|while|loop|match|unsafe|async|try|impl|mod)\b")
+    for i, c in enumerate(masked):
         if c == "\n":
             line += 1
             if paren == 0 and bracket == 0 and (not braces or braces[-1]):
                 zero.add(line)
-            i += 1; continue
+            continue
         if c == "(": paren += 1
         elif c == ")": paren = max(0, paren - 1)
         elif c == "[": bracket += 1
         elif c == "]": bracket = max(0, bracket - 1)
         elif c == "{":
-            ls = text.rfind("\n", 0, i) + 1
-            prefix = text[ls:i]
-            is_block = bool(block_kw.search(prefix)) or prefix.rstrip().endswith(("=>", ")", "|"))
+            ls = masked.rfind("\n", 0, i) + 1
+            prefix = masked[ls:i]
+            is_block = ((not prefix.strip()) or bool(block_kw.search(prefix))
+                        or prefix.rstrip().endswith(("=>", ")", "]", "|")))
             if "macro_rules!" in prefix or prefix.rstrip().endswith("!"):
                 is_block = False
-            if re.search(r"[A-Za-z0-9_>]\s*$", prefix) and not block_kw.search(prefix):
+            if (re.search(r"[A-Za-z0-9_]\s*$", prefix) and not block_kw.search(prefix)
+                    and not prefix.rstrip().endswith("=>")):
                 is_block = False
             braces.append(is_block)
         elif c == "}":
             if braces: braces.pop()
-        i += 1
     return zero
+
+
+def _rust_zero_depth_lines(text, fn):
+    return _file_zero_depth(text)
 def _rust_assertion_lines(text, fn):
-    body = text[fn["brace"] + 1:fn["end"]]
-    base_line = text.count("\n", 0, fn["brace"] + 1) + 1
+    masked = _mask_rust(text)
+    comments_kept = _mask_rust(text, keep_strings=True)
     zero = _rust_zero_depth_lines(text, fn)
+    lines = text.splitlines()
+    base_line = text.count("\n", 0, fn["brace"] + 1) + 1
     out = []
-    for offset, line in enumerate(body.splitlines(), base_line):
-        stripped = line.strip()
-        if offset not in zero or re.match(r"//", stripped):
+    pos = fn["brace"] + 1
+    end = fn["end"]
+    while pos < end:
+        line_no = text.count("\n", 0, pos) + 1
+        line_end = text.find("\n", pos, end)
+        if line_end == -1:
+            line_end = end
+        line = lines[line_no - 1] if line_no - 1 < len(lines) else ""
+        if line_no in zero and re.match(r"^\s*(?:debug_)?assert(?:_eq|_ne|_matches)?!\s*\(", masked[pos:line_end]):
+            open_i = masked.find("(", pos, line_end)
+            depth = 0
+            j = open_i
+            while j < end:
+                if masked[j] == "(": depth += 1
+                elif masked[j] == ")":
+                    depth -= 1
+                    if depth == 0:
+                        j += 1
+                        break
+                j += 1
+            if j < end and masked[j:j + 1] == ";":
+                j += 1
+            normalized = re.sub(r"\s+", "", comments_kept[pos:j])
+            out.append((line_no, normalized))
+            pos = j
             continue
-        masked = re.sub(r'r#*".*?"#*|"(?:\\.|[^"\\])*"', '""', line)
-        if re.match(r"^\s*(?:debug_)?assert(?:_eq|_ne|_matches)?!\s*\(", masked):
-            out.append((offset, line))
+        pos = line_end + 1
     return out
-
-
 def _rust_body_lines(text, fn):
     body = text[fn["brace"] + 1:fn["end"]]
     base_line = text.count("\n", 0, fn["brace"] + 1) + 1
@@ -239,7 +268,12 @@ def _insert_before_line(text, line_no, payload):
 
 def _empty_body(text, fn):
     middle = text[fn["brace"] + 1:fn["end"]]
-    return text[:fn["brace"] + 1] + re.sub(r"[^\n]", " ", middle) + text[fn["end"]:]
+    blanked = re.sub(r"[^\n]", " ", middle)
+    marker = '// assert_eq!(1, 2, "canary")'
+    first = blanked.find("\n")
+    if first == -1:
+        return text[:fn["brace"] + 1] + " " + marker + " " + text[fn["end"]:]
+    return text[:fn["brace"] + 1] + " " + marker + blanked[first:] + text[fn["end"]:]
 
 
 def _has_feature(root, pkg, feature):
@@ -311,10 +345,47 @@ def _rust_old_names(base_text, allowed_tests):
     return [n for n in rust_test_names(base_text) if n not in allowed]
 
 
+def _rust_list_names(root, pkg, target, timeout):
+    cmd = ["cargo", "nextest", "list", "-p", pkg, "--test", target, "--message-format", "json"]
+    try:
+        proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=timeout,
+                              env={**os.environ, "CARGO_TERM_COLOR": "never"})
+    except FileNotFoundError:
+        return None, "cargo not available"
+    except subprocess.TimeoutExpired:
+        return None, f"timeout after {timeout}s"
+    if proc.returncode != 0:
+        tail = (proc.stderr or proc.stdout).strip().splitlines()
+        return None, "list failed: " + " | ".join(x.strip() for x in tail[-3:])[:300]
+    try:
+        data = json.loads(proc.stdout)
+    except ValueError as exc:
+        return None, f"list JSON bad: {exc}"
+    names = set()
+    def walk(obj):
+        if isinstance(obj, dict):
+            if isinstance(obj.get("testcases"), dict):
+                names.update(str(k).split(" ")[0].split("::")[-1] for k in obj["testcases"])
+            for value in obj.values():
+                walk(value)
+        elif isinstance(obj, list):
+            for value in obj:
+                walk(value)
+    walk(data)
+    return names, ""
+
+
 def _rust_gate13(run_root, pkg, target, base_text, head_text, timeout, base_names, target_file):
     errors = []
     target_file.parent.mkdir(parents=True, exist_ok=True)
     _write_rust_file(target_file, base_text, 1)
+    listed, lerr = _rust_list_names(run_root, pkg, target, timeout)
+    if lerr:
+        errors.append(f"gate 1: {lerr}")
+    else:
+        missing = sorted(listed - {k.split("::")[-1] for k in rust_functions(base_text)})
+        if missing:
+            errors.append("gate 1: compiled test names missing from source: " + ", ".join(missing))
     g1 = _rust_run(run_root, target_file, pkg, target, timeout)
     if g1.get("error"):
         if pathlib.Path(str(target_file)).name.startswith("os_"):
@@ -324,6 +395,13 @@ def _rust_gate13(run_root, pkg, target, base_text, head_text, timeout, base_name
         if _case_for(g1["cases"], name) is not True:
             errors.append(f"gate 1: old test {name} did not pass on new code")
     _write_rust_file(target_file, head_text, 2)
+    listed, lerr = _rust_list_names(run_root, pkg, target, timeout)
+    if lerr:
+        errors.append(f"gate 3: {lerr}")
+    else:
+        missing = sorted(listed - {k.split("::")[-1] for k in rust_functions(head_text)})
+        if missing:
+            errors.append("gate 3: compiled test names missing from source: " + ", ".join(missing))
     g3 = _rust_run(run_root, target_file, pkg, target, timeout)
     if g3.get("error"):
         errors.append(f"gate 3: {g3['error']}")
@@ -356,9 +434,14 @@ def _rust_edits(head_text, base_text, base_names, pick):
         if old_asserts:
             asserts = _rust_assertion_lines(head_text, hfn)
             pairs = []
-            for old_ln, old_txt in old_asserts:
-                match = next(((ln, line) for ln, line in asserts
-                              if line.strip() == old_txt.strip()), None)
+            cursor = 0
+            for old_ln, old_norm in old_asserts:
+                match = None
+                for k in range(cursor, len(asserts)):
+                    if asserts[k][1] == old_norm:
+                        match = asserts[k]
+                        cursor = k + 1
+                        break
                 if match is None:
                     errors.append(f"gate 2: old assertion removed/moved in {name}: line {old_ln}")
                     break
