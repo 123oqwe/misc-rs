@@ -48,7 +48,7 @@ def _changed(root, base, head):
     def flush():
         for (p, ln, _x), old in zip(h_plus, h_minus):
             removed[(p, ln)] = old
-    for line in diff.stdout.splitlines():
+    for line in diff.stdout.split("\n"):
         if remaining_old > 0 or remaining_new > 0:
             if line.startswith("\\"):
                 continue
@@ -515,7 +515,8 @@ def _rust_type_name(rest):
             break
         out.append(ch)
     name = "".join(out).strip("&'")
-    return name.split("::")[-1] if name else ""
+    parts = [part for part in name.split("::") if part]
+    return parts[-1] if parts else ""
 
 
 def _rust_outer(scope):

@@ -438,6 +438,15 @@ class CodeRulesChecks(unittest.TestCase):
 
 
 class Issue500Checks(unittest.TestCase):
+    def test_changed_splits_records_only_on_lf(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": {}})
+            text = 's = "a\u2028 b"\nx = 1\ny = "' + "a" * 130 + '"\n'
+            commit(tmp, "tools/a.py", text)
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("tools/a.py:3: line too long", r.stdout)
+
     def test_header_like_content_line_does_not_hide_later_changes(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp, {"files": {}, "functions": {}})
@@ -459,6 +468,8 @@ class Issue500Checks(unittest.TestCase):
             base.replace("impl Foo", "impl crate::Foo", 1),
             base.replace("impl Foo", "impl<T: Into<String>> Foo<T>", 1),
             base.replace("impl Foo", "impl<T: Fn() -> u8> Foo<T>", 1),
+            base.replace("impl Foo", "impl Foo::<u8>", 1),
+            base.replace("impl Foo", "impl crate::Foo::<u8>", 1),
         ):
             with self.subTest(head=head.splitlines()[0]), tempfile.TemporaryDirectory() as tmp:
                 make_repo(tmp, {"files": {}, "functions": {key: 120}},
