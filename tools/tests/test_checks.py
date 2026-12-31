@@ -10748,7 +10748,7 @@ def break_module():
     return runpy.run_path(str(TOOLS / "break.py"))
 
 
-ORIGINAL_CI_NORMALIZED_SHA = "733baaa9a0a0230c167cac2f876a1a0bf6a65aa2bdab5c85253f15b3e52443ca"
+ORIGINAL_CI_NORMALIZED_SHA = "0123ba4dce103e0f20baf0c91114fcc2a508c9a2e821a171bfab2d16e515bd3b"
 
 
 class GateAndBreakChecks(unittest.TestCase):

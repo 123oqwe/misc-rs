@@ -12,17 +12,17 @@ if str(HERE) not in sys.path:
 import old_tests as ot  # noqa: E402
 
 USAGE = ("usage: old_tests_cli.py [--root DIR] [--base REV] [--head REV] "
-         "[--timeout SEC] [--plan-log FILE] [--card ID] [--report FILE] [--judge FILE]")
+         "[--timeout SEC] [--card ID] [--report FILE] [--judge FILE]")
 
 
 def _parse_args(argv):
     opts = {"root": pathlib.Path.cwd(), "base": "origin/main", "head": "HEAD",
-            "timeout": ot.TIMEOUT_SECONDS, "plan_log": os.environ.get("OA_PLAN_LOG"),
+            "timeout": ot.TIMEOUT_SECONDS,
             "card_id": os.environ.get("OA_CARD") or "", "report": None, "judge": None}
     args = list(argv)
     specs = {"--root": ("root", pathlib.Path), "--base": ("base", str),
              "--head": ("head", str), "--timeout": ("timeout", float),
-             "--plan-log": ("plan_log", str), "--card": ("card_id", str),
+             "--card": ("card_id", str),
              "--report": ("report", str), "--judge": ("judge", str)}
     while args:
         flag = args.pop(0)
@@ -190,7 +190,7 @@ def _run_report(opts):
             continue
         started = time.monotonic()
         errs = ot.check_change(base_text, head_text, path, timeout=opts["timeout"], root=root,
-                               checkout_ref=head, plan_log=opts["plan_log"],
+                               checkout_ref=head,
                                allowed_tests=replaces.get(path, set()), base_ref=diff_base)
         elapsed = time.monotonic() - started
         print(f"FILE {path} elapsed={elapsed:.3f}s result={'FAIL' if errs else 'PASS'}")
@@ -297,7 +297,7 @@ def _run_plain(opts):
             continue
         started = time.monotonic()
         errs = ot.check_change(base_text, head_text, path, timeout=opts["timeout"], root=root,
-                               checkout_ref=head, plan_log=opts["plan_log"],
+                               checkout_ref=head,
                                allowed_tests=replaces.get(path, set()), base_ref=diff_base)
         elapsed = time.monotonic() - started
         print(f"FILE {path} elapsed={elapsed:.3f}s result={'FAIL' if errs else 'PASS'}")

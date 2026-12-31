@@ -398,7 +398,7 @@ def _run_py_passes(root, checkout_ref, files, path, passes, timeout):
 
 
 def _py_check(base_text, head_text, path, files, timeout, root=None, checkout_ref=None,
-              plan_log=None, allowed_tests=()):
+              allowed_tests=()):
     errors = []
     allowed = set(allowed_tests or ())
     source_names = [n for n in recognize_old_tests(path, base_text)
@@ -639,12 +639,12 @@ def _control_ref(root, checkout_ref, base_ref):
     return None
 
 
-def _check_lang(base_text, head_text, path, files, timeout, root, checkout_ref, plan_log,
+def _check_lang(base_text, head_text, path, files, timeout, root, checkout_ref,
                 allowed_tests):
     lang = language_of(path)
     if lang == "python":
         return _py_check(base_text, head_text, path, files, timeout, root, checkout_ref,
-                         plan_log, allowed_tests)
+                         allowed_tests)
     if lang == "shell":
         return _shell_check(base_text, head_text, path, files, timeout, root, checkout_ref,
                             allowed_tests)
@@ -688,7 +688,7 @@ def _check_lang_control(base_text, path, files, timeout, root, checkout_ref, all
         return _rust_mod().rust_check_control(base_text, path, files, timeout, root,
                                               checkout_ref, allowed_tests, plan)
     return _check_lang(base_text, base_text, path, files, timeout, root, checkout_ref,
-                       None, allowed_tests)
+                       allowed_tests)
 
 
 def _py_helper_round(base_text, head_text, path, files, timeout, root, checkout_ref, base_ref):
@@ -727,7 +727,7 @@ def _py_helper_round(base_text, head_text, path, files, timeout, root, checkout_
 
 
 def check_change(base_text, head_text, path="tools/tests/test_x.py", files=None,
-                 timeout=TIMEOUT_SECONDS, root=None, checkout_ref=None, plan_log=None,
+                 timeout=TIMEOUT_SECONDS, root=None, checkout_ref=None,
                  allowed_tests=(), base_ref=None, _control=False):
     """Return error strings; an empty list means the test-file change is clean."""
     lang = language_of(path)
@@ -737,7 +737,7 @@ def check_change(base_text, head_text, path="tools/tests/test_x.py", files=None,
             print("看不懂的共 1 条")
         return []
     errors = _check_lang(base_text, head_text, path, files, timeout, root, checkout_ref,
-                         plan_log, allowed_tests)
+                         allowed_tests)
     deferred = 0
     cref = None
     if errors and not _control:
@@ -754,7 +754,7 @@ def check_change(base_text, head_text, path="tools/tests/test_x.py", files=None,
                                                cref or checkout_ref, allowed_tests, plan)
                 else:
                     ctrl = _check_lang(base_text, base_text, path, control_files, timeout, root,
-                                       cref or checkout_ref, None, allowed_tests)
+                                       cref or checkout_ref, allowed_tests)
             except Exception as exc:  # 丢：对照跑不起来按原错误拦
                 ctrl = []
                 print(f"对照失败：{exc}")
