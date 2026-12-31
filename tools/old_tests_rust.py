@@ -15,24 +15,35 @@ CANARY = 'assert_eq!(1, 2, "canary");'
 
 
 def rust_package_target(root, path):
+    root = pathlib.Path(root)
     parts = pathlib.Path(path).parts
-    if len(parts) < 4 or parts[0] != "crates" or "tests" not in parts:
-        raise ValueError(f"Rust test path is not crates/<pkg>/tests/...: {path}")
-    pkg_dir = pathlib.Path(root) / "crates" / parts[1]
-    cfg = pkg_dir / "Cargo.toml"
-    pkg = parts[1]
-    if cfg.is_file():
+    manifest_dir = None
+    pkg = ""
+    data = {}
+    for i in range(len(parts) - 1, -1, -1):
+        base = root if i == 0 else root.joinpath(*parts[:i])
+        cfg = base / "Cargo.toml"
+        if not cfg.is_file():
+            continue
         try:
-            data = tomllib.loads(cfg.read_text(encoding="utf-8"))
-            name = (data.get("package") or {}).get("name")
-            if isinstance(name, str) and name.strip():
-                pkg = name.strip()
-        except (OSError, ValueError):  # unreadable Cargo.toml -> keep directory name
-            pass
-    ti = parts.index("tests")
-    if ti + 1 >= len(parts):
+            cur = tomllib.loads(cfg.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        package = cur.get("package") if isinstance(cur, dict) else None
+        name = package.get("name") if isinstance(package, dict) else None
+        if isinstance(name, str) and name.strip():
+            manifest_dir, pkg, data = base, name.strip(), cur
+            break
+    if manifest_dir is None:
+        raise ValueError(f"Rust test path has no package Cargo.toml: {path}")
+    rel = pathlib.Path(path).relative_to(manifest_dir.relative_to(root))
+    rparts = rel.parts
+    if "tests" not in rparts:
+        raise ValueError(f"Rust test path is not under tests/: {path}")
+    ti = rparts.index("tests")
+    if ti + 1 >= len(rparts):
         raise ValueError(f"bad Rust test path: {path}")
-    first = parts[ti + 1]
+    first = rparts[ti + 1]
     target = first[:-3] if first.endswith(".rs") else first
     return pkg, target
 
@@ -277,7 +288,9 @@ def _empty_body(text, fn):
 
 
 def _has_feature(root, pkg, feature):
-    for cfg in (pathlib.Path(root) / "crates").glob("*/Cargo.toml"):
+    for cfg in pathlib.Path(root).rglob("Cargo.toml"):
+        if "target" in cfg.parts:
+            continue
         try:
             data = tomllib.loads(cfg.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -388,7 +401,7 @@ def _rust_list_names(root, pkg, target, timeout):
     def walk(obj):
         if isinstance(obj, dict):
             if isinstance(obj.get("testcases"), dict):
-                names.update(str(k).split(" ")[0].split("::")[-1] for k in obj["testcases"])
+                names.update(str(k).split(" ")[0] for k in obj["testcases"])
             for value in obj.values():
                 walk(value)
         elif isinstance(obj, list):
@@ -398,7 +411,52 @@ def _rust_list_names(root, pkg, target, timeout):
     return names, ""
 
 
-def _rust_gate13(run_root, pkg, target, base_text, head_text, timeout, base_names, target_file):
+def _rust_module_prefix(path):
+    parts = pathlib.Path(path).parts
+    if "tests" not in parts:
+        return ""
+    ti = max(i for i, p in enumerate(parts) if p == "tests")
+    after = parts[ti + 1:]
+    if len(after) <= 1 or after[0].endswith(".rs"):
+        return ""
+    rel = after[1:]
+    mods = []
+    for idx, part in enumerate(rel):
+        if part.endswith(".rs"):
+            stem = part[:-3]
+            if idx != len(rel) - 1:
+                return ""
+            if stem not in ("main", "mod"):
+                mods.append(stem)
+        else:
+            mods.append(part)
+    return "::".join(mods)
+
+
+def _rust_extern_mods(text):
+    return set(re.findall(r"(?m)^\s*(?:pub\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;", text))
+
+
+def _rust_scope_names(listed, source_text, path):
+    prefix = _rust_module_prefix(path)
+    if prefix:
+        out = set()
+        for name in listed:
+            if name == prefix or name.startswith(prefix + "::"):
+                out.add(name.split("::")[-1])
+        return out
+    siblings = _rust_extern_mods(source_text)
+    out = set()
+    for name in listed:
+        segs = name.split("::")
+        if len(segs) > 1 and segs[0] in siblings:
+            continue
+        out.add(segs[-1])
+    return out
+
+
+def _rust_gate13(run_root, pkg, target, base_text, head_text, timeout, base_names, target_file,
+                 path):
     errors = []
     target_file.parent.mkdir(parents=True, exist_ok=True)
     _write_rust_file(target_file, base_text, 1)
@@ -408,7 +466,9 @@ def _rust_gate13(run_root, pkg, target, base_text, head_text, timeout, base_name
     if lerr:
         errors.append(f"gate 1: {lerr}")
     else:
-        missing = sorted(listed - {k.split("::")[-1] for k in rust_functions(base_text)})
+        scoped = _rust_scope_names(listed, base_text, path)
+        known = {k.split("::")[-1] for k in rust_functions(base_text)}
+        missing = sorted(n for n in scoped if n.split("::")[-1] not in known)
         if missing:
             errors.append("gate 1: compiled test names missing from source: " + ", ".join(missing))
     started = time.monotonic()
@@ -428,7 +488,9 @@ def _rust_gate13(run_root, pkg, target, base_text, head_text, timeout, base_name
     if lerr:
         errors.append(f"gate 3: {lerr}")
     else:
-        missing = sorted(listed - {k.split("::")[-1] for k in rust_functions(head_text)})
+        scoped = _rust_scope_names(listed, head_text, path)
+        known = {k.split("::")[-1] for k in rust_functions(head_text)}
+        missing = sorted(n for n in scoped if n.split("::")[-1] not in known)
         if missing:
             errors.append("gate 3: compiled test names missing from source: " + ", ".join(missing))
     started = time.monotonic()
@@ -552,7 +614,7 @@ def rust_check(base_text, head_text, path, files, timeout, root,
                 except ValueError as exc:
                     return [f"gate 1: {exc}"]
                 g13, broke = _rust_gate13(run_root, pkg, target, base_text, head_text,
-                                          timeout, base_names, target_file)
+                                          timeout, base_names, target_file, path)
                 errors.extend(g13)
                 if broke:
                     return errors

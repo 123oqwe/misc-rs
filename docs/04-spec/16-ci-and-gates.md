@@ -1905,6 +1905,13 @@ jobs:
           OA_COMMENTS_JSON: ${{ runner.temp }}/pr-comments.json
         run: |
           python3 -I tools/old_tests_cli.py --root . --base "origin/$BASE_REF" --head HEAD --card "${{ steps.card.outputs.id }}" --judge "$RUNNER_TEMP/old-tests-report.json"
+      - name: old tests rust cases
+        if: runner.os == 'Linux'
+        timeout-minutes: 45
+        env:
+          OA_OLD_TESTS_RUST: "1"
+        run: |
+          python3 -I tools/tests/test_old_tests.py RustExamples
       - name: break.py
         env:
           TASK: ${{ steps.card.outputs.id }}

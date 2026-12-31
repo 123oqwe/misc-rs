@@ -97,6 +97,7 @@ def _report_problems(opts, report):
         problems.append(f"changed files could not be recomputed: {exc}")
         return problems
     replaces, _allows = _replaces_allows(opts["root"], opts["card_id"])
+    diff_base = ot._merge_base(opts["root"], opts["base"], opts["head"])
     seen = {}
     for rec in files:
         if not isinstance(rec, dict):
@@ -133,7 +134,7 @@ def _report_problems(opts, report):
                 problems.append(f"{path}: pass {key} count invalid")
             elif val != total:
                 problems.append(f"{path}: pass {key} count {val} != total {total}")
-        base_text = ot._git_text(opts["root"], opts["base"], path)
+        base_text = ot._git_text(opts["root"], diff_base, path)
         expected = _expected_names(path, base_text, replaces.get(path, set()))
         if expected is None:
             problems.append(f"{path}: expected old-test list unavailable")
@@ -161,8 +162,9 @@ def _run_report(opts):
         files = []
         errors.append(str(exc))
     replaces, allows = _replaces_allows(root, opts["card_id"])
+    diff_base = ot._merge_base(root, base, head)
     for path in files:
-        base_text = ot._git_text(root, base, path)
+        base_text = ot._git_text(root, diff_base, path)
         head_text = ot._git_text(root, head, path)
         if base_text is None:
             expected = []
@@ -176,7 +178,8 @@ def _run_report(opts):
         if base_text is None:
             continue
         if head_text is None:
-            errors.append(f"{path}: old test file deleted or renamed")
+            if expected:
+                errors.append(f"{path}: old test file deleted or renamed")
             continue
         started = time.monotonic()
         errs = ot.check_change(base_text, head_text, path, timeout=opts["timeout"], root=root,
@@ -273,14 +276,17 @@ def _run_plain(opts):
     replaces, allows = _replaces_allows(root, opts["card_id"])
     for line in allows:
         print(line)
+    diff_base = ot._merge_base(root, base, head)
     for path in files:
-        base_text = ot._git_text(root, base, path)
+        base_text = ot._git_text(root, diff_base, path)
         head_text = ot._git_text(root, head, path)
         if base_text is None:
             errors.append(f"{path}: old test file missing on base")
             continue
         if head_text is None:
-            errors.append(f"{path}: old test file deleted or renamed")
+            expected = _expected_names(path, base_text, replaces.get(path, set()))
+            if expected:
+                errors.append(f"{path}: old test file deleted or renamed")
             continue
         started = time.monotonic()
         errs = ot.check_change(base_text, head_text, path, timeout=opts["timeout"], root=root,

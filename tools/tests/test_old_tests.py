@@ -739,5 +739,185 @@ class JudgeReportChecks(unittest.TestCase):
         self.assertNotIn("ALLOW test-change-ok:", out.getvalue())
 
 
+class ReviewP1Checks(unittest.TestCase):
+    def test_subtest_failure_marks_parent_red(self):
+        base = (
+            "import unittest\n"
+            "class T(unittest.TestCase):\n"
+            "    def test_a(self):\n"
+            "        n = 1\n"
+            "        with self.subTest(n=n):\n"
+            "            self.assertEqual(n, 1)\n"
+        )
+        errs = ot.check_change(base, base.replace("n = 1", "n = 2"),
+                               path="tools/tests/test_x.py", timeout=20)
+        self.assertTrue(any("did not pass" in e for e in errs), errs)
+
+    def test_isolated_asyncio_and_aliased_base_discovered(self):
+        for base in (
+            "import unittest\n"
+            "class T(unittest.IsolatedAsyncioTestCase):\n"
+            "    async def test_a(self):\n"
+            "        self.assertEqual(1, 1)\n",
+            "from unittest import TestCase as TC\n"
+            "class T(TC):\n"
+            "    def test_a(self):\n"
+            "        self.assertEqual(1, 1)\n",
+        ):
+            head = base + "\n# harmless addition\n"
+            self.assertEqual(ot.check_change(base, head, path="tools/tests/test_x.py",
+                                             timeout=20), [], base)
+
+    def test_imported_custom_base_discovered(self):
+        base = (
+            "from helper import Base\n"
+            "class T(Base):\n"
+            "    def test_a(self):\n"
+            "        self.assertEqual(1, 1)\n"
+        )
+        files = {"tools/tests/helper.py": (
+            "import unittest\n"
+            "class Base(unittest.TestCase):\n"
+            "    pass\n"
+        )}
+        head = base + "\n# harmless addition\n"
+        errs = ot.check_change(base, head, path="tools/tests/test_x.py", files=files,
+                               timeout=20)
+        self.assertEqual(errs, [], errs)
+
+    def test_single_line_test_body_canary(self):
+        base = (
+            "import unittest\n"
+            "class T(unittest.TestCase):\n"
+            "    def test_a(self): self.assertTrue(True)\n"
+        )
+        head = base + "\n# harmless addition\n"
+        self.assertEqual(ot.check_change(base, head, path="tools/tests/test_x.py",
+                                         timeout=20), [])
+
+    def test_shell_closing_keywords_are_not_assertions(self):
+        base = "set -e\ntest 1 = 1\nif false; then\n    echo optional\nfi\n"
+        head = base + "# harmless addition\n"
+        self.assertEqual(ot.check_change(base, head, path="tools/tests/test_x.sh",
+                                         timeout=20), [])
+
+    def test_shell_timeout_kills_descendants(self):
+        import tempfile
+        import time
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            script = root / "s.sh"
+            script.write_text("sh -c 'sleep 0.3; printf late > late' & wait\n",
+                              encoding="utf-8")
+            res = ot._run_shell_here(root, script, 0.05)
+            self.assertTrue(res.get("timeout"), res)
+            # 等：等过脚本里 sleep 的 0.3 秒再确认子孙没写 late
+            time.sleep(0.5)
+            self.assertFalse((root / "late").exists())
+
+    def test_changed_files_use_merge_base(self):
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            def git(*args):
+                subprocess.run(["git", "-C", str(root), *args], check=True,
+                               capture_output=True, text=True)
+            git("init", "-q", "-b", "main")
+            git("config", "user.email", "a@b.c")
+            git("config", "user.name", "t")
+            (root / "README").write_text("x\n", encoding="utf-8")
+            git("add", ".")
+            git("commit", "-qm", "fork")
+            git("checkout", "-qb", "base")
+            p = root / "tools/tests/test_up.py"
+            p.parent.mkdir(parents=True)
+            p.write_text("assert True\n", encoding="utf-8")
+            git("add", ".")
+            git("commit", "-qm", "base")
+            base = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"],
+                                           text=True).strip()
+            git("checkout", "-q", "main")
+            git("checkout", "-qb", "head")
+            (root / "README").write_text("y\n", encoding="utf-8")
+            git("add", ".")
+            git("commit", "-qm", "head")
+            head = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"],
+                                           text=True).strip()
+            self.assertEqual(ot.changed_old_test_files(root, base, head), [])
+
+    def test_replaces_allows_deleted_old_file(self):
+        import contextlib
+        import io
+        import json
+        import subprocess
+        import tempfile
+        import old_tests_cli as oc
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            def git(*args):
+                subprocess.run(["git", "-C", str(root), *args], check=True,
+                               capture_output=True, text=True)
+            git("init", "-q", "-b", "main")
+            git("config", "user.email", "a@b.c")
+            git("config", "user.name", "t")
+            old = root / "tools/tests/old.py"
+            old.parent.mkdir(parents=True)
+            old.write_text("import unittest\nclass Old(unittest.TestCase):\n"
+                           "    def test_a(self):\n        self.assertEqual(1, 1)\n",
+                           encoding="utf-8")
+            git("add", ".")
+            git("commit", "-qm", "base")
+            base = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"],
+                                           text=True).strip()
+            old.unlink()
+            new = root / "tools/tests/new.py"
+            new.write_text("import unittest\nclass New(unittest.TestCase):\n"
+                           "    def test_b(self):\n        self.assertEqual(1, 1)\n",
+                           encoding="utf-8")
+            cards = root / "docs/tasks/cards.json"
+            cards.parent.mkdir(parents=True)
+            cards.write_text(json.dumps({"tasks": [{
+                "id": "P1-X99",
+                "replaces": [{"test": "tools/tests/old.py::test_a",
+                              "by": "tools/tests/new.py::test_b", "gone": True}]}]}),
+                encoding="utf-8")
+            git("add", ".")
+            git("commit", "-qm", "head")
+            head = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"],
+                                           text=True).strip()
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = oc.main(["--root", str(root), "--base", base, "--head", head,
+                              "--card", "P1-X99"])
+            self.assertEqual(rc, 0, out.getvalue())
+            self.assertIn("ALLOW replaces: tools/tests/old.py::test_a", out.getvalue())
+
+
+class RustTargetScopeChecks(unittest.TestCase):
+    def test_workspace_member_outside_crates(self):
+        import tempfile
+        import old_tests_rust as ort
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            (root / "Cargo.toml").write_text(
+                '[workspace]\nmembers = ["tests/consumer"]\nresolver = "2"\n',
+                encoding="utf-8")
+            pkg = root / "tests/consumer"
+            pkg.mkdir(parents=True)
+            (pkg / "Cargo.toml").write_text(
+                '[package]\nname = "consumer-check"\nversion = "0.1.0"\n'
+                'edition = "2021"\n', encoding="utf-8")
+            self.assertEqual(ort.rust_package_target(root, "tests/consumer/tests/consumer.rs"),
+                             ("consumer-check", "consumer"))
+
+    def test_scope_ignores_sibling_module_tests(self):
+        import old_tests_rust as ort
+        listed = {"left::left_0", "right::right_0"}
+        scoped = ort._rust_scope_names(listed, "#[test]\nfn left_0() { assert!(true); }\n",
+                                       "crates/demo/tests/suite/left.rs")
+        self.assertEqual(scoped, {"left_0"})
+
+
 if __name__ == "__main__":
     unittest.main()

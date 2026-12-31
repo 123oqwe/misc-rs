@@ -15,6 +15,7 @@ import json
 import os
 import pathlib
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -65,15 +66,35 @@ def has_unittest(source):
     except SyntaxError:
         return False
 
+    imported = set()
+    for node in tree.body:
+        if isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                imported.add(alias.asname or alias.name)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                imported.add(alias.asname or alias.name.split(".")[0])
+    classes = {n.name: n for n in tree.body if isinstance(n, ast.ClassDef)}
+    known = set()
+
     def is_case(base):
         if isinstance(base, ast.Attribute):
-            return base.attr == "TestCase"
+            return base.attr.endswith("TestCase")
         if isinstance(base, ast.Name):
-            return base.id.endswith("TestCase")
+            return (base.id.endswith("TestCase") or base.id in known
+                    or base.id in imported)
         return False
 
-    return any(isinstance(n, ast.ClassDef) and any(is_case(b) for b in n.bases)
-               for n in tree.body)
+    changed = True
+    while changed:
+        changed = False
+        for name, node in classes.items():
+            if name in known:
+                continue
+            if any(is_case(b) for b in node.bases):
+                known.add(name)
+                changed = True
+    return bool(known)
 
 
 try:
@@ -99,6 +120,12 @@ if has_unittest(source):
         def addError(self, test, err):
             super().addError(test, err)
             self._set(test, "error")
+
+        def addSubTest(self, test, subtest, err):
+            super().addSubTest(test, subtest, err)
+            if err is not None:
+                cls = getattr(test, "failureException", AssertionError)
+                self._set(test, "error" if not issubclass(err[0], cls) else "fail")
 
         def addSkip(self, test, reason):
             super().addSkip(test, reason)
@@ -133,7 +160,22 @@ if has_unittest(source):
         all_tests = list(flat(suite))
         result["total"] = len(all_tests)
         if not all_tests:
-            result["error"] = "no unittest tests discovered"
+            result["total"] = 1
+            if shard_arg % max(1, total_arg) == 0:
+                result["discovered"] = ["__main__"]
+                try:
+                    runpy.run_path(path, run_name="__main__")
+                    result["outcomes"]["__main__"] = "pass"
+                except SystemExit as exc:
+                    ok = exc.code in (0, None)
+                    result["outcomes"]["__main__"] = "pass" if ok else "fail"
+                    if not ok:
+                        result["failed"] = ["__main__"]
+                        result["error"] = f"SystemExit {exc.code}"
+                except BaseException as exc:
+                    result["outcomes"]["__main__"] = "fail"
+                    result["failed"] = ["__main__"]
+                    result["error"] = f"{type(exc).__name__}: {exc}"
         else:
             bins = [[] for _ in range(max(1, total_arg))]
             for idx, test in enumerate(sorted(all_tests, key=norm)):
@@ -301,9 +343,25 @@ def _finish_py_shards(shards):
 def _run_shell_here(run_root, target, timeout):
     started = time.monotonic()
     try:
-        proc = subprocess.run(["sh", str(target)], cwd=run_root, capture_output=True,
-                              text=True, timeout=timeout)
+        proc = subprocess.Popen(["sh", str(target)], cwd=run_root, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, start_new_session=True)
+    except FileNotFoundError:
+        return {"ok": False, "timeout": False, "elapsed": time.monotonic() - started,
+                "error": "sh not found"}
+    try:
+        proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
+        if hasattr(os, "killpg"):
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:  # 丢：进程组已没了，退回只杀 shell
+                proc.kill()
+        else:
+            proc.kill()
+        try:
+            proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:  # 丢：已杀进程组，管道不开也罢
+            pass
         return {"ok": False, "timeout": True, "elapsed": time.monotonic() - started,
                 "error": f"timeout after {timeout}s"}
     return {"ok": proc.returncode == 0, "timeout": False, "rc": proc.returncode,
@@ -450,7 +508,16 @@ def _py_insert_bombs(head_text, targets):
     for line_no, node, style in sorted(targets, key=lambda x: x[0], reverse=True):
         idx = max(0, min(len(lines), line_no - 1))
         source = lines[idx] if idx < len(lines) else ""
-        lines.insert(idx, _py_bomb_line(node, source, style))
+        base_indent = source[:len(source) - len(source.lstrip())]
+        before = source[:node.col_offset]
+        if node.col_offset > len(base_indent) and before.rstrip().endswith(":"):
+            body_indent = base_indent + "    "
+            after = source[node.col_offset:].rstrip("\r\n")
+            ending = "\n" if source.endswith("\n") else ""
+            bomb = _py_bomb_line(node, source, style).strip()
+            lines[idx] = before.rstrip() + "\n" + body_indent + bomb + "\n" + body_indent + after + ending
+        else:
+            lines.insert(idx, _py_bomb_line(node, source, style))
     return "".join(lines)
 
 def _plan_passed(plan_log):
@@ -574,6 +641,7 @@ def _shell_assertion_lines(text):
     result = []
     skip = re.compile(
         r"^(?:#|set\s|export\s|echo\s|printf\s|exit\s|cd\s|unset\s|trap\s|"
+        r"(?:fi|done|esac|then|do|else|elif|in|\{?\})\b|"
         r"[A-Za-z_][A-Za-z0-9_]*=|(?:function\s+)?[A-Za-z_][A-Za-z0-9_]*\s*\(\))")
     for idx, line in enumerate(lines, 1):
         stripped = line.strip()
@@ -787,9 +855,18 @@ def _is_old_test_path(path):
     return False
 
 
+def _merge_base(root, base, head):
+    proc = subprocess.run(["git", "-C", str(root), "merge-base", base, head],
+                          capture_output=True, text=True, timeout=TIMEOUT_SECONDS)
+    if proc.returncode == 0 and proc.stdout.strip():
+        return proc.stdout.strip()
+    return base
+
+
 def changed_old_test_files(root, base="origin/main", head="HEAD"):
+    mb = _merge_base(root, base, head)
     proc = subprocess.run(
-        ["git", "-C", str(root), "diff", "--name-status", "--find-renames", base, head],
+        ["git", "-C", str(root), "diff", "--name-status", "--find-renames", mb, head],
         capture_output=True, text=True, timeout=TIMEOUT_SECONDS)
     if proc.returncode != 0:
         raise RuntimeError(f"git diff failed: {proc.stderr.strip()[:300]}")
@@ -801,14 +878,14 @@ def changed_old_test_files(root, base="origin/main", head="HEAD"):
         status, path = parts[0], parts[1]
         if status.startswith(("R", "C")) and len(parts) >= 3:
             old_path = parts[1]
-            if _git_text(root, base, old_path) is not None and _is_old_test_path(old_path):
+            if _git_text(root, mb, old_path) is not None and _is_old_test_path(old_path):
                 files.append(old_path)
             continue
         if status == "A":
             continue
         if not _is_old_test_path(path):
             continue
-        if _git_text(root, base, path) is None:
+        if _git_text(root, mb, path) is None:
             continue
         files.append(path)
     return files
