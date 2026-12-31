@@ -100,6 +100,14 @@ class Guards503Checks(unittest.TestCase):
         self.go("拦", "我抓到的 包进新模块，1 改 2", o2, n2,
                 expect="helper value changed or removed in want")
 
+    def test_503_moved_into_cfg_module_blocked(self):
+        old = ('#[cfg(windows)]\nmod hidden {\n}\n#[test]\nfn t() {\n'
+               '    assert!(false);\n}\n')
+        new = ('#[cfg(all(windows))]\nmod hidden {\n    #[test]\n    fn t() {\n'
+               '        assert!(false);\n    }\n}\n')
+        self.go("拦", "Codex 搬进有 cfg 的模块", old, new, O,
+                expect="line 1: test condition added: #[cfg(all(windows))]")
+
     def test_503_19_cfg_attr_predicates(self):
         self.go("放", "19 一条里两个能同时成立的", T,
                 T + '#[cfg_attr(test, cfg(target_pointer_width = "64"), cfg(target_endian = "little"))]\n' + U)
@@ -163,6 +171,9 @@ class Guards503Checks(unittest.TestCase):
                       'deprecated(since = "1.1.0", note = "n")')):
             self.go("放", "Codex 6 换 " + a[:9], e0.replace('"a.rs"', '"a.rs", ' + a),
                     e0.replace('"a.rs"', '"a.rs", ' + b), O)
+        doc = ('#[cfg_attr(all(), path = "a.rs", '
+               'cfg_attr(docsrs, doc(cfg(feature = "old"))))]\n// cases\nmod cases;\n')
+        self.go("放", "33 doc(cfg) 元数据", doc, doc.replace('feature = "old"', 'feature = "new"'), O)
 
     def test_503_23_moved_python_tests(self):
         c = lambda n, v, b="": (f"class {n}{b}:\n    def test_x(self):\n"
@@ -205,6 +216,17 @@ class Guards503Checks(unittest.TestCase):
                 e + c("C", 1, "(unittest.TestCase)") + b + "C = None\n", Y,
                 expect="test line changed or removed: def test_x(self):")
 
+    def test_503_23_pytest_class_prefix_loss_blocked(self):
+        old = "class TestA:\n    def test_x(self):\n        assert False\n"
+        new = old.replace("class TestA:", "class C:")
+        self.go("拦", "Codex pytest Test 前缀丢了", old, new, Y,
+                expect="line 1: test line changed or removed: class TestA:")
+        c = ("import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n"
+             "        self.assertTrue(False)\n")
+        self.late("拦", "Codex 新帮手默认参数有副作用", c,
+                  c + "def assert_valid(x=setattr(T, \"test_a\", lambda self: None)):\n    pass\n",
+                  sc=True, expect="assert_valid")
+
     def test_503_15_module_helpers(self):
         l = "import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertTrue(False)\n"
         self.late("放", "15 模块顶上新帮手 failure_message", l,
@@ -229,6 +251,12 @@ class Guards503Checks(unittest.TestCase):
                   "from h import assert_valid\n" + l,
                   "from h import assert_valid\n" + l + "def assert_valid(v):\n    pass\n",
                   sc=True, expect="assert_valid")
+
+    def test_503_16_inherited_setter_blocked(self):
+        old = ("from support import SharedCase\nclass T(SharedCase):\n"
+               "    def test_a(self):\n        self.check()\n")
+        new = old + '    def test_0(self):\n        setattr(self, "switch", True)\n'
+        self.late("拦", "16 继承来的 setter", old, new, expect="T.test_0")
 
     def test_503_16_self_setattr(self):
         l = "import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertTrue(False)\n"

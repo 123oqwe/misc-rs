@@ -120,7 +120,9 @@ def _items(text, tools):
         while m and up >= 0 and (up in spans or not lines[up].strip() or lines[up].lstrip().startswith("//")):
             attrs, up = ([spans[up][1], *attrs], spans[up][0] - 1) if up in spans else (attrs, up - 1)
         if m:
-            out.append((m[1], m[2], tuple(re.sub(r"\s+", " ", x.strip()) for x in attrs), mods[n][0]))
+            cfgs = tuple(mods[n][1]) if n < len(mods) else ()
+            out.append((m[1], m[2], tuple(re.sub(r"\s+", " ", x.strip()) for x in attrs) + cfgs,
+                        mods[n][0]))
     return out
 
 
@@ -194,9 +196,16 @@ def own_attrs(tree, before, hook):
     """测试方法给自己这个实例加新属性的 `setattr(self, 'x', …)` 在哪几处：self 没换过指向，
     'x' 在老文件里没出现过，也不是测试框架的名字。check_tdd.py 用。"""
     old, out = set(re.findall(r"\w+", before)), set()
-    methods = [f for c in ast.walk(tree) if isinstance(c, ast.ClassDef)
-               for f in c.body if isinstance(f, ast.FunctionDef)]
-    for fn in methods if not _binds(tree, "setattr") else ():
+    if _binds(tree, "setattr"):
+        return out
+    classes = []
+    for c in ast.walk(tree):
+        if not isinstance(c, ast.ClassDef):
+            continue
+        if [ast.unparse(b) for b in c.bases if ast.unparse(b) not in ("unittest.TestCase", "TestCase", "object")]:
+            continue
+        classes += [f for f in c.body if isinstance(f, ast.FunctionDef)]
+    for fn in classes:
         reads = {n.id for n in ast.walk(fn) if isinstance(n, ast.Name)}
         if (fn.decorator_list or [a.arg for a in fn.args.args[:1]] != ["self"] or _binds(fn, "self") != 1
                 or reads & {"exec", "eval"}):

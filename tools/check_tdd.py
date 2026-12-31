@@ -140,8 +140,9 @@ def _late_py(before, after, mine, scaffold, add):  # 开始写实现以后，这
             continue
         kinds, root = {k for k, _ in was + now}, (name or "").split(".")[0]
         hook, home = HOOK.match(name or ""), scope and scope in {s for s, _ in mine}  # home：自己交的测试就在这个类里
-        if hook and not scope and kinds == {"def"} and re.match(r"assert|fail", name) and name not in seen:
-            hook = None  # 模块顶上新加的帮手，老文件里没提过这个名字，盖不住谁
+        if (hook and not scope and kinds == {"def"} and re.match(r"assert|fail", name)
+                and name not in seen and key not in bad_calls):
+            hook = None  # 模块顶上新加的帮手，老文件里没提过、定义期也没副作用，盖不住谁
         if scope and ("", scope.split(".")[0]) not in old:  # 整个新加的类
             ok = add and name is not None
         elif was or name is None or len(now) != 1:  # 改了、删了、重名了、没名字的语句
