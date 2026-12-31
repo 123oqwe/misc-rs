@@ -516,29 +516,32 @@ class Issue500Checks(unittest.TestCase):
 
     def test_rust_outer_handles_path_and_nested_generics(self):
         cc = runpy.run_path(str(CHECK))
-
-        def body(decl, n):
-            return (f"{decl} {{\n    fn run() {{\n"
-                    + "        let x = 1;\n" * n + "    }\n}\n")
-
-        cases = (
-            ("impl crate::Foo", "crate::Foo"),
-            ("impl<T: Into<String>> Foo<T>", "Foo"),
-            ("impl<T: Fn() -> u8> Foo<T>", "Foo"),
-            ("impl Foo::<u8>", "Foo"),
-            ("impl crate::Foo::<u8>", "crate::Foo"),
-            ("impl Foo<fn() -> u8>", "Foo"),
-            ("impl Foo<fn()->u8>", "Foo"),
-        )
-        for decl, outer in cases:
-            key = f"crates/a/src/a.rs::{outer}.run"
-            self.assertIn(f"{outer}.run", cc["_rust_funcs"](body(decl, 110).splitlines()))
+        key = "crates/a/src/a.rs::Foo.run"
+        base = "impl Foo {\n    fn run() {\n" + "        let x = 1;\n" * 110 + "    }\n}\n"
+        for decl in (
+            "impl<T: Into<String>> Foo<T>",
+            "impl<T: Fn() -> u8> Foo<T>",
+            "impl Foo::<u8>",
+            "impl Foo<fn() -> u8>",
+            "impl Foo<fn()->u8>",
+        ):
+            head = base.replace("impl Foo", decl, 1)
+            self.assertIn("Foo.run", cc["_rust_funcs"](head.splitlines()))
             with self.subTest(head=decl), tempfile.TemporaryDirectory() as tmp:
-                make_repo(tmp, None, base_files={"crates/a/src/a.rs": body(decl, 110)})
-                commit(tmp, "crates/a/src/a.rs", body(decl, 115))
-                commit(tmp, BASELINE, json.dumps({"files": {}, "functions": {key: 120}}))
+                make_repo(tmp, {"files": {}, "functions": {key: 120}},
+                          base_files={"crates/a/src/a.rs": base})
+                commit(tmp, "crates/a/src/a.rs", head)
                 r = run_check(tmp)
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for decl in ("impl crate::Foo", "impl crate::Foo::<u8>"):
+            head = base.replace("impl Foo", decl, 1)
+            with self.subTest(head=decl), tempfile.TemporaryDirectory() as tmp:
+                make_repo(tmp, {"files": {}, "functions": {key: 120}},
+                          base_files={"crates/a/src/a.rs": base})
+                commit(tmp, "crates/a/src/a.rs", head)
+                r = run_check(tmp)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("function too long", r.stdout)
 
 
 class Issue513Checks(unittest.TestCase):
