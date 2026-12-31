@@ -646,11 +646,11 @@ def _head_attrs(lines, start):
 
 
 def _not_grown(news, olds, held):
-    """哪些新函数没变长。held 是写了理由的那几个，不用比，但也要先把自己的老函数领走，不然抄一份出来就能借它的长度。
+    """哪些新函数没变长，哪些是老的里就有的。held 是写了理由的那几个，不用比，但也要先把自己的老函数领走，不然抄一份出来就能借它的长度。
     一个老的只归一个新的：整条 impl 头、头上属性都一样的就是自己的，只和自己比；认不出自己的，才在没主的里配，
     有一种配法让大家都不变长就行；最后，impl 头变了但源码一字没改的，也算没变长。"""
     who = lambda f: (f[0], _scope_key(f[4]))
-    free, same, lost = list(range(len(olds))), set(), []
+    free, same, known, lost = list(range(len(olds))), set(), set(), []
 
     def fits(new, old):  # 不比老的长，而且只删没加，或者七成像
         was, now = ("", "") if new[3] is None else (_dedent_text(old[3]), _dedent_text(new[3]))
@@ -664,6 +664,7 @@ def _not_grown(news, olds, held):
             continue
         j = max(own, key=lambda j: olds[j][5] == new[5])
         free.remove(j)
+        known.add(i)
         if new[2] > 100 and fits(new, olds[j]):
             same.add(i)
     for i in held.intersection(lost):
@@ -688,7 +689,7 @@ def _not_grown(news, olds, held):
             if (i not in taken.values() and j not in taken and news[i][3] is not None and news[i][5] == olds[j][5]
                     and news[i][0].rpartition(".")[2] == olds[j][0].rpartition(".")[2]):
                 taken[j] = i
-    return same | set(taken.values())
+    return same | set(taken.values()), known | set(taken.values())
 
 
 def _listed_limit(allowed, path, name):
@@ -718,7 +719,8 @@ def _rule_function_len(root, mb, head, files, baseline=None, old_present=True):
             src = _source_lines(text)
             clean = [re.sub(r"^(\s*(?:pub(?:\([^)]*\))?\s+)?)extern\s+(?:\"[^\"]*\"\s+)?(fn\b)",
                             r"\1\2", x) for x in _strip_lines(src, "rs")]
-            mods = CP["_module_paths"](clean, True)
+            spans = CP["_attr_spans"](src)  # 外层头上的 cfg 要连引号里的字一起比，别的行里的字符串照旧抹掉
+            mods = CP["_module_paths"]([src[i] if i in spans else x for i, x in enumerate(clean)], True)
 
             def attrs_of(seg):
                 attrs = _head_attrs(src, seg[0])
@@ -729,16 +731,15 @@ def _rule_function_len(root, mb, head, files, baseline=None, old_present=True):
 
         news, olds = funcs(new), funcs(old) if old is not None else []
         reasons = [_comment_text(new_lines[f[1] - 1] if f[1] > 0 else "", kind) for f in news]
-        same = _not_grown(news, olds, {i for i, text in enumerate(reasons) if "长：" in text})
-        ids = {(o[0], o[4]) for o in olds}
-        for i, (name, start, length, _body, scope, *_rest) in enumerate(news):
+        same, known = _not_grown(news, olds, {i for i, text in enumerate(reasons) if "长：" in text})
+        for i, (name, start, length, *_rest) in enumerate(news):
             if "长：" in reasons[i]:
                 reason = reasons[i].split("长：", 1)[1].strip()
                 print(f"跳过：{path}:{start + 1}: function too long（{length} 行，{mark}{reason}）")
                 continue
             limit = _listed_limit(allowed, path, name)
             over = limit is not None and length > limit
-            if limit is not None and not over and not old_present and (i in same or (name, scope) in ids):
+            if limit is not None and not over and not old_present and i in same | known:
                 continue
             if over or (length > 100 and i not in same):
                 cap = f"，名单上限 {limit}" if over else ""
