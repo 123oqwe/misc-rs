@@ -659,12 +659,6 @@ def _old_lens(news, olds):
                 got[i] = old[2]
                 used.add(j)
                 break
-    for name_scope, group in groups.items():
-        ranks = [i for i, (name, _s, _n, _b, scope) in enumerate(news)
-                 if (name, scope) == name_scope and i not in got]
-        for i, j in zip(ranks, [j for j in group if j not in used]):
-            got[i] = olds[j][2]
-            used.add(j)
     return got
 
 

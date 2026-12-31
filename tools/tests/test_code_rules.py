@@ -709,7 +709,7 @@ class Issue513Checks(unittest.TestCase):
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn("名单上限 110", r.stdout)
 
-    def test_cfg_peer_shrink_keeps_unchanged_match(self):
+    def test_cfg_rewrite_blocks_but_unchanged_peer_allowed(self):
         base = ("#[cfg(unix)]\nfn run()\n{\n" + "    let x = 2;\n" * 300 + "}\n"
                 + "#[cfg(windows)]\nfn run()\n{\n" + "    let x = 1;\n" * 110 + "}\n")
         head = ("// Unix was simplified.\n#[cfg(unix)]\nfn run()\n{\n"
@@ -719,6 +719,16 @@ class Issue513Checks(unittest.TestCase):
             make_repo(tmp, {"files": {}, "functions": {}},
                       base_files={"crates/a/src/a.rs": base})
             commit(tmp, "crates/a/src/a.rs", head)
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("function too long", r.stdout)
+        shrink = ("// Unix was simplified.\n#[cfg(unix)]\nfn run()\n{\n"
+                  + "    let x = 2;\n" * 110 + "}\n"
+                  + "#[cfg(windows)]\nfn run()\n{\n" + "    let x = 1;\n" * 110 + "}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": {}},
+                      base_files={"crates/a/src/a.rs": base})
+            commit(tmp, "crates/a/src/a.rs", shrink)
             r = run_check(tmp)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
@@ -801,6 +811,16 @@ class Issue514Checks(unittest.TestCase):
         r = self.check(p + self.impl("A for Foo", 110) + "impl B for Foo {\n}\n",
                        p + self.impl("A for Foo", 110) + self.impl("B for Foo", 110))
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
+    def test_514_rewrite_whole_body_blocked(self):
+        p = "struct Foo;\n"
+        before = p + self.impl("Foo", 112)
+        body = "".join(f'    call_{i}(alpha[{i}], "q{i}").unwrap_or_default();\n'
+                       for i in range(110))
+        after = p + "impl Foo {\nfn run()\n{\n" + body + "}\n}\n"
+        r = self.check(before, after)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("function too long", r.stdout)
 
     def test_514_changed_line_same_length_allowed(self):
         p = "struct Foo;\n"
