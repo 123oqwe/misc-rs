@@ -209,5 +209,25 @@ class GuardsLeft2Checks(unittest.TestCase):
         self.assertTrue(any("should_panic removed" in x for x in out), out)
 
 
+    def test_499_external_mod_comment_inside_attr_before_path_allowed(self):
+        g = mod("check_paths.py")["growth_issues"]
+        keep = "#[test]\nfn keep() {\n    assert!(ok());\n}\n"
+        old = ('#[cfg_attr(unix,\n// platform\npath = "a.rs")]\n'
+               '// cases\nmod chaos;\n' + keep)
+        new = old.replace("// platform", "// Unix platform")
+        self.assertEqual(g(old, new, pythonish=False,
+                           path="crates/a/tests/os_x.rs"), [])
+
+    def test_499_should_panic_plain_broadens_cfg_with_panic_elsewhere_blocked(self):
+        g = mod("check_paths.py")["growth_issues"]
+        old = ('mod a {\n    #[test]\n    #[cfg(unix)]\n    #[should_panic]\n'
+               '    fn t() {\n    }\n}\nmod b {\n}\n')
+        new = ('mod a {\n    #[test]\n    fn t() {\n    }\n}\nmod b {\n'
+               '    #[test]\n    #[cfg(unix)]\n    #[should_panic]\n'
+               '    fn t() {\n    }\n}\n')
+        out = g(old, new, pythonish=False, path="crates/a/tests/os_x.rs")
+        self.assertTrue(any("should_panic removed: t" in x for x in out), out)
+
+
 if __name__ == "__main__":
     unittest.main()
