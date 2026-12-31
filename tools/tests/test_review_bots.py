@@ -228,15 +228,29 @@ class ReviewBotsChecks(unittest.TestCase):
         self.assertTrue(any("Cubic" in m and "没请" in m for m in messages), messages)
 
     def test_check_title_must_be_finished(self):
-        for body in ("Cubic couldn't run on this PR", "monthly review limit",
-                     "review cancelled"):
-            with self.subTest(body=body):
-                ok, messages = evaluate(
-                    check_runs=[cb_check(run_id=10)],
-                    reviews=[cubic_review(body)],
-                )
-                self.assertFalse(ok)
-                self.assertTrue(any("Cubic" in m for m in messages), messages)
+        ok, messages = evaluate(
+            check_runs=[cb_check(run_id=10)],
+            reviews=[cubic_review("Cubic couldn't run on this PR")],
+        )
+        self.assertFalse(ok)
+        self.assertTrue(any("没跑成" in m for m in messages), messages)
+        ok, messages = evaluate(
+            check_runs=[cb_check(run_id=10)],
+            reviews=[cubic_review("monthly review limit")],
+        )
+        self.assertFalse(ok)
+        self.assertTrue(any("额度用完" in m for m in messages), messages)
+        cancelled = {
+            "id": 2, "name": "cubic · AI code reviewer", "app": {"slug": "cubic-dev-ai"},
+            "status": "completed", "conclusion": "cancelled",
+            "output": {"title": "Cubic"},
+        }
+        ok, messages = evaluate(
+            check_runs=[cb_check(run_id=10), cancelled],
+            inject_cubic=False,
+        )
+        self.assertFalse(ok)
+        self.assertTrue(any("取消" in m for m in messages), messages)
         ok, messages = evaluate(
             check_runs=[cb_check(run_id=10)],
             reviews=[cubic_review("**No issues found** across 1 file")],
