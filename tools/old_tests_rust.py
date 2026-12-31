@@ -25,7 +25,7 @@ def rust_package_target(root, path):
             name = (data.get("package") or {}).get("name")
             if isinstance(name, str) and name.strip():
                 pkg = name.strip()
-        except (OSError, ValueError):
+        except (OSError, ValueError):  # unreadable Cargo.toml -> keep directory name
             pass
     ti = parts.index("tests")
     if ti + 1 >= len(parts):
