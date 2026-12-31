@@ -1,0 +1,38 @@
+name: try 512 rust
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rust-examples:
+    if: github.head_ref == 'try/512-rust-c91' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal
+          rustup run "$channel" rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: rust examples
+        env:
+          OA_OLD_TESTS_RUST: "1"
+        run: python3 -I tools/tests/test_old_tests.py RustExamples > rust-examples.log 2>&1 || (cat rust-examples.log; exit 1)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: rust-examples
+          path: rust-examples.log
+          if-no-files-found: warn
+          retention-days: 7
