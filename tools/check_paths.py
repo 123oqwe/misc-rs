@@ -556,7 +556,6 @@ def _shell_exit_stmt(cmd):
         return False
     return all(re.match(r"^\d*[<>]", x) for x in t[2:])
 
-
 def _switched_off_shell(text):
     lines = text.splitlines()
     i = 0
