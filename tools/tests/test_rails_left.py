@@ -42,14 +42,19 @@ def _clean_env():
     return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
 
-def run_rails(tmp, files):
+def run_rails(tmp, files, env_extra=None):
     root, bindir = make_rails_repo(tmp)
     for rel, text in files.items():
         p = root / rel
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(text, encoding="utf-8")
+        if isinstance(text, bytes):
+            p.write_bytes(text)
+        else:
+            p.write_text(text, encoding="utf-8")
     env = _clean_env()
     env["PATH"] = str(bindir) + os.pathsep + env.get("PATH", "")
+    if env_extra:
+        env.update(env_extra)
     subprocess.run(["git", "init", "-q"], cwd=root, check=True, env=env)
     subprocess.run(["git", "add", "-A"], cwd=root, check=True, env=env)
     return subprocess.run(["sh", "tools/check_rails.sh"], cwd=root, env=env,
@@ -341,6 +346,15 @@ class NoSecretsRailsChecks(unittest.TestCase):
             self.assertIn("violation [no-secrets]", r.stdout)
             self.assertNotIn(a, r.stdout + r.stderr)
             self.assertNotIn(b, r.stdout + r.stderr)
+
+    def test_bad_utf8_file_blocks_under_utf8_locale(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            value = "sk-" + "ant-" + "A" * 24
+            data = b"\xff\xfe k=" + value.encode("ascii") + b"\n"
+            r = run_rails(tmp, {"notes/bad.txt": data}, {"LC_ALL": "en_US.UTF-8"})
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("violation [no-secrets]", r.stdout)
+            self.assertNotIn(value, r.stdout + r.stderr)
 
 
 class RailsFixtureGitIsolationChecks(unittest.TestCase):

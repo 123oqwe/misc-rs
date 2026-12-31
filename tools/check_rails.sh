@@ -543,7 +543,7 @@ secret_re='(^|[^A-Za-z0-9_])'
 secret_re="$secret_re$secret_body"
 secret_re="$secret_re"'([^A-Za-z0-9_]|$)'
 if LC_ALL=C git grep -naE -e "$secret_re" >"$tmp/grep.out" 2>"$tmp/grep.err"; then
-  cut -d: -f1,2 "$tmp/grep.out" | sed -E "s/$secret_body/[REDACTED]/g" >"$tmp/hits"
+  LC_ALL=C cut -d: -f1,2 "$tmp/grep.out" | LC_ALL=C sed -E "s/$secret_body/[REDACTED]/g" >"$tmp/hits"
 else
   rc=$?
   if [ "$rc" -ne 1 ]; then
