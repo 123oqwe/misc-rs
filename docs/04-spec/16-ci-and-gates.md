@@ -467,7 +467,20 @@ jobs:
       - name: plan.py write --check
         run: python3 -I tools/plan.py write --check
       - name: selftest.sh
-        run: sh tools/selftest.sh
+        run: |
+          set +e
+          sh tools/selftest.sh > "$RUNNER_TEMP/plan-selftest.log" 2>&1
+          rc=$?
+          cat "$RUNNER_TEMP/plan-selftest.log"
+          exit $rc
+      - name: upload plan selftest log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plan-selftest
+          path: ${{ runner.temp }}/plan-selftest.log
+          if-no-files-found: warn
+          retention-days: 7
 
   task-branch:
     # 要读 PR 的分支名和 PR 自己的提交；main 上没有这些，整个作业跳过（算通过）。
@@ -1859,14 +1872,46 @@ jobs:
           mkdir -p target/tdd/first
           gh run download "$run_id" --repo "$GITHUB_REPOSITORY" -D target/tdd/first -p 'junit-*' || true
           if [ -z "$(find target/tdd/first -name '*.xml' -print -quit)" ]; then echo "no first-round run for ${first:0:7}"; exit 1; fi
+      - name: download plan selftest
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plan-selftest
+          path: ${{ runner.temp }}/plan-selftest
+      - name: old tests still bite (run)
+        if: runner.os == 'Linux'
+        timeout-minutes: 30
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          OA_REPO: ${{ github.repository }}
+        run: |
+          python3 -I tools/old_tests_cli.py --root . --base "origin/$BASE_REF" --head HEAD --timeout 900 --plan-log "$RUNNER_TEMP/plan-selftest/plan-selftest.log" --card "${{ steps.card.outputs.id }}" --report "$RUNNER_TEMP/old-tests-report.json"
       - name: pr body
-        if: steps.card.outputs.id != ''
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           gh api "repos/$REPO/pulls/$PR_NUMBER" --jq .body > "$RUNNER_TEMP/pr-body.txt"
+          gh api "repos/$REPO/issues/$PR_NUMBER/timeline" --paginate --slurp > "$RUNNER_TEMP/pr-timeline.json"
+          gh api "repos/$REPO/issues/$PR_NUMBER/comments" --paginate --slurp > "$RUNNER_TEMP/pr-comments.json"
+      - name: old tests still bite (judge)
+        if: runner.os == 'Linux'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          OA_REPO: ${{ github.repository }}
+          OA_TIMELINE_JSON: ${{ runner.temp }}/pr-timeline.json
+          OA_COMMENTS_JSON: ${{ runner.temp }}/pr-comments.json
+        run: |
+          python3 -I tools/old_tests_cli.py --root . --base "origin/$BASE_REF" --head HEAD --card "${{ steps.card.outputs.id }}" --judge "$RUNNER_TEMP/old-tests-report.json"
+      - name: old tests rust cases
+        if: runner.os == 'Linux'
+        timeout-minutes: 45
+        env:
+          OA_OLD_TESTS_RUST: "1"
+        run: |
+          python3 -I tools/tests/test_old_tests.py RustExamples
       - name: break.py
         env:
           TASK: ${{ steps.card.outputs.id }}
