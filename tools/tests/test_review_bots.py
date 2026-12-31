@@ -522,6 +522,10 @@ class ReviewBotsChecks(unittest.TestCase):
 
     def test_other_bot_claiming_name_is_red(self):
         body = "**No issues found** across 1 file"
+        check = {"id": 9000, "name": "cubic · AI code reviewer",
+                 "app": {"slug": "cubic-dev-ai"}, "status": "completed",
+                 "conclusion": "success",
+                 "output": {"title": "AI review completed"}}
         cases = [
             {"reviews": [{"user": {"login": "cubic-dev-ai-fake[bot]", "type": "Bot"},
                           "commit_id": HEAD, "body": body}]},
@@ -532,7 +536,7 @@ class ReviewBotsChecks(unittest.TestCase):
         ]
         for kw in cases:
             with self.subTest(kw=kw):
-                ok, _ = evaluate(inject_cubic=False, **kw)
+                ok, _ = evaluate(inject_cubic=False, check_runs=[check], **kw)
                 self.assertFalse(ok)
 
 
@@ -808,13 +812,15 @@ class ReviewDocsChecks(unittest.TestCase):
         self.assertNotIn("Codex 审完后重跑 `bot-review` 作业", text)
         self.assertNotIn("检查全绿、CodeRabbit 审完这一版、它的意见都处理完，才跑", text)
 
-    def test_authoritative_workflow_uses_coderabbit_then_codex(self):
+    def test_authoritative_workflow_uses_codex_then_cubic(self):
         text = (ROOT / "docs/proposals/p15/06-workflow.md").read_text(encoding="utf-8")
-        self.assertIn("CodeRabbit 推上去就审；它的意见改完、别的检查全绿，再请 Codex 做最后一审；两家都没有真的了，重跑 bot-review", text)
-        self.assertIn("CodeRabbit 与 Codex 审查及合后主干失败阻断", text)
-        self.assertIn("请 CodeRabbit、Codex 审查", text)
+        self.assertIn("CodeRabbit 可选，它提的行内和审查正文意见仍要改完或回清楚", text)
+        self.assertIn("先跑 `oa.py ask` 请 Codex 做深查", text)
+        self.assertIn("再叫 Cubic 审过这一版", text)
+        self.assertIn("Codex 与 Cubic 审查（CodeRabbit 可选）", text)
+        self.assertIn("请 Codex、Cubic 审查（CodeRabbit 可选）", text)
+        self.assertNotIn("CodeRabbit 推上去就审；它的意见改完、别的检查全绿，再请 Codex 做最后一审", text)
         self.assertNotIn("再请一次 Cubic", text)
-        self.assertNotIn("按一期仅重跑 cubic-review", text)
 
 
 if __name__ == "__main__":
