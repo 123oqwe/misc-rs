@@ -229,6 +229,37 @@ class FinalFixChecks(unittest.TestCase):
         self.assertEqual(merged["discovered"], ["T.test_b"])
         self.assertEqual(merged["outcomes"], {"T.test_b": "pass"})
 
+    def test_nextest_config_symlink_rejected_before_write(self):
+        for kind in ("file", "dir"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as d:
+                root = pathlib.Path(d)
+                victim = root / "victim.toml"
+                victim.write_text('marker = "keep-0"\n', encoding="utf-8")
+                cfg = root / ".config" / "nextest.toml"
+                if kind == "file":
+                    cfg.parent.mkdir(parents=True)
+                    cfg.symlink_to(victim)
+                else:
+                    real = root / "real"
+                    real.mkdir()
+                    (root / ".config").symlink_to(real)
+                with self.assertRaises(RuntimeError):
+                    ort._ensure_ci_config(root)
+                self.assertEqual(victim.read_text(encoding="utf-8"), 'marker = "keep-0"\n')
+
+    def test_python_nonzero_exit_after_result_rejected(self):
+        b = ("import unittest\nclass T(unittest.TestCase):\n"
+             "    def test_a(self):\n        self.assertTrue(True)\n")
+        h = b + "import atexit, os\natexit.register(os._exit, 3)\n"
+        errs = ot.check_change(b, h, path="tools/tests/test_x.py", timeout=20)
+        self.assertTrue(errs, errs)
+
+    def test_python_existing_failure_comment_only_allowed(self):
+        b = ("import unittest\nclass T(unittest.TestCase):\n"
+             "    def test_a(self):\n        self.fail('x')\n")
+        self.assertEqual(ot.check_change(b, b + "\n# harmless\n",
+                                         path="tools/tests/test_x.py", timeout=20), [])
+
     def test_toml_headers_with_comments_quotes_kept_valid(self):
         import tomllib
         cases = [

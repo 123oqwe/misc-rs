@@ -222,13 +222,11 @@ def _set_toml_value(lines, section_key, key_name, value):
 
 
 def _ensure_ci_config(root):
-    cfg = root / ".config" / "nextest.toml"
-    text = cfg.read_text(encoding="utf-8") if cfg.is_file() else ""
+    text = _IO.safe_read(root, ".config/nextest.toml", "")
     lines = text.splitlines()
     _set_toml_value(lines, ("profile", "ci"), "fail-fast", "false")
     _set_toml_value(lines, ("profile", "ci", "junit"), "path", '"junit.xml"')
-    cfg.parent.mkdir(parents=True, exist_ok=True)
-    cfg.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    _IO.safe_write(root, ".config/nextest.toml", "\n".join(lines) + "\n")
 
 
 def _run_capture(cmd, cwd, timeout, env=None):

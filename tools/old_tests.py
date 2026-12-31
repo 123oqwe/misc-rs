@@ -282,7 +282,7 @@ def _run_python_here(root, target, out_file, timeout, shard=0, total=1, selected
             pass
         return {"discovered": [], "outcomes": {}, "failed": [], "total": None,
                 "error": f"timeout after {timeout}s"}
-    if proc.returncode != 0 and not out_file.is_file():
+    if proc.returncode != 0:
         return {"discovered": [], "outcomes": {}, "failed": [], "total": None,
                 "error": f"harness exit {proc.returncode}: {stderr.strip()[:200]}"}
     if not out_file.is_file():
