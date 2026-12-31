@@ -180,7 +180,7 @@
 | 1 | P1-S57 | 存储和本机环境补 7 项测试 | cheap | S | — | — | — |
 | 1 | P1-S58 | Env 契约测试，同一组用例跑 MemEnv 和 LocalEnv | cheap | M | — | — | — |
 | 1 | P1-X14 | 性能报告进 CI，先只报数做基线 | strong | L | — | — | — |
-| 1 | P1-X15 | CI 门和检查脚本的漏洞，加检查脚本自测 | strong | L | `tools/gate_audit.py`、`tools/gate_nightly.py`、`tools/gate_names.py` | — | — |
+| 1 | P1-X15 | CI 门和检查脚本的漏洞，加检查脚本自测X | strong | L | `tools/gate_audit.py`、`tools/gate_nightly.py`、`tools/gate_names.py` | — | — |
 | 1 | P1-X16 | 评测的有效性和成绩表 | strong | L | — | — | — |
 | 1 | P1-X17 | 安装和发版的 8 个测试缺口（含坏包覆盖安装、升级不动数据、只发 CI 绿过的提交） | cheap | L | — | — | — |
 | 1 | P1-X18 | 跑道的自测跟上 Cubic（补假 gh、补合并等待的场景、进 CI 的 plan 作业） | cheap | M | — | — | — |

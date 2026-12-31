@@ -42,6 +42,8 @@ unicode-normalization = "=0.1.26"
 dunce = "=1.0.5"
 
 # 成员里写 `[lints] workspace = true` 继承。内核自己的栏杆（X14）写在 agent-kernel/src/lib.rs。
+gate_bad_dep = "999.0.0"
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
