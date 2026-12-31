@@ -1,0 +1,107 @@
+name: try 512 final fix
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rust-examples:
+    if: github.head_ref == 'try/512-finalfix' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal
+          rustup run "$channel" rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: rust examples
+        env:
+          OA_OLD_TESTS_RUST: "1"
+        run: python3 -I tools/tests/test_old_tests.py RustExamples RustAttackChecks > rust-examples.log 2>&1 || (cat rust-examples.log; exit 1)
+      - name: review cases
+        run: python3 -I tools/tests/test_old_tests_review.py > review-cases.log 2>&1 || (cat review-cases.log; exit 1)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: rust-examples
+          path: |
+            rust-examples.log
+            review-cases.log
+          if-no-files-found: warn
+          retention-days: 7
+
+  history:
+    if: github.head_ref == 'try/512-finalfix' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        include:
+          - label: m12-d0b25039
+            base: f4ad114404bc5b7ea134332703376770bd4fd600
+            head: d0b25039fd103d1f97741310edc4be6fea908867
+          - label: m14-0e249158
+            base: dbbd56f569540576a2d3c4c5400207855aae3259
+            head: 0e24915898b27b21f1606355f987ed4893254cbb
+          - label: m15-dbbd56f5
+            base: f0b56009f4d63bf372e454c97151d4ab5a05efa5
+            head: dbbd56f569540576a2d3c4c5400207855aae3259
+          - label: r02-bef41963
+            base: f6a50872ea5a3c55f9464e4e514b639f9a4454f2
+            head: bef419639eec2f8c15e51564899b905e87e38cf9
+          - label: r04-1d57243a
+            base: d657b4ae2d9d5e5f1644682a221095c256fe4df3
+            head: 1d57243a5d6318279f690ad2d51e453536172a2f
+          - label: r09-1fdb56db
+            base: f5d6812e0a0745584b84634b48dd8bde531901ec
+            head: 1fdb56dbe04d0d408d9e52d803263a79ebab1c48
+          - label: r15-f86a93b6
+            base: 960ebc81bf6188f3f68766dd1ca5f7dae210b8f0
+            head: f86a93b671c014cea00baa9635afe330f264ff45
+          - label: r16-960ebc81
+            base: 1261ab98f924f2dd2c1cf2d6bc53476ffb748517
+            head: 960ebc81bf6188f3f68766dd1ca5f7dae210b8f0
+          - label: r20-11f97418
+            base: 56a9c3658602287125736c374a58be7b74f05247
+            head: 11f97418a54082785a18d352866d29bfe0ce85e4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          if [ -n "$channel" ]; then rustup toolchain install "$channel" --profile minimal; fi
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: run old tests
+        run: |
+          set +e
+          python3 -I tools/old_tests_cli.py --root . --base "${{ matrix.base }}" --head "${{ matrix.head }}" --timeout 1800 > old-tests.log 2>&1
+          rc=$?
+          cat old-tests.log
+          echo "exit_code=$rc"
+          exit $rc
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: old-tests-${{ matrix.label }}
+          path: old-tests.log
+          if-no-files-found: warn
+          retention-days: 7
