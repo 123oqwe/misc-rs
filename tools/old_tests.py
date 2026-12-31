@@ -33,7 +33,24 @@ def _rust_mod():
     return mod
 
 
+def _py_src():
+    import importlib.util
+    path = pathlib.Path(__file__).with_name("old_tests_py_src.py")
+    spec = importlib.util.spec_from_file_location("old_tests_py_src", str(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_PY_SRC = _py_src()
+for _name in ("_node_key", "_is_assert_call", "_assert_nodes", "_py_test_map",
+              "_script_assertions", "_py_body_statements", "_py_candidates",
+              "_py_bomb_line", "_py_insert_bombs"):
+    globals()[_name] = getattr(_PY_SRC, _name)
+
+
 _PY_HARNESS = r'''
+import ast
 import importlib.util
 import json
 import pathlib
@@ -113,16 +130,36 @@ def flat(items):
             yield item
 
 
+def likely_tests(source):
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return False
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ClassDef):
+            continue
+        for item in node.body:
+            if (isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and item.name.startswith("test")):
+                return True
+        for base in node.bases:
+            name = base.id if isinstance(base, ast.Name) else getattr(base, "attr", "")
+            if name.endswith("TestCase") or name in ("IsolatedAsyncioTestCase",):
+                return True
+    return False
+
+
 all_tests = []
-try:
-    spec = importlib.util.spec_from_file_location("old_test_candidate", path)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules["old_test_candidate"] = mod
-    spec.loader.exec_module(mod)
-    suite = unittest.defaultTestLoader.loadTestsFromModule(mod)
-    all_tests = list(flat(suite))
-except BaseException:
-    all_tests = []
+if likely_tests(pathlib.Path(path).read_text(encoding="utf-8")):
+    try:
+        spec = importlib.util.spec_from_file_location("old_test_candidate", path)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["old_test_candidate"] = mod
+        spec.loader.exec_module(mod)
+        suite = unittest.defaultTestLoader.loadTestsFromModule(mod)
+        all_tests = list(flat(suite))
+    except BaseException:
+        all_tests = []
 
 if all_tests:
     result["total"] = len(all_tests)
@@ -177,12 +214,29 @@ def language_of(path):
     return ""
 
 
+def _sandbox_path(root, rel):
+    root = pathlib.Path(root)
+    relp = pathlib.Path(rel)
+    if relp.is_absolute() or ".." in relp.parts:
+        raise RuntimeError(f"unsafe sandbox path: {rel}")
+    base = root.resolve()
+    cur = root
+    for part in relp.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise RuntimeError(f"symlink in sandbox path: {rel}")
+    dest = (root / relp).resolve(strict=False)
+    if dest != base and base not in dest.parents:
+        raise RuntimeError(f"path escapes sandbox: {rel}")
+    return root / relp
+
+
 def _write_files(root, files, path, test_text):
     for rel, text in (files or {}).items():
-        dest = root / rel
+        dest = _sandbox_path(root, rel)
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(text, encoding="utf-8")
-    dest = root / path
+    dest = _sandbox_path(root, path)
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(test_text, encoding="utf-8")
     return dest
@@ -221,10 +275,10 @@ def _pass_roots(root, checkout_ref, count, timeout):
 
 def _prepare_sandbox(run_root, files, path, text):
     for rel, body in (files or {}).items():
-        dest = run_root / rel
+        dest = _sandbox_path(run_root, rel)
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(body, encoding="utf-8")
-    target = run_root / path
+    target = _sandbox_path(run_root, path)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(text, encoding="utf-8")
     return target
@@ -332,164 +386,6 @@ def _run_shell_here(run_root, target, timeout):
     return {"ok": proc.returncode == 0, "timeout": False, "rc": proc.returncode,
             "elapsed": time.monotonic() - started,
             "error": "" if proc.returncode == 0 else f"exit {proc.returncode}"}
-
-def _node_key(node):
-    return type(node).__name__ + ":" + ast.dump(node, include_attributes=False)
-
-
-def _is_assert_call(node):
-    if not isinstance(node, ast.Call):
-        return False
-    func = node.func
-    if isinstance(func, ast.Attribute):
-        return func.attr.startswith("assert")
-    if isinstance(func, ast.Name):
-        return func.id.startswith("assert")
-    return False
-
-
-def _assert_nodes(node):
-    out = []
-    for item in ast.walk(node):
-        if isinstance(item, ast.Assert) or _is_assert_call(item):
-            out.append(item)
-    out.sort(key=lambda n: (getattr(n, "lineno", 0), getattr(n, "col_offset", 0)))
-    return out
-
-
-def _py_test_map(text):
-    tree = ast.parse(text)
-    raw, errors = {}, []
-    for node in tree.body:
-        if not isinstance(node, ast.ClassDef):
-            continue
-        if node.name in raw:
-            errors.append(f"duplicate class {node.name}")
-        methods, blocked, bases = {}, set(), []
-        for base in node.bases:
-            if isinstance(base, ast.Name):
-                bases.append(base.id)
-            elif isinstance(base, ast.Attribute):
-                bases.append(base.attr)
-        for item in node.body:
-            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test"):
-                if item.name in methods:
-                    errors.append(f"duplicate test {node.name}.{item.name}")
-                methods[item.name] = item
-            elif isinstance(item, ast.Assign):
-                for target in item.targets:
-                    if isinstance(target, ast.Name) and target.id.startswith("test"):
-                        blocked.add(target.id)
-            elif isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
-                if item.target.id.startswith("test"):
-                    blocked.add(item.target.id)
-        for name in blocked:
-            methods.pop(name, None)
-        raw[node.name] = (bases, methods, blocked)
-
-    def resolve(cname, seen):
-        if cname not in raw or cname in seen:
-            return {}
-        bases, methods, blocked = raw[cname]
-        out = {}
-        for base in bases:
-            out.update(resolve(base, seen | {cname}))
-        for name in blocked:
-            out.pop(name, None)
-        out.update(methods)
-        return out
-
-    tests = {}
-    for cname in raw:
-        for mname, node in resolve(cname, set()).items():
-            tests[f"{cname}.{mname}"] = node
-    return tests, errors
-def _script_assertions(text):
-    tree = ast.parse(text)
-    return _assert_nodes(tree)
-
-
-def _py_body_statements(node):
-    return [item for item in node.body
-            if not (isinstance(item, ast.Expr) and isinstance(item.value, ast.Constant)
-                    and isinstance(item.value.value, str))]
-
-
-def _py_candidates(base_text, head_text, test_name):
-    if test_name == "__main__":
-        base_tree, head_tree = ast.parse(base_text), ast.parse(head_text)
-        base_nodes = _assert_nodes(base_tree)
-        head_nodes = _assert_nodes(head_tree)
-        style = "assert"
-        if not base_nodes:
-            style = "fail"
-            base_nodes = _py_body_statements(base_tree)
-            head_nodes = _py_body_statements(head_tree)
-    else:
-        base_tests, base_errors = _py_test_map(base_text)
-        if base_errors:
-            return [], "; ".join(base_errors)
-        head_tests, head_errors = _py_test_map(head_text)
-        if head_errors:
-            return [], "; ".join(head_errors)
-        base_test = base_tests.get(test_name)
-        head_test = head_tests.get(test_name)
-        if base_test is None:
-            return [], f"old test {test_name} not found in base file"
-        if head_test is None:
-            return [], f"old test {test_name} is missing from PR version"
-        base_nodes = _assert_nodes(base_test)
-        if base_nodes:
-            style = "assert"
-            head_nodes = _assert_nodes(head_test)
-        else:
-            style = "fail"
-            base_nodes = _py_body_statements(base_test)
-            head_nodes = _py_body_statements(head_test)
-    if not base_nodes:
-        return [], f"old test {test_name} has no old assertion or statement to plant before"
-    located = []
-    for base_node in base_nodes:
-        key = _node_key(base_node)
-        match = next((n for n in head_nodes if _node_key(n) == key), None)
-        if match is None:
-            return [], (f"old test {test_name}: old assertion/statement removed or moved: "
-                        f"line {base_node.lineno}")
-        located.append((base_node, match, style))
-    return located, None
-
-
-def _py_bomb_line(node, line, style):
-    indent = line[:len(line) - len(line.lstrip())]
-    if style == "fail":
-        return indent + 'self.fail("canary")\n'
-    if isinstance(node, ast.Assert):
-        return indent + "assert 1 == 2\n"
-    return indent + "self.assertEqual(1, 2)\n"
-
-
-def _py_insert_bombs(head_text, targets):
-    lines = head_text.splitlines(True)
-    seen = set()
-    for line_no, node, style in sorted(targets, key=lambda x: (x[0], -getattr(x[1], "col_offset", 0)),
-                                       reverse=True):
-        key = (line_no, getattr(node, "col_offset", 0))
-        if key in seen:
-            continue
-        seen.add(key)
-        idx = max(0, min(len(lines), line_no - 1))
-        source = lines[idx] if idx < len(lines) else ""
-        base_indent = source[:len(source) - len(source.lstrip())]
-        before = source[:node.col_offset]
-        if node.col_offset > len(base_indent) and before.rstrip().endswith(":"):
-            body_indent = base_indent + "    "
-            after = source[node.col_offset:].rstrip("\r\n")
-            ending = "\n" if source.endswith("\n") else ""
-            bomb = _py_bomb_line(node, source, style).strip()
-            lines[idx] = before.rstrip() + "\n" + body_indent + bomb + "\n" + body_indent + after + ending
-        else:
-            lines.insert(idx, _py_bomb_line(node, source, style))
-    return "".join(lines)
 
 def _last_test_name(name):
     return str(name).rsplit(".", 1)[-1] if "." in str(name) else str(name).split("::")[-1]
@@ -622,6 +518,15 @@ def _shell_insert_bomb(text, line_no):
     idx = max(0, min(len(lines), line_no - 1))
     source = lines[idx] if idx < len(lines) else ""
     indent = source[:len(source) - len(source.lstrip())]
+    body = source.rstrip("\r\n")
+    ending = source[len(body):]
+    match = re.match(r"^(\s*if\s+!\s+)(.*?)(;\s*then\b.*)$", body)
+    if match:
+        lines[idx] = match.group(1) + "false" + match.group(3) + ending
+        return "".join(lines)
+    if re.match(r"^\s*if\s+!\s+", body):
+        lines[idx] = indent + "if ! false" + ending
+        return "".join(lines)
     if "||" in source:
         lines[idx] = indent + "false " + source[source.index("||"):]
         return "".join(lines)

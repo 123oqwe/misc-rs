@@ -296,6 +296,48 @@ def _file_zero_depth(text):
     return zero
 
 
+def _rust_norm(text):
+    out = []
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c.isspace():
+            i += 1
+            continue
+        if c in "rbc" and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
+            m = re.match(r"(?:br|cr|r)(#*)\"", text[i:])
+            if m:
+                end = '"' + m.group(1)
+                j = text.find(end, i + m.end())
+                j = n if j == -1 else j + len(end)
+                out.append(text[i:j])
+                i = j
+                continue
+        if c == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == "\\":
+                    j += 2
+                elif text[j] == '"':
+                    j += 1
+                    break
+                else:
+                    j += 1
+            out.append(text[i:j])
+            i = j
+            continue
+        if c == "'":
+            m = re.match(r"'(?:\\x[0-9A-Fa-f]{2}|\\u\{[0-9A-Fa-f_]+\}|\\.|[^'\\\n])'",
+                         text[i:])
+            if m:
+                out.append(text[i:i + m.end()])
+                i += m.end()
+                continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
 def _rust_zero_depth_lines(text, fn):
     return _file_zero_depth(text)
 def _rust_assertion_lines(text, fn):
@@ -327,7 +369,7 @@ def _rust_assertion_lines(text, fn):
                 j += 1
             if j < end and masked[j:j + 1] == ";":
                 j += 1
-            normalized = re.sub(r"\s+", "", comments_kept[pos:j])
+            normalized = _rust_norm(comments_kept[pos:j])
             out.append((line_no, normalized))
             pos = j
             continue

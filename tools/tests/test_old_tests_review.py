@@ -89,5 +89,75 @@ class CodexRound3Checks(unittest.TestCase):
             self.assertIn('{ assert_eq!(1, 2, "canary"); assert!(f()) }', out, rep)
 
 
+class CodexRound4Checks(unittest.TestCase):
+    def test_rust_module_prefix_from_declaration(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            suite = root / "crates/demo/tests/suite"
+            suite.mkdir(parents=True)
+            (suite / "main.rs").write_text('#[path="shared0.rs"]\nmod checks;\n', encoding="utf-8")
+            (suite / "shared0.rs").write_text("#[test]\nfn t() { assert_eq!(0, 0); }\n",
+                                              encoding="utf-8")
+            path = "crates/demo/tests/suite/shared0.rs"
+            self.assertEqual(ort._rust_module_prefix(path, root), "checks")
+            self.assertIs(ort._case_for({"checks::t": True}, "t", path, root), True)
+
+    def test_python_multiline_with_canary_before_statement(self):
+        s = ("import unittest\nclass T(unittest.TestCase):\n"
+             "    def test_a(self):\n        with (\n"
+             "            self.assertRaises(ValueError)\n        ):\n"
+             "            raise ValueError('boom')\n"
+             "if __name__ == \"__main__\": unittest.main()\n")
+        self.assertEqual(ot.check_change(s, s + "\n# harmless\n",
+                                         path="tools/tests/test_x.py", timeout=20), [])
+
+    def test_shell_conditional_assertion_bomb(self):
+        s = "if ! test 1 = 1; then\n    exit 1\nfi\n"
+        self.assertEqual(ot.check_change(s, s + "\n# harmless\n",
+                                         path="tools/tests/test_x.sh", timeout=20), [])
+
+    def test_python_script_runs_once(self):
+        s = "from pathlib import Path\nPath('work').mkdir()\nassert 1 == 1\n"
+        self.assertEqual(ot.check_change(s, s + "\n# harmless\n",
+                                         path="tools/tests/test_x.py", timeout=20), [])
+
+    def test_rust_support_field_addition_allowed(self):
+        b = "pub struct P { pub a: i32 }\npub fn make() -> P {\n    P { a: 1 }\n}\n"
+        h = ("pub struct P { pub a: i32, pub b: i32 }\npub fn make() -> P {\n"
+             "    P { a: 1, b: 2 }\n}\n")
+        self.assertEqual(ot.check_change(b, h, path="crates/demo/tests/common/mod.rs",
+                                         timeout=20), [])
+
+    def test_python_mro_inherited_test(self):
+        b = ("import unittest\nclass Left:\n    def test_a(self):\n"
+             "        self.assertEqual(1, 1)\nclass Right:\n    def test_a(self):\n"
+             "        self.assertEqual(11, 11)\n"
+             "class T(Left, Right, unittest.TestCase):\n    pass\n")
+        self.assertEqual(ot.check_change(b, b + "\n# harmless\n",
+                                         path="tools/tests/test_x.py", timeout=20), [])
+
+    def test_rust_literal_whitespace_not_normalized_away(self):
+        b = ('fn preserve(s: &str) -> &str { s }\n#[test]\nfn t() {\n'
+             '    assert_eq!(preserve("hello world"), "hello world");\n}\n')
+        h = b.replace("hello world", "helloworld")
+        nb = ort._rust_assertion_nodes(b, ort.rust_functions(b)["t"])[0]["norm"]
+        nh = ort._rust_assertion_nodes(h, ort.rust_functions(h)["t"])[0]["norm"]
+        self.assertIn('"hello world"', nb)
+        self.assertNotEqual(nb, nh)
+
+    def test_symlink_target_rejected_before_write(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            victim = root / "victim.txt"
+            victim.write_text("keep", encoding="utf-8")
+            rel = pathlib.Path("tools/tests/test_x.py")
+            target = root / rel
+            target.parent.mkdir(parents=True)
+            target.symlink_to(victim)
+            with self.assertRaises(RuntimeError):
+                ot._prepare_sandbox(root, None, rel, "import unittest\n")
+            self.assertEqual(victim.read_text(encoding="utf-8"), "keep")
+
+
 if __name__ == "__main__":
     unittest.main()

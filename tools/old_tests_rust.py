@@ -37,6 +37,7 @@ rust_functions = _SRC.rust_functions
 _mask_rust = _SRC._mask_rust
 _file_zero_depth = _SRC._file_zero_depth
 _rust_zero_depth_lines = _SRC._rust_zero_depth_lines
+_rust_norm = _SRC._rust_norm
 _rust_assertion_lines = _SRC._rust_assertion_lines
 _rust_body_lines = _SRC._rust_body_lines
 _insert_before_line = _SRC._insert_before_line
@@ -275,10 +276,10 @@ def _rust_run(root, path, pkg, target, timeout):
     return {"cases": cases, "rc": rc}
 
 
-def _case_for(cases, name, path=None):
+def _case_for(cases, name, path=None, root=None):
     qualified = name
     if path:
-        prefix = _rust_module_prefix(path)
+        prefix = _rust_module_prefix(path, root)
         if prefix and not name.startswith(prefix + "::"):
             qualified = prefix + "::" + name
     if qualified in cases:
@@ -290,7 +291,26 @@ def _case_for(cases, name, path=None):
     return hits[0] if len(hits) == 1 else None
 
 
+def _safe_sandbox_target(root, rel):
+    root = pathlib.Path(root)
+    relp = pathlib.Path(rel)
+    if relp.is_absolute() or ".." in relp.parts:
+        raise RuntimeError(f"unsafe sandbox path: {rel}")
+    base = root.resolve()
+    cur = root
+    for part in relp.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise RuntimeError(f"symlink in sandbox path: {rel}")
+    dest = (root / relp).resolve(strict=False)
+    if dest != base and base not in dest.parents:
+        raise RuntimeError(f"path escapes sandbox: {rel}")
+    return root / relp
+
+
 def _write_rust_file(path, text, seq=1):
+    if pathlib.Path(path).is_symlink():
+        raise RuntimeError(f"symlink test file: {path}")
     time.sleep(1.1)
     path.write_text(text, encoding="utf-8")
 
@@ -331,7 +351,57 @@ def _rust_list_names(root, pkg, target, timeout):
     return names, ""
 
 
-def _rust_module_prefix(path):
+def _declared_module_prefix(run_root, path):
+    root = pathlib.Path(run_root)
+    parts = pathlib.Path(path).parts
+    if "tests" not in parts:
+        return None
+    ti = max(i for i, p in enumerate(parts) if p == "tests")
+    after = parts[ti + 1:]
+    if not after or after[0].endswith(".rs"):
+        return ""
+    tdir = root.joinpath(*parts[:ti + 2])
+    root_file = tdir / "main.rs"
+    if not root_file.is_file():
+        return None
+    target = (root / path).resolve()
+    found = []
+    seen = set()
+    def walk(src, mods):
+        src = src.resolve()
+        if src in seen:
+            return
+        seen.add(src)
+        if src == target:
+            found.append(tuple(mods))
+            return
+        try:
+            text = src.read_text(encoding="utf-8")
+        except OSError:
+            return
+        for match, _m, _nc in _mod_matches(text):
+            pathtext, name = match.group(1), match.group(2)
+            if pathtext:
+                cand = (src.parent / pathtext).resolve()
+            else:
+                sub = (src.parent if src.name in ("main.rs", "lib.rs", "mod.rs")
+                       else src.parent / src.stem)
+                cand = (sub / f"{name}.rs").resolve()
+                if not cand.is_file():
+                    cand = (sub / name / "mod.rs").resolve()
+            if cand.is_file():
+                walk(cand, mods + [name])
+    walk(root_file, [])
+    if found:
+        return "::".join(found[0])
+    return None
+
+
+def _rust_module_prefix(path, root=None):
+    if root is not None:
+        declared = _declared_module_prefix(root, path)
+        if declared is not None:
+            return declared
     parts = pathlib.Path(path).parts
     if "tests" not in parts:
         return ""
@@ -462,7 +532,7 @@ def _rust_gate13(run_root, pkg, target, base_text, head_text, timeout, base_name
             print(f"OLD_TESTS_OS_SKIP {target_file}: cannot compile on this system: {g1['error']}")
         return [f"gate 1: {g1['error']}"], True, base_names
     for name in base_names:
-        if _case_for(g1["cases"], name, path) is not True:
+        if _case_for(g1["cases"], name, path, run_root) is not True:
             errors.append(f"gate 1: old test {name} did not pass on new code")
     _write_rust_file(target_file, head_text, 2)
     started = time.monotonic()
@@ -482,7 +552,7 @@ def _rust_gate13(run_root, pkg, target, base_text, head_text, timeout, base_name
         errors.append(f"gate 3: {g3['error']}")
     else:
         for name in base_names:
-            if _case_for(g3["cases"], name, path) is not True:
+            if _case_for(g3["cases"], name, path, run_root) is not True:
                 errors.append(f"gate 3: old test {name} did not pass in PR file")
     return errors, False, base_names
 
@@ -525,7 +595,7 @@ def _rust_assertion_nodes(text, fn):
                 call_end = j
                 if j < end and masked[j:j + 1] == ";":
                     j += 1
-                normalized = re.sub(r"\s+", "", comments_kept[start:j])
+                normalized = _rust_norm(comments_kept[start:j])
                 out.append({"line": line_no, "norm": normalized, "start": start,
                             "call_end": call_end, "end": j})
                 pos = j
@@ -712,10 +782,10 @@ def _rust_sandbox(root, checkout_ref, files, path, tmp):
     if root is None:
         run_root = pathlib.Path(tmp)
         for rel, body in (files or {}).items():
-            dest = run_root / rel
+            dest = _safe_sandbox_target(run_root, rel)
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_text(body, encoding="utf-8")
-        target_file = run_root / path
+        target_file = _safe_sandbox_target(run_root, path)
         target_file.parent.mkdir(parents=True, exist_ok=True)
         yield run_root, target_file
         return
@@ -726,7 +796,7 @@ def _rust_sandbox(root, checkout_ref, files, path, tmp):
     if proc.returncode != 0:
         raise RuntimeError(f"git worktree add failed: {proc.stderr.strip()[:200]}")
     try:
-        yield wt, wt / path
+        yield wt, _safe_sandbox_target(wt, path)
     finally:
         subprocess.run(["git", "-C", str(root), "worktree", "remove", "--force", str(wt)],
                        capture_output=True, text=True, timeout=60)
@@ -737,10 +807,28 @@ def _rust_code_lines(text):
     return [line.strip() for line in lines if line.strip()]
 
 
+def _line_extends(old_line, new_line):
+    if old_line == new_line:
+        return True
+    oi, ni = old_line.find("{"), new_line.find("{")
+    oe, ne = old_line.rfind("}"), new_line.rfind("}")
+    if oi < 0 or ni < 0 or oe <= oi or ne <= ni:
+        return False
+    if old_line[:oi] != new_line[:ni] or old_line[oe + 1:] != new_line[ne + 1:]:
+        return False
+    old_items = _split_attr_args(old_line[oi + 1:oe])
+    new_items = _split_attr_args(new_line[ni + 1:ne])
+    idx = 0
+    for item in new_items:
+        if idx < len(old_items) and item == old_items[idx]:
+            idx += 1
+    return idx == len(old_items)
+
+
 def _rust_old_lines_present(old_lines, new_lines):
     idx = 0
     for line in new_lines:
-        if idx < len(old_lines) and line == old_lines[idx]:
+        if idx < len(old_lines) and _line_extends(old_lines[idx], line):
             idx += 1
     return idx == len(old_lines)
 
@@ -781,14 +869,14 @@ def rust_check(base_text, head_text, path, files, timeout, root,
                         errors.append(f"gate 2: {label} bomb run failed: {run['error']}")
                         return errors
                     not_red = [name for name in base_names
-                               if _case_for(run["cases"], name, path) is not False]
+                               if _case_for(run["cases"], name, path, run_root) is not False]
                     if not_red:
                         base_edits, _be = _rust_edits(base_text, base_text, base_names, pick)
                         base_mod = _apply_rust_edits(base_text, base_edits)
                         _write_rust_file(target_file, base_mod, 5 if pick == "first" else 6)
                         brun = _rust_run(run_root, target_file, pkg, target, timeout)
                         for name in not_red:
-                            if _case_for(brun.get("cases", {}), name, path) is False:
+                            if _case_for(brun.get("cases", {}), name, path, run_root) is False:
                                 errors.append(f"gate 2: {label} bomb did not turn {name} red")
                             else:
                                 print(f"OLD_TESTS_RUST_NOOP {name}: base test also did not execute canary")
@@ -804,11 +892,11 @@ def rust_check(base_text, head_text, path, files, timeout, root,
                     if run.get("error"):
                         errors.append(f"gate 2: condition bomb run failed: {run['error']}")
                         return errors
-                    if _case_for(run["cases"], name, path) is not False:
+                    if _case_for(run["cases"], name, path, run_root) is not False:
                         base_mod = _apply_rust_edits(base_text, [("assert", old_node)])
                         _write_rust_file(target_file, base_mod, seq + 10)
                         brun = _rust_run(run_root, target_file, pkg, target, timeout)
-                        if _case_for(brun.get("cases", {}), name, path) is False:
+                        if _case_for(brun.get("cases", {}), name, path, run_root) is False:
                             errors.append(
                                 f"gate 2: old assertion {name} line {head_node['line']} "
                                 "no longer runs under its condition")
