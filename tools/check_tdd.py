@@ -105,10 +105,17 @@ def _bad_py_calls(src):
         tree = ast.parse(src)
     except (SyntaxError, ValueError):
         return set()
+    def safe_setattr(x):
+        return (len(x.args) >= 2 and isinstance(x.args[0], ast.Name) and x.args[0].id == "self"
+                and isinstance(x.args[1], ast.Constant) and isinstance(x.args[1].value, str)
+                and x.args[1].value.isidentifier() and not x.args[1].value.startswith(("_", "test_"))
+                and not HOOK.match(x.args[1].value))
     def hits(node):
         for x in ast.walk(node):
             if isinstance(x, ast.Call):
                 parts = _py_call_name(x.func).split(".")
+                if "setattr" in parts and safe_setattr(x):
+                    continue
                 if "setattr" in parts or "delattr" in parts or "patch" in parts:
                     return True
         return False
@@ -137,7 +144,8 @@ def _late_py(before, after, mine, scaffold, add):  # 开始写实现以后，这
         if was == now:
             continue
         kinds, root = {k for k, _ in was + now}, (name or "").split(".")[0]
-        hook, home = HOOK.match(name or ""), scope and scope in {s for s, _ in mine}  # home：自己交的测试就在这个类里
+        hook = HOOK.match(name or "") and (scope or not re.match(r"(?:assert|fail)", name or ""))
+        home = scope and scope in {s for s, _ in mine}  # home：自己交的测试就在这个类里
         if scope and ("", scope.split(".")[0]) not in old:  # 整个新加的类
             ok = add and name is not None
         elif was or name is None or len(now) != 1:  # 改了、删了、重名了、没名字的语句
