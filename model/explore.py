@@ -1323,6 +1323,7 @@ def run_random(world, runs, length, seed0, seconds, budget):
 
 # ---------------------------------------------------------------------------------------------- main
 def main():
+    raise RuntimeError("gate-model-bad")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--quick', action='store_true', help='小预算冒烟')
     ap.add_argument('--profiles', default='wide,deep', help='广度搜索的字母表，逗号分开（wide、deep、quick）')

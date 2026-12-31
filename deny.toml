@@ -49,6 +49,7 @@ allow-wildcard-paths = true
 # TLS 只用 rustls（docs/02-architecture.md 第 9 节 SEC10）：依赖图里不许出现系统的 TLS 库。
 # 根证书照旧取系统的：rustls-native-certs 带进来的 openssl-probe、schannel、security-framework 只用来找证书，不在禁止之列。
 deny = [
+    { crate = "serde", use-instead = "x" },
     { crate = "openssl", use-instead = "rustls" },
     { crate = "openssl-sys", use-instead = "rustls" },
     { crate = "native-tls", use-instead = "rustls" },

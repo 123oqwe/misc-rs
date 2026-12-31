@@ -78,3 +78,13 @@ pub fn register(
 ) -> Result<Shutdown, RegistryError> {
     registration::register(reg, cfg, session_dir)
 }
+
+
+pub fn gate_fmt_bad( )->i32{1}
+
+pub fn gate_clippy_bad() {
+    let unused = 1;
+}
+
+#[cfg(test)]
+mod gate_bad_cfg {}

@@ -315,3 +315,9 @@ async fn read_dir_lists_entries_and_kinds() {
         assert_eq!(got, want, "read_dir entries");
     }
 }
+
+
+#[test]
+fn gate_fail_assertion() {
+    assert_eq!(1, 2);
+}
