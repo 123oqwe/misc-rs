@@ -718,7 +718,13 @@ def _rule_function_len(root, mb, head, files, baseline=None, old_present=True):
             src = _source_lines(text)
             clean = [re.sub(r"^(\s*(?:pub(?:\([^)]*\))?\s+)?)extern\s+(?:\"[^\"]*\"\s+)?(fn\b)",
                             r"\1\2", x) for x in _strip_lines(src, "rs")]
-            return [(name, *seg, src[seg[0]:seg[0] + seg[1]], _head_attrs(src, seg[0]))
+            mods = CP["_module_paths"](clean, True)
+
+            def attrs_of(seg):
+                attrs = _head_attrs(src, seg[0])
+                return attrs + list(mods[seg[0]][1]) if seg[0] < len(mods) else attrs
+
+            return [(name, *seg, src[seg[0]:seg[0] + seg[1]], attrs_of(seg))
                     for name, segs in _rust_funcs(clean).items() for seg in segs]
 
         news, olds = funcs(new), funcs(old) if old is not None else []

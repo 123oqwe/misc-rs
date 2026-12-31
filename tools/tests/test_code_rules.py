@@ -587,6 +587,19 @@ class Issue513Checks(unittest.TestCase):
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn("file too long", r.stdout)
 
+    def test_source_lines_lf_only_function_len_boundary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": {}}, base_files={"crates/a/src/a.rs": "fn run() {}\n"})
+            commit(tmp, "crates/a/src/a.rs", 'fn run() {\n    let s = "a\u2028b";\n' + "    let x = 1;\n" * 97 + "}\n")
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": {}}, base_files={"crates/a/src/a.rs": "fn run() {}\n"})
+            commit(tmp, "crates/a/src/a.rs", 'fn run() {\n    let s = "a\u2028b";\n' + "    let x = 1;\n" * 98 + "}\n")
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("function too long", r.stdout)
+
     def test_rust_outer_strips_reference_lifetimes(self):
         cc = runpy.run_path(str(CHECK))
         self.assertEqual(cc["_rust_outer"]("impl Trait for &_a Foo"), "Foo")
@@ -812,6 +825,18 @@ class Issue514Checks(unittest.TestCase):
             with self.subTest(name=name):
                 r = self.check(before, after)
                 self.assertEqual(r.returncode, rc, r.stdout + r.stderr)
+
+    def test_514_cfg_impl_peer_matches_preserved(self):
+        def block(attr, n, first=1):
+            body = "    let x = 1;\n" * n
+            if first != 1:
+                body = f"    let x = {first};\n" + body[len("    let x = 1;\n"):]
+            return attr + "impl Foo {\nfn run()\n{\n" + body + "}\n}\n"
+        old = "struct Foo;\n" + block("#[cfg(unix)]\n", 300) + block("#[cfg(windows)]\n", 110)
+        new = ("struct Foo;\n" + block("#[cfg(unix)]\n", 110)
+               + block("#[cfg(windows)]\n", 110, 2))
+        r = self.check(old, new)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_514_cfg_identity_cases(self):
         x = "#[cfg(unix)]\n"
