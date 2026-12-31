@@ -161,7 +161,7 @@ def _rust_assertion_lines(text, fn):
         if re.match(r"//", stripped):
             continue
         masked = re.sub(r'r#*".*?"#*|"(?:\\.|[^"\\])*"', '""', line)
-        if re.search(r"\b(?:debug_)?assert(?:_eq|_ne|_matches)?!\s*\(", masked):
+        if re.match(r"^\s*(?:debug_)?assert(?:_eq|_ne|_matches)?!\s*\(", masked):
             out.append((offset, line))
     return out
 
