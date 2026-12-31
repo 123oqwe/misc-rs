@@ -677,6 +677,50 @@ class Issue513Checks(unittest.TestCase):
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn("function too long", r.stdout)
 
+    def test_baseline_cap_covers_short_double_colon_alias(self):
+        body = ("struct Foo;\nimpl crate::Foo {\n    fn run()\n    {\n"
+                + "        let x = 1;\n" * 119 + "    }\n}\n")
+        head = body.replace("let x = 1", "let x = 2", 1)
+        k = "crates/a/src/a.rs::Foo::run"
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": {k: 130}},
+                      base_files={"crates/a/src/a.rs": body})
+            commit(tmp, "crates/a/src/a.rs", head)
+            commit(tmp, BASELINE, json.dumps({"files": {}, "functions": {k: 110}}))
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("名单上限 110", r.stdout)
+
+    def test_underscore_type_before_spaced_generic_keeps_cap(self):
+        cc = runpy.run_path(str(CHECK))
+        self.assertEqual(cc["_rust_outer"]("impl Trait for &_Foo <u8>"), "_Foo")
+        body = ("struct _Foo<T>(T);\ntrait Trait { fn run(); }\n"
+                "impl Trait for &_Foo <u8> {\n    fn run()\n    {\n"
+                + "    let x = 1;\n" * 119 + "    }\n}\n")
+        head = body.replace("let x = 1", "let x = 2", 1)
+        k = "crates/a/src/a.rs::_Foo.run"
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": {k: 130}},
+                      base_files={"crates/a/src/a.rs": body})
+            commit(tmp, "crates/a/src/a.rs", head)
+            commit(tmp, BASELINE, json.dumps({"files": {}, "functions": {k: 110}}))
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("名单上限 110", r.stdout)
+
+    def test_cfg_peer_shrink_keeps_unchanged_match(self):
+        base = ("#[cfg(unix)]\nfn run()\n{\n" + "    let x = 2;\n" * 300 + "}\n"
+                + "#[cfg(windows)]\nfn run()\n{\n" + "    let x = 1;\n" * 110 + "}\n")
+        head = ("// Unix was simplified.\n#[cfg(unix)]\nfn run()\n{\n"
+                + "    let x = 1;\n" * 110 + "}\n"
+                + "#[cfg(windows)]\nfn run()\n{\n" + "    let x = 1;\n" * 110 + "}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": {}},
+                      base_files={"crates/a/src/a.rs": base})
+            commit(tmp, "crates/a/src/a.rs", head)
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
 
 class Issue514Checks(unittest.TestCase):
     @staticmethod

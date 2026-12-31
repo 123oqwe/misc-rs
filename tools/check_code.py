@@ -520,7 +520,7 @@ def _rust_type_name(rest):
                 return ""
             rest = rest[end + 1:].lstrip()
     rest = rest.split(" where ")[0].strip()
-    rest = re.sub(r"^(?:&\s*(?:(?:'|_)[A-Za-z_]\w*\s+)?(?:mut\s+)?)+", "", rest).strip()
+    rest = re.sub(r"^(?:&\s*(?:(?:'[A-Za-z_]\w*|_[a-z_][A-Za-z0-9_]*)\s+)?(?:mut\s+)?)+", "", rest).strip()
     out, depth = [], 0
     for idx, ch in enumerate(rest):
         if ch == "<":
@@ -636,7 +636,15 @@ def _old_lens(news, olds):
     for j, (name, _s, _n, body, scope) in enumerate(olds):
         groups.setdefault((name, scope), []).append(j)
     for i, (name, _s, _n, body, scope) in enumerate(news):
+        if i < len(olds) and olds[i][0] == name and olds[i][4] == scope:
+            got[i] = olds[i][2]
+            used.add(i)
+    for i, (name, _s, _n, body, scope) in enumerate(news):
+        if i in got:
+            continue
         for k, j in enumerate(groups.get((name, scope), [])):
+            if j in used:
+                continue
             before = [] if body is None else iter(_dedent_text(olds[j][3]).split("\n"))
             shrunk = body is not None and all(line in before for line in _dedent_text(body).split("\n"))  # 只删没加
             same = 1.0 if body is None else difflib.SequenceMatcher(
@@ -661,7 +669,11 @@ def _old_lens(news, olds):
 
 def _listed_limit(allowed, path, name):
     outer, _dot, short = name.rpartition(".")
-    names = {name, f"{outer}::{short}", f"{outer.rpartition('::')[2]}.{short}"} if outer else {name}
+    if outer:
+        simple = outer.rpartition("::")[2]
+        names = {name, f"{outer}::{short}", f"{simple}.{short}", f"{simple}::{short}"}
+    else:
+        names = {name}
     limits = [allowed[f"{path}::{n}"] for n in names if f"{path}::{n}" in allowed]
     return min(limits) if limits else None
 
