@@ -1,13 +1,10 @@
 """#503 误拦项（#521 新做法）：照 例子-503.py 的用例写成断言，拦的写明报什么。"""
 import pathlib
-import runpy
-import shutil
 import sys
-import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from test_guards_left import TOOLS, mod
+from test_guards_left import mod
 
 X = "crates/a/tests/x.rs"
 O = "crates/a/tests/os_x.rs"
@@ -19,22 +16,10 @@ U = "#[test]\nfn u() {}\n"
 class Guards503Checks(unittest.TestCase):
     def setUp(self):
         self.g = mod("check_paths.py")["growth_issues"]
-        self.tdd = mod("check_tdd.py")
 
     def go(self, want, name, old, new, path=X, expect=None):
         with self.subTest(name=name):
             r = self.g(old, new, (), False, path.endswith(".py"), path=path)
-            if want == "放":
-                self.assertEqual(r, [], name)
-            else:
-                self.assertIsNotNone(expect, name)
-                text = "\n".join(r)
-                for needle in ((expect,) if isinstance(expect, str) else expect):
-                    self.assertIn(needle, text, f"{name}: {r}")
-
-    def late(self, want, name, old, new, mine=(), sc=False, add=True, expect=None):
-        with self.subTest(name=name):
-            r = self.tdd["_late_py"](old, new, set(mine), sc, add)
             if want == "放":
                 self.assertEqual(r, [], name)
             else:
@@ -171,9 +156,11 @@ class Guards503Checks(unittest.TestCase):
                       'deprecated(since = "1.1.0", note = "n")')):
             self.go("放", "Codex 6 换 " + a[:9], e0.replace('"a.rs"', '"a.rs", ' + a),
                     e0.replace('"a.rs"', '"a.rs", ' + b), O)
-        doc = ('#[cfg_attr(all(), path = "a.rs", '
-               'cfg_attr(docsrs, doc(cfg(feature = "old"))))]\n// cases\nmod cases;\n')
-        self.go("放", "33 doc(cfg) 元数据", doc, doc.replace('feature = "old"', 'feature = "new"'), O)
+        q = '#[cfg_attr(all(), path = "a.rs")]\n// cases\nmod cases;\n'
+        self.go("拦", "三轮 1 路径名里有 doc(…)",
+                '#[cfg_attr(any(), path = "f.rs")]\n' + q.replace("a.rs", "doc(old).rs"),
+                '#[cfg_attr(any(), path = "f.rs")]\n' + q.replace("a.rs", "doc(z).rs"), O,
+                expect="external mod moved or removed: mod cases;")
 
     def test_503_23_moved_python_tests(self):
         c = lambda n, v, b="": (f"class {n}{b}:\n    def test_x(self):\n"
@@ -216,125 +203,6 @@ class Guards503Checks(unittest.TestCase):
                 e + c("C", 1, "(unittest.TestCase)") + b + "C = None\n", Y,
                 expect="test line changed or removed: def test_x(self):")
 
-    def test_503_new_helper_definition_forms(self):
-        l = "import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertTrue(False)\n"
-        for name, d in (("setattr", 'setattr(T, "test_a", lambda self: None)'),
-                        ("exec", 'exec("T.test_a = lambda self: None")'),
-                        ("update", "globals().update(T=None)"), ("调用", "f()"),
-                        ("名字", "T"), ("列表", "[T]")):
-            self.late("拦", "二轮2 默认值是 " + name, l,
-                      l + f"def assert_valid(x={d}):\n    pass\n", sc=True, expect="assert_valid")
-        for name, addition in (
-                ("只许关键字默认值", 'def assert_valid(*, x=exec("1")):\n    pass\n'),
-                ("装饰器", "@d\ndef assert_valid(x):\n    pass\n"),
-                ("标注里调用", 'def assert_valid(x: exec("1")):\n    pass\n'),
-                ("返回标注里调用", 'def assert_valid(x) -> exec("1"):\n    pass\n')):
-            self.late("拦", "二轮2 " + name, l, l + addition, sc=True, expect="assert_valid")
-        self.late("放", "二轮2 默认值写死带标注", l,
-                  l + 'def assert_valid(x: int = 1, *, y: str = "a") -> None:\n    assert x\n', sc=True)
-
-    def test_503_23_pytest_class_prefix_loss_blocked(self):
-        old = "class TestA:\n    def test_x(self):\n        assert False\n"
-        new = old.replace("class TestA:", "class C:")
-        self.go("拦", "Codex pytest Test 前缀丢了", old, new, Y,
-                expect="line 1: test line changed or removed: class TestA:")
-        c = ("import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n"
-             "        self.assertTrue(False)\n")
-        self.late("拦", "Codex 新帮手默认参数有副作用", c,
-                  c + "def assert_valid(x=setattr(T, \"test_a\", lambda self: None)):\n    pass\n",
-                  sc=True, expect="assert_valid")
-
-    def test_503_16_inherited_and_fake_unittest_blocked(self):
-        cases = (
-            ("别处的父类", "from support import SharedCase\nclass T(SharedCase):\n"),
-            ("别处来的 TestCase", "from support import TestCase\nclass T(TestCase):\n"),
-            ("假的 unittest", "import support as unittest\nclass T(unittest.TestCase):\n"),
-            ("unittest 又被换掉",
-             "import unittest\nimport support as unittest\nclass T(unittest.TestCase):\n"),
-            ("多一个父类", "import unittest\nclass T(M, unittest.TestCase):\n"),
-            ("带 metaclass", "import unittest\nclass T(unittest.TestCase, metaclass=M):\n"),
-            ("类带装饰器", "import unittest\n@d\nclass T(unittest.TestCase):\n"),
-        )
-        for name, prefix in cases:
-            old = prefix + "    def test_a(self):\n        self.check()\n"
-            new = old + '    def test_0(self):\n        setattr(self, "switch", True)\n'
-            self.late("拦", "二轮5 " + name, old, new, expect="T.test_0")
-
-    def test_503_15_module_helpers(self):
-        l = "import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertTrue(False)\n"
-        self.late("放", "15 模块顶上新帮手 failure_message", l,
-                  l + "def failure_message(code):\n    return str(code)\n", sc=True)
-        self.late("放", "15 模块顶上新帮手 assert_valid", l,
-                  l + "def assert_valid(v):\n    assert v\n", sc=True)
-        self.late("拦", "15 类里的", l, l + "    def failure_message(self):\n        pass\n",
-                  sc=True, expect="T.failure_message")
-        self.late("拦", "15 类里的 assertTrue", l,
-                  l + "    def assertTrue(self, x):\n        pass\n", sc=True, expect="T.assertTrue")
-        for k, name in (("def setup_module():\n    pass\n", "setup_module"),
-                        ("def load_tests(a, b, c):\n    return b\n", "load_tests"),
-                        ("def setUpModule():\n    pass\n", "setUpModule")):
-            self.late("拦", "15 " + k[:20], l, l + k, sc=True, expect=name)
-        v = ("import unittest\ndef assert_valid(x):\n    assert x\n"
-             "class T(unittest.TestCase):\n    def test_a(self):\n        assert_valid(False)\n")
-        wrapped = v.replace("def assert_valid(x):\n    assert x",
-                            "def assert_valid(x):\n    def assert_valid(x):\n        assert x")
-        self.late("拦", "Codex 5 改掉已有的 assert_valid", v, wrapped,
-                  {("T.", "test_a")}, True, False, expect="assert_valid")
-        self.late("拦", "15 老文件从别处引入的 assert_valid 被盖掉",
-                  "from h import assert_valid\n" + l,
-                  "from h import assert_valid\n" + l + "def assert_valid(v):\n    pass\n",
-                  sc=True, expect="assert_valid")
-
-    def test_503_16_inherited_setter_blocked(self):
-        old = ("from support import SharedCase\nclass T(SharedCase):\n"
-               "    def test_a(self):\n        self.check()\n")
-        new = old + '    def test_0(self):\n        setattr(self, "switch", True)\n'
-        self.late("拦", "16 继承来的 setter", old, new, expect="T.test_0")
-
-    def test_503_16_self_setattr(self):
-        l = "import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertTrue(False)\n"
-        b = lambda s: l + "    def test_b(self):\n" + "".join("        " + x + "\n" for x in s)
-        self.late("放", "16 setattr(self, x)", l,
-                  b(["setattr(self, 'x', 1)", "self.assertEqual(self.x, 1)"]))
-        bad = (
-            ("test_a", ["setattr(self, 'test_a', 1)"]),
-            ("换类", ["setattr(T, 'x', 1)"]),
-            ("self = T", ["self = T", "setattr(self, 'helper', 1)"]),
-            ("type(self)", ["setattr(type(self), 'x', 1)"]),
-            ("__class__", ["setattr(self.__class__, 'x', 1)"]),
-            ("框架的 maxDiff", ["setattr(self, 'maxDiff', 1)"]),
-            ("下划线", ["setattr(self, '_x', 1)"]),
-            ("for self", ["for self in [T]:", "    setattr(self, 'x', 1)"]),
-            ("里层参数", ["(lambda self: setattr(self, 'x', 1))(T)"]),
-            ("换了 setattr", ["setattr = print", "setattr(self, 'x', 1)"]),
-            ("with as self", ["with c() as self:", "    setattr(self, 'x', 1)"]),
-            ("walrus", ["(self := T)", "setattr(self, 'x', 1)"]),
-            ("import as self", ["import os as self", "setattr(self, 'x', 1)"]),
-            ("except as self", ["try:", "    pass", "except E as self:",
-                                "    setattr(self, 'x', 1)"]),
-        )
-        for name, s in bad:
-            self.late("拦", "16 " + name, l, b(s), expect="T.test_b")
-        l2 = l.replace("class T(unittest.TestCase):\n",
-                       "class T(unittest.TestCase):\n    def helper(self):\n        return False\n")
-        self.late("拦", "Codex 2 老文件里有的名字", l2,
-                  l2 + "    def test_0(self):\n        setattr(self, 'helper', lambda: True)\n",
-                  expect="T.test_0")
-
-    def test_503_without_harmless_still_blocks(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            for name in ("check_paths.py", "check_tdd.py"):
-                shutil.copy2(str(TOOLS / name), str(pathlib.Path(tmp) / name))
-            p = runpy.run_path(str(pathlib.Path(tmp) / "check_paths.py"))
-            d = runpy.run_path(str(pathlib.Path(tmp) / "check_tdd.py"))
-            old = "#[test]\n#[cfg(unix)]\n#[should_panic]\nfn t() {}\n"
-            out = p["growth_issues"](old, old.replace("cfg(unix)", "cfg(all(unix))"),
-                                     (), False, False, path=O)
-            self.assertTrue(any("test condition added" in x for x in out), out)
-            l = "import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertTrue(False)\n"
-            out = d["_late_py"](l, l + "    def test_b(self):\n        setattr(self, 'x', 1)\n",
-                                set(), False, True)
-            self.assertTrue(out)
 
 
 if __name__ == "__main__":

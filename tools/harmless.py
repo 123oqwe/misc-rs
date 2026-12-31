@@ -4,7 +4,6 @@
 import ast
 import collections
 import re
-import unittest
 
 TOKEN = re.compile(r'\s+|r(#*)".*?"\1|"(?:\\.|[^"\\])*"|(?:r#)?\w+(?:\s*::\s*\w+)*|[(),=]', re.S)
 ITEM = re.compile(r"\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|unsafe|const(?=\s+(?:unsafe\s+)?fn))\s+)*"
@@ -183,54 +182,6 @@ def moved_class(before, after):
                     and a.startswith("Test") == c.startswith("Test")):
                 text = re.sub(rf"\bclass {a}\b", "class Emptied_" + a, after)
                 yield before, re.sub(rf"\bclass {c}\b", "class " + a, text)
-
-
-def _binds(tree, name):
-    """有几处给这个名字换了指向：赋值、参数、引入、`as`、定义，都算。只是读它不算。"""
-    said = lambda v: v == name or isinstance(v, list) and name in [x for x in v if isinstance(x, str)]
-    return sum(any(said(v) for v in vars(n).values()) for n in ast.walk(tree)
-               if not isinstance(n, ast.Constant) and not (isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)))
-
-
-def own_attrs(tree, before, hook):
-    """测试方法给自己这个实例加新属性的 `setattr(self, 'x', …)` 在哪几处：self 没换过指向，
-    'x' 在老文件里没出现过，也不是测试框架的名字。check_tdd.py 用。"""
-    old, out = set(re.findall(r"\w+", before)), set()
-    real = [n for n in tree.body if isinstance(n, ast.Import) and ast.unparse(n) == "import unittest"]
-    bases = (["unittest.TestCase"], []) if len(real) == _binds(tree, "unittest") else ([],)
-    # 父类只认真的 unittest.TestCase，或者没有父类：别处来的父类里，'x' 可能是动公共东西的 setter
-    plain = [c for c in ast.walk(tree) if isinstance(c, ast.ClassDef) and [ast.unparse(b) for b in c.bases] in bases
-             and not c.keywords and not c.decorator_list]
-    methods = [f for c in plain for f in c.body if isinstance(f, ast.FunctionDef)]
-    for fn in methods if not _binds(tree, "setattr") else ():
-        reads = {n.id for n in ast.walk(fn) if isinstance(n, ast.Name)}
-        if (fn.decorator_list or [a.arg for a in fn.args.args[:1]] != ["self"] or _binds(fn, "self") != 1
-                or reads & {"exec", "eval"}):
-            continue
-        for call in ast.walk(fn):
-            if (not isinstance(call, ast.Call) or ast.unparse(call.func) != "setattr"
-                    or len(call.args) != 3 or call.keywords):
-                continue
-            who, what = call.args[:2]
-            word = what.value if isinstance(what, ast.Constant) and isinstance(what.value, str) else ""
-            if (ast.unparse(who) == "self" and re.fullmatch(r"[a-z]\w*", word) and word not in old
-                    and not hook.match(word) and not word.startswith("test") and not hasattr(unittest.TestCase, word)):
-                out.add((call.lineno, call.col_offset))
-    return out
-
-
-def new_helper(after, name):
-    """模块顶上新加的帮手，定义的时候什么都不会做：没有装饰器，默认值都是写死的，类型标注里没有调用。check_tdd.py 用。"""
-    tree = ast.parse(after)
-    found = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name]
-    if len(found) != 1 or _binds(tree, name) != 1 or not re.match(r"assert|fail", name):
-        return False
-    fn, args = found[0], found[0].args
-    values = [d for d in args.defaults + args.kw_defaults if d is not None]
-    notes = [a.annotation for a in ast.walk(args) if isinstance(a, ast.arg)] + [fn.returns]
-    doing = (ast.Call, ast.NamedExpr, ast.Lambda, ast.comprehension)
-    return (not fn.decorator_list and all(isinstance(v, ast.Constant) for v in values)
-            and not any(isinstance(x, doing) for n in notes if n for x in ast.walk(n)))
 
 
 def recheck(judge, issues, before, after, rest, tools):

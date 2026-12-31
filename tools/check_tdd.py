@@ -99,19 +99,15 @@ def _py_call_name(n):
         return f"{base}.{n.attr}" if base else n.attr
     return ""
 
-def _harmless(name):  # 少了 harmless.py 就照旧拦
-    more = pathlib.Path(__file__).resolve().with_name("harmless.py")
-    return runpy.run_path(str(more))[name] if more.is_file() else lambda *_: ()
 # 只记顶层/类里的方法，里层函数不记到方法头上
-def _bad_py_calls(src, before=""):
+def _bad_py_calls(src):
     try:
         tree = ast.parse(src)
     except (SyntaxError, ValueError):
         return set()
-    fine = _harmless("own_attrs")(tree, before, HOOK)
     def hits(node):
         for x in ast.walk(node):
-            if isinstance(x, ast.Call) and (x.lineno, x.col_offset) not in fine:
+            if isinstance(x, ast.Call):
                 parts = _py_call_name(x.func).split(".")
                 if "setattr" in parts or "delattr" in parts or "patch" in parts:
                     return True
@@ -134,7 +130,7 @@ def _late_py(before, after, mine, scaffold, add):  # 开始写实现以后，这
         old, new = _py_names(before), _py_names(after)
     except (SyntaxError, ValueError):
         return ["解析不了"]
-    bad_calls, seen = _bad_py_calls(after, before), set(re.findall(r"\w+", before))
+    bad_calls = _bad_py_calls(after)
     bad = []
     for key in sorted(set(old) | set(new), key=str):
         (scope, name), was, now = key, old.get(key, []), new.get(key, [])
@@ -142,8 +138,6 @@ def _late_py(before, after, mine, scaffold, add):  # 开始写实现以后，这
             continue
         kinds, root = {k for k, _ in was + now}, (name or "").split(".")[0]
         hook, home = HOOK.match(name or ""), scope and scope in {s for s, _ in mine}  # home：自己交的测试就在这个类里
-        if hook and not scope and kinds == {"def"} and name not in seen and _harmless("new_helper")(after, name):
-            hook = None  # 模块顶上新加的帮手，老文件里没提过这个名字，盖不住谁
         if scope and ("", scope.split(".")[0]) not in old:  # 整个新加的类
             ok = add and name is not None
         elif was or name is None or len(now) != 1:  # 改了、删了、重名了、没名字的语句
