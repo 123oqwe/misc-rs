@@ -324,7 +324,7 @@ class GateAuditFixChecks(unittest.TestCase):
         ):
             with self.subTest(jobs=jobs):
                 orig = mod._gh_json
-                mod._gh_json = lambda *a, **k: ({"jobs": jobs}, "")
+                mod._gh_json = lambda *a, **k: ({"total_count": len(jobs), "jobs": jobs}, "")
                 try:
                     got, err = mod._run_jobs(pathlib.Path("."), "o/r", 9001)
                 finally:

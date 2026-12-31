@@ -344,11 +344,13 @@ class Issue472Checks(unittest.TestCase):
             if "/artifacts" in ep:
                 return artifacts, ""
             if ep.startswith("actions/runs/9001/jobs"):
-                return {"jobs": [{"name": n, "conclusion": "success"}
+                return {"total_count": 3,
+                        "jobs": [{"name": n, "conclusion": "success"}
                                  for n in ("scenarios", "crash", "faults")]}, ""
             if ep.startswith("actions/runs/9003/jobs"):
                 state = "success" if green_later else "failure"
-                return {"jobs": [{"name": "scenarios", "conclusion": state},
+                return {"total_count": 3,
+                        "jobs": [{"name": "scenarios", "conclusion": state},
                                  {"name": "crash", "conclusion": "success"},
                                  {"name": "faults", "conclusion": "success"}]}, ""
             return None, "unexpected " + ep

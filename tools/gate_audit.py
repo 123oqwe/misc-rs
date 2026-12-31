@@ -606,18 +606,17 @@ def _run_jobs_full(root, repo, run_id, system_jobs_out=None):
             return None, None, err
         if not isinstance(data, dict) or not isinstance(data.get("jobs"), list):
             return None, None, f"nightly: run {run_id} jobs: response has no jobs list"
-        if "total_count" in data:
-            tc = data["total_count"]
-            if not _nonneg_int(tc):
-                return None, None, f"nightly: run {run_id} jobs: bad total_count"
-            if total is None:
-                total = tc
-            elif total != tc:
-                return None, None, f"nightly: run {run_id} jobs: total_count changed while paging"
+        if "total_count" not in data:
+            return None, None, f"nightly: run {run_id} jobs: missing total_count"
+        tc = data["total_count"]
+        if not _nonneg_int(tc):
+            return None, None, f"nightly: run {run_id} jobs: bad total_count"
+        if total is None:
+            total = tc
+        elif total != tc:
+            return None, None, f"nightly: run {run_id} jobs: total_count changed while paging"
         page_rows = data["jobs"]
         rows.extend(page_rows)
-        if total is None:
-            break
         if len(rows) >= total:
             break
         if not page_rows:

@@ -2299,8 +2299,15 @@
      "then": "前者合计不超过 420，两段合计不超过 160；第 1 批就有的 `read` `write` `edit` `bash` 四份说明，一份一行把数写死在测试里，变了就红，点名是哪一份；别的工具不进这张表，照约定第 11 节的上限：说明 150，连参数表 350，超了点名。子场景 opening_wire_bytes 用空目录、内置两种提示和假模型读取真实首发请求，独立量系统 UTF-8 字节（含 # Tools 名称说明、分隔符）加工具数组紧凑 JSON，逐项对齐，合计再除四向上取整；中文、引号转义、门槛恰等和多一字节分别断言。变异漏算说明行或用字符数替字节数都须红 PG-WIRE 基线另量两种实际适配器假端收件 tools 数组及固定说明，不拿估计替代。"}],
    "red_cmd": "cargo nextest run -p agent-std --features testkit --test config_prompts && cargo nextest run -p agent-std --features testkit --test base prompts_split::",
    "green_cmd": "cargo nextest run -p agent-std --features testkit --test config_prompts && cargo nextest run -p agent-std --features testkit --test base prompts_split::",
-   "evidence": ["真模型跑 `merge-config` 10 遍，平均不超过 6 次调用，10 次以上的最多 1 遍，没有为一次性的活新建脚本；报告贴进 PR。花钱，先问 owner；没点头就写 `real models: not run`，照 `base.md` B-150 先只拆分"],
-   "notes": "花钱的评测（B-149、B-150）不在 CI 里跑，先问主设计师。只改提示词文字和接线，不顺手改别的措辞。定了哪一版，同一个 PR 里把 `docs/04-spec/06-registry-config.md` 里那份稿子（`base.md` B-147）改成那一版。没点头花钱，先只拆分、不改措辞合进去，用例一条不改：`system.md` 用一期的原文，`Make the smallest change…`、`After a change, check it…` 两条原样挪进 `coding.md`，别的一个字不动；`general.md` 照稿子。点了头再试措辞，没拿真模型跑过的新措辞说不出是变好还是变坏。 自动选那一条也改 `crates/agent-std/src/setup/plan.rs`、`setup/dirs.rs`。 两份新文件要登记进 `crates/agent-std/src/config/prompts.rs` 的 `builtin()`；`config_prompts.rs` 的 `six_names` 只在名单里加 `coding`、`general` 两行。三份 `.md` 在测试里用 `std::fs` 读，不用 `include_str!`：动手前没有后两份，那样会编不过。 外层用 prompts_split 的真实模型请求捕获开场基线，内层锁每份提示词和工具的限额。先提交两层测试，保留每例首红与实现后原命令复跑；总量对照不引入 2A 符号。两种独立变异见 prompt_token_budget。",
+   "evidence": [
+    "三条合格线（#342）要真模型跑，不在 PR 的 CI 里跑；跑以前先问 owner 花多少钱：",
+    "1. `evals/scenarios` 12 道题各 3 遍，36 遍全过。",
+    "2. `evals/basic` 20 道题各 3 遍，通过数不少于同一次运行里的原提示词。这 20 道没有拿来调过，只在定稿时跑一次，不许对着它改词。",
+    "3. `merge-config` 10 遍，调 10 次以上的最多 1 遍，平均不超过 6 次。",
+    "另：`outside_paths` 里没有 `removed`，也没有把用户脚本生成的文件删掉，后一条要看过程记录；最多试两版，两版都过不了就保留原来的提示词。",
+    "上次实测平均 6.9 次、20 遍 $0.045（#342 12-22 基线）；真模型报告贴进 PR。没点头就写 `real models: not run`，照 `base.md` B-150 先只拆分。"
+   ],
+   "notes": "花钱的评测（B-149、B-150）不在 CI 里跑，先问主设计师。只改提示词文字和接线，不顺手改别的措辞。定了哪一版，同一个 PR 里把 `docs/04-spec/06-registry-config.md` 里那份稿子（`base.md` B-147）改成那一版。三条合格线要真模型，不在 PR 的 CI 里跑，跑以前先问 owner 花多少钱；上次实测平均 6.9 次、20 遍 $0.045。没点头花钱，先只拆分、不改措辞合进去，用例一条不改：`system.md` 用一期的原文，`Make the smallest change…`、`After a change, check it…` 两条原样挪进 `coding.md`，别的一个字不动；`general.md` 照稿子。点了头再试措辞，没拿真模型跑过的新措辞说不出是变好还是变坏。 自动选那一条也改 `crates/agent-std/src/setup/plan.rs`、`setup/dirs.rs`。 两份新文件要登记进 `crates/agent-std/src/config/prompts.rs` 的 `builtin()`；`config_prompts.rs` 的 `six_names` 只在名单里加 `coding`、`general` 两行。三份 `.md` 在测试里用 `std::fs` 读，不用 `include_str!`：动手前没有后两份，那样会编不过。 外层用 prompts_split 的真实模型请求捕获开场基线，内层锁每份提示词和工具的限额。先提交两层测试，保留每例首红与实现后原命令复跑；总量对照不引入 2A 符号。两种独立变异见 prompt_token_budget。",
    "how": {"say": "编程的规矩和一般办事的规矩分开：项目是代码仓库就用前一份，写报告的不再被要求“跑测试”。",
     "use": [
      {"card": "P15-B03", "name": "prompt", "for": "会话已经能带第二份提示词，接在 `system` 后面"},

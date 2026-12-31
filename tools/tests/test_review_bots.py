@@ -822,6 +822,7 @@ class ReviewDocsChecks(unittest.TestCase):
         self.assertIn("请 Codex、Cubic 审查（CodeRabbit 可选）", text)
         self.assertNotIn("CodeRabbit 推上去就审；它的意见改完、别的检查全绿，再请 Codex 做最后一审", text)
         self.assertNotIn("再请一次 Cubic", text)
+        self.assertNotIn("按一期仅重跑 cubic-review", text)
 
 
 if __name__ == "__main__":

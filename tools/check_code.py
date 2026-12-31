@@ -23,6 +23,11 @@ def _git(root, *args):
                           capture_output=True, text=True)
 
 
+def _git_bytes(root, *args):
+    return subprocess.run(["git", "-c", "core.quotePath=false", *args], cwd=root,
+                          capture_output=True)
+
+
 def _show(root, rev, path):
     r = _git(root, "show", f"{rev}:{path}")
     return r.stdout if r.returncode == 0 else None
@@ -36,18 +41,44 @@ def _changed(root, base, head):
     parents = r.stdout.split()[1:]
     mb = _git(root, "merge-base", base, head).stdout.strip()
     use_base = mb or (parents[0] if parents else base)
-    diff = _git(root, "diff", "--unified=0", "--no-color", "--no-renames", use_base, head)
+    diff = _git_bytes(root, "-c", "diff.interHunkContext=0", "-c", "diff.suppressBlankEmpty=false",
+                      "diff", "--unified=0", "--inter-hunk-context=0", "--no-color",
+                      "--no-renames", use_base, head)
     if diff.returncode:
-        raise RuntimeError(diff.stderr.strip() or "git diff failed")
+        raise RuntimeError(diff.stderr.decode("utf-8", "replace").strip() or "git diff failed")
     files = {}
     removed = {}
     cur = None
     line_no = 0
     h_plus, h_minus = [], []
+    remaining_old = remaining_new = 0
     def flush():
         for (p, ln, _x), old in zip(h_plus, h_minus):
             removed[(p, ln)] = old
-    for line in diff.stdout.splitlines():
+    for line in diff.stdout.decode("utf-8", "surrogateescape").split("\n"):
+        if remaining_old > 0 or remaining_new > 0:
+            if line.startswith("\\"):
+                continue
+            if line.startswith("+"):
+                content = line[1:]
+                if content.endswith("\r"):
+                    content = content[:-1]
+                if cur is not None:
+                    files[cur].append((line_no, content))
+                    h_plus.append((cur, line_no, content))
+                line_no += 1
+                remaining_new -= 1
+            elif line.startswith("-"):
+                content = line[1:]
+                if content.endswith("\r"):
+                    content = content[:-1]
+                h_minus.append(content)
+                remaining_old -= 1
+            elif line.startswith(" ") or line == "":
+                line_no += 1
+                remaining_old -= 1
+                remaining_new -= 1
+            continue
         if line.startswith("+++ "):
             flush(); h_plus, h_minus = [], []
             if line.startswith("+++ b/"):
@@ -59,16 +90,15 @@ def _changed(root, base, head):
             continue
         elif line.startswith("@@ "):
             flush(); h_plus, h_minus = [], []
-            m = re.search(r"\+(\d+)(?:,\d+)?", line)
-            line_no = int(m.group(1)) if m else 0
-        elif cur is not None and line.startswith("+"):
-            files[cur].append((line_no, line[1:]))
-            h_plus.append((cur, line_no, line[1:]))
-            line_no += 1
-        elif cur is not None and line.startswith("-"):
-            h_minus.append(line[1:])
-        elif cur is not None and not line.startswith("\\"):
-            line_no += 1
+            m = re.match(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line)
+            if m:
+                line_no = int(m.group(3))
+                remaining_old = int(m.group(2)) if m.group(2) is not None else 1
+                remaining_new = int(m.group(4)) if m.group(4) is not None else 1
+            else:
+                m = re.search(r"\+(\d+)(?:,\d+)?", line)
+                line_no = int(m.group(1)) if m else 0
+                remaining_old = remaining_new = 0
     flush()
     return use_base, {p: v for p, v in files.items() if v}, removed
 
@@ -454,30 +484,88 @@ def _func_label(key):
     cls, name = key
     return f"{cls}.{name}" if cls else name
 
+def _rust_angle_end(text):
+    depth = 0
+    for idx, ch in enumerate(text):
+        if ch == "<":
+            depth += 1
+        elif ch == ">" and not (idx and text[idx - 1] in "-="):
+            depth -= 1
+            if depth == 0:
+                return idx
+    return -1
+
+
+def _rust_type_name(rest):
+    rest = rest.strip()
+    while rest.startswith("<"):
+        end = _rust_angle_end(rest)
+        if end < 0:
+            return ""
+        rest = rest[end + 1:].lstrip()
+    if " for " in rest:
+        rest = rest.split(" for ", 1)[1].strip()
+        while rest.startswith("<"):
+            end = _rust_angle_end(rest)
+            if end < 0:
+                return ""
+            rest = rest[end + 1:].lstrip()
+    rest = rest.split(" where ")[0].strip()
+    rest = re.sub(r"^(?:&(?:\s*'[_A-Za-z]\w*)?\s*)+", "", rest).strip()
+    out, depth = [], 0
+    for idx, ch in enumerate(rest):
+        if ch == "<":
+            depth += 1
+            continue
+        if ch == ">" and not (idx and rest[idx - 1] in "-="):
+            if depth:
+                depth -= 1
+                continue
+            break
+        if depth:
+            continue
+        if ch in " {\t\r\n":
+            break
+        out.append(ch)
+    name = "".join(out).strip("&'")
+    parts = [part for part in name.split("::") if part]
+    return parts[-1] if parts else ""
+
+
+def _outer_component(component):
+    text = str(component or "").strip()
+    m = re.match(r"(impl|trait|mod)\b\s*(.*)$", text)
+    if not m:
+        return None
+    kind, rest = m.group(1), m.group(2).strip()
+    if kind == "impl":
+        return _rust_type_name(rest)
+    mm = re.match(r"([A-Za-z_][A-Za-z0-9_]*)", rest)
+    return mm.group(1) if mm else ""
+
+
 def _rust_outer(scope):
-    parts = [p.strip() for p in str(scope or "").split("::") if p.strip()]
-    for part in reversed(parts):
-        m = re.match(r"^(?:unsafe\s+)?impl\b(.*)$", part)
-        if m:
-            rest = m.group(1).strip()
-            rest = re.sub(r"^<[^>]*>\s*", "", rest)
-            if " for " in rest:
-                rest = rest.split(" for ", 1)[1].strip()
-            rest = rest.split(" where ")[0].strip()
-            name = re.split(r"[<\s{]", rest)[0].strip("&'") if rest else ""
-            if name:
-                return name.split("::")[-1]
-        m = re.match(r"^(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?trait\s+([A-Za-z_][A-Za-z0-9_]*)", part)
-        if m:
-            return m.group(1)
-        m = re.match(r"^(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)", part)
-        if m:
-            return m.group(1)
-    return ""
+    if isinstance(scope, (list, tuple)):
+        for component in reversed(scope):
+            found = _outer_component(component)
+            if found is not None:
+                return found
+        return ""
+    text = str(scope or "")
+    matches = list(re.finditer(r"(?:^|::)(impl|trait|mod)\b", text))
+    if not matches:
+        return ""
+    m = matches[-1]
+    kind = m.group(1)
+    rest = text[m.end():].strip()
+    if kind == "impl":
+        return _rust_type_name(rest)
+    mm = re.match(r"([A-Za-z_][A-Za-z0-9_]*)", rest)
+    return mm.group(1) if mm else ""
 
 def _rust_funcs(lines):
     blocks = CP["_fn_blocks"](lines)
-    mods = CP["_module_paths"](lines)
+    mods = CP["_module_paths"](lines, True)
     out = {}
     for name, segs in blocks.items():
         for start, seg_lines, _t in segs:
@@ -528,6 +616,12 @@ def _baseline_grow_errors(old, new, old_present=None):
     return errors
 
 
+def _dedent_text(lines):
+    indents = [len(line) - len(line.lstrip(" \t")) for line in lines if line.strip()]
+    cut = min(indents) if indents else 0
+    return "\n".join(line[cut:] for line in lines)
+
+
 def _rule_function_len(root, mb, head, files, baseline=None, old_present=True):
     errors = []
     allowed = (baseline or {}).get("functions", {})
@@ -566,7 +660,7 @@ def _rule_function_len(root, mb, head, files, baseline=None, old_present=True):
                     for j, o in enumerate(olds):
                         if o[2] is None:
                             continue
-                        score = difflib.SequenceMatcher(None, "\n".join(o[2]), text).ratio()
+                        score = difflib.SequenceMatcher(None, _dedent_text(o[2]), _dedent_text(seg_lines)).ratio()
                         if score >= 0.7:
                             pairs.append((score, idx, j, o[1]))
                 for score, idx, j, oldn in sorted(pairs, key=lambda x: (-x[0], x[1], x[2])):
@@ -586,7 +680,8 @@ def _rule_function_len(root, mb, head, files, baseline=None, old_present=True):
                 elif olds:
                     if seg_lines is not None:
                         text = "\n".join(seg_lines)
-                        scored = [(difflib.SequenceMatcher(None, "\n".join(o[2]), text).ratio(), o[1])
+                        scored = [(difflib.SequenceMatcher(None, _dedent_text(o[2]),
+                                                          _dedent_text(seg_lines)).ratio(), o[1])
                                   for o in olds]
                         best_score, best_len = max(scored, key=lambda x: x[0])
                         old_len = best_len if best_score >= 0.7 else 0

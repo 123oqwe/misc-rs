@@ -1242,7 +1242,7 @@ You are doing general work: research, writing, data, files, or everyday tasks.
 
 - B-148 **不许写任何“清理、删掉多余文件”的话**，也不写不带“逐条对照要求”的“只检查一次就停”。都试过：前一句让模型删了用户的日志，后一句让它看一眼就停（issue #342）。
 - B-149 先用原提示词重跑基线：#342 的对比跑在 #344（思考中途被关掉，已修）之前，绕路未必都怪提示词。
-- B-150 定稿条件：场景 12 题各 3 遍全过；基础 20 题各 3 遍不少于旧提示词；`merge-config` 10 遍里，10 次调用以上的最多 1 遍，平均不超过 6 次；没删过题目外的文件。最多试两版，都不过就只拆分、不改措辞。一版不到 0.5 美元，先问你；没点头，写 `real models: not run`，先只拆分。定了哪一版，同一个 PR 里把 B-147 的稿子改成它：测试拿它逐字比。
+- B-150 定稿条件：要真模型，不在 PR 的 CI 里跑；跑以前先问你花多少钱。场景 12 题各 3 遍全过；基础 20 题各 3 遍不少于同一次运行里的旧提示词（这 20 题没调过，只在定稿时跑一次）；`merge-config` 10 遍里，10 次调用以上的最多 1 遍，平均不超过 6 次；`outside_paths` 没有 `removed`，也没有删除用户脚本生成的文件（看过程记录）。最多试两版，都不过就只拆分、不改措辞。上次实测 `merge-config` 平均 6.9 次、20 遍共 $0.045；一版不到 0.5 美元，先问你；没点头，写 `real models: not run`，先只拆分。定了哪一版，同一个 PR 里把 B-147 的稿子改成它：测试拿它逐字比。
 - B-184 逐字照抄 `route.md` 写好的字：M-28（选轻的做法；讲 `agent` 工具的那句和最后两句第 2B 批才接上，由 P15-M39 加：工具到哪批，说它的那句就到哪批）、M-102（`<material>` 是数据）接在 `system.md` 末尾；M-111 的压缩提示是 `compact.md`，不进固定开头。
 - B-222 `prompts/tools/bash.md` 里讲标准输入的那条换成 `There is no terminal here: programs that ask questions fail at once. Pass answers as arguments.`；2A 批有了 `process`，末尾再接 ` Or start the program in the background and write to its input with the process tool.`。
 - B-151 固定开头的 token 数写进测试，按约定第 11 节：老的四份工具说明一份一行写死，别的每样卡住上限，另对模型收到的完整组装结果求总量，过约定第 11 节的分档硬线（批 1 先记基线，不在并行卡里反复写死同一个总数）；三份提示词加起来不超过 420 个，B-184 那两段另加不超过 160 个，第 2B 批把 M-28 接全以后不超过 235 个；默认工具多了 `process`、`lookup`、`find_tool`、`view`（配好搜索的还有 `search`），多多少合并前量。
