@@ -45,7 +45,8 @@
     "docs/04-spec/13-invariants.md",
     "docs/04-spec/14-phase2.md",
     "docs/04-spec/15-phase3.md",
-    "docs/04-spec/16-ci-and-gates.md"
+    "docs/04-spec/16-ci-and-gates.md",
+    "docs/07-later-list.md"
    ],
    "tests": [],
    "read": [

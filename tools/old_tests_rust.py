@@ -250,9 +250,8 @@ def _case_for(cases, name):
 
 
 def _write_rust_file(path, text, seq=1):
+    time.sleep(1.1)
     path.write_text(text, encoding="utf-8")
-    stamp = time.time() + seq * 5
-    os.utime(path, (stamp, stamp))
 
 
 def _rust_old_names(base_text, allowed_tests):

@@ -135,7 +135,8 @@ class NightlyLeftChecks(unittest.TestCase):
             orig_json, orig_bytes = mod._gh_json, mod._gh_bytes
             try:
                 z = zip_bytes({"a.json": json.dumps({"needs_review": []})})
-                jobs = {"jobs": [{"name": "scenarios", "conclusion": "success"},
+                jobs = {"total_count": 3,
+                        "jobs": [{"name": "scenarios", "conclusion": "success"},
                                  {"name": "crash", "conclusion": "success"},
                                  {"name": "faults", "conclusion": "success"}]}
                 def fake_json(root_arg, repo, endpoint, timeout=60):
@@ -196,7 +197,7 @@ class NightlyLeftChecks(unittest.TestCase):
             def fake_json(root_arg, repo, endpoint, timeout=60):
                 seen.append(endpoint)
                 if endpoint.startswith("actions/runs/9001/jobs"):
-                    return {"jobs": jobs_rows}, ""
+                    return {"total_count": len(jobs_rows), "jobs": jobs_rows}, ""
                 if "/artifacts" in endpoint:
                     return {"artifacts": artifacts}, ""
                 return None, "unexpected endpoint " + endpoint
@@ -260,7 +261,8 @@ class NightlyLeftChecks(unittest.TestCase):
             root = pathlib.Path(tmp)
             orig_json, orig_bytes = mod._gh_json, mod._gh_bytes
             commit = "a" * 40
-            jobs = {"jobs": [{"name": "scenarios", "conclusion": "skipped", "run_attempt": 1},
+            jobs = {"total_count": 3,
+                    "jobs": [{"name": "scenarios", "conclusion": "skipped", "run_attempt": 1},
                              {"name": "crash", "conclusion": "skipped", "run_attempt": 1},
                              {"name": "faults", "conclusion": "skipped", "run_attempt": 1}]}
             artifacts = [{"id": i, "name": name} for i, name in enumerate(
@@ -336,6 +338,24 @@ class NightlyLeftChecks(unittest.TestCase):
                 self.assertEqual(errs, [], errs)
             finally:
                 mod._gh_json, mod._gh_bytes = orig_json, orig_bytes
+
+
+class Issue502JobsTotalCountChecks(unittest.TestCase):
+    def test_jobs_response_without_total_count_is_error(self):
+        for count in (100, 3):
+            with self.subTest(count=count):
+                mod = load_audit_tool()
+                orig = mod._gh_json
+                rows = [{"name": f"job{i}", "conclusion": "success", "run_attempt": 1}
+                        for i in range(count)]
+                mod._gh_json = lambda root, repo, endpoint, timeout=60: ({"jobs": rows}, "")
+                try:
+                    jobs, attempts, err = mod._run_jobs_full("", "o/r", 9001)
+                    self.assertIsNone(jobs)
+                    self.assertIsNone(attempts)
+                    self.assertIn("total_count", err or "")
+                finally:
+                    mod._gh_json = orig
 
 
 if __name__ == "__main__":

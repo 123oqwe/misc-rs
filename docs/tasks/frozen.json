@@ -125,6 +125,10 @@
    "by": "P0-G01"
   },
   {
+   "glob": "docs/07-later-list.md",
+   "by": "P0-G01"
+  },
+  {
    "glob": "docs/04-spec/00-readme.md",
    "by": "P0-G01"
   },

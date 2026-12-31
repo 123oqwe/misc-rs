@@ -3,8 +3,8 @@
 # 已在 CI 上实跑过（见 docs/04-spec/16-ci-and-gates.md#ci）。
 #
 # 作业名就是必过检查的名字：fmt、clippy、deny、rails、docs、plan、task-branch、model、offline、
-# test ubuntu-24.04、test macos-15、test windows-2025、bot-review。改名要同时改 16-ci-and-gates.md#ci 的表、
-# docs/05-runbook.md 1.1 第 4 项和仓库设置里的必过检查。changes 不是必过检查，必过检查仍是上面 13 项。
+# test ubuntu-24.04、test macos-15、test windows-2025、bot-review、mutants。改名要同时改 16-ci-and-gates.md#ci 的表、
+# docs/05-runbook.md 1.1 第 4 项和仓库设置里的必过检查。changes 不是必过检查，必过检查仍是上面 14 项。
 #
 # 规矩：
 #   - 不许设 RUSTFLAGS 环境变量：它会盖掉 .cargo/config.toml（Windows 的静态 C 运行库在那里）。
@@ -1599,13 +1599,14 @@ jobs:
           path: ${{ runner.temp }}/plan-selftest
       - name: old tests still bite
         if: runner.os == 'Linux'
+        timeout-minutes: 25
         env:
           BASE_REF: ${{ github.base_ref }}
           OA_REPO: ${{ github.repository }}
           OA_TIMELINE_JSON: ${{ runner.temp }}/pr-timeline.json
           OA_COMMENTS_JSON: ${{ runner.temp }}/pr-comments.json
         run: |
-          python3 -I tools/old_tests.py --root . --base "origin/$BASE_REF" --head HEAD --plan-log "$RUNNER_TEMP/plan-selftest/selftest.log" --card "${{ steps.card.outputs.id }}"
+          python3 -I tools/old_tests.py --root . --base "origin/$BASE_REF" --head HEAD --timeout 600 --plan-log "$RUNNER_TEMP/plan-selftest/plan-selftest.log" --card "${{ steps.card.outputs.id }}"
       - name: break.py
         env:
           TASK: ${{ steps.card.outputs.id }}
