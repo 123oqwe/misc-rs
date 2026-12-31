@@ -268,6 +268,17 @@ class FinalFixChecks(unittest.TestCase):
         self.assertFalse(oc._tool_failure(bad))
         self.assertTrue(oc._tool_failure("gate 1: timeout after 0.5s"))
 
+    def test_tool_failure_infra_markers_block_with_label(self):
+        import old_tests_cli as oc
+        for msg in ("gate 1: python not available", "gate 1: sh not found",
+                    "gate 1: cargo not available", "gate 1: git worktree add failed: x",
+                    "gate 1: list JSON bad: x"):
+            self.assertTrue(oc._tool_failure(msg), msg)
+        polite = ("gate 1: 老测试配新代码编译不过，第 2、3 关照跑了；"
+                  "要人看过老测试的改动再贴 test-change-ok（crates/demo/tests/x.rs E0063）")
+        self.assertFalse(oc._tool_failure(polite))
+        self.assertIsNone(ot._soft_error_key(polite))
+
     def test_python_binary_stdout_allowed(self):
         b = ("import unittest\nclass T(unittest.TestCase):\n"
              "    def test_a(self):\n        self.assertTrue(True)\n")
@@ -397,6 +408,59 @@ class PinnedConstantStillRunsBombs(unittest.TestCase):
         head = base.replace("PINNED = 'old'", "PINNED = 'new'")
         errs = ot.check_change(base, head, path="tools/tests/test_x.py", timeout=20)
         self.assertEqual(errs, [])
+
+
+class RustTargetScopeChecks(unittest.TestCase):
+    def test_workspace_member_outside_crates(self):
+        import tempfile
+        import old_tests_rust as ort
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            (root / "Cargo.toml").write_text(
+                '[workspace]\nmembers = ["tests/consumer"]\nresolver = "2"\n',
+                encoding="utf-8")
+            pkg = root / "tests/consumer"
+            pkg.mkdir(parents=True)
+            (pkg / "Cargo.toml").write_text(
+                '[package]\nname = "consumer-check"\nversion = "0.1.0"\n'
+                'edition = "2021"\n', encoding="utf-8")
+            self.assertEqual(ort.rust_package_target(root, "tests/consumer/tests/consumer.rs"),
+                             ("consumer-check", "consumer"))
+
+    def test_full_target_sources_reconcile_sibling_modules(self):
+        import tempfile
+        import old_tests_rust as ort
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            suite = root / "crates/demo/tests/suite"
+            suite.mkdir(parents=True)
+            (suite / "main.rs").write_text("mod left;\nmod right;\n", encoding="utf-8")
+            left = "#[test]\nfn left_0() { assert!(true); }\n"
+            (suite / "left.rs").write_text(left, encoding="utf-8")
+            (suite / "right.rs").write_text(
+                "#[test]\nfn right_0() { assert!(true); }\n", encoding="utf-8")
+            path = "crates/demo/tests/suite/left.rs"
+            known = ort._rust_target_known(root, path, suite / "left.rs", left)
+            self.assertIn("left::left_0", known)
+            self.assertIn("right::right_0", known)
+            self.assertEqual(ort._rust_missing_names({"left::left_0", "right::right_0"},
+                                                     known), [])
+
+    def test_path_attribute_module_name_is_used(self):
+        import tempfile
+        import old_tests_rust as ort
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            tdir = root / "crates/demo/tests/suite"
+            tdir.mkdir(parents=True)
+            (tdir / "main.rs").write_text('#[path = "p.rs"]\nmod renamed;\n',
+                                           encoding="utf-8")
+            p = tdir / "p.rs"
+            p.write_text("#[test]\nfn probe_child() { assert!(true); }\n",
+                         encoding="utf-8")
+            known = ort._rust_target_known(root, "crates/demo/tests/suite/p.rs", p,
+                                           p.read_text(encoding="utf-8"))
+            self.assertIn("renamed::probe_child", known)
 
 
 if __name__ == "__main__":

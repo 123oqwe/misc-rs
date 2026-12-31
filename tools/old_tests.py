@@ -602,6 +602,8 @@ _LITERAL_ERROR_RE = re.compile(
 
 
 def _soft_error_key(err):
+    if "要人看过老测试的改动再贴 test-change-ok" in err:
+        return None
     if _LITERAL_ERROR_RE.search(err) or "timeout" in err.lower():
         return None
     match = re.match(r"gate ([123]):", err)

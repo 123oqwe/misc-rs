@@ -512,9 +512,12 @@ class RustExamples(OldTestsBase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             errs = ot.check_change(b, h, path=RT, files=files, timeout=180)
-        self.assertEqual(errs, [])
+        self.assertEqual(len(errs), 1, errs)
+        self.assertTrue(errs[0].startswith("gate 1: 老测试配新代码编译不过"), errs)
         self.assertIn("第一关没跑", out.getvalue())
         self.assertIn("E0063", out.getvalue())
+        import old_tests_cli as oc
+        self.assertFalse(oc._tool_failure(errs[0]), errs)
 
     def test_gate1_compile_arg_added_guarded(self):
         files = _rust_files()
@@ -523,7 +526,50 @@ class RustExamples(OldTestsBase):
         b = ("#[test]\nfn t() {\n    let v = demo::f(1);\n"
              "    assert_eq!(v, 1);\n}\n")
         h = b.replace("demo::f(1)", "demo::f(1, 0)")
-        self.assertEqual(ot.check_change(b, h, path=RT, files=files, timeout=180), [])
+        errs = ot.check_change(b, h, path=RT, files=files, timeout=180)
+        self.assertEqual(len(errs), 1, errs)
+        self.assertTrue(errs[0].startswith("gate 1: 老测试配新代码编译不过"), errs)
+        import old_tests_cli as oc
+        self.assertFalse(oc._tool_failure(errs[0]), errs)
+
+    def test_gate1_compile_add_duplicate_old_assert_blocks(self):
+        files = _rust_files()
+        files["crates/demo/src/lib.rs"] = (
+            "pub fn f(x: i32, y: i32) -> i32 { x + y }\n")
+        b = ("#[test]\nfn t() {\n    let a = demo::f();\n"
+             "    assert_eq!(a, 1);\n}\n")
+        h = ("#[test]\nfn t() {\n    let a = demo::f(1, 1);\n"
+             "    assert_eq!(a, 2);\n    let a = 1;\n"
+             "    assert_eq!(a, 1);\n}\n")
+        errs = ot.check_change(b, h, path=RT, files=files, timeout=180)
+        self.assertTrue(errs, "should not be empty")
+
+    def test_gate1_old_assert_changed_no_arg_param_blocks(self):
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            r = pathlib.Path(d)
+            files = _rust_files()
+            b = ("#[test]\nfn t() {\n    let a = demo::f();\n"
+                 "    assert_eq!(a, 1);\n}\n")
+            h = ("#[test]\nfn t() {\n    let a = demo::f();\n"
+                 "    assert_eq!(a, 2);\n    let a = 1;\n"
+                 "    assert_eq!(a, 1);\n}\n")
+            files["crates/demo/src/lib.rs"] = "pub fn f() -> i32 { 1 }\n"
+            files[RT] = b
+            for rel, txt in files.items():
+                q = r / rel; q.parent.mkdir(parents=True, exist_ok=True); q.write_text(txt)
+            g = lambda *a: subprocess.run(["git", "-C", d, *a], check=True, capture_output=True)
+            g("init", "-q", "-b", "main"); g("config", "user.email", "a@b")
+            g("config", "user.name", "t"); g("add", "."); g("commit", "-qm", "b")
+            base = subprocess.check_output(["git", "-C", d, "rev-parse", "HEAD"], text=True).strip()
+            (r / "crates/demo/src/lib.rs").write_text("pub fn f() -> i32 { 2 }\n")
+            (r / RT).write_text(h)
+            g("commit", "-qam", "h")
+            errs = ot.check_change(b, h, path=RT, root=r, checkout_ref="HEAD",
+                                   base_ref=base, timeout=180)
+            self.assertTrue(errs, errs)
+            self.assertTrue(any(e.startswith("gate 1: old test t") for e in errs), errs)
 
     def test_gate1_compile_field_added_return_blocks(self):
         files = _rust_files()
@@ -613,6 +659,7 @@ class ShardBalanceChecks(unittest.TestCase):
                 seen.extend(res.get("discovered", []))
             self.assertEqual(counts, [2, 2, 2, 2])
             self.assertEqual(len(seen), 8)
+            self.assertEqual(len(set(seen)), 8)
 
 
 class ReviewP1Checks(unittest.TestCase):
@@ -810,59 +857,6 @@ class ReviewP1Checks(unittest.TestCase):
                               "--card", "P1-X99"])
             self.assertEqual(rc, 0, out.getvalue())
             self.assertIn("ALLOW replaces: tools/tests/old.py::test_a", out.getvalue())
-
-
-class RustTargetScopeChecks(unittest.TestCase):
-    def test_workspace_member_outside_crates(self):
-        import tempfile
-        import old_tests_rust as ort
-        with tempfile.TemporaryDirectory() as d:
-            root = pathlib.Path(d)
-            (root / "Cargo.toml").write_text(
-                '[workspace]\nmembers = ["tests/consumer"]\nresolver = "2"\n',
-                encoding="utf-8")
-            pkg = root / "tests/consumer"
-            pkg.mkdir(parents=True)
-            (pkg / "Cargo.toml").write_text(
-                '[package]\nname = "consumer-check"\nversion = "0.1.0"\n'
-                'edition = "2021"\n', encoding="utf-8")
-            self.assertEqual(ort.rust_package_target(root, "tests/consumer/tests/consumer.rs"),
-                             ("consumer-check", "consumer"))
-
-    def test_full_target_sources_reconcile_sibling_modules(self):
-        import tempfile
-        import old_tests_rust as ort
-        with tempfile.TemporaryDirectory() as d:
-            root = pathlib.Path(d)
-            suite = root / "crates/demo/tests/suite"
-            suite.mkdir(parents=True)
-            (suite / "main.rs").write_text("mod left;\nmod right;\n", encoding="utf-8")
-            left = "#[test]\nfn left_0() { assert!(true); }\n"
-            (suite / "left.rs").write_text(left, encoding="utf-8")
-            (suite / "right.rs").write_text(
-                "#[test]\nfn right_0() { assert!(true); }\n", encoding="utf-8")
-            path = "crates/demo/tests/suite/left.rs"
-            known = ort._rust_target_known(root, path, suite / "left.rs", left)
-            self.assertIn("left::left_0", known)
-            self.assertIn("right::right_0", known)
-            self.assertEqual(ort._rust_missing_names({"left::left_0", "right::right_0"},
-                                                     known), [])
-
-    def test_path_attribute_module_name_is_used(self):
-        import tempfile
-        import old_tests_rust as ort
-        with tempfile.TemporaryDirectory() as d:
-            root = pathlib.Path(d)
-            tdir = root / "crates/demo/tests/suite"
-            tdir.mkdir(parents=True)
-            (tdir / "main.rs").write_text('#[path = "p.rs"]\nmod renamed;\n',
-                                           encoding="utf-8")
-            p = tdir / "p.rs"
-            p.write_text("#[test]\nfn probe_child() { assert!(true); }\n",
-                         encoding="utf-8")
-            known = ort._rust_target_known(root, "crates/demo/tests/suite/p.rs", p,
-                                           p.read_text(encoding="utf-8"))
-            self.assertIn("renamed::probe_child", known)
 
 
 class CodexP1Round2Checks(unittest.TestCase):

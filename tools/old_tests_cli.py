@@ -77,7 +77,8 @@ def _tool_failure(err):
                "harness exit", "bad harness result", "harness wrote no result",
                "worker failed", "bad junit", "sandbox failed", "unsupported test file",
                "old test file missing", "deleted or renamed", "run failed",
-               "no unittest tests discovered")
+               "no unittest tests discovered", "python not available", "sh not found",
+               "cargo not available", "worktree add failed", "list json bad")
     low = text.lower()
     return any(m in low for m in markers)
 

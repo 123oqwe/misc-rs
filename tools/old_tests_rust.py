@@ -492,6 +492,9 @@ def _rust_gate13(run_root, pkg, target, base_text, head_text, timeout, base_name
             code = code_match.group(0) if code_match else "E0000"
             print(f"第一关没跑：老测试配新代码编译不过，改由第 2、3 关守（{path} {code}）",
                   flush=True)
+            errors.append(
+                f"gate 1: 老测试配新代码编译不过，第 2、3 关照跑了；"
+                f"要人看过老测试的改动再贴 test-change-ok（{path} {code}）")
             return errors, False, base_names, True
         errors.insert(0, f"gate 1: {gate1_compile}")
         return errors, True, base_names, False
