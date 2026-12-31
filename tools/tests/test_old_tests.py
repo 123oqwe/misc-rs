@@ -972,6 +972,22 @@ class RustTargetScopeChecks(unittest.TestCase):
             self.assertEqual(ort._rust_missing_names({"left::left_0", "right::right_0"},
                                                      known), [])
 
+    def test_path_attribute_module_name_is_used(self):
+        import tempfile
+        import old_tests_rust as ort
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            tdir = root / "crates/demo/tests/suite"
+            tdir.mkdir(parents=True)
+            (tdir / "main.rs").write_text('#[path = "p.rs"]\nmod renamed;\n',
+                                           encoding="utf-8")
+            p = tdir / "p.rs"
+            p.write_text("#[test]\nfn probe_child() { assert!(true); }\n",
+                         encoding="utf-8")
+            known = ort._rust_target_known(root, "crates/demo/tests/suite/p.rs", p,
+                                           p.read_text(encoding="utf-8"))
+            self.assertIn("renamed::probe_child", known)
+
 
 if __name__ == "__main__":
     unittest.main()
