@@ -23,6 +23,11 @@ def _git(root, *args):
                           capture_output=True, text=True)
 
 
+def _git_bytes(root, *args):
+    return subprocess.run(["git", "-c", "core.quotePath=false", *args], cwd=root,
+                          capture_output=True)
+
+
 def _show(root, rev, path):
     r = _git(root, "show", f"{rev}:{path}")
     return r.stdout if r.returncode == 0 else None
@@ -36,9 +41,9 @@ def _changed(root, base, head):
     parents = r.stdout.split()[1:]
     mb = _git(root, "merge-base", base, head).stdout.strip()
     use_base = mb or (parents[0] if parents else base)
-    diff = _git(root, "diff", "--unified=0", "--no-color", "--no-renames", use_base, head)
+    diff = _git_bytes(root, "diff", "--unified=0", "--no-color", "--no-renames", use_base, head)
     if diff.returncode:
-        raise RuntimeError(diff.stderr.strip() or "git diff failed")
+        raise RuntimeError(diff.stderr.decode("utf-8", "replace").strip() or "git diff failed")
     files = {}
     removed = {}
     cur = None
@@ -48,7 +53,7 @@ def _changed(root, base, head):
     def flush():
         for (p, ln, _x), old in zip(h_plus, h_minus):
             removed[(p, ln)] = old
-    for line in diff.stdout.split("\n"):
+    for line in diff.stdout.decode("utf-8", "surrogateescape").split("\n"):
         if remaining_old > 0 or remaining_new > 0:
             if line.startswith("\\"):
                 continue
@@ -500,11 +505,11 @@ def _rust_type_name(rest):
     rest = rest.split(" where ")[0].strip()
     rest = re.sub(r"^(?:&(?:\s*'[_A-Za-z]\w*)?\s*)+", "", rest).strip()
     out, depth = [], 0
-    for ch in rest:
+    for idx, ch in enumerate(rest):
         if ch == "<":
             depth += 1
             continue
-        if ch == ">":
+        if ch == ">" and not (idx and rest[idx - 1] in "-="):
             if depth:
                 depth -= 1
                 continue

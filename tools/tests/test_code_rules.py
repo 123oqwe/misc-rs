@@ -438,6 +438,16 @@ class CodeRulesChecks(unittest.TestCase):
 
 
 class Issue500Checks(unittest.TestCase):
+    def test_changed_preserves_cr_in_diff_content(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp, {"files": {}, "functions": {}},
+                      base_files={"tools/a.py": "# base\n"})
+            text = '# a\r # b\nx = 1\ny = "' + "a" * 130 + '"\n'
+            commit(tmp, "tools/a.py", text)
+            r = run_check(tmp)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("tools/a.py:3: line too long", r.stdout)
+
     def test_changed_splits_records_only_on_lf(self):
         with tempfile.TemporaryDirectory() as tmp:
             make_repo(tmp, {"files": {}, "functions": {}})
@@ -460,6 +470,9 @@ class Issue500Checks(unittest.TestCase):
         cc = runpy.run_path(str(CHECK))
         self.assertEqual(cc["_rust_outer"]("mod m::fn f() -> impl Foo"), "m")
         self.assertEqual(cc["_rust_outer"]("mod m::impl crate::Foo"), "Foo")
+        self.assertEqual(cc["_rust_outer"]("impl Foo<fn() -> u8>"), "Foo")
+        self.assertEqual(cc["_rust_outer"]("impl Foo<fn()->u8>"), "Foo")
+        self.assertEqual(cc["_rust_outer"]("impl Foo<fn() -> Vec<u8>>"), "Foo")
 
     def test_rust_outer_handles_path_and_nested_generics(self):
         key = "crates/a/src/a.rs::Foo.run"
@@ -470,6 +483,8 @@ class Issue500Checks(unittest.TestCase):
             base.replace("impl Foo", "impl<T: Fn() -> u8> Foo<T>", 1),
             base.replace("impl Foo", "impl Foo::<u8>", 1),
             base.replace("impl Foo", "impl crate::Foo::<u8>", 1),
+            base.replace("impl Foo", "impl Foo<fn() -> u8>", 1),
+            base.replace("impl Foo", "impl Foo<fn()->u8>", 1),
         ):
             with self.subTest(head=head.splitlines()[0]), tempfile.TemporaryDirectory() as tmp:
                 make_repo(tmp, {"files": {}, "functions": {key: 120}},
