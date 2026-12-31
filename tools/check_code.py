@@ -476,7 +476,7 @@ def _rust_angle_end(text):
     for idx, ch in enumerate(text):
         if ch == "<":
             depth += 1
-        elif ch == ">":
+        elif ch == ">" and not (idx and text[idx - 1] in "-="):
             depth -= 1
             if depth == 0:
                 return idx
@@ -520,7 +520,7 @@ def _rust_type_name(rest):
 
 def _rust_outer(scope):
     text = str(scope or "")
-    matches = list(re.finditer(r"(?<![A-Za-z0-9_])(impl|trait|mod)\b", text))
+    matches = list(re.finditer(r"(?:^|::)(impl|trait|mod)\b", text))
     if not matches:
         return ""
     m = matches[-1]

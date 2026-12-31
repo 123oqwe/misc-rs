@@ -447,12 +447,18 @@ class Issue500Checks(unittest.TestCase):
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn("tools/a.py:2: line too long", r.stdout)
 
+    def test_rust_outer_ignores_return_impl_in_function_scope(self):
+        cc = runpy.run_path(str(CHECK))
+        self.assertEqual(cc["_rust_outer"]("mod m::fn f() -> impl Foo"), "m")
+        self.assertEqual(cc["_rust_outer"]("mod m::impl crate::Foo"), "Foo")
+
     def test_rust_outer_handles_path_and_nested_generics(self):
         key = "crates/a/src/a.rs::Foo.run"
         base = "impl Foo {\n    fn run() {\n" + "        let x = 1;\n" * 110 + "    }\n}\n"
         for head in (
             base.replace("impl Foo", "impl crate::Foo", 1),
             base.replace("impl Foo", "impl<T: Into<String>> Foo<T>", 1),
+            base.replace("impl Foo", "impl<T: Fn() -> u8> Foo<T>", 1),
         ):
             with self.subTest(head=head.splitlines()[0]), tempfile.TemporaryDirectory() as tmp:
                 make_repo(tmp, {"files": {}, "functions": {key: 120}},
