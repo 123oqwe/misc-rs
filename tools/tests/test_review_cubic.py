@@ -670,6 +670,19 @@ class ReviewCubicChecks(unittest.TestCase):
                 self.assertFalse(ok)
                 self.assertTrue(any("Cubic 审查说发现了问题" in m for m in messages), messages)
 
+    def test_cubic_newer_review_roots_do_not_satisfy_remaining_count(self):
+        selected = cubic_review(800, "**1 existing issue remains** across 1 file",
+                                HEAD_ADDRESSED)
+        malformed = cubic_review(900, "Review started; finding not posted yet",
+                                 HEAD_ADDRESSED)
+        later_root = _root("cubic-dev-ai[bot]", 6000, "P2: later", "tools/outer.py", 1,
+                           HEAD_ADDRESSED, HEAD_ADDRESSED, 900)
+        ok, messages = evaluate(head=HEAD_ADDRESSED, reviews=[selected, malformed],
+                                check_runs=[cubic_check()],
+                                inline=[later_root, _reply(6001, 6000, "已改：abcdef1")])
+        self.assertFalse(ok)
+        self.assertTrue(any("0/1" in m for m in messages), messages)
+
     def test_cubic_carried_over_bot_replies_not_counted(self):
         for n in range(1, 6):
             count = n + 1

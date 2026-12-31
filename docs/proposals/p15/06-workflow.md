@@ -99,7 +99,7 @@ PR 正文只认 `--pr-body` 文件，没给或读不到直接红。正例：CI �
 
 ## 6 审查和合并 {#06-6}
 
-先核当前头全部适用的非审查检查，含 changes 和 mutants；只允许事件条件明确的跳过。CodeRabbit 可选，它提的行内和审查正文意见仍要改完或回清楚；别的检查全绿后先跑 `oa.py ask` 请 Codex 做深查，Codex 意见处理完再叫 Cubic 审过这一版（头一次在 PR 评论 `@cubic-dev-ai review this PR`，改完只叫 `@cubic-dev-ai incremental review`）；两家的真意见都没有了，重跑 bot-review。每条意见都回复并解决；改了头就重核和重审。缺结果、超时、失败都挡合。读最新 main 状态和冲突，匹配完整头提交号后按常设授权合并，禁用强推、管理员旁路和自动合入。
+先核当前头全部适用的非审查检查，含 changes 和 mutants；只允许事件条件明确的跳过。CodeRabbit 可选，它提的行内和审查正文意见仍要改完或回清楚；别的检查全绿后先跑 `oa.py ask <PR 号>` 请 Codex 做深查，Codex 意见处理完再叫 Cubic 审过这一版（头一次在 PR 评论 `@cubic-dev-ai review this PR`，改完只叫 `@cubic-dev-ai incremental review`）；两家的真意见都没有了，重跑 bot-review。每条意见都回复并解决；改了头就重核和重审。缺结果、超时、失败都挡合。读最新 main 状态和冲突，匹配完整头提交号后按常设授权合并，禁用强推、管理员旁路和自动合入。
 main 红时任何道都不合业务 PR，先修主干。沿用一期 main 合并待跑策略，不能把被顶掉的运行算通过；普通卡核实随后包含它的绿色主干。门卡、发版、实机比对须保住该提交，待结果期间不再合下一张。每晚红当天定位修，故障不允许靠重复 rerun 掩盖。
 
 ## 7 owner 发起阶段验收 {#06-7}

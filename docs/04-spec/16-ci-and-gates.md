@@ -1731,7 +1731,9 @@ jobs:
                           prior = [c for c in inline if is_bot(c.get("user"), row)
                                    and c.get("in_reply_to_id") is None
                                    and review_id is not None
-                                   and c.get("pull_request_review_id") != review_id]
+                                   and isinstance(c.get("pull_request_review_id"), int)
+                                   and not isinstance(c.get("pull_request_review_id"), bool)
+                                   and c.get("pull_request_review_id") < review_id]
                           delivered = len(roots) + (len(prior) if remaining else 0)
                           if len(roots) < found or delivered < expected:
                               errors.append("Cubic 审查说发现了问题，但看到 "

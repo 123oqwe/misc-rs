@@ -799,15 +799,16 @@ class ReviewDocsChecks(unittest.TestCase):
         self.assertIn("Codex", row)
         self.assertNotIn("cubic-dev-ai", row)
         self.assertNotIn("@cubic", row)
-        self.assertIn("12 项非 review checks 全绿、CodeRabbit 审完这一版且它的意见都处理完", row)
+        self.assertIn("CodeRabbit 可有可无（不等它，若审了有意见要回）", row)
         self.assertNotIn("和 `bot-review` 都绿", row)
 
     def test_runbook_ask_prereqs_and_rerun_codex_review(self):
         text = (ROOT / "docs/05-runbook.md").read_text(encoding="utf-8")
-        self.assertIn("等 12 项非 review checks 全绿、CodeRabbit 审完这一版且它的意见都处理完", text)
+        self.assertIn("CodeRabbit 若已经提了意见就处理完（CodeRabbit 没审、暂停、跳过、限流、取消都不等）", text)
         self.assertIn("重跑 `bot-review` 作业", text)
         self.assertIn("没有意见就直接重跑", text)
-        self.assertIn("同一版一直 `Review cancelled`，重叫没用，停下，写进给 Claude 的交接", text)
+        self.assertIn("不等它、不重叫", text)
+        self.assertNotIn("同一版一直 `Review cancelled`，重叫没用，停下，写进给 Claude 的交接", text)
         self.assertLess(text.index("都不是真的就逐条回清楚"), text.index("重跑 `bot-review` 作业"))
         self.assertNotIn("Codex 审完后重跑 `bot-review` 作业", text)
         self.assertNotIn("检查全绿、CodeRabbit 审完这一版、它的意见都处理完，才跑", text)
@@ -815,7 +816,7 @@ class ReviewDocsChecks(unittest.TestCase):
     def test_authoritative_workflow_uses_codex_then_cubic(self):
         text = (ROOT / "docs/proposals/p15/06-workflow.md").read_text(encoding="utf-8")
         self.assertIn("CodeRabbit 可选，它提的行内和审查正文意见仍要改完或回清楚", text)
-        self.assertIn("先跑 `oa.py ask` 请 Codex 做深查", text)
+        self.assertIn("先跑 `oa.py ask <PR 号>` 请 Codex 做深查", text)
         self.assertIn("再叫 Cubic 审过这一版", text)
         self.assertIn("Codex 与 Cubic 审查（CodeRabbit 可选）", text)
         self.assertIn("请 Codex、Cubic 审查（CodeRabbit 可选）", text)
