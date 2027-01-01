@@ -523,6 +523,13 @@ class MarkerTargetChecks(unittest.TestCase):
             ("comment only",
              {E: "// agent_runner::budget\nuse crate::budget; fn x() { budget::close(); }\n"},
              ["budget::close"]),
+            ("wildcard true call",
+             {"crates/agent-std/src/env/mod.rs": "use agent_runner::budget;\nmod end;\n",
+              E: "use super::*;\nfn x() { budget::close(); }\n"}, ["budget::close"]),
+            ("comment mention wide only",
+             {E: "mod budget { pub fn close() {} }\n"
+                 "// use agent_runner::budget;\n"
+                 "fn x() { crate::budget::close(); }\n"}, ["budget::close"]),
         ]
         reg = {"outer": [], "blocks": [], "pieces": [], "no_block": [], "tables": {},
                "areas": {"甲": ["crates/agent-std/src/env/**"],

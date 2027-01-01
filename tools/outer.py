@@ -860,8 +860,8 @@ def _uses_target(caller_text, caller_rel, marker, codes=None):
     if cn and re.search(rf"(\b{re.escape(cn)}\s*::|\buse\s+(?:::)?{re.escape(cn)}\b)", caller_text): return True
     names = "|".join(re.escape(x) for x in sorted({marker.get("fn") or "", *(marker.get("mods") or [])} - {""}))
     for u in re.findall(r"\buse\s+([^;]+);", caller_text):
-        if codes is None and ((cn and cn in u) or re.search(rf"\b(?:{names})\b", u)): return True
-        if codes is None or not cn or not re.search(rf"\b(?:{names})\b|\*", u): continue
+        if codes is None and ((cn and cn in u) or re.search(rf"\b(?:{names})\b|\*", u)): return True
+        if codes is None or not cn or not re.search(rf"\b(?:{names})\b", u): continue
         first = u.strip().removeprefix("::").split("::", 1)[0].strip()
         pkg = caller_crate if first in ("crate", "self", "super") else first.replace("_", "-")
         pat = rf"\buse\s+(?:::)?{re.escape(cn)}\b[^;]*(?:\b(?:{names})\b|\*)"
@@ -992,7 +992,7 @@ def compute_cross(root, reg, cards, merged):
         if "::" not in target:
             continue
         mod, fn = target.split("::", 1)
-        caller_text = codes.get(caller_rel, "")
+        caller_text = text_by_rel.get(caller_rel, "")
         matches = [mk for mk in markers if _call_matches_marker(mod, fn, caller_rel, caller_text, mk)]
         if not matches:
             continue
