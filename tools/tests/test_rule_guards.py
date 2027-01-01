@@ -8,6 +8,7 @@ import runpy
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -17,6 +18,7 @@ sys.path.insert(0, str(TOOLS / "tests"))
 import check_challenges  # noqa: E402
 import gate  # noqa: E402
 import gate_audit  # noqa: E402
+import gate_cli  # noqa: E402
 import gate_plan  # noqa: E402
 import gate_release  # noqa: E402
 import gate_steps1  # noqa: E402
@@ -401,8 +403,8 @@ class GateArtifactChecks(unittest.TestCase):
                                              "--dir", str(stage_dir), "--repo", "o/r"], env=env)
                     self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             env = fake_env(binp, '{"artifacts":[{"name":"gate-1","id":77}]}')
-            env.pop("GITHUB_REPOSITORY", None)
-            env.pop("GH_REPO", None)
+            env["GITHUB_REPOSITORY"] = ""
+            env["GH_REPO"] = ""
             r = run_tool("gate.py", ["artifact-id", "--stage", "1", "--run", "123",
                                      "--dir", str(stage_dir)], env=env)
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
@@ -437,6 +439,165 @@ class CheckChallengesMainChecks(unittest.TestCase):
                             encoding="utf-8")
             r = run_tool("check_challenges.py", ["--root", str(root)])
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
+
+class RecordLastSegmentChecks(unittest.TestCase):
+    def _repo(self, tmp):
+        root = pathlib.Path(tmp) / "r"
+        root.mkdir()
+        git(root, "init", "-b", "main")
+        tp.write(root, "a.txt", "one\n")
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "base")
+        base = git(root, "rev-parse", "HEAD").stdout.strip()
+        tp.write(root, "a.txt", "two\n")
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "candidate")
+        head = git(root, "rev-parse", "HEAD").stdout.strip()
+        return root, base, head
+
+    def _call(self, root, stage, last_fn, commit, command):
+        args = types.SimpleNamespace(command=command)
+        saved = os.getcwd()
+        os.chdir(root)
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = gate_cli._record_last_segment(stage, args, commit, last_fn)
+        finally:
+            os.chdir(saved)
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_last_segment_diff_modes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head = self._repo(tmp)
+            stage = pathlib.Path(tmp) / "stage"
+            rc, _out, _err = self._call(root, stage, lambda r, t: (base, ""), head, [])
+            self.assertEqual(rc, 0)
+            text = (stage / "step6.diff").read_text(encoding="utf-8")
+            self.assertIn("a/a.txt", text)
+            self.assertIn("-one", text)
+            self.assertIn("+two", text)
+            stage2 = pathlib.Path(tmp) / "stage2"
+            rc, _out, _err = self._call(root, stage2, lambda r, t: (base, ""), head, ["true"])
+            self.assertIsNone(rc)
+            self.assertTrue((stage2 / "step6.diff").is_file())
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head = self._repo(tmp)
+            git(root, "checkout", "-b", "side", base)
+            tp.write(root, "b.txt", "side\n")
+            git(root, "add", ".")
+            git(root, "commit", "-qm", "side")
+            side = git(root, "rev-parse", "HEAD").stdout.strip()
+            stage = pathlib.Path(tmp) / "stage"
+            rc, _out, err = self._call(root, stage, lambda r, t: (side, ""), head, [])
+            self.assertEqual(rc, 1)
+            self.assertIn("not an ancestor", err)
+        with tempfile.TemporaryDirectory() as tmp:
+            root, _base, head = self._repo(tmp)
+            stage = pathlib.Path(tmp) / "stage"
+            rc, out, _err = self._call(root, stage, lambda r, t: (None, "no earlier segment"), head, [])
+            self.assertEqual(rc, 0)
+            self.assertIn("no earlier segment", out)
+            text = (stage / "step6.diff").read_text(encoding="utf-8")
+            self.assertIn("a/a.txt", text)
+            self.assertIn("+two", text)
+        with tempfile.TemporaryDirectory() as tmp:
+            root, _base, _head = self._repo(tmp)
+            stage = pathlib.Path(tmp) / "stage"
+            rc, _out, err = self._call(root, stage, lambda r, t: (None, ""), "no-such-rev", [])
+            self.assertEqual(rc, 1)
+            self.assertIn("cannot diff", err)
+
+
+class SessionRecordChecks(unittest.TestCase):
+    def test_session_record_cli(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            out = root / "out.json"
+            missing = root / "missing.jsonl"
+            r = run_tool("gate.py", ["session-record", str(missing), "--out", str(out)])
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertFalse(out.exists())
+            bad = root / "bad.jsonl"
+            bad.write_bytes(b"\xff\xfe\n")
+            r = run_tool("gate.py", ["session-record", str(bad), "--out", str(out)])
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertFalse(out.exists())
+            no_sid = root / "no-sid.jsonl"
+            no_sid.write_text(json.dumps({"type": "message", "message": {"role": "assistant"}}) + "\n",
+                              encoding="utf-8")
+            r = run_tool("gate.py", ["session-record", str(no_sid), "--out", str(out)])
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertFalse(out.exists())
+            good = root / "good.jsonl"
+            commit = "0123456789abcdef" * 2 + "01234567"
+            raw = ("\n".join([
+                json.dumps({"type": "session", "id": "sess-1", "timestamp": "2026-01-01T00:00:00Z"}),
+                json.dumps({"type": "message", "timestamp": "2026-01-01T00:01:00Z",
+                            "message": {"role": "assistant", "model": "model-x",
+                                        "content": "P15-A01 commit " + commit}}),
+            ]) + "\n").encode("utf-8")
+            good.write_bytes(raw)
+            r = run_tool("gate.py", ["session-record", str(good), "--out", str(out)])
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            doc = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(doc["session"], "sess-1")
+            self.assertEqual(doc["sha256"], __import__("hashlib").sha256(raw).hexdigest())
+            self.assertEqual(doc["commit"], commit)
+            self.assertEqual(doc["cards"], ["P15-A01"])
+            self.assertEqual(doc["models"], {"model-x": 1})
+
+
+class OldTestsPlainChecks(unittest.TestCase):
+    def _repo(self, tmp, kind):
+        root = pathlib.Path(tmp) / kind
+        root.mkdir()
+        git(root, "init", "-b", "main")
+        target = root / "tools/tests/test_x.py"
+        target.parent.mkdir(parents=True)
+        old = ("import unittest\n\nclass T(unittest.TestCase):\n"
+               "    def test_ok(self):\n        self.assertEqual(1, 1)\n\n"
+               "if __name__ == '__main__':\n    unittest.main()\n")
+        target.write_text(old, encoding="utf-8")
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "base")
+        base = git(root, "rev-parse", "HEAD").stdout.strip()
+        if kind == "deleted":
+            target.unlink()
+        elif kind == "assertion":
+            target.write_text(old.replace("        self.assertEqual(1, 1)\n", "        pass\n"),
+                              encoding="utf-8")
+        else:
+            tp.write(root, "README.md", "changed\n")
+        git(root, "add", "-A")
+        git(root, "commit", "-qm", "head")
+        head = git(root, "rev-parse", "HEAD").stdout.strip()
+        return root, base, head
+
+    def _run(self, root, base, head):
+        env = {"OA_TIMELINE_JSON": "", "OA_COMMENTS_JSON": ""}
+        return run_tool("old_tests_cli.py", ["--root", str(root), "--base", base,
+                                             "--head", head, "--timeout", "20"], env=env)
+
+    def test_run_plain_modes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head = self._repo(tmp, "clean")
+            r = self._run(root, base, head)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("old_tests: 0 problem(s)", r.stdout)
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head = self._repo(tmp, "assertion")
+            r = self._run(root, base, head)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("tools/tests/test_x.py", r.stdout + r.stderr)
+            self.assertIn("test_ok", r.stdout + r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head = self._repo(tmp, "deleted")
+            r = self._run(root, base, head)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("tools/tests/test_x.py", r.stdout + r.stderr)
+            self.assertIn("deleted or renamed", r.stdout + r.stderr)
 
 
 if __name__ == "__main__":
