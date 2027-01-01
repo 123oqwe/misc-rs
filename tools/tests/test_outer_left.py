@@ -436,11 +436,27 @@ class MarkerTargetChecks(unittest.TestCase):
     def test_uses_target_and_call_matches_marker_direct(self):
         m = outer_mod()
 
-        def reach_of(text, rel, files):
-            codes = {k: m["_strip_code"](v, keep_strings=False) for k, v in files.items()}
-            codes[rel] = m["_strip_code"](text, keep_strings=False)
-            codes.setdefault("crates/agent-runner/src/lib.rs", "")
-            return m["_reach"](codes)
+        def reach_of(manifests):
+            with tempfile.TemporaryDirectory() as td:
+                root = pathlib.Path(td)
+                for pkg, deps in manifests.items():
+                    q = root / "crates" / pkg / "Cargo.toml"
+                    q.parent.mkdir(parents=True, exist_ok=True)
+                    q.write_text(f'[package]\nname = "{pkg}"\n[dependencies]\n{deps}\n',
+                                 encoding="utf-8")
+                return m["_reach"](root)
+
+        def empty_reach():
+            return reach_of({"agent-std": "", "agent-runner": ""})
+
+        def runner_reach():
+            return reach_of({"agent-std": 'agent-runner = { path = "../agent-runner" }',
+                             "agent-runner": ""})
+
+        def other_reach():
+            return reach_of({"agent-std": 'other = { path = "../other" }',
+                             "other": 'agent-runner = { path = "../agent-runner" }',
+                             "agent-runner": ""})
 
         for label, getter in (("same package", self._same_package),
                               ("use target", self._use_target),
@@ -454,118 +470,139 @@ class MarkerTargetChecks(unittest.TestCase):
                               ("other crate use", self._other_crate_use)):
             rel, text = getter()
             with self.subTest(label=label):
-                self.assertFalse(m["_uses_target"](text, rel, self.MARKER, {}))
+                self.assertFalse(m["_uses_target"](text, rel, self.MARKER, empty_reach()))
                 self.assertFalse(m["_call_matches_marker"](
-                    "budget", "close", rel, text, self.MARKER, {}))
+                    "budget", "close", rel, text, self.MARKER, empty_reach()))
         other = "crates/agent-std/src/db/end.rs", "use other::budget::close;\nfn x() { close(); }\n"
         extra = ("crates/agent-std/src/db/end.rs",
                  "use agent_runner_extra::budget::close;\nfn x() { close(); }\n")
         for label, (rel, text) in (("other use no export", other), ("extra crate", extra)):
             with self.subTest(label=label):
-                self.assertFalse(m["_uses_target"](text, rel, self.MARKER, {}))
+                self.assertFalse(m["_uses_target"](text, rel, self.MARKER, empty_reach()))
                 self.assertFalse(m["_call_matches_marker"](
-                    "budget", "close", rel, text, self.MARKER, {}))
-        for label, lib in (("single export", "pub use agent_runner::budget;\n"),
-                           ("brace export", "pub use agent_runner::{budget, x};\n")):
-            with self.subTest(label=label):
-                rel, text = other
-                files = {"crates/other/src/lib.rs": lib}
-                self.assertTrue(m["_uses_target"](text, rel, self.MARKER,
-                                                  reach_of(text, rel, files)))
-                self.assertTrue(m["_call_matches_marker"](
-                    "budget", "close", rel, text, self.MARKER,
-                    reach_of(text, rel, files)))
-        rel, text = self._other_crate_use()
-        files = {"crates/agent-std/src/lib.rs": "pub use agent_runner::budget;\n"}
-        self.assertTrue(m["_uses_target"](text, rel, self.MARKER, reach_of(text, rel, files)))
+                    "budget", "close", rel, text, self.MARKER, empty_reach()))
+        rel, text = other
+        reach = other_reach()
+        self.assertTrue(m["_uses_target"](text, rel, self.MARKER, reach))
         self.assertTrue(m["_call_matches_marker"](
-            "budget", "close", rel, text, self.MARKER, reach_of(text, rel, files)))
+            "budget", "close", rel, text, self.MARKER, reach))
+        rel, text = self._other_crate_use()
+        reach = runner_reach()
+        self.assertTrue(m["_uses_target"](text, rel, self.MARKER, reach))
+        self.assertTrue(m["_call_matches_marker"](
+            "budget", "close", rel, text, self.MARKER, reach))
         comment = "// agent_runner::budget\nconst S: &str = \"agent_runner::budget\";\nfn x() {}\n"
-        files = {"crates/other/src/lib.rs": "// pub use agent_runner::budget;\n"}
         self.assertFalse(m["_uses_target"](m["_strip_code"](comment, keep_strings=False),
                                            "crates/agent-std/src/db/end.rs", self.MARKER,
-                                           reach_of(comment, "crates/agent-std/src/db/end.rs", files)))
-        self.assertFalse(m["_uses_target"](text, rel, self.MARKER, reach_of(text, rel, files)))
-        files = {"crates/agent-std/src/lib.rs": "pub use agent_runner::budget;\n"}
+                                           empty_reach()))
+        self.assertFalse(m["_uses_target"](text, rel, self.MARKER, empty_reach()))
         no_mod = ("use crate::foo;\nmod budget { pub fn close() {} }\n"
                   "fn x() { budget::close(); }\n")
-        self.assertFalse(m["_uses_target"](no_mod, rel, self.MARKER, reach_of(no_mod, rel, files)))
-        nested = "pub use agent_runner::sub::budget;\n"
+        self.assertFalse(m["_uses_target"](no_mod, rel, self.MARKER, runner_reach()))
         other_use = "use other::budget::close;\nfn x() { close(); }\n"
-        nf = {"crates/other/src/lib.rs": nested}
-        self.assertTrue(m["_uses_target"](other_use, rel, self.MARKER,
-                                          reach_of(other_use, rel, nf)))
-        files = {"crates/other/src/lib.rs": 'const S: &str = "pub use agent_runner::budget;";\n'}
-        self.assertFalse(m["_uses_target"](text, rel, self.MARKER, reach_of(text, rel, files)))
+        self.assertTrue(m["_uses_target"](other_use, rel, self.MARKER, other_reach()))
+        self.assertFalse(m["_uses_target"](text, rel, self.MARKER, empty_reach()))
 
+    # 长：十六种依赖样例加四个旧写法逐条列在用例里
     def test_compute_cross_reexport_and_strict_marker_called(self):
         m = outer_mod()
         E = "crates/agent-std/src/env/end.rs"
+        L = "crates/agent-std/src/lib.rs"
+        C = "crates/agent-std/Cargo.toml"
+        R = 'agent-runner = { path = "../agent-runner" }'
+
+        def man(n, *deps):
+            return f'[package]\nname = "{n}"\n[dependencies]\n' + "".join(x + "\n" for x in deps)
+
         base = {
+            "Cargo.toml": '[workspace]\nmembers = ["crates/agent-std", "crates/agent-runner"]\n'
+                          'resolver = "2"\n',
             "crates/agent-runner/src/budget/close.rs":
                 'pub fn close() { mark!("budget::close"); }\n',
             "crates/agent-runner/src/lib.rs": "pub mod budget;\n",
             "crates/agent-std/src/lib.rs": "pub mod env;\n",
+            "crates/agent-runner/Cargo.toml": man("agent-runner"),
+            C: man("agent-std", R),
         }
         cases = [
-            ("function reexport",
-             {"crates/agent-std/src/lib.rs":
-                  "pub use agent_runner::budget::close;\npub mod env;\n",
+            ("改名：成员里",
+             {C: man("agent-std", 'runner = { package = "agent-runner", path = "../agent-runner" }'),
+              E: "use runner::budget; fn x() { budget::close(); }\n"}, []),
+            ("改名：根清单里",
+             {"Cargo.toml":
+                  '[workspace]\n[workspace.dependencies]\n'
+                  'runner = { package = "agent-runner", path = "crates/agent-runner" }\n',
+              C: man("agent-std", "runner = { workspace = true }"),
+              E: "use runner::budget; fn x() { budget::close(); }\n"}, []),
+            ("改名：根清单分表写",
+             {"Cargo.toml":
+                  '[workspace]\n[workspace.dependencies.runner]\n'
+                  'package = "agent-runner"\npath = "crates/agent-runner"\n',
+              C: man("agent-std", "runner.workspace = true"),
+              E: "use runner::budget; fn x() { budget::close(); }\n"}, []),
+            ("目录和包名不同",
+             {"crates/agent-runner/Cargo.toml": man("weird"),
+              "Cargo.toml":
+                  '[workspace]\n[workspace.dependencies]\n'
+                  'weird = { path = "crates/agent-runner" }\n',
+              C: man("agent-std", "weird = { workspace = true }"),
+              E: "use weird::budget; fn x() { budget::close(); }\n"}, []),
+            ("改了 lib 名",
+             {"crates/agent-runner/Cargo.toml": man("agent-runner") + '[lib]\nname = "rr"\n',
+              E: "use rr::budget; fn x() { budget::close(); }\n"}, []),
+            ("开发依赖",
+             {C: '[package]\nname = "agent-std"\n[dev-dependencies]\n' + R + "\n",
+              E: "use agent_runner::budget; fn x() { budget::close(); }\n"}, []),
+            ("按系统分的依赖",
+             {C: '[package]\nname = "agent-std"\n[target."cfg(unix)".dependencies]\n'
+                 'agent-runner = { workspace = true }\n',
+              E: "use agent_runner::budget; fn x() { budget::close(); }\n"}, []),
+            ("转两手",
+             {"crates/agent-hub/Cargo.toml": man("agent-hub", R),
+              "crates/agent-hub/src/lib.rs": "pub use agent_runner::budget;\n",
+              C: man("agent-std", 'agent-hub = { path = "../agent-hub" }'),
+              L: "pub use agent_hub::budget;\n",
+              E: "use crate::budget; fn x() { budget::close(); }\n"}, []),
+            ("花括号",
+             {L: "pub use {agent_runner::budget};\n",
+              E: "use {crate::budget}; fn x() { budget::close(); }\n"}, []),
+            ("函数转手",
+             {L: "pub use agent_runner::budget::close;\n",
               E: "use crate::close; fn x() { close(); }\n"}, []),
-            ("module reexport",
-             {"crates/agent-std/src/env/mod.rs":
-                  "pub use agent_runner::budget;\n",
-              E: "use super::budget; fn x() { budget::close(); }\n"}, []),
-            ("private module use",
-             {"crates/agent-std/src/env/mod.rs":
-                  "use agent_runner::budget;\nmod end;\n",
-              E: "use super::budget; fn x() { budget::close(); }\n"}, []),
-            ("direct use",
-             {E: "use agent_runner::budget; fn x() { budget::close(); }\n"}, []),
-            ("third crate reexport",
-             {"crates/agent-hub/src/lib.rs": "pub use agent_runner::budget;\n",
-              E: "use agent_hub::budget; fn x() { budget::close(); }\n"}, []),
-            ("own same-name module",
-             {"crates/agent-std/src/budget.rs": "pub fn close() {}\n",
+            ("没有清单，照以前算",
+             {C: None, "crates/agent-runner/Cargo.toml": None,
+              E: "use crate::budget; fn x() { budget::close(); }\n"}, []),
+            ("×自己同名",
+             {C: man("agent-std"), "crates/agent-std/src/budget.rs": "pub fn close() {}\n",
               E: "use crate::budget; fn x() { budget::close(); }\n"}, ["budget::close"]),
-            ("other same-name module",
-             {"crates/agent-hub/src/budget.rs": "pub fn close() {}\n",
+            ("×别的包同名",
+             {C: man("agent-std", 'agent-hub = { path = "../agent-hub" }'),
+              "crates/agent-hub/Cargo.toml": man("agent-hub"),
+              "crates/agent-hub/src/budget.rs": "pub fn close() {}\n",
               E: "use agent_hub::budget; fn x() { budget::close(); }\n"}, ["budget::close"]),
-            ("comment only",
-             {E: "// agent_runner::budget\nuse crate::budget; fn x() { budget::close(); }\n"},
+            ("×清单注释里提",
+             {C: "# 以后要 agent-runner\n" + man("agent-std"),
+              E: "use crate::budget; fn x() { budget::close(); }\n"}, ["budget::close"]),
+            ("×代码注释里提",
+             {C: man("agent-std"),
+              E: "// agent_runner::budget\nuse crate::budget; fn x() { budget::close(); }\n"},
+             ["budget::close"]),
+            ("×包名像",
+             {C: man("agent-std", 'agent-runner-extra = { path = "../agent-runner-extra" }'),
+              "crates/agent-runner-extra/Cargo.toml": man("agent-runner-extra"),
+              E: "use agent_runner_extra::budget; fn x() { budget::close(); }\n"},
              ["budget::close"]),
             ("wildcard true call",
              {"crates/agent-std/src/env/mod.rs": "use agent_runner::budget;\nmod end;\n",
-              E: "use super::*;\nfn x() { budget::close(); }\n"}, ["budget::close"]),
-            ("comment mention wide only",
-             {E: "mod budget { pub fn close() {} }\n"
-                 "// use agent_runner::budget;\n"
-                 "fn x() { crate::budget::close(); }\n"}, ["budget::close"]),
-            ("grouped use",
-             {"crates/agent-std/src/lib.rs": "pub use agent_runner::budget;\n",
-              E: "use {crate::budget}; fn x() { budget::close(); }\n"}, []),
-            ("grouped export",
-             {"crates/agent-std/src/lib.rs": "pub use {agent_runner::budget};\n",
-              E: "use crate::budget; fn x() { budget::close(); }\n"}, []),
-            ("two hop",
-             {"crates/agent-hub/src/lib.rs": "pub use agent_runner::budget;\n",
-              "crates/agent-std/src/lib.rs": "pub use agent_hub::budget;\n",
-              E: "use crate::budget; fn x() { budget::close(); }\n"}, []),
+              E: "use super::*; fn x() { budget::close(); }\n"}, ["budget::close"]),
             ("multiline braces",
-             {"crates/agent-std/src/lib.rs":
-                  "pub use agent_runner::{\n  budget::{self},\n  log,\n};\n",
+             {L: "pub use agent_runner::{\n  budget::{self},\n  log,\n};\n",
               E: "use crate::{\n budget,\n}; fn x() { budget::close(); }\n"}, []),
             ("extern crate",
-             {"crates/agent-std/src/lib.rs":
-                  "pub extern crate agent_runner;\n"
-                  "pub use self::agent_runner::budget;\n",
+             {L: "pub extern crate agent_runner;\npub use self::agent_runner::budget;\n",
               E: "use crate::budget; fn x() { budget::close(); }\n"}, []),
-            ("similar crate name",
-             {"crates/agent-runner-extra/src/budget.rs": "pub fn close() {}\n",
-              E: "use agent_runner_extra::budget; fn x() { budget::close(); }\n"},
-             ["budget::close"]),
             ("own same-name module plus target use elsewhere",
-             {"crates/agent-std/src/lib.rs": "use agent_runner::log;\n",
+             {C: man("agent-std", R), L: "use agent_runner::log;\n",
               "crates/agent-std/src/budget.rs": "pub fn close() {}\n",
               E: "use crate::budget; fn x() { budget::close(); }\n"}, []),
         ]
@@ -575,7 +612,13 @@ class MarkerTargetChecks(unittest.TestCase):
         for label, extra, want_nobody in cases:
             with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
                 root = pathlib.Path(tmp) / "r"
-                for rel, text in {**base, **extra}.items():
+                files = dict(base)
+                for k, v in extra.items():
+                    if v is None:
+                        files.pop(k, None)
+                    else:
+                        files[k] = v
+                for rel, text in files.items():
                     q = root / rel
                     q.parent.mkdir(parents=True, exist_ok=True)
                     q.write_text(text, encoding="utf-8")
@@ -586,6 +629,12 @@ class MarkerTargetChecks(unittest.TestCase):
 
     def test_same_name_other_package_not_counted_as_called(self):
         m = outer_mod()
+
+        def man(n, *deps):
+            return f'[package]\nname = "{n}"\n[dependencies]\n' + "".join(x + "\n" for x in deps)
+
+        R = 'agent-runner = { path = "../agent-runner" }'
+
         def nobody(caller, extra=None):
             with tempfile.TemporaryDirectory() as tmp:
                 root = pathlib.Path(tmp) / "r"
@@ -593,6 +642,8 @@ class MarkerTargetChecks(unittest.TestCase):
                     "docs/tasks/blocks.json": json.dumps({"outer": []}),
                     "crates/agent-runner/src/budget/close.rs":
                         'pub fn close() { mark!("budget::close"); }\n',
+                    "crates/agent-runner/Cargo.toml": man("agent-runner"),
+                    "crates/agent-std/Cargo.toml": man("agent-std"),
                 }
                 if caller is not None:
                     files["crates/agent-std/src/db/end.rs"] = caller
@@ -601,6 +652,7 @@ class MarkerTargetChecks(unittest.TestCase):
                 _uncovered, _amb, _areas, nobody_list, _marked = m["compute_cross"](
                     root, m["load_registry"](root), m["load_cards"](root), set())
                 return nobody_list
+
         self.assertEqual(nobody(None), ["budget::close"])
         self.assertEqual(nobody(self._other_local_module()[1]), ["budget::close"])
         self.assertEqual(nobody(self._other_crate_use()[1]), ["budget::close"])
@@ -613,13 +665,22 @@ class MarkerTargetChecks(unittest.TestCase):
         for lib in ("pub use agent_runner::budget;\n",
                     "pub use agent_runner::{budget, x};\n"):
             with self.subTest(lib=lib):
-                self.assertEqual(nobody(other, {"crates/other/src/lib.rs": lib}), [])
-        self.assertEqual(nobody(other, {"crates/other/src/lib.rs": "// pub use agent_runner::budget;\n"}),
-                         ["budget::close"])
-        self.assertEqual(nobody(self._other_crate_use()[1],
-                                {"crates/agent-std/src/lib.rs": "pub use agent_runner::budget;\n"}), [])
+                self.assertEqual(nobody(other, {
+                    "crates/other/src/lib.rs": lib,
+                    "crates/other/Cargo.toml": man("other", R),
+                    "crates/agent-std/Cargo.toml":
+                        man("agent-std", 'other = { path = "../other" }')}), [])
+        self.assertEqual(nobody(other, {
+            "crates/other/src/lib.rs": "// pub use agent_runner::budget;\n",
+            "crates/other/Cargo.toml": man("other"),
+            "crates/agent-std/Cargo.toml":
+                man("agent-std", 'other = { path = "../other" }')}), ["budget::close"])
+        self.assertEqual(nobody(self._other_crate_use()[1], {
+            "crates/agent-std/src/lib.rs": "pub use agent_runner::budget;\n",
+            "crates/agent-std/Cargo.toml": man("agent-std", R)}), [])
         self.assertEqual(nobody("use crate::foo;\nmod budget { pub fn close() {} }\nfn x() { budget::close(); }\n",
-                                {"crates/agent-std/src/lib.rs": "pub use agent_runner::budget;\n"}),
+                                {"crates/agent-std/src/lib.rs": "pub use agent_runner::budget;\n",
+                                 "crates/agent-std/Cargo.toml": man("agent-std", R)}),
                          ["budget::close"])
 
     def test_same_name_other_package_true_call_still_reports_missing_crossing(self):

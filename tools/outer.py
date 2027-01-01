@@ -13,6 +13,7 @@ import re
 import runpy
 import subprocess
 import sys
+import tomllib
 import xml.etree.ElementTree as ET
 DEFAULT_ROOT = pathlib.Path(__file__).resolve().parent.parent
 ID_RE = re.compile(r"^(?:P[0-3]-[A-Z]\d\d|P15-[A-Z]\d\d)$")
@@ -852,24 +853,25 @@ def _collect_markers_from_texts(texts, seams=None):
                 rec(f"{crate_short}::{raw}", enclosing(m.start()), m.start(), qualify=False)
             else: rec(raw, enclosing(m.start()), m.start(), qualify=True)
     return out
-def _reach(codes):
-    """包名 → 顺着源码里点到的包名，一路够得着的包。"""
-    words = {}
-    for rel, code in codes.items():
-        if rel.startswith("crates/"): words.setdefault(rel.split("/")[1], set()).update(re.findall(r"\w+", code))
-    near = {p: {q for q in words if q.replace("-", "_") in w} for p, w in words.items()}
-    for _ in words: near = {p: n.union(*(near[q] for q in n)) for p, n in near.items()}
+def _reach(root):
+    """包 → 顺着 Cargo.toml 的依赖一路够得着的包，改过名的也认。依赖里没有，就一定调不到。"""
+    load = lambda p: tomllib.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
+    said = {p.parent.name: str(load(p)) for p in pathlib.Path(root).glob("crates/*/Cargo.toml")}
+    shared = load(pathlib.Path(root, "Cargo.toml")).get("workspace", {}).get("dependencies", {})
+    for name, dep in shared.items(): said[name] = said.get(name, "") + f" {dep}"
+    near = {p: {q for q in said if re.search(rf"(?<![\w-]){re.escape(q)}(?![\w-])", t)} for p, t in said.items()}
+    for _ in said: near = {p: n.union(*(near[q] for q in n)) for p, n in near.items()}
     return near
 def _uses_target(caller_text, caller_rel, marker, reach=None):
     """不给 reach：查跨区调用，宁可多算；给了：查标记有没有人用，那个包够不着就一定没用到。"""
     caller_crate = caller_rel.split("/")[1] if caller_rel.startswith("crates/") else ""
     if caller_crate and caller_crate == marker.get("crate"): return True
-    if reach is not None and marker.get("crate") not in reach.get(caller_crate, ()): return False
+    if reach and marker.get("crate") not in reach.get(caller_crate, [marker.get("crate")]): return False
     cn = marker.get("crate", "").replace("-", "_")
     if cn and re.search(rf"\b{re.escape(cn)}\s*::", caller_text): return True
     names = "|".join([re.escape(x) for x in marker.get("mods") or []] + ([r"\*"] if reach is None else []))
-    uses = re.findall(r"\buse\s+([^;]+);", caller_text)
-    return any((cn and cn in u) or (names and re.search(rf"(?<!\w)(?:{names})(?!\w)", u)) for u in uses)
+    return any((cn and cn in u) or (names and re.search(rf"(?<!\w)(?:{names})(?!\w)", u))
+               for u in re.findall(r"\buse\s+([^;]+);", caller_text))
 def _call_matches_marker(mod, fn, caller_rel, caller_text, marker, reach=None):
     return (fn == marker.get("fn") and mod in (marker.get("mods") or set())
             and _uses_target(caller_text, caller_rel, marker, reach))
@@ -881,9 +883,7 @@ def _marker_called(marker, texts, calls, text_by_rel, codes, reach):
         if _call_matches_marker(mod, fn, caller_rel, codes.get(caller_rel, ""), marker, reach):
             return True
     fn = marker.get("fn", "")
-    for rel, _text in texts:
-        code = codes.get(rel, "")
-        if not fn: continue
+    for rel, code in codes.items() if fn else ():
         if marker.get("log", "").split("::")[0][:1].isupper():
             if re.search(rf"\.{re.escape(fn)}\s*\(", code):
                 return True
@@ -1029,7 +1029,7 @@ def compute_cross(root, reg, cards, merged):
     marked = {}
     for mk in markers:
         marked.setdefault(mk["log"], mk["file"])
-    nobody, reach = [], _reach(codes)
+    nobody, reach = [], _reach(root)
     for mk in markers:
         if not _marker_called(mk, texts, calls, text_by_rel, codes, reach):
             if mk["log"] not in nobody:

@@ -67,19 +67,21 @@ def fake_env(binp, stdout="", rc=0, stderr="", **more):
 
 
 def git_grep_bad(text, py):
-    """把引号、逗号、括号去掉，只看词：git 后面出现 grep，中间只许正好是 -c grep.threads=1。"""
-    text = re.sub(r"[)\]}](?!\s*,)|[|;&#]|\$\(" + ("" if py else r"|(?<!\\)\n"), " ; ", text)
-    words = re.sub(r"[\s\"'`,(\[{\\]+", " ", text).split(" ")
-    bad = []
-    for i, word in enumerate(words):
-        before = words[max(0, i - 8):i]
-        before = before[len(before) - before[::-1].index(";"):] if ";" in before else before
-        if (word == "grep" and "git" in before
-                and before[-3:] != ["git", "-c", "grep.threads=1"]
-                and before[:2] != ["broken", "no-secrets"]):
-            bad.append(" ".join(before + [word]))
-    return bad + [w for w in words if re.match(r"--(?:no-)?threads\b", w)]
-
+    """git 到 grep 之间只许正好是 -c grep.threads=1；Python 的 grep 参数前也只许正好这几个。"""
+    flat = re.sub(r"\\\n", " ", text)
+    bad = [w for w in re.findall(r"(?<![\w-])--(?:no-)?threads\b", flat)]
+    for part in re.split(r"[\n|;&#]|\$\(", flat):
+        words = re.sub(r"[\s\"'`,()\[\]{}$]+", " ", part).split()
+        for i in [i for i, w in enumerate(words) if w == "grep"]:
+            ok = words[max(0, i - 3):i] == ["git", "-c", "grep.threads=1"]
+            if ("git" in [w.lower() for w in words[:i]] and not ok
+                    and words[:2] != ["broken", "no-secrets"]):
+                bad.append(" ".join(words[:i + 1]))
+    for m in re.finditer(r"""(["'])grep\1""", flat if py else ""):
+        pat = r"""["']git["']\s*,\s*["']-c["']\s*,\s*["']grep\.threads=1["']\s*,\s*$|"printf", $"""
+        if not re.search(pat, flat[:m.start()]):
+            bad.append(flat[max(0, m.start() - 60):m.end()])
+    return bad
 
 def _git_grep_bad_lines(root):
     bad = []
@@ -639,39 +641,60 @@ class OldTestsPlainChecks(unittest.TestCase):
 class GitGrepThreadsChecks(unittest.TestCase):
     def test_every_git_grep_command_sets_single_thread(self):
         samples = [
-            ("好", "LC_ALL=C git -c grep.threads=1 grep -naE x", 0),
-            ("好", 'subprocess.run(["git", "-c", "grep.threads=1", "grep", "-l"])', 1),
-            ("好", 'subprocess.run(["git",\n "-c", "grep.threads=1",\n "grep", "x"])', 1),
-            ("好", "cargo test -- --test-threads=1", 0),
-            ("好", 'broken no-secrets "git grep failed"', 0),
-            ("好", "git add -A\ngrep x y", 0),
-            ("好", "git log | grep x", 0),
-            ("好", "git fetch -q origin # grep 不加 -q", 0),
-            ("好", 'git(root, "add")\nrun(["grep", "x"])', 1),
-            ("好", "x=$(git status) && grep y", 0),
-            ("好", 'EXEMPT = ("echo", "printf", "grep")', 1),
-            ("好", "if git -c grep.threads=1 grep -q x; then", 0),
-            ("坏", "git grep x", 0),
-            ("坏", "git -c grep.threads=10 grep x", 0),
-            ("坏", 'subprocess.run(["git",\n "-c", "grep.threads=10",\n "grep", "needle"])', 1),
-            ("坏", "git -c grep.threads=1 grep --threads=10 x", 0),
-            ("坏", "git -c grep.threads=1 -c grep.threads=10 grep x", 0),
-            ("坏", "git -C d grep x", 0),
-            ("坏", "subprocess.run(['git', 'grep', 'x'])", 1),
-            ("坏", "git --no-pager grep x", 0),
-            ("坏", "git -c grep.threads=1 \\\n  grep --threads 4 x", 0),
-            ("坏", 'git(root, "grep", "x")', 1),
-            ("坏", 'out = git(["grep", "x"])', 1),
-            ("坏", 'git -c grep.threads=1 grep -E "a|b" --threads=10', 0),
-            ("坏", 'run(["git", "-c", "grep.threads=1", "grep", pat,\n "--threads=10"])', 1),
-            ("坏", "git grep failed tools/", 0),
-            ("坏", "git \\\n  grep x", 0),
-            ("坏", '"git grep -n x".split()', 1),
-            ("坏", "x=$(git grep y)", 0),
-            ("坏", "run: git grep x", 0),
-            ("坏", "if ! git grep -q x; then", 0),
-            ("坏", "git -c grep.threads=1 grep --no-threads x", 0),
-            ("坏", 'subprocess.run(["git", "-C", str(root), "grep", "x"])', 1),
+            ('坏', 'git -c core.quotePath=false -c color.ui=fal'
+             'se -c core.pager=cat -c grep.threads=10 gre'
+             'p needle', 0),
+            ('坏', 'run(["git", "-c", "a=b", "-c", "c=d", "-c",'
+             ' "e=f", "-c", "grep.threads=10", "grep", "x'
+             '"])', 1),
+            ('坏', 'run([*base, "grep", "x"])', 1),
+            ('坏', 'cmd = ["git"]\ncmd += ["grep", "x"]', 1),
+            ('坏', '$GIT grep x', 0),
+            ('坏', '"${git}" grep x', 0),
+            ('坏', 'subprocess.run("git grep x", shell=True)', 1),
+            ('坏', 'git -c a=b \\\n  -c c=d \\\n  grep x', 0),
+            ('好', 'grep -q git file', 0),
+            ('好', 'gh api x --jq .git | grep -c y', 0),
+            ('好', 'LC_ALL=C git -c grep.threads=1 grep -naE x', 0),
+            ('好', 'subprocess.run(["git", "-c", "grep.threads='
+             '1", "grep", "-l"])', 1),
+            ('好', 'subprocess.run(["git",\n "-c", "grep.thread'
+             's=1",\n "grep", "x"])', 1),
+            ('好', 'cargo test -- --test-threads=1', 0),
+            ('好', 'broken no-secrets "git grep failed"', 0),
+            ('好', 'git add -A\ngrep x y', 0),
+            ('好', 'git log | grep x', 0),
+            ('好', 'git fetch -q origin # grep 不加 -q', 0),
+            ('好', 'x=$(git status) && grep y', 0),
+            ('好', 'EXEMPT = ("echo", "printf", "grep")', 1),
+            ('好', 'if git -c grep.threads=1 grep -q x; then', 0),
+            ('坏', 'git grep x', 0),
+            ('坏', 'git -c grep.threads=10 grep x', 0),
+            ('坏', 'subprocess.run(["git",\n "-c", "grep.thread'
+             's=10",\n "grep", "needle"])', 1),
+            ('坏', 'git -c grep.threads=1 grep --threads=10 x', 0),
+            ('坏', 'git -c grep.threads=1 -c grep.threads=10 gr'
+             'ep x', 0),
+            ('坏', 'git -C d grep x', 0),
+            ('坏', "subprocess.run(['git', 'grep', 'x'])", 1),
+            ('坏', 'git --no-pager grep x', 0),
+            ('坏', 'git -c grep.threads=1 \\\n  grep --threads '
+             '4 x', 0),
+            ('坏', 'git(root, "grep", "x")', 1),
+            ('坏', 'out = git(["grep", "x"])', 1),
+            ('坏', 'git -c grep.threads=1 grep -E "a|b" --threa'
+             'ds=10', 0),
+            ('坏', 'run(["git", "-c", "grep.threads=1", "grep",'
+             ' pat,\n "--threads=10"])', 1),
+            ('坏', 'git grep failed tools/', 0),
+            ('坏', 'git \\\n  grep x', 0),
+            ('坏', '"git grep -n x".split()', 1),
+            ('坏', 'x=$(git grep y)', 0),
+            ('坏', 'run: git grep x', 0),
+            ('坏', 'if ! git grep -q x; then', 0),
+            ('坏', 'git -c grep.threads=1 grep --no-threads x', 0),
+            ('坏', 'subprocess.run(["git", "-C", str(root), "gr'
+             'ep", "x"])', 1),
         ]
         for want, text, py in samples:
             with self.subTest(sample=text):
