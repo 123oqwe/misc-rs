@@ -624,11 +624,15 @@ class RustExamples(OldTestsBase):
     def test_544_helper_early_return_blocks(self):
         files = _rust_files()
         files["crates/demo/src/lib.rs"] = "pub fn f() -> i32 { 1 }\n"
-        b = ("fn check(x: i32) { assert_eq!(x, 1); }\n"
-             "#[test]\nfn t() { check(demo::f()); }\n")
+        b = ("fn check(x: i32) {\n"
+             "    assert_eq!(x, 1);\n"
+             "}\n"
+             "#[test]\nfn t() {\n"
+             "    check(demo::f());\n"
+             "}\n")
         h = b.replace(
-            "fn check(x: i32) { assert_eq!(x, 1); }",
-            "fn check(x: i32) {\n    if x == 1 { return; }\n    assert_eq!(x, 1);\n}")
+            "    assert_eq!(x, 1);\n",
+            "    if x == 1 {\n        return;\n    }\n    assert_eq!(x, 1);\n")
         self.assertEqual(ot.check_change(b, b, path=RT, files=files, timeout=180), [])
         errs = ot.check_change(b, h, path=RT, files=files, timeout=180)
         self.assertTrue(errs, errs)
@@ -637,11 +641,15 @@ class RustExamples(OldTestsBase):
     def test_544_helper_let_control_allowed(self):
         files = _rust_files()
         files["crates/demo/src/lib.rs"] = "pub fn f() -> i32 { 1 }\n"
-        b = ("fn check(x: i32) { assert_eq!(x, 1); }\n"
-             "#[test]\nfn t() { check(demo::f()); }\n")
+        b = ("fn check(x: i32) {\n"
+             "    assert_eq!(x, 1);\n"
+             "}\n"
+             "#[test]\nfn t() {\n"
+             "    check(demo::f());\n"
+             "}\n")
         h = b.replace(
-            "fn check(x: i32) { assert_eq!(x, 1); }",
-            "fn check(x: i32) {\n    let _y = x;\n    assert_eq!(x, 1);\n}")
+            "    assert_eq!(x, 1);\n",
+            "    let _y = x;\n    assert_eq!(x, 1);\n")
         self.assertEqual(ot.check_change(b, b, path=RT, files=files, timeout=180), [])
         self.assertEqual(ot.check_change(b, h, path=RT, files=files, timeout=180), [])
 
