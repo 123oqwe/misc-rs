@@ -309,5 +309,29 @@ class PlanNamesChecks(unittest.TestCase):
 
 
 
+class PlanWriteCheck(unittest.TestCase):
+    def test_write_check_detects_changed_block_and_rewrites(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = base_root(tmp, {"p15-1-x.json": [mkcard("P15-A01")]})
+            r = run_plan(root, "write")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            md = root / "docs" / "06-topology.md"
+            original = md.read_text(encoding="utf-8")
+            r = run_plan(root, "write", "--check")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            mutated = original.replace("P0-G05", "P0-G0X", 1)
+            self.assertNotEqual(mutated, original)
+            md.write_text(mutated, encoding="utf-8")
+            r = run_plan(root, "write", "--check")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("docs/06-topology.md", r.stdout + r.stderr)
+            self.assertEqual(md.read_text(encoding="utf-8"), mutated)
+            r = run_plan(root, "write")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(md.read_text(encoding="utf-8"), original)
+            r = run_plan(root, "write", "--check")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

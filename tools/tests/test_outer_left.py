@@ -280,5 +280,131 @@ class SingleCommitChecks(unittest.TestCase):
                 self.assertEqual(r.returncode, want, (name, r.stdout, r.stderr))
 
 
+class TrialRunChecks(unittest.TestCase):
+    FAKE_GH = """#!/usr/bin/env python3
+import json, os, sys
+cfg = json.load(open(os.environ["FAKE_GH_CFG"], encoding="utf-8"))
+args = sys.argv[1:]
+if args and args[0] == "api":
+    url = next((a for a in args if "/actions/runs/" in a), "")
+    rid = url.split("/actions/runs/")[1].split("/")[0] if "/actions/runs/" in url else ""
+    r = cfg.get("runs", {}).get(rid, {})
+    if url.endswith("/artifacts"):
+        rc = r.get("arts_rc", 0)
+        if rc:
+            sys.exit(rc)
+        print(json.dumps({"artifacts": [{"name": n} for n in r.get("artifacts", [])]}))
+        sys.exit(0)
+    rc = r.get("run_rc", 0)
+    if rc:
+        sys.exit(rc)
+    print("\t".join([r.get("name", ""), r.get("path", ""),
+                     r.get("conclusion", ""), r.get("sha", "")]))
+    sys.exit(0)
+if len(args) >= 3 and args[0] == "run" and args[1] == "view":
+    r = cfg.get("runs", {}).get(args[2], {})
+    rc = r.get("logs_rc", 0)
+    if rc:
+        sys.exit(rc)
+    sys.stdout.write(r.get("logs", ""))
+    sys.exit(0)
+sys.exit(2)
+"""
+
+    def _repo(self, tmp, change=None):
+        root = pathlib.Path(tmp) / "r"
+        init_repo(root, {"README.md": "base\n", "tools/trial/line/run.sh": "old\n"})
+        old = git(root, "rev-parse", "HEAD").stdout.strip()
+        if change:
+            write(root, change, "new\n")
+            git(root, "add", ".")
+            git(root, "commit", "-m", "head")
+        head = git(root, "rev-parse", "HEAD").stdout.strip()
+        return root, old, head
+
+    def _call(self, tmp, root, cfg, body, spec, card_runs=None, name="case_a"):
+        import os
+        binp = pathlib.Path(tmp) / "bin"
+        if not binp.exists():
+            binp.mkdir()
+            gh = binp / "gh"
+            gh.write_text(self.FAKE_GH, encoding="utf-8")
+            gh.chmod(0o755)
+        cfg_file = pathlib.Path(tmp) / "gh.json"
+        cfg_file.write_text(json.dumps(cfg), encoding="utf-8")
+        saved = {k: os.environ.get(k) for k in ("PATH", "GITHUB_REPOSITORY", "FAKE_GH_CFG")}
+        os.environ["PATH"] = str(binp) + os.pathsep + saved.get("PATH", "")
+        os.environ["GITHUB_REPOSITORY"] = "123oqwe/openagent"
+        os.environ["FAKE_GH_CFG"] = str(cfg_file)
+        try:
+            return outer_mod()["_trial_run_ok"](root, name, body, spec, card_runs)
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+    def _cfg(self, sha, target="line@ubuntu-24.04", run_id="1", logs=None, **over):
+        base, _, rest = target.partition("@")
+        sys_t = rest.partition("+")[0]
+        run = {"name": "trial: line", "path": ".github/workflows/trial.yml",
+               "conclusion": "success", "sha": sha,
+               "artifacts": [f"trial-{base}-{sys_t}-{sha}"],
+               "logs": logs if logs is not None else "RESULT case_a ok\n"}
+        run.update(over)
+        return {"runs": {run_id: run}}
+
+    def test_trial_run_ok_accepts_only_real_passing_trial(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, old, head = self._repo(tmp)
+            good = "trial: line@ubuntu-24.04 https://github.com/123oqwe/openagent/actions/runs/1\n"
+            spec = "line@ubuntu-24.04"
+            self.assertTrue(self._call(tmp, root, self._cfg(head), good, spec))
+            self.assertFalse(self._call(tmp, root, self._cfg(head), "", spec))
+            self.assertFalse(self._call(tmp, root, self._cfg(head),
+                                        "trial: line@ubuntu-24.04 https://github.com/123oqwe/openagent/blob/1\n", spec))
+            self.assertFalse(self._call(tmp, root, self._cfg(head, run_rc=1), good, spec))
+            self.assertFalse(self._call(tmp, root, self._cfg(head, conclusion="failure"), good, spec))
+            self.assertFalse(self._call(tmp, root, self._cfg(
+                head, name="ci", path=".github/workflows/ci.yml"), good, spec))
+            self.assertFalse(self._call(tmp, root, self._cfg(head, artifacts=[]), good, spec))
+            self.assertFalse(self._call(tmp, root, self._cfg(head, logs="RESULT other ok\n"), good, spec))
+            box = "trial: box@ubuntu-24.04+locked https://github.com/123oqwe/openagent/actions/runs/1\n"
+            self.assertFalse(self._call(tmp, root, self._cfg(head, target="box@ubuntu-24.04+locked",
+                                                             logs="RESULT case_a ok\nuserns: open\n"), box,
+                                        "box@ubuntu-24.04+locked"))
+            body2 = ("trial: box@ubuntu-24.04 https://github.com/123oqwe/openagent/actions/runs/1\n"
+                     "trial: box@macos-15 https://github.com/123oqwe/openagent/actions/runs/2\n")
+            cfg2 = self._cfg(head, target="box@ubuntu-24.04", run_id="1")
+            cfg2["runs"]["2"] = dict(self._cfg(head, target="box@macos-15", run_id="2")["runs"]["2"],
+                                     conclusion="failure")
+            self.assertFalse(self._call(tmp, root, cfg2, body2, "box",
+                                        ["box@ubuntu-24.04", "box@macos-15"]))
+            root2, old2, head2 = self._repo(tmp, change="README.md")
+            self.assertTrue(self._call(tmp, root2, self._cfg(old2), good, spec))
+            root3, old3, head3 = self._repo(tmp, change="tools/trial/line/run.sh")
+            self.assertFalse(self._call(tmp, root3, self._cfg(old3), good, spec))
+
+
+class RedCmdChecks(unittest.TestCase):
+    def test_red_cmd_prints_card_command_and_empty_for_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "r"
+            with_red = mkcard("P15-X98", red_cmd="python3 -I tools/plan.py check")
+            without = mkcard("P15-X99")
+            without.pop("red_cmd", None)
+            init_repo(root, {"docs/tasks/fake.json": json.dumps({"tasks": [with_red, without]})})
+            r = run_outer(root, "red-cmd", "--card", "P15-X98")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(r.stdout, "python3 -I tools/plan.py check\n")
+            r = run_outer(root, "red-cmd", "--card", "P15-X99")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(r.stdout, "\n")
+            r = run_outer(root, "red-cmd", "--card", "P15-X00")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(r.stdout, "\n")
+
+
 if __name__ == "__main__":
     unittest.main()
