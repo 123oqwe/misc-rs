@@ -463,5 +463,28 @@ class RustTargetScopeChecks(unittest.TestCase):
             self.assertIn("renamed::probe_child", known)
 
 
+class ShardBalanceChecks(unittest.TestCase):
+    def test_four_shards_split_individual_tests_evenly(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            target = root / "test_x.py"
+            body = ["import unittest", "class A(unittest.TestCase):"]
+            body += [f"    def test_a{i}(self): pass" for i in range(4)]
+            body += ["class B(unittest.TestCase):"]
+            body += [f"    def test_b{i}(self): pass" for i in range(4)]
+            body += ["if __name__ == '__main__':", "    unittest.main()", ""]
+            target.write_text("\n".join(body), encoding="utf-8")
+            counts = []
+            seen = []
+            for shard in range(4):
+                out = root / f"r{shard}.json"
+                res = ot._run_python_here(root, target, out, 20, shard, 4)
+                counts.append(len(res.get("discovered", [])))
+                seen.extend(res.get("discovered", []))
+            self.assertEqual(counts, [2, 2, 2, 2])
+            self.assertEqual(len(seen), 8)
+            self.assertEqual(len(set(seen)), 8)
+
 if __name__ == "__main__":
     unittest.main()
