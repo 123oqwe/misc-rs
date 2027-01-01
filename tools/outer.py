@@ -854,19 +854,25 @@ def _collect_markers_from_texts(texts, seams=None):
             else: rec(raw, enclosing(m.start()), m.start(), qualify=True)
     return out
 def _reach(root):
-    """包 → 顺着 Cargo.toml 的依赖一路够得着的包，改过名的也认。依赖里没有，就一定调不到。"""
+    """包 → 顺着 Cargo.toml 的依赖表一路够得着的包，改过名、patch 过的也认。依赖里没有，就一定调不到。"""
     load = lambda p: tomllib.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
-    said = {p.parent.name: str(load(p)) for p in pathlib.Path(root).glob("crates/*/Cargo.toml")}
-    shared = load(pathlib.Path(root, "Cargo.toml")).get("workspace", {}).get("dependencies", {})
-    for name, dep in shared.items(): said[name] = said.get(name, "") + f" {dep}"
-    near = {p: {q for q in said if re.search(rf"(?<![\w-]){re.escape(q)}(?![\w-])", t)} for p, t in said.items()}
+    deps = lambda t: [v if k.endswith("dependencies") else deps(v) for k, v in t.items() if isinstance(v, dict)]
+    said, top = {}, load(pathlib.Path(root, "Cargo.toml"))
+    for p in pathlib.Path(root).glob("crates/*/Cargo.toml"): said[p.parent.name] = str(deps(load(p)))
+    for table in (top.get("workspace", {}).get("dependencies", {}), *top.get("patch", {}).values()):
+        for name, dep in table.items(): said[name] = said.get(name, "") + f" {dep}"
+    near = {p: {q for q in said if q == p or re.search(rf"(?<![\w-]){re.escape(q)}(?![\w-])", t)}
+            for p, t in said.items()}
     for _ in said: near = {p: n.union(*(near[q] for q in n)) for p, n in near.items()}
     return near
+def _far(rel, marker, reach):
+    """这个文件的包，依赖里够不着标记所在的包。没有清单的包不知道，不算。"""
+    return marker.get("crate") not in (reach or {}).get((rel + "/").split("/")[1], [marker.get("crate")])
 def _uses_target(caller_text, caller_rel, marker, reach=None):
     """不给 reach：查跨区调用，宁可多算；给了：查标记有没有人用，那个包够不着就一定没用到。"""
     caller_crate = caller_rel.split("/")[1] if caller_rel.startswith("crates/") else ""
     if caller_crate and caller_crate == marker.get("crate"): return True
-    if reach and marker.get("crate") not in reach.get(caller_crate, [marker.get("crate")]): return False
+    if _far(caller_rel, marker, reach): return False
     cn = marker.get("crate", "").replace("-", "_")
     if cn and re.search(rf"\b{re.escape(cn)}\s*::", caller_text): return True
     names = "|".join([re.escape(x) for x in marker.get("mods") or []] + ([r"\*"] if reach is None else []))
@@ -877,20 +883,15 @@ def _call_matches_marker(mod, fn, caller_rel, caller_text, marker, reach=None):
             and _uses_target(caller_text, caller_rel, marker, reach))
 def _marker_called(marker, texts, calls, text_by_rel, codes, reach):
     for caller_rel, target, _ln in calls:
-        if "::" not in target:
-            continue
-        mod, fn = target.split("::", 1)
-        if _call_matches_marker(mod, fn, caller_rel, codes.get(caller_rel, ""), marker, reach):
-            return True
+        mod, _, fn = target.partition("::")
+        if _call_matches_marker(mod, fn, caller_rel, codes.get(caller_rel, ""), marker, reach): return True
     fn = marker.get("fn", "")
     for rel, code in codes.items() if fn else ():
-        if marker.get("log", "").split("::")[0][:1].isupper():
-            if re.search(rf"\.{re.escape(fn)}\s*\(", code):
-                return True
+        if _far(rel, marker, reach): continue
+        if marker.get("log", "")[:1].isupper() and re.search(rf"\.{re.escape(fn)}\s*\(", code): return True
         for mod in marker.get("mods") or []:
-            if re.search(rf"\b{re.escape(mod)}::{re.escape(fn)}\b", code):
-                if _uses_target(code, rel, marker, reach):
-                    return True
+            if re.search(rf"\b{re.escape(mod)}::{re.escape(fn)}\b", code) and _uses_target(code, rel, marker, reach):
+                return True
         if rel == marker.get("file"):
             for m in re.finditer(rf"(?<![\w.]){re.escape(fn)}\s*\(", code):
                 before = code[max(0, m.start() - 12):m.start()]

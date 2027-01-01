@@ -511,8 +511,8 @@ class MarkerTargetChecks(unittest.TestCase):
         C = "crates/agent-std/Cargo.toml"
         R = 'agent-runner = { path = "../agent-runner" }'
 
-        def man(n, *deps):
-            return f'[package]\nname = "{n}"\n[dependencies]\n' + "".join(x + "\n" for x in deps)
+        def man(n, *deps, top=""):
+            return f'[package]\nname = "{n}"\n{top}[dependencies]\n' + "".join(x + "\n" for x in deps)
 
         base = {
             "Cargo.toml": '[workspace]\nmembers = ["crates/agent-std", "crates/agent-runner"]\n'
@@ -605,11 +605,60 @@ class MarkerTargetChecks(unittest.TestCase):
              {C: man("agent-std", R), L: "use agent_runner::log;\n",
               "crates/agent-std/src/budget.rs": "pub fn close() {}\n",
               E: "use crate::budget; fn x() { budget::close(); }\n"}, []),
+            ("309 方法：够不着的包里有同名方法",
+             {"crates/agent-runner/src/budget/close.rs":
+                  "pub struct Thing;\n"
+                  "impl Thing { pub fn refresh(&self) { mark!(\"Thing::refresh\"); } }\n",
+              C: man("agent-std"),
+              E: "struct O; impl O { fn refresh(&self) {} }\n"
+                 "fn x(other: O) { other.refresh(); }\n"}, [], ["Thing::refresh"]),
+            ("309 对照：够得着、真调方法、没写 use",
+             {"crates/agent-runner/src/budget/close.rs":
+                  "pub struct Thing;\n"
+                  "impl Thing { pub fn refresh(&self) { mark!(\"Thing::refresh\"); } }\n",
+              E: "fn x() { agent_runner::budget::make().refresh(); }\n"},
+             [(E, "Thing::refresh")], []),
+            ("309 对照：自己包里调",
+             {"crates/agent-runner/src/budget/close.rs":
+                  "pub struct Thing;\n"
+                  "impl Thing { pub fn refresh(&self) { mark!(\"Thing::refresh\"); } }\n",
+              C: man("agent-std"),
+              "crates/agent-runner/src/go.rs":
+                  "fn x(t: Thing) { t.refresh(); }\n"}, [], []),
+            ("312 只在简介里提到",
+             {C: man("agent-std", top='description = "tools for agent-runner"\n'),
+              E: "use crate::budget; fn x() { budget::close(); }\n"},
+             [(E, "budget::close")], ["budget::close"]),
+            ("312 只在 metadata 里提到",
+             {C: man("agent-std") + '[package.metadata.x]\npeer = "agent-runner"\n',
+              E: "use crate::budget; fn x() { budget::close(); }\n"},
+             [(E, "budget::close")], ["budget::close"]),
+            ("321 patch 指回自己",
+             {"crates/agent-runner/Cargo.toml": man("engine"),
+              "Cargo.toml": '[workspace]\n[patch.crates-io]\n'
+                            'engine = { path = "crates/agent-runner" }\n',
+              C: man("agent-std", 'engine = "0.1.0"'),
+              E: "use engine::budget; fn x() { budget::close(); }\n"},
+             [(E, "budget::close")], []),
+            ("按系统分的依赖",
+             {C: '[package]\nname = "agent-std"\n'
+                 '[target."cfg(unix)".dependencies]\n' + R + "\n",
+              E: "use agent_runner::budget; fn x() { budget::close(); }\n"},
+             [(E, "budget::close")], []),
+            ("构建依赖",
+             {C: '[package]\nname = "agent-std"\n[build-dependencies]\n' + R + "\n",
+              E: "use agent_runner::budget; fn x() { budget::close(); }\n"},
+             [(E, "budget::close")], []),
         ]
         reg = {"outer": [], "blocks": [], "pieces": [], "no_block": [], "tables": {},
                "areas": {"甲": ["crates/agent-std/src/env/**"],
                           "乙": ["crates/agent-runner/src/budget/**"]}}
-        for label, extra, want_nobody in cases:
+        for item in cases:
+            if len(item) == 3:
+                label, extra, want_nobody = item
+                want_uncovered = [(E, "budget::close")]
+            else:
+                label, extra, want_uncovered, want_nobody = item
             with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
                 root = pathlib.Path(tmp) / "r"
                 files = dict(base)
@@ -624,7 +673,7 @@ class MarkerTargetChecks(unittest.TestCase):
                     q.write_text(text, encoding="utf-8")
                 uncovered, _amb, _areas, nobody, _marked = m["compute_cross"](
                     root, reg, {}, set())
-                self.assertEqual(uncovered, [(E, "budget::close")])
+                self.assertEqual(uncovered, want_uncovered)
                 self.assertEqual(nobody, want_nobody)
 
     def test_same_name_other_package_not_counted_as_called(self):

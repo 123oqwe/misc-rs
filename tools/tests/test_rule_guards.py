@@ -68,7 +68,7 @@ def fake_env(binp, stdout="", rc=0, stderr="", **more):
 
 def git_grep_bad(text, py):
     """git 到 grep 之间只许正好是 -c grep.threads=1；Python 的 grep 参数前也只许正好这几个。"""
-    flat = re.sub(r"\\\n", " ", text)
+    flat = re.sub(r"(?:/[\w.-]+)+/git\b", "git", re.sub(r"\\\n", " ", text))
     bad = [w for w in re.findall(r"(?<![\w-])--(?:no-)?threads\b", flat)]
     for part in re.split(r"[\n|;&#]|\$\(", flat):
         words = re.sub(r"[\s\"'`,()\[\]{}$]+", " ", part).split()
@@ -641,6 +641,10 @@ class OldTestsPlainChecks(unittest.TestCase):
 class GitGrepThreadsChecks(unittest.TestCase):
     def test_every_git_grep_command_sets_single_thread(self):
         samples = [
+            ('坏', '/usr/bin/git -c grep.threads=10 grep needle', 0),
+            ('坏', '/opt/homebrew/bin/git grep x', 0),
+            ('坏', 'run(["/usr/bin/git", "grep", "x"])', 1),
+            ('好', '/usr/bin/git -c grep.threads=1 grep x', 0),
             ('坏', 'git -c core.quotePath=false -c color.ui=fal'
              'se -c core.pager=cat -c grep.threads=10 gre'
              'p needle', 0),
