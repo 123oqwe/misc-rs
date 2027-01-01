@@ -237,7 +237,6 @@ def classify_result(res, name, commit=None, expected_commit=None, root=None, fir
     return {"state": "blocked", "reason": f"unknown status {status}"}
 def classify_red(res, name, commit=None, expected_commit=None):
     return classify_result(res, name, commit, expected_commit)
-
 def due_eval_entries(root, stage):
     ranks = {"0": 0, "1": 1, "2A": 2, "2B": 3, "3": 4, "4": 5, "A": 6, "5": 7, "B": 8}
     current = ranks.get(stage)
@@ -854,43 +853,44 @@ def _collect_markers_from_texts(texts, seams=None):
                 rec(f"{crate_short}::{raw}", enclosing(m.start()), m.start(), qualify=False)
             else: rec(raw, enclosing(m.start()), m.start(), qualify=True)
     return out
-def _uses_target(caller_text, caller_rel, marker):
+def _uses_target(caller_text, caller_rel, marker, text_by_rel=None):
     caller_crate = caller_rel.split("/")[1] if caller_rel.startswith("crates/") else ""
-    if caller_crate and caller_crate == marker.get("crate"):
-        return True
-    crate_norm = marker.get("crate", "").replace("-", "_")
-    if crate_norm and re.search(rf"\b{re.escape(crate_norm)}\s*::", caller_text):
-        return True
-    uses = re.findall(r'\buse\s+([^;]+);', caller_text)
-    if not uses:
-        return False
-    for u in uses:
-        if crate_norm and crate_norm in u:
-            return True
-        for mod in marker.get("mods") or []:
-            if re.search(rf"\b{re.escape(mod)}\b", u):
-                return True
+    cn = marker.get("crate", "").replace("-", "_")
+    if caller_crate and caller_crate == marker.get("crate"): return True
+    if cn and re.search(rf"(\b{re.escape(cn)}\s*::|\buse\s+(?:::)?{re.escape(cn)}\b)", caller_text): return True
+    if not cn or not text_by_rel: return False
+    mod = marker.get("log", "").split("::")[0]
+    pat = (rf"\bpub\s+use\s+{re.escape(cn)}\s*::\s*(?:{re.escape(mod)}\b(?!\s*::)"
+           rf"|\{{[^{{}}]*\b{re.escape(mod)}\b[^{{}}]*\}})")
+    for u in re.findall(r"\buse\s+([^;]+);", caller_text):
+        first = u.strip().split("::", 1)[0].strip()
+        rels = ([f"crates/{caller_crate}/src/lib.rs"] if first in ("crate", "self", "super") else
+                [f"crates/{first}/src/lib.rs", f"crates/{first.replace('_', '-')}/src/lib.rs"])
+        hit = any(rel in text_by_rel and re.search(pat, _strip_code(text_by_rel[rel], keep_strings=False))
+                  for rel in rels)
+        if hit: return True
     return False
-def _call_matches_marker(mod, fn, caller_rel, caller_text, marker):
-    return fn == marker.get("fn") and mod in (marker.get("mods") or set()) and _uses_target(caller_text, caller_rel, marker)
-def _marker_called(marker, texts, calls, text_by_rel):
+def _call_matches_marker(mod, fn, caller_rel, caller_text, marker, text_by_rel=None):
+    return (fn == marker.get("fn") and mod in (marker.get("mods") or set())
+            and _uses_target(caller_text, caller_rel, marker, text_by_rel))
+def _marker_called(marker, texts, calls, text_by_rel, codes=None):
+    codes = codes or {rel: _strip_code(t, keep_strings=False) for rel, t in texts}
     for caller_rel, target, _ln in calls:
         if "::" not in target:
             continue
         mod, fn = target.split("::", 1)
-        if _call_matches_marker(mod, fn, caller_rel, text_by_rel.get(caller_rel, ""), marker):
+        if _call_matches_marker(mod, fn, caller_rel, codes.get(caller_rel, ""), marker, text_by_rel):
             return True
     fn = marker.get("fn", "")
-    for rel, text in texts:
-        code = _strip_code(text, keep_strings=False)
-        if not fn:
-            continue
+    for rel, _text in texts:
+        code = codes.get(rel, "")
+        if not fn: continue
         if marker.get("log", "").split("::")[0][:1].isupper():
             if re.search(rf"\.{re.escape(fn)}\s*\(", code):
                 return True
         for mod in marker.get("mods") or []:
             if re.search(rf"\b{re.escape(mod)}::{re.escape(fn)}\b", code):
-                if _uses_target(text, rel, marker):
+                if _uses_target(code, rel, marker, text_by_rel):
                     return True
         if rel == marker.get("file"):
             for m in re.finditer(rf"(?<![\w.]){re.escape(fn)}\s*\(", code):
@@ -995,8 +995,8 @@ def compute_cross(root, reg, cards, merged):
         if "::" not in target:
             continue
         mod, fn = target.split("::", 1)
-        caller_text = text_by_rel.get(caller_rel, "")
-        matches = [mk for mk in markers if _call_matches_marker(mod, fn, caller_rel, caller_text, mk)]
+        caller_text = codes.get(caller_rel, "")
+        matches = [mk for mk in markers if _call_matches_marker(mod, fn, caller_rel, caller_text, mk, text_by_rel)]
         if not matches:
             continue
         if len(matches) > 1:
@@ -1032,7 +1032,7 @@ def compute_cross(root, reg, cards, merged):
         marked.setdefault(mk["log"], mk["file"])
     nobody = []
     for mk in markers:
-        if not _marker_called(mk, texts, calls, text_by_rel):
+        if not _marker_called(mk, texts, calls, text_by_rel, codes):
             if mk["log"] not in nobody:
                 nobody.append(mk["log"])
     return uncovered, ambiguous_calls, ambiguous_areas, nobody, marked

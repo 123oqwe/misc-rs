@@ -189,5 +189,62 @@ class BreakLeftChecks(unittest.TestCase):
         self.assertEqual(b["_baseline_failure_lines"]("正确基线：", ok), [])
 
 
+class ShellPipeChecks(unittest.TestCase):
+    def _verify(self, command):
+        b = break_module()
+        meta = {"base": "b", "head": "h", "check": "c"}
+        outcomes = {
+            "base": "b", "head": "h", "check": "c", "selected": ["p1"],
+            "baseline": {"status": "ok", "exit": 0, "commit": "h"},
+            "results": [{"id": "p1", "commit": "h", "patch_applied": True,
+                         "compiled": True, "command": command, "exit": 1,
+                         "command_exit": 1, "status": "caught",
+                         "failed_cases": ["x"], "failed_messages": {"x": "must"}}],
+        }
+        return b["verify_outcomes"](["p1"], meta, outcomes, "h",
+                                    {"p1": {"cases": ["x"], "assertion": "must"}})
+
+    def _green(self, command):
+        b = break_module()
+        card = {"id": "P1-X77", "owns": ["product.py", "product2.py"], "tests": [],
+                "cases": [{"name": "x", "kind": "err"}], "green_cmd": command}
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head, check = script_repo(tmp, [], [], card=card)
+            return b["run_round"](root, "P1-X77", base, head, check,
+                                  str(pathlib.Path(tmp) / "o.json"))
+
+    def test_shell_pipe_blocks_outcomes_and_green_cmd(self):
+        controls = ["echo hi", "a || b", "echo 'a|b'", 'echo "a|b"']
+        for cmd in controls:
+            with self.subTest(cmd=cmd):
+                errs = self._verify(cmd)
+                self.assertFalse(any("命令经过管道" in e for e in errs), errs)
+                errs = self._green(cmd)
+                self.assertFalse(any("green_cmd 经过管道" in e for e in errs), errs)
+        errs = self._verify("echo hi | cat")
+        self.assertTrue(any("p1: 命令经过管道，退出码不可信" in e for e in errs), errs)
+        errs = self._green("true | false")
+        self.assertTrue(any("green_cmd 经过管道，退出码不可信" in e for e in errs), errs)
+
+
+class SafeRelChecks(unittest.TestCase):
+    def _stage(self, ch):
+        return break_module()["_script_stage_paths"](ch)[2]
+
+    def test_safe_rel_rejects_absolute_and_parent_paths(self):
+        bad_scripts = ["/tmp/x.sh", "check/../x.sh", "../x.sh"]
+        for script in bad_scripts:
+            with self.subTest(script=script):
+                self.assertEqual(self._stage({"script": script, "files": []}), "脚本路径不对")
+        for files in (["/tmp/a.txt"], ["../a.txt"], ["check/../a.txt"]):
+            with self.subTest(files=files):
+                self.assertTrue(self._stage({"script": "check/a.sh", "files": files}).startswith(
+                    "随附文件路径不对"))
+        for ch in ({"script": "check/a.sh", "files": []},
+                   {"script": "check/a..b.sh", "files": ["check/a..b.txt"]}):
+            with self.subTest(ch=ch):
+                self.assertEqual(self._stage(ch), "")
+
+
 if __name__ == "__main__":
     unittest.main()

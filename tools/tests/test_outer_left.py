@@ -411,5 +411,186 @@ class RedCmdChecks(unittest.TestCase):
             self.assertEqual(r.stdout, "\n")
 
 
+class MarkerTargetChecks(unittest.TestCase):
+    MARKER = {"crate": "agent-runner", "mods": {"budget", "close", "runner"}, "fn": "close"}
+
+    def _same_package(self):
+        return "crates/agent-runner/src/db/end.rs", "fn x() { budget::close(); }\n"
+
+    def _use_target(self):
+        return ("crates/agent-std/src/db/end.rs",
+                "use agent_runner::budget::close;\nfn x() { close(); }\n")
+
+    def _qualified_target(self):
+        return ("crates/agent-std/src/db/end.rs",
+                "fn x() { agent_runner::budget::close(); }\n")
+
+    def _other_local_module(self):
+        return ("crates/agent-std/src/db/end.rs",
+                "mod budget { pub fn close() {} }\nfn x() { budget::close(); }\n")
+
+    def _other_crate_use(self):
+        return ("crates/agent-std/src/db/end.rs",
+                "use crate::budget::close;\nfn x() { close(); }\n")
+
+    def test_uses_target_and_call_matches_marker_direct(self):
+        m = outer_mod()
+        for label, getter in (("same package", self._same_package),
+                              ("use target", self._use_target),
+                              ("qualified target", self._qualified_target)):
+            rel, text = getter()
+            with self.subTest(label=label):
+                self.assertTrue(m["_uses_target"](text, rel, self.MARKER))
+                self.assertTrue(m["_call_matches_marker"](
+                    "budget", "close", rel, text, self.MARKER))
+        for label, getter in (("other local module", self._other_local_module),
+                              ("other crate use", self._other_crate_use)):
+            rel, text = getter()
+            with self.subTest(label=label):
+                self.assertFalse(m["_uses_target"](text, rel, self.MARKER))
+                self.assertFalse(m["_call_matches_marker"](
+                    "budget", "close", rel, text, self.MARKER))
+        other = "crates/agent-std/src/db/end.rs", "use other::budget::close;\nfn x() { close(); }\n"
+        extra = ("crates/agent-std/src/db/end.rs",
+                 "use agent_runner_extra::budget::close;\nfn x() { close(); }\n")
+        for label, (rel, text) in (("other use no export", other), ("extra crate", extra)):
+            with self.subTest(label=label):
+                self.assertFalse(m["_uses_target"](text, rel, self.MARKER))
+                self.assertFalse(m["_call_matches_marker"](
+                    "budget", "close", rel, text, self.MARKER))
+        for label, lib in (("single export", "pub use agent_runner::budget;\n"),
+                           ("brace export", "pub use agent_runner::{budget, x};\n")):
+            with self.subTest(label=label):
+                rel, text = other
+                files = {"crates/other/src/lib.rs": lib}
+                self.assertTrue(m["_uses_target"](text, rel, self.MARKER, files))
+                self.assertTrue(m["_call_matches_marker"](
+                    "budget", "close", rel, text, self.MARKER, files))
+        rel, text = self._other_crate_use()
+        files = {"crates/agent-std/src/lib.rs": "pub use agent_runner::budget;\n"}
+        self.assertTrue(m["_uses_target"](text, rel, self.MARKER, files))
+        self.assertTrue(m["_call_matches_marker"](
+            "budget", "close", rel, text, self.MARKER, files))
+        comment = "// agent_runner::budget\nconst S: &str = \"agent_runner::budget\";\nfn x() {}\n"
+        files = {"crates/other/src/lib.rs": "// pub use agent_runner::budget;\n"}
+        self.assertFalse(m["_uses_target"](m["_strip_code"](comment, keep_strings=False),
+                                           "crates/agent-std/src/db/end.rs", self.MARKER, files))
+        self.assertFalse(m["_uses_target"](text, rel, self.MARKER, files))
+        files = {"crates/other/src/lib.rs": 'const S: &str = "pub use agent_runner::budget;";\n'}
+        self.assertFalse(m["_uses_target"](text, rel, self.MARKER, files))
+
+    def test_same_name_other_package_not_counted_as_called(self):
+        m = outer_mod()
+        def nobody(caller, extra=None):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp) / "r"
+                files = {
+                    "docs/tasks/blocks.json": json.dumps({"outer": []}),
+                    "crates/agent-runner/src/budget/close.rs":
+                        'pub fn close() { mark!("budget::close"); }\n',
+                }
+                if caller is not None:
+                    files["crates/agent-std/src/db/end.rs"] = caller
+                files.update(extra or {})
+                init_repo(root, files)
+                _uncovered, _amb, _areas, nobody_list, _marked = m["compute_cross"](
+                    root, m["load_registry"](root), m["load_cards"](root), set())
+                return nobody_list
+        self.assertEqual(nobody(None), ["budget::close"])
+        self.assertEqual(nobody(self._other_local_module()[1]), ["budget::close"])
+        self.assertEqual(nobody(self._other_crate_use()[1]), ["budget::close"])
+        for text in ("// agent_runner::budget\nconst S: &str = \"agent_runner::budget\";\nfn x() {}\n",
+                     "use agent_runner_extra::budget::close;\nfn x() { close(); }\n",
+                     "use crate::budget::close;\n// pub use agent_runner::budget;\nfn x() { close(); }\n"):
+            with self.subTest(text=text):
+                self.assertEqual(nobody(text), ["budget::close"])
+        other = "use other::budget::close;\nfn x() { close(); }\n"
+        for lib in ("pub use agent_runner::budget;\n",
+                    "pub use agent_runner::{budget, x};\n"):
+            with self.subTest(lib=lib):
+                self.assertEqual(nobody(other, {"crates/other/src/lib.rs": lib}), [])
+        self.assertEqual(nobody(other, {"crates/other/src/lib.rs": "// pub use agent_runner::budget;\n"}),
+                         ["budget::close"])
+        self.assertEqual(nobody(self._other_crate_use()[1],
+                                {"crates/agent-std/src/lib.rs": "pub use agent_runner::budget;\n"}), [])
+
+    def test_same_name_other_package_true_call_still_reports_missing_crossing(self):
+        m = outer_mod()
+        h = T.OuterCrossCases20To30("test_own_tests_do_not_count_as_a_crossing")
+        with tempfile.TemporaryDirectory() as tmp:
+            src = {
+                "crates/agent-runner/src/db/end.rs":
+                    "use agent_runner::budget::close;\nfn x() { close(); }\n",
+                "crates/agent-runner/src/budget/close.rs":
+                    'pub fn close() { mark!("budget::close"); }\n',
+            }
+            cards = outer_cards() + [
+                mkcard("P15-R01", stage="1", owns=["crates/agent-runner/src/db/end.rs"]),
+                mkcard("P15-L03", stage="1", owns=["crates/agent-runner/src/budget/close.rs"]),
+            ]
+            root = h.scan_repo(tmp, src, entries=[entry("a", card="P15-X07", by=["P15-R01", "P15-L03"])],
+                               cards=cards, merged=["P15-R01", "P15-L03", "P15-X07"])
+            uncovered, _amb, _areas, nobody_list, _marked = m["compute_cross"](
+                root, m["load_registry"](root), m["load_cards"](root),
+                {"P15-R01", "P15-L03", "P15-X07"})
+            self.assertIn(("crates/agent-runner/src/db/end.rs", "budget::close"), uncovered)
+            self.assertEqual(nobody_list, [])
+            write_results(root, "target/outer/results-linux.json",
+                          results(root, [{"name": "a", "status": "passed", "output": ""}]))
+            seam_file(root, "a", [])
+            r = run_outer(root, "gate", "--results",
+                          str(root / "target/outer/results-linux.json"),
+                          "--seam-log", str(root / "target/seam"))
+            self.assertIn("not crossed yet: runner/db -> budget::close", r.stdout + r.stderr)
+
+
+
+class ViaAsyncChecks(unittest.TestCase):
+    def test_file_has_via_async_direct(self):
+        m = outer_mod()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "r"
+            write(root, "async.rs",
+                  'agent_runtime::seam!(ASYNC_SEAM: "pkg::async_fn", async fn(i32) -> i32);\n'
+                  "async fn f() { agent_runtime::via_async!(ASYNC_SEAM, 1); }\n")
+            write(root, "sync.rs",
+                  'agent_runtime::seam!(SYNC_SEAM: "pkg::sync_fn", fn(i32) -> i32);\n'
+                  "fn f() { agent_runtime::via!(SYNC_SEAM, 1); }\n")
+            self.assertTrue(m["_file_has_via_async"](root, "async.rs", "pkg::async_fn"))
+            self.assertFalse(m["_file_has_via_async"](root, "async.rs", "pkg::other"))
+            self.assertFalse(m["_file_has_via_async"](root, "sync.rs", "pkg::sync_fn"))
+            self.assertFalse(m["_file_has_via_async"](root, "missing.rs", "pkg::async_fn"))
+
+    def test_sync_marker_not_judged_as_async_in_gate(self):
+        h = T.OuterCrossCases20To30("test_own_tests_do_not_count_as_a_crossing")
+        def gate(seam):
+            with tempfile.TemporaryDirectory() as tmp:
+                src = {
+                    "crates/agent-runner/src/db/end.rs":
+                        'pub fn end() {\n    mark!("db::end");\n    budget::close(1);\n}\n',
+                    "crates/agent-runner/src/budget/close.rs":
+                        'pub fn close(n: i32) {\n    mark!("budget::close");\n    let _ = n;\n}\n',
+                }
+                cards = outer_cards() + [
+                    mkcard("P15-R01", stage="1", owns=["crates/agent-runner/src/db/end.rs"]),
+                    mkcard("P15-L03", stage="1", owns=["crates/agent-runner/src/budget/close.rs"]),
+                ]
+                root = h.scan_repo(tmp, src, entries=[entry("a", card="P15-X07", by=["P15-R01", "P15-L03"])],
+                                   cards=cards, merged=["P15-R01", "P15-L03", "P15-X07"])
+                write_results(root, "target/outer/results-linux.json",
+                              results(root, [{"name": "a", "status": "passed", "output": ""}]))
+                seam_file(root, "a", seam)
+                return run_outer(root, "gate", "--results",
+                                 str(root / "target/outer/results-linux.json"),
+                                 "--seam-log", str(root / "target/seam"))
+        r = gate(["fn db::end real crates/agent-runner/src/db/end.rs:2",
+                  "fn budget::close real crates/agent-runner/src/budget/close.rs:2"])
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("with both sides real", r.stdout + r.stderr)
+        r = gate(["fn db::end real crates/agent-runner/src/db/end.rs:2",
+                  "fn budget::close real crates/agent-runner/src/db/end.rs:3"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
