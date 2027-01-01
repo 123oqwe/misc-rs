@@ -435,6 +435,13 @@ class MarkerTargetChecks(unittest.TestCase):
 
     def test_uses_target_and_call_matches_marker_direct(self):
         m = outer_mod()
+
+        def reach_of(text, rel, files):
+            codes = {k: m["_strip_code"](v, keep_strings=False) for k, v in files.items()}
+            codes[rel] = m["_strip_code"](text, keep_strings=False)
+            codes.setdefault("crates/agent-runner/src/lib.rs", "")
+            return m["_reach"](codes)
+
         for label, getter in (("same package", self._same_package),
                               ("use target", self._use_target),
                               ("qualified target", self._qualified_target)):
@@ -463,29 +470,33 @@ class MarkerTargetChecks(unittest.TestCase):
             with self.subTest(label=label):
                 rel, text = other
                 files = {"crates/other/src/lib.rs": lib}
-                self.assertTrue(m["_uses_target"](text, rel, self.MARKER, files))
+                self.assertTrue(m["_uses_target"](text, rel, self.MARKER,
+                                                  reach_of(text, rel, files)))
                 self.assertTrue(m["_call_matches_marker"](
-                    "budget", "close", rel, text, self.MARKER, files))
+                    "budget", "close", rel, text, self.MARKER,
+                    reach_of(text, rel, files)))
         rel, text = self._other_crate_use()
         files = {"crates/agent-std/src/lib.rs": "pub use agent_runner::budget;\n"}
-        self.assertTrue(m["_uses_target"](text, rel, self.MARKER, files))
+        self.assertTrue(m["_uses_target"](text, rel, self.MARKER, reach_of(text, rel, files)))
         self.assertTrue(m["_call_matches_marker"](
-            "budget", "close", rel, text, self.MARKER, files))
+            "budget", "close", rel, text, self.MARKER, reach_of(text, rel, files)))
         comment = "// agent_runner::budget\nconst S: &str = \"agent_runner::budget\";\nfn x() {}\n"
         files = {"crates/other/src/lib.rs": "// pub use agent_runner::budget;\n"}
         self.assertFalse(m["_uses_target"](m["_strip_code"](comment, keep_strings=False),
-                                           "crates/agent-std/src/db/end.rs", self.MARKER, files))
-        self.assertFalse(m["_uses_target"](text, rel, self.MARKER, files))
+                                           "crates/agent-std/src/db/end.rs", self.MARKER,
+                                           reach_of(comment, "crates/agent-std/src/db/end.rs", files)))
+        self.assertFalse(m["_uses_target"](text, rel, self.MARKER, reach_of(text, rel, files)))
         files = {"crates/agent-std/src/lib.rs": "pub use agent_runner::budget;\n"}
         no_mod = ("use crate::foo;\nmod budget { pub fn close() {} }\n"
                   "fn x() { budget::close(); }\n")
-        self.assertFalse(m["_uses_target"](no_mod, rel, self.MARKER, files))
+        self.assertFalse(m["_uses_target"](no_mod, rel, self.MARKER, reach_of(no_mod, rel, files)))
         nested = "pub use agent_runner::sub::budget;\n"
         other_use = "use other::budget::close;\nfn x() { close(); }\n"
+        nf = {"crates/other/src/lib.rs": nested}
         self.assertTrue(m["_uses_target"](other_use, rel, self.MARKER,
-                                           {"crates/other/src/lib.rs": nested}))
+                                          reach_of(other_use, rel, nf)))
         files = {"crates/other/src/lib.rs": 'const S: &str = "pub use agent_runner::budget;";\n'}
-        self.assertFalse(m["_uses_target"](text, rel, self.MARKER, files))
+        self.assertFalse(m["_uses_target"](text, rel, self.MARKER, reach_of(text, rel, files)))
 
     def test_compute_cross_reexport_and_strict_marker_called(self):
         m = outer_mod()
@@ -530,6 +541,29 @@ class MarkerTargetChecks(unittest.TestCase):
              {E: "mod budget { pub fn close() {} }\n"
                  "// use agent_runner::budget;\n"
                  "fn x() { crate::budget::close(); }\n"}, ["budget::close"]),
+            ("grouped use",
+             {"crates/agent-std/src/lib.rs": "pub use agent_runner::budget;\n",
+              E: "use {crate::budget}; fn x() { budget::close(); }\n"}, []),
+            ("grouped export",
+             {"crates/agent-std/src/lib.rs": "pub use {agent_runner::budget};\n",
+              E: "use crate::budget; fn x() { budget::close(); }\n"}, []),
+            ("two hop",
+             {"crates/agent-hub/src/lib.rs": "pub use agent_runner::budget;\n",
+              "crates/agent-std/src/lib.rs": "pub use agent_hub::budget;\n",
+              E: "use crate::budget; fn x() { budget::close(); }\n"}, []),
+            ("multiline braces",
+             {"crates/agent-std/src/lib.rs":
+                  "pub use agent_runner::{\n  budget::{self},\n  log,\n};\n",
+              E: "use crate::{\n budget,\n}; fn x() { budget::close(); }\n"}, []),
+            ("extern crate",
+             {"crates/agent-std/src/lib.rs":
+                  "pub extern crate agent_runner;\n"
+                  "pub use self::agent_runner::budget;\n",
+              E: "use crate::budget; fn x() { budget::close(); }\n"}, []),
+            ("similar crate name",
+             {"crates/agent-runner-extra/src/budget.rs": "pub fn close() {}\n",
+              E: "use agent_runner_extra::budget; fn x() { budget::close(); }\n"},
+             ["budget::close"]),
         ]
         reg = {"outer": [], "blocks": [], "pieces": [], "no_block": [], "tables": {},
                "areas": {"甲": ["crates/agent-std/src/env/**"],

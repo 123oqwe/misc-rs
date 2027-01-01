@@ -852,31 +852,33 @@ def _collect_markers_from_texts(texts, seams=None):
                 rec(f"{crate_short}::{raw}", enclosing(m.start()), m.start(), qualify=False)
             else: rec(raw, enclosing(m.start()), m.start(), qualify=True)
     return out
-def _uses_target(caller_text, caller_rel, marker, codes=None):
-    """不给 codes：查跨区调用，宁可多算；给 codes：查标记有没有人用，要真转手到那个包才算。"""
+def _reach(codes):
+    """包名 → 顺着源码里点到的包名，一路够得着的包。"""
+    words = {}
+    for rel, code in codes.items():
+        if rel.startswith("crates/"): words.setdefault(rel.split("/")[1], set()).update(re.findall(r"\w+", code))
+    near = {p: {q for q in words if q.replace("-", "_") in w} for p, w in words.items()}
+    for _ in words: near = {p: n.union(*(near[q] for q in n)) for p, n in near.items()}
+    return near
+def _uses_target(caller_text, caller_rel, marker, reach=None):
+    """不给 reach：查跨区调用，宁可多算；给了：查标记有没有人用，那个包够不着就一定没用到。"""
     caller_crate = caller_rel.split("/")[1] if caller_rel.startswith("crates/") else ""
-    cn = marker.get("crate", "").replace("-", "_")
     if caller_crate and caller_crate == marker.get("crate"): return True
-    if cn and re.search(rf"(\b{re.escape(cn)}\s*::|\buse\s+(?:::)?{re.escape(cn)}\b)", caller_text): return True
-    names = "|".join(re.escape(x) for x in sorted({marker.get("fn") or "", *(marker.get("mods") or [])} - {""}))
-    for u in re.findall(r"\buse\s+([^;]+);", caller_text):
-        if codes is None and ((cn and cn in u) or re.search(rf"\b(?:{names})\b|\*", u)): return True
-        if codes is None or not cn or not re.search(rf"\b(?:{names})\b", u): continue
-        first = u.strip().removeprefix("::").split("::", 1)[0].strip()
-        pkg = caller_crate if first in ("crate", "self", "super") else first.replace("_", "-")
-        pat = rf"\buse\s+(?:::)?{re.escape(cn)}\b[^;]*(?:\b(?:{names})\b|\*)"
-        if any(r.startswith(f"crates/{pkg}/src/") and re.search(pat, c) for r, c in codes.items()): return True
-    return False
-def _call_matches_marker(mod, fn, caller_rel, caller_text, marker, codes=None):
+    if reach is not None and marker.get("crate") not in reach.get(caller_crate, ()): return False
+    cn = marker.get("crate", "").replace("-", "_")
+    if cn and re.search(rf"\b{re.escape(cn)}\s*::", caller_text): return True
+    names = "|".join([re.escape(x) for x in marker.get("mods") or []] + ([r"\*"] if reach is None else []))
+    uses = re.findall(r"\buse\s+([^;]+);", caller_text)
+    return any((cn and cn in u) or (names and re.search(rf"(?<!\w)(?:{names})(?!\w)", u)) for u in uses)
+def _call_matches_marker(mod, fn, caller_rel, caller_text, marker, reach=None):
     return (fn == marker.get("fn") and mod in (marker.get("mods") or set())
-            and _uses_target(caller_text, caller_rel, marker, codes))
-def _marker_called(marker, texts, calls, text_by_rel, codes=None):
-    codes = codes or {rel: _strip_code(t, keep_strings=False) for rel, t in texts}
+            and _uses_target(caller_text, caller_rel, marker, reach))
+def _marker_called(marker, texts, calls, text_by_rel, codes, reach):
     for caller_rel, target, _ln in calls:
         if "::" not in target:
             continue
         mod, fn = target.split("::", 1)
-        if _call_matches_marker(mod, fn, caller_rel, codes.get(caller_rel, ""), marker, codes):
+        if _call_matches_marker(mod, fn, caller_rel, codes.get(caller_rel, ""), marker, reach):
             return True
     fn = marker.get("fn", "")
     for rel, _text in texts:
@@ -887,7 +889,7 @@ def _marker_called(marker, texts, calls, text_by_rel, codes=None):
                 return True
         for mod in marker.get("mods") or []:
             if re.search(rf"\b{re.escape(mod)}::{re.escape(fn)}\b", code):
-                if _uses_target(code, rel, marker, codes):
+                if _uses_target(code, rel, marker, reach):
                     return True
         if rel == marker.get("file"):
             for m in re.finditer(rf"(?<![\w.]){re.escape(fn)}\s*\(", code):
@@ -1027,9 +1029,9 @@ def compute_cross(root, reg, cards, merged):
     marked = {}
     for mk in markers:
         marked.setdefault(mk["log"], mk["file"])
-    nobody = []
+    nobody, reach = [], _reach(codes)
     for mk in markers:
-        if not _marker_called(mk, texts, calls, text_by_rel, codes):
+        if not _marker_called(mk, texts, calls, text_by_rel, codes, reach):
             if mk["log"] not in nobody:
                 nobody.append(mk["log"])
     return uncovered, ambiguous_calls, ambiguous_areas, nobody, marked

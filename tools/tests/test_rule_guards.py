@@ -1,4 +1,5 @@
 """#547 最后一批：没有被自测关住的规则。"""
+import bisect
 import contextlib
 import hashlib
 import io
@@ -66,12 +67,46 @@ def fake_env(binp, stdout="", rc=0, stderr="", **more):
 
 
 
-_SHELL_GIT_GREP = re.compile(
-    r'(?<!["\'\w])git(?:[ \t]+(?:-[cC][ \t]+(?:"[^"]*"|\'[^\']*\'|\S+)'
-    r'|--?[A-Za-z0-9_-]+(?:=(?:"[^"]*"|\S+))?))*[ \t]+grep\b')
-_PY_GIT_GREP = re.compile(
-    r'["\']git["\']\s*,\s*(?:["\']-[cC]["\']\s*,\s*["\'][^"\']*["\']\s*,\s*'
-    r'|["\']--?[A-Za-z0-9_-]+(?:=[^"\']*)?["\']\s*,\s*)*["\']grep["\']')
+_GIT_GREP_JOIN = re.compile(r"""["']\s*,\s*["']|\\\n|[ \t]+""")
+_GIT_GREP_ONE = re.compile(
+    r"""(?<![\w.-])git((?: (?!grep[ "'])[^ \n|;&]+)*?) grep(?=[ "'])(?! failed)([^\n|;&]*)""")
+
+
+def _git_grep_bad_text(text):
+    parts, segs = [], []
+    out_len = 0
+
+    def add(seg, start, end):
+        nonlocal out_len
+        if seg == " " and parts and parts[-1] == " ":
+            return
+        parts.append(seg)
+        segs.append((out_len, start, end))
+        out_len += len(seg)
+
+    pos = 0
+    for m in _GIT_GREP_JOIN.finditer(text):
+        if m.start() > pos:
+            add(text[pos:m.start()], pos, m.start())
+        add(" ", m.start(), m.end())
+        pos = m.end()
+    if pos < len(text):
+        add(text[pos:], pos, len(text))
+    one = "".join(parts)
+    starts = [x[0] for x in segs]
+    line_starts = [0] + [i + 1 for i, c in enumerate(text) if c == "\n"]
+    lines = []
+    for m in _GIT_GREP_ONE.finditer(one):
+        if m.group(1) and not m.group(1).startswith(" -"):
+            continue
+        if m.group(1) != " -c grep.threads=1" or re.search(r"--(?:no-)?threads\b", m.group(2)):
+            idx = bisect.bisect_right(starts, m.start()) - 1
+            nstart, orig_a, orig_b = segs[idx]
+            orig = orig_a + (m.start() - nstart)
+            if orig >= orig_b:
+                orig = orig_a
+            lines.append(bisect.bisect_right(line_starts, orig))
+    return sorted(set(lines))
 
 
 def _git_grep_bad_lines(root):
@@ -81,20 +116,15 @@ def _git_grep_bad_lines(root):
         if not base.exists():
             continue
         for path in sorted(base.rglob("*")):
-            if not path.is_file():
+            if not path.is_file() or path.name == "test_rule_guards.py" or path.suffix == ".pyc":
                 continue
             try:
-                text = path.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError):
+                text = path.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
                 continue
-            for lineno, line in enumerate(text.splitlines(), 1):
-                spans = [m.group(0) for m in _SHELL_GIT_GREP.finditer(line)]
-                spans += [m.group(0) for m in _PY_GIT_GREP.finditer(line)]
-                for span in spans:
-                    if not re.search(r"-c\b[^\n]*grep\.threads=1(?!\d)", span):
-                        bad.append(f"{path.relative_to(root).as_posix()}:{lineno}")
-    return sorted(bad)
-
+            for lineno in _git_grep_bad_text(text):
+                bad.append(f"{path.relative_to(root).as_posix()}:{lineno}")
+    return sorted(set(bad))
 def base_files(cards, extra=None):
     files = {
         "docs/tasks/frozen.json": json.dumps({"frozen": [{"glob": "docs/**", "by": "P0-G05"}]}),
@@ -635,6 +665,25 @@ class OldTestsPlainChecks(unittest.TestCase):
 
 class GitGrepThreadsChecks(unittest.TestCase):
     def test_every_git_grep_command_sets_single_thread(self):
+        samples = [
+            ("好", "LC_ALL=C " + "git " + "-c grep.threads=1 grep -naE x"),
+            ("好", 'subprocess.run(["' + "git" + '", "-c", "grep.threads=1", "grep", "-l"])'),
+            ("好", 'subprocess.run(["' + "git" + '",\n "-c", "grep.threads=1",\n "grep", "x"])'),
+            ("好", "cargo test -- --test-threads=1"),
+            ("好", 'broken no-secrets "' + "git " + 'grep failed"'),
+            ("坏", "git " + "grep x"),
+            ("坏", "git -c grep.threads=10 " + "grep x"),
+            ("坏", 'subprocess.run(["' + "git" + '",\n "-c", "grep.threads=10",\n "grep", "needle"])'),
+            ("坏", "git -c grep.threads=1 " + "grep --threads=10 x"),
+            ("坏", "git -c grep.threads=1 -c grep.threads=10 " + "grep x"),
+            ("坏", "git -C d " + "grep x"),
+            ("坏", "subprocess.run(['" + "git" + "', '" + "grep" + "', 'x'])"),
+            ("坏", "git --no-pager " + "grep x"),
+            ("坏", "git -c grep.threads=1 \\\n  " + "grep --threads 4 x"),
+        ]
+        for want, text in samples:
+            with self.subTest(sample=text):
+                self.assertEqual(bool(_git_grep_bad_text(text)), want == "坏")
         self.assertEqual(_git_grep_bad_lines(ROOT), [])
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -650,7 +699,10 @@ class GitGrepThreadsChecks(unittest.TestCase):
                 tp.write(root, f"tools/bad{n}.sh",
                          "#!/bin/sh\n" + f"git -c grep.threads={n} grep needle\n")
                 self.assertIn(f"tools/bad{n}.sh:2", _git_grep_bad_lines(root))
-
+            tp.write(root, "tools/multi.py",
+                     'subprocess.run(["' + "git" + '",\n "-c", "grep.threads=10",\n'
+                     ' "grep", "needle"])\n')
+            self.assertIn("tools/multi.py:1", _git_grep_bad_lines(root))
 
 if __name__ == "__main__":
     unittest.main()
