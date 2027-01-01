@@ -263,7 +263,6 @@ def due_eval_entries(root, stage):
         where = str(case.get("where") or (f"test:{tests[0]}" if tests else "test:"))
         out.append((f"outer:{cid}", fn, cid, tests, where))
     return out
-
 def batch_real_state(root, stage, candidate, case_name):
     base = pathlib.Path(root) / "target" / "gate" / str(stage)
     rows = []
@@ -860,9 +859,10 @@ def _uses_target(caller_text, caller_rel, marker, text_by_rel=None):
     if cn and re.search(rf"(\b{re.escape(cn)}\s*::|\buse\s+(?:::)?{re.escape(cn)}\b)", caller_text): return True
     if not cn or not text_by_rel: return False
     mod = marker.get("log", "").split("::")[0]
-    pat = (rf"\bpub\s+use\s+{re.escape(cn)}\s*::\s*(?:{re.escape(mod)}\b(?!\s*::)"
+    pat = (rf"\bpub\s+use\s+{re.escape(cn)}\s*::\s*(?:[A-Za-z_]\w*\s*::\s*)*(?:{re.escape(mod)}\b(?!\s*::)"
            rf"|\{{[^{{}}]*\b{re.escape(mod)}\b[^{{}}]*\}})")
     for u in re.findall(r"\buse\s+([^;]+);", caller_text):
+        if not re.search(rf"\b{re.escape(mod)}\b|\*", u): continue
         first = u.strip().split("::", 1)[0].strip()
         rels = ([f"crates/{caller_crate}/src/lib.rs"] if first in ("crate", "self", "super") else
                 [f"crates/{first}/src/lib.rs", f"crates/{first.replace('_', '-')}/src/lib.rs"])

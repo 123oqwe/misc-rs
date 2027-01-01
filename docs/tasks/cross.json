@@ -1780,7 +1780,8 @@
         "tools/tests/test_old_tests_cli.py",
         "tools/tests/test_old_tests_review.py",
         "tools/tests/test_review_cubic.py",
-        "tools/tests/test_ci_pins.py"
+        "tools/tests/test_ci_pins.py",
+        "tools/tests/test_rule_guards.py"
       ],
       "read": [
         "docs/04-spec/16-ci-and-gates.md#ci"

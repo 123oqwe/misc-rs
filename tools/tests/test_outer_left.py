@@ -412,7 +412,7 @@ class RedCmdChecks(unittest.TestCase):
 
 
 class MarkerTargetChecks(unittest.TestCase):
-    MARKER = {"crate": "agent-runner", "mods": {"budget", "close", "runner"}, "fn": "close"}
+    MARKER = {"crate": "agent-runner", "mods": {"budget", "close", "runner"}, "fn": "close", "log": "budget::close"}
 
     def _same_package(self):
         return "crates/agent-runner/src/db/end.rs", "fn x() { budget::close(); }\n"
@@ -476,6 +476,14 @@ class MarkerTargetChecks(unittest.TestCase):
         self.assertFalse(m["_uses_target"](m["_strip_code"](comment, keep_strings=False),
                                            "crates/agent-std/src/db/end.rs", self.MARKER, files))
         self.assertFalse(m["_uses_target"](text, rel, self.MARKER, files))
+        files = {"crates/agent-std/src/lib.rs": "pub use agent_runner::budget;\n"}
+        no_mod = ("use crate::foo;\nmod budget { pub fn close() {} }\n"
+                  "fn x() { budget::close(); }\n")
+        self.assertFalse(m["_uses_target"](no_mod, rel, self.MARKER, files))
+        nested = "pub use agent_runner::sub::budget;\n"
+        other_use = "use other::budget::close;\nfn x() { close(); }\n"
+        self.assertTrue(m["_uses_target"](other_use, rel, self.MARKER,
+                                           {"crates/other/src/lib.rs": nested}))
         files = {"crates/other/src/lib.rs": 'const S: &str = "pub use agent_runner::budget;";\n'}
         self.assertFalse(m["_uses_target"](text, rel, self.MARKER, files))
 
@@ -513,6 +521,9 @@ class MarkerTargetChecks(unittest.TestCase):
                          ["budget::close"])
         self.assertEqual(nobody(self._other_crate_use()[1],
                                 {"crates/agent-std/src/lib.rs": "pub use agent_runner::budget;\n"}), [])
+        self.assertEqual(nobody("use crate::foo;\nmod budget { pub fn close() {} }\nfn x() { budget::close(); }\n",
+                                {"crates/agent-std/src/lib.rs": "pub use agent_runner::budget;\n"}),
+                         ["budget::close"])
 
     def test_same_name_other_package_true_call_still_reports_missing_crossing(self):
         m = outer_mod()
