@@ -1,0 +1,17 @@
+--- a/crates/agent-runtime/src/seam.rs
++++ b/crates/agent-runtime/src/seam.rs
+@@ -64,12 +64,8 @@
+ 
+     #[track_caller]
+     pub fn log_real(name: &str) {
+-        let location = Location::caller();
+-        append_line(format!(
+-            "fn {name} real {}:{}",
+-            location.file(),
+-            location.line()
+-        ));
++        let _location = Location::caller();
++        append_line(format!("fn {name} real"));
+     }
+ 
+     pub fn log_real_unknown(name: &str) {

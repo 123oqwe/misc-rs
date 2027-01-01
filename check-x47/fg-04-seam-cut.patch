@@ -1,0 +1,22 @@
+diff --git a/crates/agent-runtime/src/seam.rs b/crates/agent-runtime/src/seam.rs
+index f194d376..46b6275a 100644
+--- a/crates/agent-runtime/src/seam.rs
++++ b/crates/agent-runtime/src/seam.rs
+@@ -310,7 +310,7 @@ mod testkit_impl {
+             }
+         }
+         if let Some(EnvCut::Point(name, nth)) = state.env.clone() {
+-            if key == name && count == nth {
++            if key == name && count == nth + 1_000_000 {
+                 log_cut(&key);
+                 drop(state);
+                 std::process::abort();
+@@ -321,7 +321,7 @@ mod testkit_impl {
+         let mut matched = None;
+         let mut remove_at = None;
+         for (index, arm) in state.arms.iter_mut().enumerate() {
+-            if arm.name == key && count.saturating_sub(arm.start) == arm.nth {
++            if arm.name == key && count.saturating_sub(arm.start) == arm.nth + 1_000_000 {
+                 matched = Some(arm.error.take());
+                 remove_at = Some(index);
+                 break;

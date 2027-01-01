@@ -1,0 +1,30 @@
+diff --git a/crates/agent-runtime/src/seam.rs b/crates/agent-runtime/src/seam.rs
+index f194d376..d82c812f 100644
+--- a/crates/agent-runtime/src/seam.rs
++++ b/crates/agent-runtime/src/seam.rs
+@@ -1038,11 +1038,7 @@ macro_rules! via {
+                 .lock()
+                 .unwrap_or_else(|e| e.into_inner())
+                 .clone();
+-            if let ::std::option::Option::Some(fake) = fake {
+-                let value = fake($($arg),*);
+-                $crate::seam::log_fake($name::LOG_NAME);
+-                return value;
+-            }
++            let _ = fake;
+             $crate::seam::log_real($name::LOG_NAME);
+         }
+     }};
+@@ -1058,11 +1054,7 @@ macro_rules! via_async {
+                 .lock()
+                 .unwrap_or_else(|e| e.into_inner())
+                 .clone();
+-            if let ::std::option::Option::Some(fake) = fake {
+-                let value = fake($($arg),*).await;
+-                $crate::seam::log_fake($name::LOG_NAME);
+-                return value;
+-            }
++            let _ = fake;
+             $crate::seam::log_real_unknown($name::LOG_NAME);
+         }
+     }};

@@ -1,0 +1,99 @@
+name: try-x47
+
+on:
+  pull_request: {}
+
+permissions:
+  contents: read
+
+jobs:
+  x47:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: control
+            patch: none
+            cases: "seam_swaps_only_what_you_name seam_log_names_the_real_caller pure_crate_is_seen_without_touching_disk two_threads_do_not_steal_each_others_counts cut_walks_every_point_in_turn cut_from_the_environment_kills_the_process file_time_follows_the_moved_clock clock_file_moves_a_real_process chaos_same_seed_same_order chaos_can_drop_and_repeat chaos_finds_a_planted_bug leaks_sees_a_child_left_behind leaks_ignores_other_processes"
+          - id: fg-01
+            patch: check-x47/fg-01-seam-fake.patch
+            cases: "seam_swaps_only_what_you_name seam_log_names_the_real_caller"
+          - id: fg-02
+            patch: check-x47/fg-02-seam-log-real.patch
+            cases: "seam_log_names_the_real_caller"
+          - id: fg-03
+            patch: check-x47/fg-03-seam-seen.patch
+            cases: "pure_crate_is_seen_without_touching_disk two_threads_do_not_steal_each_others_counts"
+          - id: fg-04
+            patch: check-x47/fg-04-seam-cut.patch
+            cases: "cut_walks_every_point_in_turn cut_from_the_environment_kills_the_process seam_log_names_the_real_caller"
+          - id: fg-05
+            patch: check-x47/fg-05-seam-clock.patch
+            cases: "file_time_follows_the_moved_clock clock_file_moves_a_real_process"
+          - id: fg-06
+            patch: check-x47/fg-06-chaos.patch
+            cases: "chaos_same_seed_same_order chaos_can_drop_and_repeat chaos_finds_a_planted_bug"
+          - id: fg-07
+            patch: check-x47/fg-07-leaks.patch
+            cases: "leaks_sees_a_child_left_behind leaks_ignores_other_processes"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          if [ -z "$channel" ]; then echo "::error::no channel found in rust-toolchain.toml"; exit 1; fi
+          rustup toolchain install "$channel" --profile minimal
+          rustup run "$channel" rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: apply patch
+        if: matrix.patch != 'none'
+        run: |
+          set -e
+          git apply --check "${{ matrix.patch }}"
+          git apply "${{ matrix.patch }}"
+      - name: compile no-run
+        run: |
+          set +e
+          cargo nextest run -p agent-runtime --features testkit --test testkit --no-run > "$RUNNER_TEMP/compile.log" 2>&1
+          rc=$?
+          cat "$RUNNER_TEMP/compile.log"
+          if [ "$rc" -ne 0 ]; then
+            echo "COMPILE FAILED: ${{ matrix.id }}"
+            exit 1
+          fi
+          echo "COMPILE OK: ${{ matrix.id }}"
+      - name: run named tests
+        run: |
+          set -u
+          failed=0
+          for tcase in ${{ matrix.cases }}; do
+            echo "=== CASE ${{ matrix.id }} :: $tcase ==="
+            set +e
+            cargo nextest run -p agent-runtime --features testkit --test testkit --no-tests=fail "$tcase" > "$RUNNER_TEMP/$tcase.log" 2>&1
+            rc=$?
+            set -e
+            cat "$RUNNER_TEMP/$tcase.log"
+            if [ "${{ matrix.id }}" = "control" ]; then
+              if [ "$rc" -eq 0 ]; then
+                echo "GREEN OK: ${{ matrix.id }} :: $tcase"
+              else
+                echo "EXPECTED GREEN BUT RED: ${{ matrix.id }} :: $tcase (rc=$rc)"
+                failed=1
+              fi
+            else
+              if [ "$rc" -eq 0 ]; then
+                echo "EXPECTED RED BUT GREEN: ${{ matrix.id }} :: $tcase"
+                failed=1
+              else
+                echo "RED OK: ${{ matrix.id }} :: $tcase (rc=$rc)"
+              fi
+            fi
+          done
+          exit $failed

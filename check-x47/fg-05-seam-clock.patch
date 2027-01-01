@@ -1,0 +1,13 @@
+diff --git a/crates/agent-runtime/src/seam.rs b/crates/agent-runtime/src/seam.rs
+index f194d376..4760f449 100644
+--- a/crates/agent-runtime/src/seam.rs
++++ b/crates/agent-runtime/src/seam.rs
+@@ -388,7 +388,7 @@ mod testkit_impl {
+     }
+ 
+     fn clock_path() -> Option<PathBuf> {
+-        std::env::var_os("OA_CLOCK").map(PathBuf::from)
++        None
+     }
+ 
+     fn read_u64(path: &std::path::Path) -> Option<u64> {

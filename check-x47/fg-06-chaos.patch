@@ -1,0 +1,27 @@
+diff --git a/crates/agent-runtime/src/testkit/chaos.rs b/crates/agent-runtime/src/testkit/chaos.rs
+index d1e4e62b..7a810ed4 100644
+--- a/crates/agent-runtime/src/testkit/chaos.rs
++++ b/crates/agent-runtime/src/testkit/chaos.rs
+@@ -27,17 +27,17 @@ impl Chaos {
+     }
+ 
+     pub fn mix<T: Clone>(&self, items: &[T]) -> Vec<T> {
+-        let mut rng = Rng(self.seed ^ 0x9e37_79b9_7f4a_7c15);
++        let mut rng = Rng(0);
+         let mut pool: Vec<T> = items.to_vec();
+         for index in (1..pool.len()).rev() {
+             let swap = rng.below(index + 1);
+             pool.swap(index, swap);
+         }
+-        let drop_pct = self.drop_pct.min(100) as usize;
+-        let dup_pct = self.dup_pct.min(100) as usize;
+-        let drop_count = pool.len() * drop_pct / 100;
++        let _drop_pct = self.drop_pct.min(100) as usize;
++        let _dup_pct = self.dup_pct.min(100) as usize;
++        let drop_count: usize = 0;
+         pool.drain(..drop_count).for_each(drop);
+-        let dup_count = (items.len() * dup_pct / 100).min(pool.len());
++        let dup_count: usize = 0;
+         let mut sources = pool.clone();
+         for index in (1..sources.len()).rev() {
+             let swap = rng.below(index + 1);
