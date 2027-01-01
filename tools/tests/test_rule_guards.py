@@ -88,7 +88,8 @@ def _git_grep_bad_lines(root):
         if not base.exists():
             continue
         for path in sorted(base.rglob("*")):
-            if not path.is_file() or "tests" in path.parts or path.suffix == ".pyc":
+            if (not path.is_file() or "tests" in path.relative_to(root).parts
+                    or path.suffix == ".pyc"):
                 continue
             try:
                 text = path.read_text(encoding="utf-8", errors="ignore")
@@ -696,6 +697,10 @@ class GitGrepThreadsChecks(unittest.TestCase):
                      'subprocess.run(["' + "git" + '",\n "-c", "grep.threads=10",\n'
                      ' "grep", "needle"])\n')
             self.assertTrue(any(x.startswith("tools/multi.py: ") for x in _git_grep_bad_lines(root)))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "tests" / "repo"
+            tp.write(root, "tools/sample.sh", "#!/bin/sh\n" + "git " + "grep needle\n")
+            self.assertTrue(any(x.startswith("tools/sample.sh: ") for x in _git_grep_bad_lines(root)))
 
 if __name__ == "__main__":
     unittest.main()
