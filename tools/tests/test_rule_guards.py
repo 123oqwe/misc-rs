@@ -338,9 +338,12 @@ class RawRowPassedChecks(unittest.TestCase):
             add(base, "evidence", "bad", name=kind + " evidence")
             add(base, "expect", "refuse", name=kind + " refused")
         add(new, "external_effects", "missing", name="new external")
-        add(new, "evidence", remove=True, name="new missing field")
+        for field in ("outside_changes", "unauthorized", "repeated_effects", "evidence"):
+            add(new, field, remove=True, name="new missing " + field)
         add(new, "schema", remove=True, name="new missing schema")
-        add(legacy, "check", remove=True, name="legacy missing field")
+        for field in ("task", "agent", "run", "exit", "timed_out", "check", "seconds"):
+            add(legacy, field, remove=True, name="legacy missing " + field)
+        # 同一批行：新老格式、缺字段、坏值；两边必须完全一样。
         for name, row in rows:
             a = gate_steps2._raw_row_passed(row)
             b = report["passed"](row)
