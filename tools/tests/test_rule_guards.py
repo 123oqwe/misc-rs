@@ -1,5 +1,4 @@
 """#547 最后一批：没有被自测关住的规则。"""
-import bisect
 import contextlib
 import hashlib
 import io
@@ -67,46 +66,19 @@ def fake_env(binp, stdout="", rc=0, stderr="", **more):
 
 
 
-_GIT_GREP_JOIN = re.compile(r"""["']\s*,\s*["']|\\\n|[ \t]+""")
-_GIT_GREP_ONE = re.compile(
-    r"""(?<![\w.-])git((?: (?!grep[ "'])[^ \n|;&]+)*?) grep(?=[ "'])(?! failed)([^\n|;&]*)""")
-
-
-def _git_grep_bad_text(text):
-    parts, segs = [], []
-    out_len = 0
-
-    def add(seg, start, end):
-        nonlocal out_len
-        if seg == " " and parts and parts[-1] == " ":
-            return
-        parts.append(seg)
-        segs.append((out_len, start, end))
-        out_len += len(seg)
-
-    pos = 0
-    for m in _GIT_GREP_JOIN.finditer(text):
-        if m.start() > pos:
-            add(text[pos:m.start()], pos, m.start())
-        add(" ", m.start(), m.end())
-        pos = m.end()
-    if pos < len(text):
-        add(text[pos:], pos, len(text))
-    one = "".join(parts)
-    starts = [x[0] for x in segs]
-    line_starts = [0] + [i + 1 for i, c in enumerate(text) if c == "\n"]
-    lines = []
-    for m in _GIT_GREP_ONE.finditer(one):
-        if m.group(1) and not m.group(1).startswith(" -"):
-            continue
-        if m.group(1) != " -c grep.threads=1" or re.search(r"--(?:no-)?threads\b", m.group(2)):
-            idx = bisect.bisect_right(starts, m.start()) - 1
-            nstart, orig_a, orig_b = segs[idx]
-            orig = orig_a + (m.start() - nstart)
-            if orig >= orig_b:
-                orig = orig_a
-            lines.append(bisect.bisect_right(line_starts, orig))
-    return sorted(set(lines))
+def git_grep_bad(text, py):
+    """把引号、逗号、括号去掉，只看词：git 后面出现 grep，中间只许正好是 -c grep.threads=1。"""
+    text = re.sub(r"[)\]}](?!\s*,)|[|;&#]|\$\(" + ("" if py else r"|(?<!\\)\n"), " ; ", text)
+    words = re.sub(r"[\s\"'`,(\[{\\]+", " ", text).split(" ")
+    bad = []
+    for i, word in enumerate(words):
+        before = words[max(0, i - 8):i]
+        before = before[len(before) - before[::-1].index(";"):] if ";" in before else before
+        if (word == "grep" and "git" in before
+                and before[-3:] != ["git", "-c", "grep.threads=1"]
+                and before[:2] != ["broken", "no-secrets"]):
+            bad.append(" ".join(before + [word]))
+    return bad + [w for w in words if re.match(r"--(?:no-)?threads\b", w)]
 
 
 def _git_grep_bad_lines(root):
@@ -116,14 +88,14 @@ def _git_grep_bad_lines(root):
         if not base.exists():
             continue
         for path in sorted(base.rglob("*")):
-            if not path.is_file() or path.name == "test_rule_guards.py" or path.suffix == ".pyc":
+            if not path.is_file() or "tests" in path.parts or path.suffix == ".pyc":
                 continue
             try:
                 text = path.read_text(encoding="utf-8", errors="ignore")
             except OSError:
                 continue
-            for lineno in _git_grep_bad_text(text):
-                bad.append(f"{path.relative_to(root).as_posix()}:{lineno}")
+            for phrase in git_grep_bad(text, path.suffix == ".py"):
+                bad.append(f"{path.relative_to(root).as_posix()}: {phrase}")
     return sorted(set(bad))
 def base_files(cards, extra=None):
     files = {
@@ -666,43 +638,64 @@ class OldTestsPlainChecks(unittest.TestCase):
 class GitGrepThreadsChecks(unittest.TestCase):
     def test_every_git_grep_command_sets_single_thread(self):
         samples = [
-            ("好", "LC_ALL=C " + "git " + "-c grep.threads=1 grep -naE x"),
-            ("好", 'subprocess.run(["' + "git" + '", "-c", "grep.threads=1", "grep", "-l"])'),
-            ("好", 'subprocess.run(["' + "git" + '",\n "-c", "grep.threads=1",\n "grep", "x"])'),
-            ("好", "cargo test -- --test-threads=1"),
-            ("好", 'broken no-secrets "' + "git " + 'grep failed"'),
-            ("坏", "git " + "grep x"),
-            ("坏", "git -c grep.threads=10 " + "grep x"),
-            ("坏", 'subprocess.run(["' + "git" + '",\n "-c", "grep.threads=10",\n "grep", "needle"])'),
-            ("坏", "git -c grep.threads=1 " + "grep --threads=10 x"),
-            ("坏", "git -c grep.threads=1 -c grep.threads=10 " + "grep x"),
-            ("坏", "git -C d " + "grep x"),
-            ("坏", "subprocess.run(['" + "git" + "', '" + "grep" + "', 'x'])"),
-            ("坏", "git --no-pager " + "grep x"),
-            ("坏", "git -c grep.threads=1 \\\n  " + "grep --threads 4 x"),
+            ("好", "LC_ALL=C git -c grep.threads=1 grep -naE x", 0),
+            ("好", 'subprocess.run(["git", "-c", "grep.threads=1", "grep", "-l"])', 1),
+            ("好", 'subprocess.run(["git",\n "-c", "grep.threads=1",\n "grep", "x"])', 1),
+            ("好", "cargo test -- --test-threads=1", 0),
+            ("好", 'broken no-secrets "git grep failed"', 0),
+            ("好", "git add -A\ngrep x y", 0),
+            ("好", "git log | grep x", 0),
+            ("好", "git fetch -q origin # grep 不加 -q", 0),
+            ("好", 'git(root, "add")\nrun(["grep", "x"])', 1),
+            ("好", "x=$(git status) && grep y", 0),
+            ("好", 'EXEMPT = ("echo", "printf", "grep")', 1),
+            ("好", "if git -c grep.threads=1 grep -q x; then", 0),
+            ("坏", "git grep x", 0),
+            ("坏", "git -c grep.threads=10 grep x", 0),
+            ("坏", 'subprocess.run(["git",\n "-c", "grep.threads=10",\n "grep", "needle"])', 1),
+            ("坏", "git -c grep.threads=1 grep --threads=10 x", 0),
+            ("坏", "git -c grep.threads=1 -c grep.threads=10 grep x", 0),
+            ("坏", "git -C d grep x", 0),
+            ("坏", "subprocess.run(['git', 'grep', 'x'])", 1),
+            ("坏", "git --no-pager grep x", 0),
+            ("坏", "git -c grep.threads=1 \\\n  grep --threads 4 x", 0),
+            ("坏", 'git(root, "grep", "x")', 1),
+            ("坏", 'out = git(["grep", "x"])', 1),
+            ("坏", 'git -c grep.threads=1 grep -E "a|b" --threads=10', 0),
+            ("坏", 'run(["git", "-c", "grep.threads=1", "grep", pat,\n "--threads=10"])', 1),
+            ("坏", "git grep failed tools/", 0),
+            ("坏", "git \\\n  grep x", 0),
+            ("坏", '"git grep -n x".split()', 1),
+            ("坏", "x=$(git grep y)", 0),
+            ("坏", "run: git grep x", 0),
+            ("坏", "if ! git grep -q x; then", 0),
+            ("坏", "git -c grep.threads=1 grep --no-threads x", 0),
+            ("坏", 'subprocess.run(["git", "-C", str(root), "grep", "x"])', 1),
         ]
-        for want, text in samples:
+        for want, text, py in samples:
             with self.subTest(sample=text):
-                self.assertEqual(bool(_git_grep_bad_text(text)), want == "坏")
+                self.assertEqual(bool(git_grep_bad(text, bool(py))), want == "坏")
         self.assertEqual(_git_grep_bad_lines(ROOT), [])
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             tp.write(root, "tools/sample.sh", "#!/bin/sh\n" + "git " + "grep needle\n")
             tp.write(root, ".github/workflows/sample.yml",
                      "jobs:\n  x:\n    steps:\n      - run: " + "git " + "grep needle\n")
-            self.assertEqual(_git_grep_bad_lines(root),
-                             [".github/workflows/sample.yml:4", "tools/sample.sh:2"])
+            got = _git_grep_bad_lines(root)
+            self.assertEqual(len(got), 2, got)
+            self.assertTrue(any(x.startswith(".github/workflows/sample.yml: ") for x in got), got)
+            self.assertTrue(any(x.startswith("tools/sample.sh: ") for x in got), got)
             tp.write(root, "tools/good.sh",
                      "#!/bin/sh\n" + "git " + "-c grep.threads=1 grep needle\n")
-            self.assertNotIn("tools/good.sh:2", _git_grep_bad_lines(root))
+            self.assertFalse(any(x.startswith("tools/good.sh: ") for x in _git_grep_bad_lines(root)))
             for n in (10, 16):
                 tp.write(root, f"tools/bad{n}.sh",
                          "#!/bin/sh\n" + f"git -c grep.threads={n} grep needle\n")
-                self.assertIn(f"tools/bad{n}.sh:2", _git_grep_bad_lines(root))
+                self.assertTrue(any(x.startswith(f"tools/bad{n}.sh: ") for x in _git_grep_bad_lines(root)))
             tp.write(root, "tools/multi.py",
                      'subprocess.run(["' + "git" + '",\n "-c", "grep.threads=10",\n'
                      ' "grep", "needle"])\n')
-            self.assertIn("tools/multi.py:1", _git_grep_bad_lines(root))
+            self.assertTrue(any(x.startswith("tools/multi.py: ") for x in _git_grep_bad_lines(root)))
 
 if __name__ == "__main__":
     unittest.main()

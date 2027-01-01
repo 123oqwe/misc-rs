@@ -564,6 +564,10 @@ class MarkerTargetChecks(unittest.TestCase):
              {"crates/agent-runner-extra/src/budget.rs": "pub fn close() {}\n",
               E: "use agent_runner_extra::budget; fn x() { budget::close(); }\n"},
              ["budget::close"]),
+            ("own same-name module plus target use elsewhere",
+             {"crates/agent-std/src/lib.rs": "use agent_runner::log;\n",
+              "crates/agent-std/src/budget.rs": "pub fn close() {}\n",
+              E: "use crate::budget; fn x() { budget::close(); }\n"}, []),
         ]
         reg = {"outer": [], "blocks": [], "pieces": [], "no_block": [], "tables": {},
                "areas": {"甲": ["crates/agent-std/src/env/**"],
