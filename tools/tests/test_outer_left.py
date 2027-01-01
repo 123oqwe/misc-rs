@@ -243,5 +243,42 @@ class Tail475OuterChecks(unittest.TestCase):
                 self.assertEqual(fn_open(text, 0), text.rindex("{"), text)
 
 
+class SingleCommitChecks(unittest.TestCase):
+    TEST = "tools/tests/test_x.py"
+    PRODUCT = "crates/agent-runner/src/foo.rs"
+
+    def _single(self, card_id, changes):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "r"
+            cards = [
+                mkcard("P15-X99", stage="1", kind="outer", tests=[self.TEST]),
+                mkcard("P15-T99", stage="1", kind="tests", tests=[self.TEST]),
+                mkcard("P15-N99", stage="1", tests=[self.TEST]),
+            ]
+            init_repo(root, {"docs/tasks/fake.json": json.dumps({"tasks": cards}),
+                             self.TEST: "old\n", self.PRODUCT: "old\n"},
+                      branch=f"task/{card_id}")
+            for rels in changes:
+                for rel in rels:
+                    write(root, rel, "new\n")
+                git(root, "add", ".")
+                git(root, "commit", "-m", "change")
+            return run_outer(root, "single", card_id, "--base", "main")
+
+    def test_a_single_commit_of_tests_only_is_fine(self):
+        cases = [
+            ("outer tests only", "P15-X99", [[self.TEST]], 0),
+            ("tests card tests only", "P15-T99", [[self.TEST]], 0),
+            ("outer product one commit", "P15-X99", [[self.TEST, self.PRODUCT]], 1),
+            ("outer product two commits", "P15-X99", [[self.TEST], [self.PRODUCT]], 1),
+            ("normal card tests only", "P15-N99", [[self.TEST]], 1),
+            ("normal card product only", "P15-N99", [[self.PRODUCT]], 1),
+        ]
+        for name, card, changes, want in cases:
+            with self.subTest(name=name):
+                r = self._single(card, changes)
+                self.assertEqual(r.returncode, want, (name, r.stdout, r.stderr))
+
+
 if __name__ == "__main__":
     unittest.main()
