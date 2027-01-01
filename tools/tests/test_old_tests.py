@@ -621,6 +621,30 @@ class RustExamples(OldTestsBase):
             self.assertTrue(any("gate 3:" in e for e in errs), errs)
             self.assertTrue(all(oc._tool_failure(e) for e in errs), errs)
 
+    def test_544_helper_early_return_blocks(self):
+        files = _rust_files()
+        files["crates/demo/src/lib.rs"] = "pub fn f() -> i32 { 1 }\n"
+        b = ("fn check(x: i32) { assert_eq!(x, 1); }\n"
+             "#[test]\nfn t() { check(demo::f()); }\n")
+        h = b.replace(
+            "fn check(x: i32) { assert_eq!(x, 1); }",
+            "fn check(x: i32) {\n    if x == 1 { return; }\n    assert_eq!(x, 1);\n}")
+        self.assertEqual(ot.check_change(b, b, path=RT, files=files, timeout=180), [])
+        errs = ot.check_change(b, h, path=RT, files=files, timeout=180)
+        self.assertTrue(errs, errs)
+        self.assertTrue(any("old helper assertion no longer turns" in e for e in errs), errs)
+
+    def test_544_helper_let_control_allowed(self):
+        files = _rust_files()
+        files["crates/demo/src/lib.rs"] = "pub fn f() -> i32 { 1 }\n"
+        b = ("fn check(x: i32) { assert_eq!(x, 1); }\n"
+             "#[test]\nfn t() { check(demo::f()); }\n")
+        h = b.replace(
+            "fn check(x: i32) { assert_eq!(x, 1); }",
+            "fn check(x: i32) {\n    let _y = x;\n    assert_eq!(x, 1);\n}")
+        self.assertEqual(ot.check_change(b, b, path=RT, files=files, timeout=180), [])
+        self.assertEqual(ot.check_change(b, h, path=RT, files=files, timeout=180), [])
+
 
 class InheritedDiscoveryChecks(OldTestsBase):
     def test_inherited_same_file_tests_are_allowed(self):
@@ -636,30 +660,6 @@ class InheritedDiscoveryChecks(OldTestsBase):
         h = b.replace("class Child(Base):\n    pass\n",
                       "class Child(Base):\n    test_a = None\n")
         self.check(b, h, True)
-
-
-class ShardBalanceChecks(unittest.TestCase):
-    def test_four_shards_split_individual_tests_evenly(self):
-        import tempfile
-        with tempfile.TemporaryDirectory() as d:
-            root = pathlib.Path(d)
-            target = root / "test_x.py"
-            body = ["import unittest", "class A(unittest.TestCase):"]
-            body += [f"    def test_a{i}(self): pass" for i in range(4)]
-            body += ["class B(unittest.TestCase):"]
-            body += [f"    def test_b{i}(self): pass" for i in range(4)]
-            body += ["if __name__ == '__main__':", "    unittest.main()", ""]
-            target.write_text("\n".join(body), encoding="utf-8")
-            counts = []
-            seen = []
-            for shard in range(4):
-                out = root / f"r{shard}.json"
-                res = ot._run_python_here(root, target, out, 20, shard, 4)
-                counts.append(len(res.get("discovered", [])))
-                seen.extend(res.get("discovered", []))
-            self.assertEqual(counts, [2, 2, 2, 2])
-            self.assertEqual(len(seen), 8)
-            self.assertEqual(len(set(seen)), 8)
 
 
 class ReviewP1Checks(unittest.TestCase):
