@@ -91,7 +91,7 @@ def _git_grep_bad_lines(root):
                 spans = [m.group(0) for m in _SHELL_GIT_GREP.finditer(line)]
                 spans += [m.group(0) for m in _PY_GIT_GREP.finditer(line)]
                 for span in spans:
-                    if not re.search(r"-c\b[^\n]*grep\.threads=1", span):
+                    if not re.search(r"-c\b[^\n]*grep\.threads=1(?!\d)", span):
                         bad.append(f"{path.relative_to(root).as_posix()}:{lineno}")
     return sorted(bad)
 
@@ -646,6 +646,10 @@ class GitGrepThreadsChecks(unittest.TestCase):
             tp.write(root, "tools/good.sh",
                      "#!/bin/sh\n" + "git " + "-c grep.threads=1 grep needle\n")
             self.assertNotIn("tools/good.sh:2", _git_grep_bad_lines(root))
+            for n in (10, 16):
+                tp.write(root, f"tools/bad{n}.sh",
+                         "#!/bin/sh\n" + f"git -c grep.threads={n} grep needle\n")
+                self.assertIn(f"tools/bad{n}.sh:2", _git_grep_bad_lines(root))
 
 
 if __name__ == "__main__":

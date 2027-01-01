@@ -852,34 +852,31 @@ def _collect_markers_from_texts(texts, seams=None):
                 rec(f"{crate_short}::{raw}", enclosing(m.start()), m.start(), qualify=False)
             else: rec(raw, enclosing(m.start()), m.start(), qualify=True)
     return out
-def _uses_target(caller_text, caller_rel, marker, text_by_rel=None):
+def _uses_target(caller_text, caller_rel, marker, codes=None):
+    """不给 codes：查跨区调用，宁可多算；给 codes：查标记有没有人用，要真转手到那个包才算。"""
     caller_crate = caller_rel.split("/")[1] if caller_rel.startswith("crates/") else ""
     cn = marker.get("crate", "").replace("-", "_")
     if caller_crate and caller_crate == marker.get("crate"): return True
     if cn and re.search(rf"(\b{re.escape(cn)}\s*::|\buse\s+(?:::)?{re.escape(cn)}\b)", caller_text): return True
-    if not cn or not text_by_rel: return False
-    mod = marker.get("log", "").split("::")[0]
-    pat = (rf"\bpub\s+use\s+{re.escape(cn)}\s*::\s*(?:[A-Za-z_]\w*\s*::\s*)*(?:{re.escape(mod)}\b(?!\s*::)"
-           rf"|\{{[^{{}}]*\b{re.escape(mod)}\b[^{{}}]*\}})")
+    names = "|".join(re.escape(x) for x in sorted({marker.get("fn") or "", *(marker.get("mods") or [])} - {""}))
     for u in re.findall(r"\buse\s+([^;]+);", caller_text):
-        if not re.search(rf"\b{re.escape(mod)}\b|\*", u): continue
-        first = u.strip().split("::", 1)[0].strip()
-        rels = ([f"crates/{caller_crate}/src/lib.rs"] if first in ("crate", "self", "super") else
-                [f"crates/{first}/src/lib.rs", f"crates/{first.replace('_', '-')}/src/lib.rs"])
-        hit = any(rel in text_by_rel and re.search(pat, _strip_code(text_by_rel[rel], keep_strings=False))
-                  for rel in rels)
-        if hit: return True
+        if codes is None and ((cn and cn in u) or re.search(rf"\b(?:{names})\b", u)): return True
+        if codes is None or not cn or not re.search(rf"\b(?:{names})\b|\*", u): continue
+        first = u.strip().removeprefix("::").split("::", 1)[0].strip()
+        pkg = caller_crate if first in ("crate", "self", "super") else first.replace("_", "-")
+        pat = rf"\buse\s+(?:::)?{re.escape(cn)}\b[^;]*(?:\b(?:{names})\b|\*)"
+        if any(r.startswith(f"crates/{pkg}/src/") and re.search(pat, c) for r, c in codes.items()): return True
     return False
-def _call_matches_marker(mod, fn, caller_rel, caller_text, marker, text_by_rel=None):
+def _call_matches_marker(mod, fn, caller_rel, caller_text, marker, codes=None):
     return (fn == marker.get("fn") and mod in (marker.get("mods") or set())
-            and _uses_target(caller_text, caller_rel, marker, text_by_rel))
+            and _uses_target(caller_text, caller_rel, marker, codes))
 def _marker_called(marker, texts, calls, text_by_rel, codes=None):
     codes = codes or {rel: _strip_code(t, keep_strings=False) for rel, t in texts}
     for caller_rel, target, _ln in calls:
         if "::" not in target:
             continue
         mod, fn = target.split("::", 1)
-        if _call_matches_marker(mod, fn, caller_rel, codes.get(caller_rel, ""), marker, text_by_rel):
+        if _call_matches_marker(mod, fn, caller_rel, codes.get(caller_rel, ""), marker, codes):
             return True
     fn = marker.get("fn", "")
     for rel, _text in texts:
@@ -890,7 +887,7 @@ def _marker_called(marker, texts, calls, text_by_rel, codes=None):
                 return True
         for mod in marker.get("mods") or []:
             if re.search(rf"\b{re.escape(mod)}::{re.escape(fn)}\b", code):
-                if _uses_target(code, rel, marker, text_by_rel):
+                if _uses_target(code, rel, marker, codes):
                     return True
         if rel == marker.get("file"):
             for m in re.finditer(rf"(?<![\w.]){re.escape(fn)}\s*\(", code):
@@ -996,7 +993,7 @@ def compute_cross(root, reg, cards, merged):
             continue
         mod, fn = target.split("::", 1)
         caller_text = codes.get(caller_rel, "")
-        matches = [mk for mk in markers if _call_matches_marker(mod, fn, caller_rel, caller_text, mk, text_by_rel)]
+        matches = [mk for mk in markers if _call_matches_marker(mod, fn, caller_rel, caller_text, mk)]
         if not matches:
             continue
         if len(matches) > 1:

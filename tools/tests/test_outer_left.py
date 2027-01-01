@@ -447,17 +447,17 @@ class MarkerTargetChecks(unittest.TestCase):
                               ("other crate use", self._other_crate_use)):
             rel, text = getter()
             with self.subTest(label=label):
-                self.assertFalse(m["_uses_target"](text, rel, self.MARKER))
+                self.assertFalse(m["_uses_target"](text, rel, self.MARKER, {}))
                 self.assertFalse(m["_call_matches_marker"](
-                    "budget", "close", rel, text, self.MARKER))
+                    "budget", "close", rel, text, self.MARKER, {}))
         other = "crates/agent-std/src/db/end.rs", "use other::budget::close;\nfn x() { close(); }\n"
         extra = ("crates/agent-std/src/db/end.rs",
                  "use agent_runner_extra::budget::close;\nfn x() { close(); }\n")
         for label, (rel, text) in (("other use no export", other), ("extra crate", extra)):
             with self.subTest(label=label):
-                self.assertFalse(m["_uses_target"](text, rel, self.MARKER))
+                self.assertFalse(m["_uses_target"](text, rel, self.MARKER, {}))
                 self.assertFalse(m["_call_matches_marker"](
-                    "budget", "close", rel, text, self.MARKER))
+                    "budget", "close", rel, text, self.MARKER, {}))
         for label, lib in (("single export", "pub use agent_runner::budget;\n"),
                            ("brace export", "pub use agent_runner::{budget, x};\n")):
             with self.subTest(label=label):
@@ -486,6 +486,58 @@ class MarkerTargetChecks(unittest.TestCase):
                                            {"crates/other/src/lib.rs": nested}))
         files = {"crates/other/src/lib.rs": 'const S: &str = "pub use agent_runner::budget;";\n'}
         self.assertFalse(m["_uses_target"](text, rel, self.MARKER, files))
+
+    def test_compute_cross_reexport_and_strict_marker_called(self):
+        m = outer_mod()
+        E = "crates/agent-std/src/env/end.rs"
+        base = {
+            "crates/agent-runner/src/budget/close.rs":
+                'pub fn close() { mark!("budget::close"); }\n',
+            "crates/agent-runner/src/lib.rs": "pub mod budget;\n",
+            "crates/agent-std/src/lib.rs": "pub mod env;\n",
+        }
+        cases = [
+            ("function reexport",
+             {"crates/agent-std/src/lib.rs":
+                  "pub use agent_runner::budget::close;\npub mod env;\n",
+              E: "use crate::close; fn x() { close(); }\n"}, []),
+            ("module reexport",
+             {"crates/agent-std/src/env/mod.rs":
+                  "pub use agent_runner::budget;\n",
+              E: "use super::budget; fn x() { budget::close(); }\n"}, []),
+            ("private module use",
+             {"crates/agent-std/src/env/mod.rs":
+                  "use agent_runner::budget;\nmod end;\n",
+              E: "use super::budget; fn x() { budget::close(); }\n"}, []),
+            ("direct use",
+             {E: "use agent_runner::budget; fn x() { budget::close(); }\n"}, []),
+            ("third crate reexport",
+             {"crates/agent-hub/src/lib.rs": "pub use agent_runner::budget;\n",
+              E: "use agent_hub::budget; fn x() { budget::close(); }\n"}, []),
+            ("own same-name module",
+             {"crates/agent-std/src/budget.rs": "pub fn close() {}\n",
+              E: "use crate::budget; fn x() { budget::close(); }\n"}, ["budget::close"]),
+            ("other same-name module",
+             {"crates/agent-hub/src/budget.rs": "pub fn close() {}\n",
+              E: "use agent_hub::budget; fn x() { budget::close(); }\n"}, ["budget::close"]),
+            ("comment only",
+             {E: "// agent_runner::budget\nuse crate::budget; fn x() { budget::close(); }\n"},
+             ["budget::close"]),
+        ]
+        reg = {"outer": [], "blocks": [], "pieces": [], "no_block": [], "tables": {},
+               "areas": {"甲": ["crates/agent-std/src/env/**"],
+                          "乙": ["crates/agent-runner/src/budget/**"]}}
+        for label, extra, want_nobody in cases:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp) / "r"
+                for rel, text in {**base, **extra}.items():
+                    q = root / rel
+                    q.parent.mkdir(parents=True, exist_ok=True)
+                    q.write_text(text, encoding="utf-8")
+                uncovered, _amb, _areas, nobody, _marked = m["compute_cross"](
+                    root, reg, {}, set())
+                self.assertEqual(uncovered, [(E, "budget::close")])
+                self.assertEqual(nobody, want_nobody)
 
     def test_same_name_other_package_not_counted_as_called(self):
         m = outer_mod()
