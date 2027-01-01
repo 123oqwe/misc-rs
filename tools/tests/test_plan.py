@@ -309,5 +309,58 @@ class PlanNamesChecks(unittest.TestCase):
 
 
 
+class PlanWriteCheck(unittest.TestCase):
+    def test_write_check_detects_changed_block_and_rewrites(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = base_root(tmp, {"p15-1-x.json": [mkcard("P15-A01")]})
+            r = run_plan(root, "write")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            md = root / "docs" / "06-topology.md"
+            original = md.read_text(encoding="utf-8")
+            r = run_plan(root, "write", "--check")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            mutated = original.replace("P0-G05", "P0-G0X", 1)
+            self.assertNotEqual(mutated, original)
+            md.write_text(mutated, encoding="utf-8")
+            r = run_plan(root, "write", "--check")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("docs/06-topology.md", r.stdout + r.stderr)
+            self.assertEqual(md.read_text(encoding="utf-8"), mutated)
+            r = run_plan(root, "write")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(md.read_text(encoding="utf-8"), original)
+            r = run_plan(root, "write", "--check")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
+class ConflictDetailChecks(unittest.TestCase):
+    def test_legacy_card_blocked_by_running_and_selected_conflicts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old_conf = mkold("P1-K98")
+            old_conf["owns"] = ["crates/a/src/a.rs"]
+            old_conf["tests"] = ["crates/a/tests/t.rs"]
+            old_free = mkold("P1-K99")
+            old_free["owns"] = ["crates/a/src/z.rs"]
+            old_free["tests"] = ["crates/a/tests/z.rs"]
+            p15 = mkcard("P15-A01", stage="1", owns=["crates/a/src/b.rs"],
+                         edits=["crates/a/src/a.rs"])
+            root = base_root(tmp, {"cross.json": [old_conf, old_free],
+                                   "p15-1-x.json": [p15]}, extras={
+                "crates/a/src/a.rs": "a\n", "crates/a/src/b.rs": "b\n",
+                "crates/a/src/z.rs": "z\n", "crates/a/tests/t.rs": "t\n",
+                "crates/a/tests/z.rs": "z\n"})
+            write(root, "docs/tasks/frozen.json",
+                  json.dumps({"frozen": [{"glob": "docs/**", "by": "P0-G05"}]}))
+            r = run_plan(root, "next", "--merged", "P0-G05", "--running", "P15-A01")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertNotIn("P1-K98", r.stdout)
+            self.assertIn("P1-K99", r.stdout)
+            r = run_plan(root, "next", "--merged", "P0-G05")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertNotIn("P1-K98", r.stdout)
+            self.assertIn("P15-A01", r.stdout)
+            self.assertIn("P1-K99", r.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
