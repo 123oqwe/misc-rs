@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """#468 的外环修复用例：从 test_outer.py 分出来，登记在 P1-X15。"""
 import json
+import os
 import pathlib
 import sys
 import tempfile
@@ -323,7 +324,6 @@ sys.exit(2)
         return root, old, head
 
     def _call(self, tmp, root, cfg, body, spec, card_runs=None, name="case_a"):
-        import os
         binp = pathlib.Path(tmp) / "bin"
         if not binp.exists():
             binp.mkdir()
@@ -374,11 +374,16 @@ sys.exit(2)
             self.assertFalse(self._call(tmp, root, self._cfg(head, target="box@ubuntu-24.04+locked",
                                                              logs="RESULT case_a ok\nuserns: open\n"), box,
                                         "box@ubuntu-24.04+locked"))
+            self.assertTrue(self._call(tmp, root, self._cfg(head, target="box@ubuntu-24.04+locked",
+                                                            logs="RESULT case_a ok\nuserns: locked\n"), box,
+                                       "box@ubuntu-24.04+locked"))
             body2 = ("trial: box@ubuntu-24.04 https://github.com/123oqwe/openagent/actions/runs/1\n"
                      "trial: box@macos-15 https://github.com/123oqwe/openagent/actions/runs/2\n")
             cfg2 = self._cfg(head, target="box@ubuntu-24.04", run_id="1")
-            cfg2["runs"]["2"] = dict(self._cfg(head, target="box@macos-15", run_id="2")["runs"]["2"],
-                                     conclusion="failure")
+            cfg2["runs"]["2"] = self._cfg(head, target="box@macos-15", run_id="2")["runs"]["2"]
+            self.assertTrue(self._call(tmp, root, cfg2, body2, "box",
+                                       ["box@ubuntu-24.04", "box@macos-15"]))
+            cfg2["runs"]["2"] = dict(cfg2["runs"]["2"], conclusion="failure")
             self.assertFalse(self._call(tmp, root, cfg2, body2, "box",
                                         ["box@ubuntu-24.04", "box@macos-15"]))
             root2, old2, head2 = self._repo(tmp, change="README.md")
