@@ -2635,8 +2635,8 @@ def old_test_line_errors(root, mb, head):
     return errors
 
 def _rust_stub_cards(root, head, cards):
-    gl = subprocess.run(["git", "grep", "-l", "stub!", head, "--", ":(glob)crates/*/src/**"],
-                        cwd=root, capture_output=True, text=True)
+    gl = subprocess.run(["git", "-c", "grep.threads=1", "grep", "-l", "stub!", head, "--",
+                         ":(glob)crates/*/src/**"], cwd=root, capture_output=True, text=True)
     blobs = []
     for ln in gl.stdout.splitlines():
         f = ln.split(":", 1)[1] if ":" in ln else ln

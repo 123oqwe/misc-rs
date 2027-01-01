@@ -523,7 +523,7 @@ cat "$tmp/fake_assert" >>"$tmp/hits"
 report no-fake-assert "no fake assert-like macros or renamed imports under crates/, tests/, evals/ (docs/04-spec/16-ci-and-gates.md#ci-rails)" "$tmp/hits"
 
 # 13. 入库文件里不许有钥匙：GitHub 上传时也会拦，提前在本地和 PR 的 rails 作业里拦。
-#     用 LC_ALL=C git grep -naE 扫入库文件（含 binary），只印 文件:行号（不印整行）；
+#     用 LC_ALL=C git -c grep.threads=1 grep -naE 扫入库文件（含 binary），只印 文件:行号（不印整行）；
 #     短例子（sk-ant-test 等）不算，后面要够长。
 #     sk- 加 32 位以上十六进制、GitHub 三类至少 36 位后缀、GitHub 细粒度 PAT 至少 20 位后缀、
 #     AKIA 后 16 位以上、AIza 后至少 30 位、Slack xox?- 后至少 20 位、PEM 私钥头。
@@ -542,7 +542,7 @@ secret_body="$secret_body"'|-----BEGIN ([A-Z0-9]+ )?PRIVATE KEY-----)'
 secret_re='(^|[^A-Za-z0-9_])'
 secret_re="$secret_re$secret_body"
 secret_re="$secret_re"'([^A-Za-z0-9_]|$)'
-if LC_ALL=C git grep -naE -e "$secret_re" >"$tmp/grep.out" 2>"$tmp/grep.err"; then
+if LC_ALL=C git -c grep.threads=1 grep -naE -e "$secret_re" >"$tmp/grep.out" 2>"$tmp/grep.err"; then
   LC_ALL=C cut -d: -f1,2 "$tmp/grep.out" | LC_ALL=C sed -E "s/$secret_body/[REDACTED]/g" >"$tmp/hits"
 else
   rc=$?

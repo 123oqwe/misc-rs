@@ -1,9 +1,11 @@
 """#547 最后一批：没有被自测关住的规则。"""
 import contextlib
+import hashlib
 import io
 import json
 import os
 import pathlib
+import re
 import runpy
 import subprocess
 import sys
@@ -61,6 +63,37 @@ def fake_env(binp, stdout="", rc=0, stderr="", **more):
     e.update({k: v for k, v in more.items()})
     return e
 
+
+
+
+_SHELL_GIT_GREP = re.compile(
+    r'(?<!["\'\w])git(?:[ \t]+(?:-[cC][ \t]+(?:"[^"]*"|\'[^\']*\'|\S+)'
+    r'|--?[A-Za-z0-9_-]+(?:=(?:"[^"]*"|\S+))?))*[ \t]+grep\b')
+_PY_GIT_GREP = re.compile(
+    r'["\']git["\']\s*,\s*(?:["\']-[cC]["\']\s*,\s*["\'][^"\']*["\']\s*,\s*'
+    r'|["\']--?[A-Za-z0-9_-]+(?:=[^"\']*)?["\']\s*,\s*)*["\']grep["\']')
+
+
+def _git_grep_bad_lines(root):
+    bad = []
+    for dirname in ("tools", ".github"):
+        base = pathlib.Path(root) / dirname
+        if not base.exists():
+            continue
+        for path in sorted(base.rglob("*")):
+            if not path.is_file():
+                continue
+            try:
+                text = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            for lineno, line in enumerate(text.splitlines(), 1):
+                spans = [m.group(0) for m in _SHELL_GIT_GREP.finditer(line)]
+                spans += [m.group(0) for m in _PY_GIT_GREP.finditer(line)]
+                for span in spans:
+                    if not re.search(r"-c\b[^\n]*grep\.threads=1", span):
+                        bad.append(f"{path.relative_to(root).as_posix()}:{lineno}")
+    return sorted(bad)
 
 def base_files(cards, extra=None):
     files = {
@@ -543,7 +576,7 @@ class SessionRecordChecks(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             doc = json.loads(out.read_text(encoding="utf-8"))
             self.assertEqual(doc["session"], "sess-1")
-            self.assertEqual(doc["sha256"], __import__("hashlib").sha256(raw).hexdigest())
+            self.assertEqual(doc["sha256"], hashlib.sha256(raw).hexdigest())
             self.assertEqual(doc["commit"], commit)
             self.assertEqual(doc["cards"], ["P15-A01"])
             self.assertEqual(doc["models"], {"model-x": 1})
@@ -598,6 +631,21 @@ class OldTestsPlainChecks(unittest.TestCase):
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn("tools/tests/test_x.py", r.stdout + r.stderr)
             self.assertIn("deleted or renamed", r.stdout + r.stderr)
+
+
+class GitGrepThreadsChecks(unittest.TestCase):
+    def test_every_git_grep_command_sets_single_thread(self):
+        self.assertEqual(_git_grep_bad_lines(ROOT), [])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            tp.write(root, "tools/sample.sh", "#!/bin/sh\n" + "git " + "grep needle\n")
+            tp.write(root, ".github/workflows/sample.yml",
+                     "jobs:\n  x:\n    steps:\n      - run: " + "git " + "grep needle\n")
+            self.assertEqual(_git_grep_bad_lines(root),
+                             [".github/workflows/sample.yml:4", "tools/sample.sh:2"])
+            tp.write(root, "tools/good.sh",
+                     "#!/bin/sh\n" + "git " + "-c grep.threads=1 grep needle\n")
+            self.assertNotIn("tools/good.sh:2", _git_grep_bad_lines(root))
 
 
 if __name__ == "__main__":
