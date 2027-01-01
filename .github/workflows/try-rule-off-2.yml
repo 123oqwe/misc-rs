@@ -1,0 +1,211 @@
+name: try-rule-off-2
+on:
+  push:
+    branches: [try/rule-off-2]
+  workflow_dispatch:
+jobs:
+  control:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: control selftest
+        run: |
+          set +e
+          rm -f .github/workflows/try-rule-off-2.yml .github/workflows/try-rule-off*.yml
+          LOG="$RUNNER_TEMP/selftest.log"
+          sh tools/selftest.sh > "$LOG" 2>&1
+          rc=$?
+          echo "control rc=$rc"
+          mkdir -p results
+          { echo "idx=control"; echo "file=-"; echo "func=control"; echo "line=0"; echo "ret=nochange"; echo "stage=control"; echo "rc=$rc"; echo "tail:"; tail -5 "$LOG"; } > results/out-control.txt
+          exit $rc
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: out-control
+          path: results/out-control.txt
+  run:
+    needs: control
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 18
+      matrix:
+        include:
+          - {"idx": 0, "file": "tools/outer.py", "func": "marker_removed_errors", "line": 905, "ret": "[]", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 1, "file": "tools/outer.py", "func": "scan_errors", "line": 1039, "ret": "[]", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 2, "file": "tools/outer.py", "func": "cmd_gate", "line": 1497, "ret": "0", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 3, "file": "tools/outer.py", "func": "cmd_filter", "line": 1561, "ret": "0", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 4, "file": "tools/outer.py", "func": "blocks_copy_errors", "line": 1631, "ret": "[]", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 5, "file": "tools/outer.py", "func": "_trial_run_ok", "line": 1748, "ret": "True", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 6, "file": "tools/outer.py", "func": "cmd_single", "line": 1822, "ret": "0", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 7, "file": "tools/outer.py", "func": "cmd_red_cmd", "line": 1841, "ret": "0", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 8, "file": "tools/outer.py", "func": "cmd_proof", "line": 1905, "ret": "0", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 9, "file": "tools/outer.py", "func": "cmd_mine", "line": 2101, "ret": "0", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 10, "file": "tools/outer.py", "func": "cmd_scan", "line": 2195, "ret": "0", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 11, "file": "tools/outer.py", "func": "cmd_report", "line": 2221, "ret": "0", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 12, "file": "tools/break.py", "func": "verify_checkout", "line": 73, "ret": "[]", "tests": "tools/tests/test_break_left.py"}
+          - {"idx": 13, "file": "tools/break.py", "func": "_normalize_manifest_challenges", "line": 107, "ret": "[]", "tests": "tools/tests/test_break_left.py"}
+          - {"idx": 14, "file": "tools/break.py", "func": "verify_materials", "line": 141, "ret": "[]", "tests": "tools/tests/test_break_left.py"}
+          - {"idx": 15, "file": "tools/break.py", "func": "zero_enumeration_errors", "line": 328, "ret": "[]", "tests": "tools/tests/test_break_left.py"}
+          - {"idx": 16, "file": "tools/break.py", "func": "key_mutants_errors", "line": 478, "ret": "[]", "tests": "tools/tests/test_break_left.py"}
+          - {"idx": 17, "file": "tools/break.py", "func": "_trial_outcomes_errors", "line": 566, "ret": "[]", "tests": "tools/tests/test_break_left.py"}
+          - {"idx": 18, "file": "tools/break.py", "func": "verify_outcomes", "line": 618, "ret": "[]", "tests": "tools/tests/test_break_left.py"}
+          - {"idx": 19, "file": "tools/break.py", "func": "_script_new_tests_ok", "line": 1065, "ret": "True", "tests": "tools/tests/test_break_left.py"}
+          - {"idx": 20, "file": "tools/break.py", "func": "_result_line_ok", "line": 1166, "ret": "True", "tests": "tools/tests/test_break_left.py"}
+          - {"idx": 21, "file": "tools/break.py", "func": "_trial_challenge_errors", "line": 1215, "ret": "[]", "tests": "tools/tests/test_break_left.py"}
+          - {"idx": 22, "file": "tools/break.py", "func": "_is_compile_error", "line": 1426, "ret": "[]", "tests": "tools/tests/test_break_left.py"}
+          - {"idx": 23, "file": "tools/break.py", "func": "_is_bad_patch_file", "line": 1576, "ret": "[]", "tests": "tools/tests/test_break_left.py"}
+          - {"idx": 24, "file": "tools/break.py", "func": "run_round", "line": 1913, "ret": "[]", "tests": "tools/tests/test_break_left.py"}
+          - {"idx": 25, "file": "tools/plan.py", "func": "type_ok", "line": 101, "ret": "True", "tests": "tools/tests/test_plan.py"}
+          - {"idx": 26, "file": "tools/plan.py", "func": "blocks_scope_errors", "line": 217, "ret": "[]", "tests": "tools/tests/test_plan.py"}
+          - {"idx": 27, "file": "tools/plan.py", "func": "blocks_errors", "line": 253, "ret": "[]", "tests": "tools/tests/test_plan.py"}
+          - {"idx": 28, "file": "tools/plan.py", "func": "_gate_evidence_ok", "line": 365, "ret": "True", "tests": "tools/tests/test_plan.py"}
+          - {"idx": 29, "file": "tools/plan.py", "func": "_p15_type_ok", "line": 571, "ret": "True", "tests": "tools/tests/test_plan.py"}
+          - {"idx": 30, "file": "tools/plan.py", "func": "p15_basic_errors", "line": 581, "ret": "[]", "tests": "tools/tests/test_plan.py"}
+          - {"idx": 31, "file": "tools/plan.py", "func": "p15_how_errors", "line": 689, "ret": "[]", "tests": "tools/tests/test_plan.py"}
+          - {"idx": 32, "file": "tools/plan.py", "func": "p15_custom_errors", "line": 851, "ret": "[]", "tests": "tools/tests/test_plan.py"}
+          - {"idx": 33, "file": "tools/plan.py", "func": "p15_entry_errors", "line": 1001, "ret": "[]", "tests": "tools/tests/test_plan.py"}
+          - {"idx": 34, "file": "tools/plan.py", "func": "challenge_check_one", "line": 1138, "ret": "[]", "tests": "tools/tests/test_plan.py"}
+          - {"idx": 35, "file": "tools/plan.py", "func": "challenge_errors", "line": 1192, "ret": "[]", "tests": "tools/tests/test_plan.py"}
+          - {"idx": 36, "file": "tools/plan.py", "func": "scope_errors", "line": 1224, "ret": "[]", "tests": "tools/tests/test_plan.py"}
+          - {"idx": 37, "file": "tools/plan.py", "func": "proposal_manifest_errors", "line": 1319, "ret": "[]", "tests": "tools/tests/test_plan.py"}
+          - {"idx": 38, "file": "tools/plan.py", "func": "rename_errors", "line": 1391, "ret": "[]", "tests": "tools/tests/test_plan.py"}
+          - {"idx": 39, "file": "tools/plan.py", "func": "trusted_done_errors", "line": 1460, "ret": "[]", "tests": "tools/tests/test_plan.py"}
+          - {"idx": 40, "file": "tools/plan.py", "func": "_p15_how_extra_errors", "line": 2346, "ret": "[]", "tests": "tools/tests/test_plan.py"}
+          - {"idx": 41, "file": "tools/plan.py", "func": "cmd_check", "line": 2390, "ret": "0", "tests": "tools/tests/test_plan.py"}
+          - {"idx": 42, "file": "tools/plan.py", "func": "cmd_waves", "line": 2452, "ret": "0", "tests": "tools/tests/test_plan.py"}
+          - {"idx": 43, "file": "tools/plan.py", "func": "cmd_next", "line": 2467, "ret": "0", "tests": "tools/tests/test_plan.py"}
+          - {"idx": 44, "file": "tools/plan.py", "func": "cmd_card", "line": 2536, "ret": "0", "tests": "tools/tests/test_plan.py"}
+          - {"idx": 45, "file": "tools/plan.py", "func": "cmd_blocks", "line": 2575, "ret": "0", "tests": "tools/tests/test_plan.py"}
+          - {"idx": 46, "file": "tools/plan.py", "func": "cmd_renames", "line": 2627, "ret": "0", "tests": "tools/tests/test_plan.py"}
+          - {"idx": 47, "file": "tools/plan.py", "func": "cmd_write", "line": 2636, "ret": "0", "tests": "tools/tests/test_plan.py"}
+          - {"idx": 48, "file": "tools/plan.py", "func": "slice_refusal", "line": 2670, "ret": "[]", "tests": "tools/tests/test_plan.py"}
+          - {"idx": 49, "file": "tools/plan.py", "func": "cmd_slice", "line": 2682, "ret": "0", "tests": "tools/tests/test_plan.py"}
+          - {"idx": 50, "file": "tools/check_tdd.py", "func": "first_ok", "line": 51, "ret": "True", "tests": "tools/tests/test_checks.py"}
+          - {"idx": 51, "file": "tools/check_tdd.py", "func": "single_ok", "line": 54, "ret": "True", "tests": "tools/tests/test_checks.py"}
+          - {"idx": 52, "file": "tools/check_tdd.py", "func": "_bad_py_calls", "line": 103, "ret": "[]", "tests": "tools/tests/test_checks.py"}
+          - {"idx": 53, "file": "tools/check_tdd.py", "func": "_late_py", "line": 128, "ret": "[]", "tests": "tools/tests/test_checks.py"}
+          - {"idx": 54, "file": "tools/check_tdd.py", "func": "_merged_ok", "line": 163, "ret": "True", "tests": "tools/tests/test_checks.py"}
+          - {"idx": 55, "file": "tools/check_tdd.py", "func": "late_changes", "line": 182, "ret": "[]", "tests": "tools/tests/test_checks.py"}
+          - {"idx": 56, "file": "tools/check_tdd.py", "func": "check_proof", "line": 209, "ret": "[]", "tests": "tools/tests/test_checks.py"}
+          - {"idx": 57, "file": "tools/check_challenges.py", "func": "check", "line": 49, "ret": "[]", "tests": "tools/tests/test_checks.py"}
+          - {"idx": 58, "file": "tools/check_test_cfg.py", "func": "_cargo_errors", "line": 81, "ret": "[]", "tests": "tools/tests/test_checks.py"}
+          - {"idx": 59, "file": "tools/check_test_cfg.py", "func": "_nextest_errors", "line": 120, "ret": "[]", "tests": "tools/tests/test_checks.py"}
+          - {"idx": 60, "file": "tools/gate.py", "func": "_acceptance_errors", "line": 113, "ret": "[]", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 61, "file": "tools/gate.py", "func": "release_errors", "line": 179, "ret": "[]", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 62, "file": "tools/gate.py", "func": "_real_clock_ok", "line": 218, "ret": "True", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 63, "file": "tools/gate.py", "func": "gate_passed_errors", "line": 255, "ret": "[]", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 64, "file": "tools/gate.py", "func": "_stage_result_errors", "line": 410, "ret": "[]", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 65, "file": "tools/gate.py", "func": "cheap_steps_errors", "line": 885, "ret": "[]", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 66, "file": "tools/gate_plan.py", "func": "report_step_errors", "line": 12, "ret": "[]", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 67, "file": "tools/gate_plan.py", "func": "_review_file_errors", "line": 245, "ret": "[]", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 68, "file": "tools/gate_plan.py", "func": "_issue_lookup", "line": 258, "ret": "[]", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 69, "file": "tools/gate_plan.py", "func": "_sections_ok", "line": 387, "ret": "True", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 70, "file": "tools/gate_audit.py", "func": "_sum_errors", "line": 65, "ret": "[]", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 71, "file": "tools/gate_audit.py", "func": "audit_doc_errors", "line": 217, "ret": "[]", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 72, "file": "tools/gate_audit.py", "func": "cheap_step4_errors", "line": 288, "ret": "[]", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 73, "file": "tools/gate_audit.py", "func": "step4_errors", "line": 300, "ret": "[]", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 74, "file": "tools/gate_audit.py", "func": "_missing_base_error", "line": 501, "ret": "[]", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 75, "file": "tools/gate_ci.py", "func": "testkit_errors", "line": 97, "ret": "[]", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 76, "file": "tools/gate_ci.py", "func": "nextest_fail_fast_errors", "line": 120, "ret": "[]", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 77, "file": "tools/gate_ci.py", "func": "unchanged_errors", "line": 198, "ret": "[]", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 78, "file": "tools/gate_ci.py", "func": "check_jobs_run", "line": 307, "ret": "[]", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 79, "file": "tools/gate_ci.py", "func": "compare_hosted", "line": 379, "ret": "[]", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 80, "file": "tools/gate_ci.py", "func": "main_proof_errors", "line": 406, "ret": "0", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 81, "file": "tools/gate_ci.py", "func": "provenance_errors", "line": 721, "ret": "[]", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 82, "file": "tools/gate_ci.py", "func": "compare_exports", "line": 906, "ret": "[]", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 83, "file": "tools/gate_result.py", "func": "_artifact_content_ok", "line": 367, "ret": "True", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 84, "file": "tools/gate_result.py", "func": "_validate_judge", "line": 654, "ret": "[]", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 85, "file": "tools/gate_steps2.py", "func": "_mutant_verdict_errors", "line": 439, "ret": "[]", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 86, "file": "tools/gate_nightly.py", "func": "_conclusion_ok", "line": 43, "ret": "True", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 87, "file": "tools/gate_nightly.py", "func": "_status_ok", "line": 48, "ret": "True", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 88, "file": "tools/gate_nightly.py", "func": "_entry_commit_ok", "line": 79, "ret": "True", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 89, "file": "tools/gate_nightly.py", "func": "_nightly_verdict_ok", "line": 251, "ret": "True", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 90, "file": "tools/gate_nightly.py", "func": "_review_item_errors", "line": 256, "ret": "[]", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 91, "file": "tools/gate_nightly.py", "func": "_manifest_jobs_errors", "line": 345, "ret": "[]", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 92, "file": "tools/gate_nightly.py", "func": "nightly_errors", "line": 480, "ret": "[]", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 93, "file": "tools/gate_cli.py", "func": "_print_errors", "line": 155, "ret": "[]", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+    env:
+      F_IDX: ${{ matrix.idx }}
+      F_FILE: ${{ matrix.file }}
+      F_FUNC: ${{ matrix.func }}
+      F_LINE: ${{ matrix.line }}
+      F_RET: ${{ matrix.ret }}
+      TEST_FILES: ${{ matrix.tests }}
+      F_JSON: ${{ toJSON(matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: replace and test
+        run: |
+          set +e
+          rm -f .github/workflows/try-rule-off-2.yml .github/workflows/try-rule-off*.yml
+          LOG="$RUNNER_TEMP/run.log"
+          python3 -I - <<'PY'
+          import ast, os, pathlib, sys
+          p = pathlib.Path(os.environ["F_FILE"])
+          src = p.read_text()
+          tree = ast.parse(src)
+          want = os.environ["F_FUNC"]; line = int(os.environ["F_LINE"]); ret = os.environ["F_RET"]
+          nodes = [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == want and n.lineno == line]
+          if len(nodes) != 1:
+              print("patch failed: nodes", len(nodes), file=sys.stderr)
+              sys.exit(2)
+          n = nodes[0]
+          lines = src.splitlines(True)
+          first = n.body[0].lineno
+          if first == n.lineno:
+              print("patch failed: one line", file=sys.stderr)
+              sys.exit(2)
+          indent = lines[first - 1][:len(lines[first - 1]) - len(lines[first - 1].lstrip())]
+          lines[first - 1:n.end_lineno] = [indent + "return " + ret + "\n"]
+          p.write_text("".join(lines))
+          PY
+          prc=$?
+          mkdir -p results
+          if [ "$prc" -ne 0 ]; then
+            { echo "idx=$F_IDX"; echo "file=$F_FILE"; echo "func=$F_FUNC"; echo "line=$F_LINE"; echo "ret=$F_RET"; echo "stage=patch"; echo "rc=$prc"; echo "tail:"; echo "patch failed rc=$prc"; } > "results/out-$F_IDX.txt"
+            cat "results/out-$F_IDX.txt"
+            exit 1
+          fi
+          stage=relevant
+          rc=0
+          for tf in $TEST_FILES; do
+            echo "=== $tf" >> "$LOG"
+            python3 -I "$tf" >> "$LOG" 2>&1
+            r=$?
+            if [ "$r" -ne 0 ]; then rc=$r; break; fi
+          done
+          if [ "$rc" -eq 0 ]; then
+            stage=selftest
+            sh tools/selftest.sh > "$LOG" 2>&1
+            rc=$?
+          fi
+          tail -5 "$LOG"
+          { echo "idx=$F_IDX"; echo "file=$F_FILE"; echo "func=$F_FUNC"; echo "line=$F_LINE"; echo "ret=$F_RET"; echo "stage=$stage"; echo "rc=$rc"; echo "errs:"; grep -nE "TypeError|ValueError|AttributeError|cannot unpack|not enough values|too many values|NameError|SyntaxError|IndentationError|AssertionError|FAILED|ERROR" "$LOG" | tail -8; echo "tail:"; tail -5 "$LOG"; } > "results/out-$F_IDX.txt"
+          exit $rc
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: out-${{ matrix.idx }}
+          path: results/out-${{ matrix.idx }}.txt
+  collect:
+    needs: [control, run]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: out-*
+          path: results
+          merge-multiple: true
+      - run: |
+          cat results/out-*.txt > all-results.txt
+          cat all-results.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: all-results
+          path: all-results.txt
