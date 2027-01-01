@@ -1,0 +1,557 @@
+[
+{
+"file": "tools/outer.py",
+"func": "scan_errors",
+"ret": "([], r[1])"
+},
+{
+"file": "tools/outer.py",
+"func": "history_state",
+"ret": "(r[0], None)"
+},
+{
+"file": "tools/outer.py",
+"func": "judged_here",
+"ret": "False"
+},
+{
+"file": "tools/outer.py",
+"func": "classify_result",
+"ret": "{\"state\": \"green\", \"reason\": \"\"}"
+},
+{
+"file": "tools/outer.py",
+"func": "batch_real_state",
+"ret": "\"pass\""
+},
+{
+"file": "tools/outer.py",
+"func": "_marker_called",
+"ret": "True"
+},
+{
+"file": "tools/outer.py",
+"func": "_call_matches_marker",
+"ret": "True"
+},
+{
+"file": "tools/outer.py",
+"func": "_uses_target",
+"ret": "True"
+},
+{
+"file": "tools/outer.py",
+"func": "_file_has_via_async",
+"ret": "True"
+},
+{
+"file": "tools/outer.py",
+"func": "run_python_test",
+"ret": "({**r[0], \"status\": \"passed\"}, None) if r[0] else r"
+},
+{
+"file": "tools/outer.py",
+"func": "gate_outcome",
+"ret": "([], r[1])"
+},
+{
+"file": "tools/outer.py",
+"func": "_proof_assertion_reason",
+"ret": "(r[0] or \"assertion failed\", \"\")"
+},
+{
+"file": "tools/outer.py",
+"func": "red_reason",
+"ret": "(r[0] or \"assertion failed\", \"\")"
+},
+{
+"file": "tools/break.py",
+"func": "is_key_card",
+"ret": "False"
+},
+{
+"file": "tools/break.py",
+"func": "skip_pure_test",
+"ret": "True"
+},
+{
+"file": "tools/break.py",
+"func": "_normalize_challenge",
+"ret": "\"\""
+},
+{
+"file": "tools/break.py",
+"func": "_mutants_run_data",
+"ret": "(r[0] if r[0] is not None else {\"outcomes\": []}, \"\")"
+},
+{
+"file": "tools/break.py",
+"func": "_has_shell_pipe",
+"ret": "False"
+},
+{
+"file": "tools/break.py",
+"func": "_safe_rel",
+"ret": "True"
+},
+{
+"file": "tools/break.py",
+"func": "_script_did",
+"ret": "r if r else 1"
+},
+{
+"file": "tools/break.py",
+"func": "_has_test_declaration",
+"ret": "False"
+},
+{
+"file": "tools/break.py",
+"func": "_is_new_test_path",
+"ret": "True"
+},
+{
+"file": "tools/break.py",
+"func": "_trial_entry_matches",
+"ret": "True"
+},
+{
+"file": "tools/break.py",
+"func": "_trial_case_result_entry",
+"ret": "True"
+},
+{
+"file": "tools/break.py",
+"func": "_is_owned_test_path",
+"ret": "False"
+},
+{
+"file": "tools/break.py",
+"func": "_is_fallback_product_path",
+"ret": "True"
+},
+{
+"file": "tools/break.py",
+"func": "_is_mutation_patch_file",
+"ret": "True"
+},
+{
+"file": "tools/break.py",
+"func": "_is_fixture_path",
+"ret": "True"
+},
+{
+"file": "tools/break.py",
+"func": "_is_fixture_like_path",
+"ret": "True"
+},
+{
+"file": "tools/plan.py",
+"func": "trusted_done_errors",
+"ret": "(r[0], [])"
+},
+{
+"file": "tools/plan.py",
+"func": "_main_ci_green",
+"ret": "True"
+},
+{
+"file": "tools/plan.py",
+"func": "_ci_outer",
+"ret": "False"
+},
+{
+"file": "tools/plan.py",
+"func": "_conflict_detail",
+"ret": "None"
+},
+{
+"file": "tools/plan.py",
+"func": "_glob_overlap",
+"ret": "False"
+},
+{
+"file": "tools/plan.py",
+"func": "_read_touches",
+"ret": "False"
+},
+{
+"file": "tools/plan.py",
+"func": "_locks_of",
+"ret": "set()"
+},
+{
+"file": "tools/check_tdd.py",
+"func": "is_fixture",
+"ret": "True"
+},
+{
+"file": "tools/check_tdd.py",
+"func": "main",
+"ret": "0"
+},
+{
+"file": "tools/check_required_tests.py",
+"func": "main",
+"ret": "0"
+},
+{
+"file": "tools/check_challenges.py",
+"func": "main",
+"ret": "0"
+},
+{
+"file": "tools/check_elision.py",
+"func": "main",
+"ret": "0"
+},
+{
+"file": "tools/check_test_cfg.py",
+"func": "disabled_config",
+"ret": "[]"
+},
+{
+"file": "tools/spec_include.py",
+"func": "main",
+"ret": "0"
+},
+{
+"file": "tools/gate.py",
+"func": "_acceptance_errors",
+"ret": "([], [])"
+},
+{
+"file": "tools/gate.py",
+"func": "_stage_result_errors",
+"ret": "([],) + tuple(r[1:])"
+},
+{
+"file": "tools/gate.py",
+"func": "_last_nightly_segment",
+"ret": "(r[0], \"\")"
+},
+{
+"file": "tools/gate.py",
+"func": "stage_report",
+"ret": "([], r[1] if r[1] is not None else \"\")"
+},
+{
+"file": "tools/gate.py",
+"func": "_raw_stage_evidence",
+"ret": "(r[0], [], r[2], r[3])"
+},
+{
+"file": "tools/gate.py",
+"func": "_stage_command",
+"ret": "0"
+},
+{
+"file": "tools/gate.py",
+"func": "artifact_id_command",
+"ret": "0"
+},
+{
+"file": "tools/gate_plan.py",
+"func": "_is_pass",
+"ret": "True"
+},
+{
+"file": "tools/gate_plan.py",
+"func": "_issue_lookup",
+"ret": "(r[0], \"\")"
+},
+{
+"file": "tools/gate_plan.py",
+"func": "_sections_ok",
+"ret": "{k: type(v)() if isinstance(v, (list, str, tuple)) else True if isinstance(v, bool) else v for k, v in r.items()}"
+},
+{
+"file": "tools/gate_plan.py",
+"func": "_read_acceptance",
+"ret": "(r[0] or \"\", \"\")"
+},
+{
+"file": "tools/gate_plan.py",
+"func": "_field_valid",
+"ret": "True"
+},
+{
+"file": "tools/gate_plan.py",
+"func": "_model_recorded",
+"ret": "True"
+},
+{
+"file": "tools/gate_plan.py",
+"func": "_validate_jobs_rows",
+"ret": "([],) + tuple(r[1:])"
+},
+{
+"file": "tools/gate_plan.py",
+"func": "_validate_jobs",
+"ret": "([],) + tuple(r[1:])"
+},
+{
+"file": "tools/gate_plan.py",
+"func": "_meta_common",
+"ret": "True"
+},
+{
+"file": "tools/gate_plan.py",
+"func": "_fn_matches",
+"ret": "True"
+},
+{
+"file": "tools/gate_plan.py",
+"func": "_raw_text_status",
+"ret": "(\"pass\", \"\")"
+},
+{
+"file": "tools/gate_plan.py",
+"func": "_not_run_disclosure",
+"ret": "True"
+},
+{
+"file": "tools/gate_audit.py",
+"func": "strict_mode",
+"ret": "False"
+},
+{
+"file": "tools/gate_audit.py",
+"func": "_drill_present",
+"ret": "True"
+},
+{
+"file": "tools/gate_audit.py",
+"func": "_has_drill_marker",
+"ret": "True"
+},
+{
+"file": "tools/gate_audit.py",
+"func": "load_verdicts",
+"ret": "(r[0] if r[0] is not None else {}, \"\")"
+},
+{
+"file": "tools/gate_audit.py",
+"func": "sum_systems",
+"ret": "(r[0], [])"
+},
+{
+"file": "tools/gate_audit.py",
+"func": "merge_audits",
+"ret": "(r[0], [])"
+},
+{
+"file": "tools/gate_audit.py",
+"func": "_is_ancestor",
+"ret": "True"
+},
+{
+"file": "tools/gate_audit.py",
+"func": "_picker_skip",
+"ret": "(True, \"\")"
+},
+{
+"file": "tools/gate_audit.py",
+"func": "step4_errors",
+"ret": "([], r[1])"
+},
+{
+"file": "tools/gate_audit.py",
+"func": "nightly_command",
+"ret": "0"
+},
+{
+"file": "tools/gate_audit.py",
+"func": "systems_command",
+"ret": "0"
+},
+{
+"file": "tools/gate_audit.py",
+"func": "merge_command",
+"ret": "0"
+},
+{
+"file": "tools/gate_ci.py",
+"func": "_live_guard",
+"ret": "True"
+},
+{
+"file": "tools/gate_ci.py",
+"func": "_main_guarded",
+"ret": "True"
+},
+{
+"file": "tools/gate_ci.py",
+"func": "_has_secret_usage",
+"ret": "False"
+},
+{
+"file": "tools/gate_ci.py",
+"func": "_parity_inspect",
+"ret": "(r[0], [])"
+},
+{
+"file": "tools/gate_result.py",
+"func": "_stage_verify_one",
+"ret": "True"
+},
+{
+"file": "tools/gate_steps1.py",
+"func": "_entries_state",
+"ret": "\"pass\""
+},
+{
+"file": "tools/gate_steps1.py",
+"func": "_step7_collect_runs",
+"ret": "(r[0], True, []) + tuple(r[3:]) if isinstance(r[2], list) else (r[0], True, \"\") + tuple(r[3:])"
+},
+{
+"file": "tools/gate_steps1.py",
+"func": "_step7_ux",
+"ret": "(r[0], r[1], True)"
+},
+{
+"file": "tools/gate_steps1.py",
+"func": "_step6_collect",
+"ret": "(r[0], True, type(r[2])(), r[3])"
+},
+{
+"file": "tools/gate_steps1.py",
+"func": "_step7_baseline_toml",
+"ret": "(True,) + tuple(r[1:])"
+},
+{
+"file": "tools/gate_steps2.py",
+"func": "_job_test_state",
+"ret": "\"pass\""
+},
+{
+"file": "tools/gate_steps2.py",
+"func": "_job_combined_state",
+"ret": "\"pass\""
+},
+{
+"file": "tools/gate_steps2.py",
+"func": "_raw_row_passed",
+"ret": "True"
+},
+{
+"file": "tools/gate_steps2.py",
+"func": "_parse_finish_runs",
+"ret": "[\"pass\", \"pass\", \"pass\"]"
+},
+{
+"file": "tools/gate_steps2.py",
+"func": "fin_run_pass",
+"ret": "True"
+},
+{
+"file": "tools/gate_steps2.py",
+"func": "_mutant_critical",
+"ret": "False"
+},
+{
+"file": "tools/gate_nightly.py",
+"func": "_job_conclusion",
+"ret": "\"success\""
+},
+{
+"file": "tools/gate_nightly.py",
+"func": "_is_success",
+"ret": "True"
+},
+{
+"file": "tools/gate_nightly.py",
+"func": "_merge_job_value",
+"ret": "\"success\""
+},
+{
+"file": "tools/gate_nightly.py",
+"func": "_same_commit",
+"ret": "True"
+},
+{
+"file": "tools/gate_nightly.py",
+"func": "_fix_in_green",
+"ret": "True"
+},
+{
+"file": "tools/gate_nightly.py",
+"func": "_nightly_verdict_eval",
+"ret": "(r[0] or \"ok\", \"\")"
+},
+{
+"file": "tools/gate_nightly.py",
+"func": "_run_is_green",
+"ret": "True"
+},
+{
+"file": "tools/gate_nightly.py",
+"func": "_system_job_not_success",
+"ret": "False"
+},
+{
+"file": "tools/gate_nightly.py",
+"func": "nightly_errors",
+"ret": "([], r[1])"
+},
+{
+"file": "tools/gate_cli.py",
+"func": "session_record_command",
+"ret": "0"
+},
+{
+"file": "tools/gate_cli.py",
+"func": "_record_last_segment",
+"ret": "0"
+},
+{
+"file": "tools/gate_release.py",
+"func": "_has_commit",
+"ret": "True"
+},
+{
+"file": "tools/gate_release.py",
+"func": "_ensure_commit",
+"ret": "(True, \"\")"
+},
+{
+"file": "tools/gate_release.py",
+"func": "_branch_contains",
+"ret": "True"
+},
+{
+"file": "tools/gate_release.py",
+"func": "_accepted_status",
+"ret": "True"
+},
+{
+"file": "tools/gate_names.py",
+"func": "_prog_matches",
+"ret": "True"
+},
+{
+"file": "tools/old_tests_cli.py",
+"func": "_tool_failure",
+"ret": "False"
+},
+{
+"file": "tools/old_tests_cli.py",
+"func": "_report_problems",
+"ret": "[]"
+},
+{
+"file": "tools/old_tests_cli.py",
+"func": "_judge_errors",
+"ret": "0"
+},
+{
+"file": "tools/old_tests_cli.py",
+"func": "_judge_report",
+"ret": "0"
+},
+{
+"file": "tools/old_tests_cli.py",
+"func": "_run_plain",
+"ret": "0"
+}
+]

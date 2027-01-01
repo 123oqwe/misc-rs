@@ -1,0 +1,238 @@
+name: try-rule-off-3
+on:
+  push:
+    branches: [try/rule-off-3]
+permissions:
+  contents: read
+jobs:
+  control:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: control selftest
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/ruleoff"
+          cp "关规则2/换函数.py" "$RUNNER_TEMP/ruleoff/换函数.py"
+          cp "关规则2/最后一批.json" "$RUNNER_TEMP/ruleoff/最后一批.json"
+          rm -f .github/workflows/try-rule-off-3.yml "关规则2/换函数.py" "关规则2/最后一批.json"
+          rmdir 关规则2 2>/dev/null || true
+          LOG="$RUNNER_TEMP/control.log"
+          deadline=$((SECONDS + 1080)); left=$((deadline - SECONDS))
+          if [ "$left" -gt 0 ]; then timeout "$left" sh tools/selftest.sh > "$LOG" 2>&1; rc=$?; else rc=124; fi
+          timed_out=0; [ "$rc" -eq 124 ] && timed_out=1
+          tests=$(grep -E "^(FAIL|ERROR): " "$LOG" | sed -E "s/^(FAIL|ERROR): ([^ ]+).*/\2/" | sort -u | head -8 | paste -sd, -)
+          crash=$(grep -Eo "TypeError|ValueError|AttributeError|NameError|SyntaxError|IndentationError|KeyError|ImportError|IndexError|RuntimeError" "$LOG" | sort -u | paste -sd, -)
+          mkdir -p results
+          { echo "idx=control"; echo "file=-"; echo "func=control"; echo "rc=$rc"; echo "stage=control"; echo "timed_out=$timed_out"; echo "failed_tests=${tests:--}"; echo "crash=${crash:--}"; echo "tail:"; tail -5 "$LOG"; } > results/out-control.txt
+          cat results/out-control.txt
+          exit $rc
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: out-control
+          path: results/out-control.txt
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 18
+      matrix:
+        include:
+          - {"idx": 0, "file": "tools/outer.py", "func": "scan_errors", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 1, "file": "tools/outer.py", "func": "history_state", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 2, "file": "tools/outer.py", "func": "judged_here", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 3, "file": "tools/outer.py", "func": "classify_result", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 4, "file": "tools/outer.py", "func": "batch_real_state", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 5, "file": "tools/outer.py", "func": "_marker_called", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 6, "file": "tools/outer.py", "func": "_call_matches_marker", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 7, "file": "tools/outer.py", "func": "_uses_target", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 8, "file": "tools/outer.py", "func": "_file_has_via_async", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 9, "file": "tools/outer.py", "func": "run_python_test", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 10, "file": "tools/outer.py", "func": "gate_outcome", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 11, "file": "tools/outer.py", "func": "_proof_assertion_reason", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 12, "file": "tools/outer.py", "func": "red_reason", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 13, "file": "tools/break.py", "func": "is_key_card", "tests": "tools/tests/test_break_left.py tools/tests/test_checks.py"}
+          - {"idx": 14, "file": "tools/break.py", "func": "skip_pure_test", "tests": "tools/tests/test_break_left.py tools/tests/test_checks.py"}
+          - {"idx": 15, "file": "tools/break.py", "func": "_normalize_challenge", "tests": "tools/tests/test_break_left.py tools/tests/test_checks.py"}
+          - {"idx": 16, "file": "tools/break.py", "func": "_mutants_run_data", "tests": "tools/tests/test_break_left.py tools/tests/test_checks.py"}
+          - {"idx": 17, "file": "tools/break.py", "func": "_has_shell_pipe", "tests": "tools/tests/test_break_left.py tools/tests/test_checks.py"}
+          - {"idx": 18, "file": "tools/break.py", "func": "_safe_rel", "tests": "tools/tests/test_break_left.py tools/tests/test_checks.py"}
+          - {"idx": 19, "file": "tools/break.py", "func": "_script_did", "tests": "tools/tests/test_break_left.py tools/tests/test_checks.py"}
+          - {"idx": 20, "file": "tools/break.py", "func": "_has_test_declaration", "tests": "tools/tests/test_break_left.py tools/tests/test_checks.py"}
+          - {"idx": 21, "file": "tools/break.py", "func": "_is_new_test_path", "tests": "tools/tests/test_break_left.py tools/tests/test_checks.py"}
+          - {"idx": 22, "file": "tools/break.py", "func": "_trial_entry_matches", "tests": "tools/tests/test_break_left.py tools/tests/test_checks.py"}
+          - {"idx": 23, "file": "tools/break.py", "func": "_trial_case_result_entry", "tests": "tools/tests/test_break_left.py tools/tests/test_checks.py"}
+          - {"idx": 24, "file": "tools/break.py", "func": "_is_owned_test_path", "tests": "tools/tests/test_break_left.py tools/tests/test_checks.py"}
+          - {"idx": 25, "file": "tools/break.py", "func": "_is_fallback_product_path", "tests": "tools/tests/test_break_left.py tools/tests/test_checks.py"}
+          - {"idx": 26, "file": "tools/break.py", "func": "_is_mutation_patch_file", "tests": "tools/tests/test_break_left.py tools/tests/test_checks.py"}
+          - {"idx": 27, "file": "tools/break.py", "func": "_is_fixture_path", "tests": "tools/tests/test_break_left.py tools/tests/test_checks.py"}
+          - {"idx": 28, "file": "tools/break.py", "func": "_is_fixture_like_path", "tests": "tools/tests/test_break_left.py tools/tests/test_checks.py"}
+          - {"idx": 29, "file": "tools/plan.py", "func": "trusted_done_errors", "tests": "tools/tests/test_plan.py tools/tests/test_checks.py"}
+          - {"idx": 30, "file": "tools/plan.py", "func": "_main_ci_green", "tests": "tools/tests/test_plan.py tools/tests/test_checks.py"}
+          - {"idx": 31, "file": "tools/plan.py", "func": "_ci_outer", "tests": "tools/tests/test_plan.py tools/tests/test_checks.py"}
+          - {"idx": 32, "file": "tools/plan.py", "func": "_conflict_detail", "tests": "tools/tests/test_plan.py tools/tests/test_checks.py"}
+          - {"idx": 33, "file": "tools/plan.py", "func": "_glob_overlap", "tests": "tools/tests/test_plan.py tools/tests/test_checks.py"}
+          - {"idx": 34, "file": "tools/plan.py", "func": "_read_touches", "tests": "tools/tests/test_plan.py tools/tests/test_checks.py"}
+          - {"idx": 35, "file": "tools/plan.py", "func": "_locks_of", "tests": "tools/tests/test_plan.py tools/tests/test_checks.py"}
+          - {"idx": 36, "file": "tools/check_tdd.py", "func": "is_fixture", "tests": "tools/tests/test_checks.py tools/tests/test_cfg_guard.py"}
+          - {"idx": 37, "file": "tools/check_tdd.py", "func": "main", "tests": "tools/tests/test_checks.py tools/tests/test_cfg_guard.py"}
+          - {"idx": 38, "file": "tools/check_required_tests.py", "func": "main", "tests": "tools/tests/test_checks.py tools/tests/test_cfg_guard.py"}
+          - {"idx": 39, "file": "tools/check_challenges.py", "func": "main", "tests": "tools/tests/test_checks.py tools/tests/test_cfg_guard.py"}
+          - {"idx": 40, "file": "tools/check_elision.py", "func": "main", "tests": "tools/tests/test_checks.py tools/tests/test_cfg_guard.py"}
+          - {"idx": 41, "file": "tools/check_test_cfg.py", "func": "disabled_config", "tests": "tools/tests/test_checks.py tools/tests/test_cfg_guard.py"}
+          - {"idx": 42, "file": "tools/spec_include.py", "func": "main", "tests": "tools/tests/test_checks.py tools/tests/test_cfg_guard.py"}
+          - {"idx": 43, "file": "tools/gate.py", "func": "_acceptance_errors", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 44, "file": "tools/gate.py", "func": "_stage_result_errors", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 45, "file": "tools/gate.py", "func": "_last_nightly_segment", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 46, "file": "tools/gate.py", "func": "stage_report", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 47, "file": "tools/gate.py", "func": "_raw_stage_evidence", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 48, "file": "tools/gate.py", "func": "_stage_command", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 49, "file": "tools/gate.py", "func": "artifact_id_command", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 50, "file": "tools/gate_plan.py", "func": "_is_pass", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 51, "file": "tools/gate_plan.py", "func": "_issue_lookup", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 52, "file": "tools/gate_plan.py", "func": "_sections_ok", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 53, "file": "tools/gate_plan.py", "func": "_read_acceptance", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 54, "file": "tools/gate_plan.py", "func": "_field_valid", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 55, "file": "tools/gate_plan.py", "func": "_model_recorded", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 56, "file": "tools/gate_plan.py", "func": "_validate_jobs_rows", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 57, "file": "tools/gate_plan.py", "func": "_validate_jobs", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 58, "file": "tools/gate_plan.py", "func": "_meta_common", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 59, "file": "tools/gate_plan.py", "func": "_fn_matches", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 60, "file": "tools/gate_plan.py", "func": "_raw_text_status", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 61, "file": "tools/gate_plan.py", "func": "_not_run_disclosure", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 62, "file": "tools/gate_audit.py", "func": "strict_mode", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 63, "file": "tools/gate_audit.py", "func": "_drill_present", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 64, "file": "tools/gate_audit.py", "func": "_has_drill_marker", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 65, "file": "tools/gate_audit.py", "func": "load_verdicts", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 66, "file": "tools/gate_audit.py", "func": "sum_systems", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 67, "file": "tools/gate_audit.py", "func": "merge_audits", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 68, "file": "tools/gate_audit.py", "func": "_is_ancestor", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 69, "file": "tools/gate_audit.py", "func": "_picker_skip", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 70, "file": "tools/gate_audit.py", "func": "step4_errors", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 71, "file": "tools/gate_audit.py", "func": "nightly_command", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 72, "file": "tools/gate_audit.py", "func": "systems_command", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 73, "file": "tools/gate_audit.py", "func": "merge_command", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 74, "file": "tools/gate_ci.py", "func": "_live_guard", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 75, "file": "tools/gate_ci.py", "func": "_main_guarded", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 76, "file": "tools/gate_ci.py", "func": "_has_secret_usage", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 77, "file": "tools/gate_ci.py", "func": "_parity_inspect", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 78, "file": "tools/gate_result.py", "func": "_stage_verify_one", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 79, "file": "tools/gate_steps1.py", "func": "_entries_state", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 80, "file": "tools/gate_steps1.py", "func": "_step7_collect_runs", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 81, "file": "tools/gate_steps1.py", "func": "_step7_ux", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 82, "file": "tools/gate_steps1.py", "func": "_step6_collect", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 83, "file": "tools/gate_steps1.py", "func": "_step7_baseline_toml", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 84, "file": "tools/gate_steps2.py", "func": "_job_test_state", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 85, "file": "tools/gate_steps2.py", "func": "_job_combined_state", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 86, "file": "tools/gate_steps2.py", "func": "_raw_row_passed", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 87, "file": "tools/gate_steps2.py", "func": "_parse_finish_runs", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 88, "file": "tools/gate_steps2.py", "func": "fin_run_pass", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 89, "file": "tools/gate_steps2.py", "func": "_mutant_critical", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 90, "file": "tools/gate_nightly.py", "func": "_job_conclusion", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 91, "file": "tools/gate_nightly.py", "func": "_is_success", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 92, "file": "tools/gate_nightly.py", "func": "_merge_job_value", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 93, "file": "tools/gate_nightly.py", "func": "_same_commit", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 94, "file": "tools/gate_nightly.py", "func": "_fix_in_green", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 95, "file": "tools/gate_nightly.py", "func": "_nightly_verdict_eval", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 96, "file": "tools/gate_nightly.py", "func": "_run_is_green", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 97, "file": "tools/gate_nightly.py", "func": "_system_job_not_success", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 98, "file": "tools/gate_nightly.py", "func": "nightly_errors", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 99, "file": "tools/gate_cli.py", "func": "session_record_command", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 100, "file": "tools/gate_cli.py", "func": "_record_last_segment", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 101, "file": "tools/gate_release.py", "func": "_has_commit", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 102, "file": "tools/gate_release.py", "func": "_ensure_commit", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 103, "file": "tools/gate_release.py", "func": "_branch_contains", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 104, "file": "tools/gate_release.py", "func": "_accepted_status", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 105, "file": "tools/gate_names.py", "func": "_prog_matches", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py tools/tests/test_nightly_left.py"}
+          - {"idx": 106, "file": "tools/old_tests_cli.py", "func": "_tool_failure", "tests": "tools/tests/test_old_tests_cli.py"}
+          - {"idx": 107, "file": "tools/old_tests_cli.py", "func": "_report_problems", "tests": "tools/tests/test_old_tests_cli.py"}
+          - {"idx": 108, "file": "tools/old_tests_cli.py", "func": "_judge_errors", "tests": "tools/tests/test_old_tests_cli.py"}
+          - {"idx": 109, "file": "tools/old_tests_cli.py", "func": "_judge_report", "tests": "tools/tests/test_old_tests_cli.py"}
+          - {"idx": 110, "file": "tools/old_tests_cli.py", "func": "_run_plain", "tests": "tools/tests/test_old_tests_cli.py"}
+    env:
+      F_IDX: ${{ matrix.idx }}
+      F_FILE: ${{ matrix.file }}
+      F_FUNC: ${{ matrix.func }}
+      TEST_FILES: ${{ matrix.tests }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: replace and test
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/ruleoff"
+          cp "关规则2/换函数.py" "$RUNNER_TEMP/ruleoff/换函数.py"
+          cp "关规则2/最后一批.json" "$RUNNER_TEMP/ruleoff/最后一批.json"
+          rm -f .github/workflows/try-rule-off-3.yml "关规则2/换函数.py" "关规则2/最后一批.json"
+          rmdir 关规则2 2>/dev/null || true
+          LOG="$RUNNER_TEMP/run.log"; : > "$LOG"
+          mkdir -p results
+          stage=patch
+          python3 -I "$RUNNER_TEMP/ruleoff/换函数.py" . "$RUNNER_TEMP/ruleoff/最后一批.json" "$F_IDX" > "$LOG" 2>&1
+          rc=$?
+          timed_out=0
+          if [ "$rc" -ne 0 ]; then
+            stage=patch
+          else
+            deadline=$((SECONDS + 1080))
+            stage=relevant
+            for tf in $TEST_FILES; do
+              left=$((deadline - SECONDS))
+              if [ "$left" -le 0 ]; then rc=124; timed_out=1; break; fi
+              echo "=== $tf" >> "$LOG"
+              timeout "$left" python3 -I "$tf" >> "$LOG" 2>&1
+              rc=$?
+              if [ "$rc" -ne 0 ]; then [ "$rc" -eq 124 ] && timed_out=1; break; fi
+            done
+            if [ "$rc" -eq 0 ]; then
+              stage=selftest
+              left=$((deadline - SECONDS))
+              if [ "$left" -le 0 ]; then rc=124; timed_out=1; else timeout "$left" sh tools/selftest.sh >> "$LOG" 2>&1; rc=$?; [ "$rc" -eq 124 ] && timed_out=1; fi
+            fi
+          fi
+          tests=$(grep -E "^(FAIL|ERROR): " "$LOG" | sed -E "s/^(FAIL|ERROR): ([^ ]+).*/\2/" | sort -u | head -8 | paste -sd, -)
+          crash=$(grep -Eo "TypeError|ValueError|AttributeError|NameError|SyntaxError|IndentationError|KeyError|ImportError|IndexError|RuntimeError" "$LOG" | sort -u | paste -sd, -)
+          { echo "idx=$F_IDX"; echo "file=$F_FILE"; echo "func=$F_FUNC"; echo "rc=$rc"; echo "stage=$stage"; echo "timed_out=$timed_out"; echo "failed_tests=${tests:--}"; echo "crash=${crash:--}"; echo "tail:"; tail -5 "$LOG"; } > "results/out-$F_IDX.txt"
+          cat "results/out-$F_IDX.txt"
+          exit $rc
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: out-${{ matrix.idx }}
+          path: results/out-${{ matrix.idx }}.txt
+  collect:
+    needs: [control, run]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: out-*
+          path: results
+          merge-multiple: true
+      - name: collect
+        run: |
+          python3 -I - <<'PY'
+          import json, pathlib
+          rows = json.load(open("关规则2/最后一批.json", encoding="utf-8"))
+          files = {p.stem: p for p in pathlib.Path("results").glob("out-*.txt")}
+          out = []
+          def add(text): out.append(text.strip() + "\n")
+          if "out-control" in files: add(files["out-control"].read_text())
+          else: add("idx=control\nfile=-\nfunc=control\nrc=unknown\nstage=missing\ntimed_out=1\nfailed_tests=-\ncrash=-")
+          for i, x in enumerate(rows):
+              p = files.get("out-%d" % i)
+              if p: add(p.read_text())
+              else: add("idx=%d\nfile=%s\nfunc=%s\nrc=unknown\nstage=missing\ntimed_out=1\nfailed_tests=-\ncrash=-" % (i, x["file"], x["func"]))
+          text = "".join(out)
+          pathlib.Path("all-results.txt").write_text(text, encoding="utf-8")
+          print(text)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: all-results
+          path: all-results.txt
