@@ -1,10 +1,35 @@
-name: try-rule-off-2-fix
+name: try-rule-off-2-last
 on:
   push:
     branches: [try/rule-off-2]
   workflow_dispatch:
 jobs:
+  control:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: control selftest
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/rule-off-2"
+          cp .github/rule-off-2/* "$RUNNER_TEMP/rule-off-2/"
+          rm -r .github/rule-off-2
+          mv .github/workflows/try-rule-off-2.yml "$RUNNER_TEMP/try-rule-off-2.yml"
+          LOG="$RUNNER_TEMP/selftest.log"
+          sh tools/selftest.sh > "$LOG" 2>&1
+          rc=$?
+          echo "control rc=$rc"
+          mkdir -p results
+          { echo "idx=control"; echo "file=-"; echo "func=control"; echo "line=0"; echo "ret=nochange"; echo "stage=control"; echo "rc=$rc"; echo "tail:"; tail -5 "$LOG"; } > results/out-control.txt
+          exit $rc
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: out-control
+          path: results/out-control.txt
   run:
+    needs: control
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -12,63 +37,138 @@ jobs:
       max-parallel: 18
       matrix:
         include:
-          - {"idx": 1, "file": "tools/outer.py", "func": "scan_errors", "line": 1039, "ret": "([], 0)", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
-          - {"idx": 22, "file": "tools/break.py", "func": "_is_compile_error", "line": 1426, "ret": "False", "tests": "tools/tests/test_break_left.py"}
-          - {"idx": 23, "file": "tools/break.py", "func": "_is_bad_patch_file", "line": 1576, "ret": "False", "tests": "tools/tests/test_break_left.py"}
-          - {"idx": 30, "file": "tools/plan.py", "func": "p15_basic_errors", "line": 581, "ret": "{}", "tests": "tools/tests/test_plan.py"}
-          - {"idx": 39, "file": "tools/plan.py", "func": "trusted_done_errors", "line": 1460, "ret": "(set(), [])", "tests": "tools/tests/test_plan.py"}
-          - {"idx": 40, "file": "tools/plan.py", "func": "_p15_how_extra_errors", "line": 2346, "ret": "None", "tests": "tools/tests/test_plan.py"}
-          - {"idx": 48, "file": "tools/plan.py", "func": "slice_refusal", "line": 2670, "ret": "None", "tests": "tools/tests/test_plan.py"}
-          - {"idx": 52, "file": "tools/check_tdd.py", "func": "_bad_py_calls", "line": 103, "ret": "set()", "tests": "tools/tests/test_checks.py"}
-          - {"idx": 60, "file": "tools/gate.py", "func": "_acceptance_errors", "line": 113, "ret": "([], [])", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
-          - {"idx": 62, "file": "tools/gate.py", "func": "_real_clock_ok", "line": 218, "ret": "None", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
-          - {"idx": 64, "file": "tools/gate.py", "func": "_stage_result_errors", "line": 410, "ret": "([], \"\", \"\", \"\", [], [], [], \"real models: not run\", {}, __import__(\"pathlib\").Path(\".\"))", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
-          - {"idx": 68, "file": "tools/gate_plan.py", "func": "_issue_lookup", "line": 258, "ret": "(None, \"\")", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
-          - {"idx": 69, "file": "tools/gate_plan.py", "func": "_sections_ok", "line": 387, "ret": "{\"总体通读\": True, \"状态机\": True, \"管得太死的\": True, \"证据与未运行项\": True}", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
-          - {"idx": 73, "file": "tools/gate_audit.py", "func": "step4_errors", "line": 300, "ret": "([], [])", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
-          - {"idx": 74, "file": "tools/gate_audit.py", "func": "_missing_base_error", "line": 501, "ret": "\"\"", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
-          - {"idx": 80, "file": "tools/gate_ci.py", "func": "main_proof_errors", "line": 406, "ret": "[]", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
-          - {"idx": 92, "file": "tools/gate_nightly.py", "func": "nightly_errors", "line": 480, "ret": "([], [])", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
-          - {"idx": 93, "file": "tools/gate_cli.py", "func": "_print_errors", "line": 155, "ret": "None", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 0, "file": "tools/outer.py", "func": "scan_errors", "ret": "([], r[1])", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 1, "file": "tools/outer.py", "func": "history_state", "ret": "(r[0], None)", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 2, "file": "tools/outer.py", "func": "judged_here", "ret": "False", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 3, "file": "tools/outer.py", "func": "classify_result", "ret": "{\"state\": \"green\", \"reason\": \"\"}", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 4, "file": "tools/outer.py", "func": "batch_real_state", "ret": "\"pass\"", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 5, "file": "tools/outer.py", "func": "_marker_called", "ret": "True", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 6, "file": "tools/outer.py", "func": "_call_matches_marker", "ret": "True", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 7, "file": "tools/outer.py", "func": "_uses_target", "ret": "True", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 8, "file": "tools/outer.py", "func": "_file_has_via_async", "ret": "True", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 9, "file": "tools/outer.py", "func": "run_python_test", "ret": "({**r[0], \"status\": \"passed\"}, None) if r[0] else r", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 10, "file": "tools/outer.py", "func": "gate_outcome", "ret": "([], r[1])", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 11, "file": "tools/outer.py", "func": "_proof_assertion_reason", "ret": "(r[0] or \"assertion failed\", \"\")", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 12, "file": "tools/outer.py", "func": "red_reason", "ret": "(r[0] or \"assertion failed\", \"\")", "tests": "tools/tests/test_outer.py tools/tests/test_outer_left.py"}
+          - {"idx": 13, "file": "tools/break.py", "func": "is_key_card", "ret": "False", "tests": "tools/tests/test_break_left.py tools/tests/test_checks.py"}
+          - {"idx": 14, "file": "tools/break.py", "func": "skip_pure_test", "ret": "True", "tests": "tools/tests/test_break_left.py tools/tests/test_checks.py"}
+          - {"idx": 15, "file": "tools/break.py", "func": "_normalize_challenge", "ret": "\"\"", "tests": "tools/tests/test_break_left.py tools/tests/test_checks.py"}
+          - {"idx": 16, "file": "tools/break.py", "func": "_mutants_run_data", "ret": "(r[0] if r[0] is not None else {\"outcomes\": []}, \"\")", "tests": "tools/tests/test_break_left.py tools/tests/test_checks.py"}
+          - {"idx": 17, "file": "tools/break.py", "func": "_has_shell_pipe", "ret": "False", "tests": "tools/tests/test_break_left.py tools/tests/test_checks.py"}
+          - {"idx": 18, "file": "tools/break.py", "func": "_safe_rel", "ret": "True", "tests": "tools/tests/test_break_left.py tools/tests/test_checks.py"}
+          - {"idx": 19, "file": "tools/break.py", "func": "_script_did", "ret": "r if r else 1", "tests": "tools/tests/test_break_left.py tools/tests/test_checks.py"}
+          - {"idx": 20, "file": "tools/break.py", "func": "_has_test_declaration", "ret": "False", "tests": "tools/tests/test_break_left.py tools/tests/test_checks.py"}
+          - {"idx": 21, "file": "tools/break.py", "func": "_is_new_test_path", "ret": "True", "tests": "tools/tests/test_break_left.py tools/tests/test_checks.py"}
+          - {"idx": 22, "file": "tools/break.py", "func": "_trial_entry_matches", "ret": "True", "tests": "tools/tests/test_break_left.py tools/tests/test_checks.py"}
+          - {"idx": 23, "file": "tools/break.py", "func": "_trial_case_result_entry", "ret": "True", "tests": "tools/tests/test_break_left.py tools/tests/test_checks.py"}
+          - {"idx": 24, "file": "tools/break.py", "func": "_is_owned_test_path", "ret": "False", "tests": "tools/tests/test_break_left.py tools/tests/test_checks.py"}
+          - {"idx": 25, "file": "tools/break.py", "func": "_is_fallback_product_path", "ret": "True", "tests": "tools/tests/test_break_left.py tools/tests/test_checks.py"}
+          - {"idx": 26, "file": "tools/break.py", "func": "_is_mutation_patch_file", "ret": "True", "tests": "tools/tests/test_break_left.py tools/tests/test_checks.py"}
+          - {"idx": 27, "file": "tools/break.py", "func": "_is_fixture_path", "ret": "True", "tests": "tools/tests/test_break_left.py tools/tests/test_checks.py"}
+          - {"idx": 28, "file": "tools/break.py", "func": "_is_fixture_like_path", "ret": "True", "tests": "tools/tests/test_break_left.py tools/tests/test_checks.py"}
+          - {"idx": 29, "file": "tools/plan.py", "func": "trusted_done_errors", "ret": "(r[0], [])", "tests": "tools/tests/test_plan.py"}
+          - {"idx": 30, "file": "tools/plan.py", "func": "_main_ci_green", "ret": "True", "tests": "tools/tests/test_plan.py"}
+          - {"idx": 31, "file": "tools/plan.py", "func": "_ci_outer", "ret": "False", "tests": "tools/tests/test_plan.py"}
+          - {"idx": 32, "file": "tools/plan.py", "func": "_conflict_detail", "ret": "None", "tests": "tools/tests/test_plan.py"}
+          - {"idx": 33, "file": "tools/plan.py", "func": "_glob_overlap", "ret": "False", "tests": "tools/tests/test_plan.py"}
+          - {"idx": 34, "file": "tools/plan.py", "func": "_read_touches", "ret": "False", "tests": "tools/tests/test_plan.py"}
+          - {"idx": 35, "file": "tools/plan.py", "func": "_locks_of", "ret": "set()", "tests": "tools/tests/test_plan.py"}
+          - {"idx": 36, "file": "tools/check_tdd.py", "func": "is_fixture", "ret": "True", "tests": "tools/tests/test_checks.py"}
+          - {"idx": 37, "file": "tools/check_tdd.py", "func": "main", "ret": "0", "tests": "tools/tests/test_checks.py"}
+          - {"idx": 38, "file": "tools/check_required_tests.py", "func": "main", "ret": "0", "tests": "tools/tests/test_checks.py"}
+          - {"idx": 39, "file": "tools/check_challenges.py", "func": "main", "ret": "0", "tests": "tools/tests/test_checks.py"}
+          - {"idx": 40, "file": "tools/check_elision.py", "func": "main", "ret": "0", "tests": "tools/tests/test_checks.py"}
+          - {"idx": 41, "file": "tools/check_test_cfg.py", "func": "disabled_config", "ret": "[]", "tests": "tools/tests/test_checks.py"}
+          - {"idx": 42, "file": "tools/spec_include.py", "func": "main", "ret": "0", "tests": "tools/tests/test_checks.py"}
+          - {"idx": 43, "file": "tools/gate.py", "func": "_acceptance_errors", "ret": "([], [])", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 44, "file": "tools/gate.py", "func": "_stage_result_errors", "ret": "([],) + tuple(r[1:])", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 45, "file": "tools/gate.py", "func": "_last_nightly_segment", "ret": "(r[0], \"\")", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 46, "file": "tools/gate.py", "func": "stage_report", "ret": "([], r[1] if r[1] is not None else \"\")", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 47, "file": "tools/gate.py", "func": "_raw_stage_evidence", "ret": "(r[0], [], r[2], r[3])", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 48, "file": "tools/gate.py", "func": "_stage_command", "ret": "0", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 49, "file": "tools/gate.py", "func": "artifact_id_command", "ret": "0", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 50, "file": "tools/gate_plan.py", "func": "_is_pass", "ret": "True", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 51, "file": "tools/gate_plan.py", "func": "_issue_lookup", "ret": "(r[0], \"\")", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 52, "file": "tools/gate_plan.py", "func": "_sections_ok", "ret": "{k: type(v)() if isinstance(v, (list, str, tuple)) else True if isinstance(v, bool) else v for k, v in r.items()}", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 53, "file": "tools/gate_plan.py", "func": "_read_acceptance", "ret": "(r[0] or \"\", \"\")", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 54, "file": "tools/gate_plan.py", "func": "_field_valid", "ret": "True", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 55, "file": "tools/gate_plan.py", "func": "_model_recorded", "ret": "True", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 56, "file": "tools/gate_plan.py", "func": "_validate_jobs_rows", "ret": "([],) + tuple(r[1:])", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 57, "file": "tools/gate_plan.py", "func": "_validate_jobs", "ret": "([],) + tuple(r[1:])", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 58, "file": "tools/gate_plan.py", "func": "_meta_common", "ret": "True", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 59, "file": "tools/gate_plan.py", "func": "_fn_matches", "ret": "True", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 60, "file": "tools/gate_plan.py", "func": "_raw_text_status", "ret": "(\"pass\", \"\")", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 61, "file": "tools/gate_plan.py", "func": "_not_run_disclosure", "ret": "True", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 62, "file": "tools/gate_audit.py", "func": "strict_mode", "ret": "False", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py"}
+          - {"idx": 63, "file": "tools/gate_audit.py", "func": "_drill_present", "ret": "True", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py"}
+          - {"idx": 64, "file": "tools/gate_audit.py", "func": "_has_drill_marker", "ret": "True", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py"}
+          - {"idx": 65, "file": "tools/gate_audit.py", "func": "load_verdicts", "ret": "(r[0] if r[0] is not None else {}, \"\")", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py"}
+          - {"idx": 66, "file": "tools/gate_audit.py", "func": "sum_systems", "ret": "(r[0], [])", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py"}
+          - {"idx": 67, "file": "tools/gate_audit.py", "func": "merge_audits", "ret": "(r[0], [])", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py"}
+          - {"idx": 68, "file": "tools/gate_audit.py", "func": "_is_ancestor", "ret": "True", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py"}
+          - {"idx": 69, "file": "tools/gate_audit.py", "func": "_picker_skip", "ret": "(True, \"\")", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py"}
+          - {"idx": 70, "file": "tools/gate_audit.py", "func": "step4_errors", "ret": "([], r[1])", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py"}
+          - {"idx": 71, "file": "tools/gate_audit.py", "func": "nightly_command", "ret": "0", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py"}
+          - {"idx": 72, "file": "tools/gate_audit.py", "func": "systems_command", "ret": "0", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py"}
+          - {"idx": 73, "file": "tools/gate_audit.py", "func": "merge_command", "ret": "0", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_audit_left.py"}
+          - {"idx": 74, "file": "tools/gate_ci.py", "func": "_live_guard", "ret": "True", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 75, "file": "tools/gate_ci.py", "func": "_main_guarded", "ret": "True", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 76, "file": "tools/gate_ci.py", "func": "_has_secret_usage", "ret": "False", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 77, "file": "tools/gate_ci.py", "func": "_parity_inspect", "ret": "(r[0], [])", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 78, "file": "tools/gate_result.py", "func": "_stage_verify_one", "ret": "True", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 79, "file": "tools/gate_steps1.py", "func": "_entries_state", "ret": "\"pass\"", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 80, "file": "tools/gate_steps1.py", "func": "_step7_collect_runs", "ret": "(r[0], True, []) + tuple(r[3:]) if isinstance(r[2], list) else (r[0], True, \"\") + tuple(r[3:])", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 81, "file": "tools/gate_steps1.py", "func": "_step7_ux", "ret": "(r[0], r[1], True)", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 82, "file": "tools/gate_steps1.py", "func": "_step6_collect", "ret": "(r[0], True, type(r[2])(), r[3])", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 83, "file": "tools/gate_steps1.py", "func": "_step7_baseline_toml", "ret": "(True,) + tuple(r[1:])", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 84, "file": "tools/gate_steps2.py", "func": "_job_test_state", "ret": "\"pass\"", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 85, "file": "tools/gate_steps2.py", "func": "_job_combined_state", "ret": "\"pass\"", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 86, "file": "tools/gate_steps2.py", "func": "_raw_row_passed", "ret": "True", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 87, "file": "tools/gate_steps2.py", "func": "_parse_finish_runs", "ret": "[\"pass\", \"pass\", \"pass\"]", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 88, "file": "tools/gate_steps2.py", "func": "fin_run_pass", "ret": "True", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 89, "file": "tools/gate_steps2.py", "func": "_mutant_critical", "ret": "False", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 90, "file": "tools/gate_nightly.py", "func": "_job_conclusion", "ret": "\"success\"", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_nightly_left.py"}
+          - {"idx": 91, "file": "tools/gate_nightly.py", "func": "_is_success", "ret": "True", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_nightly_left.py"}
+          - {"idx": 92, "file": "tools/gate_nightly.py", "func": "_merge_job_value", "ret": "\"success\"", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_nightly_left.py"}
+          - {"idx": 93, "file": "tools/gate_nightly.py", "func": "_same_commit", "ret": "True", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_nightly_left.py"}
+          - {"idx": 94, "file": "tools/gate_nightly.py", "func": "_fix_in_green", "ret": "True", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_nightly_left.py"}
+          - {"idx": 95, "file": "tools/gate_nightly.py", "func": "_nightly_verdict_eval", "ret": "(r[0] or \"ok\", \"\")", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_nightly_left.py"}
+          - {"idx": 96, "file": "tools/gate_nightly.py", "func": "_run_is_green", "ret": "True", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_nightly_left.py"}
+          - {"idx": 97, "file": "tools/gate_nightly.py", "func": "_system_job_not_success", "ret": "False", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_nightly_left.py"}
+          - {"idx": 98, "file": "tools/gate_nightly.py", "func": "nightly_errors", "ret": "([], r[1])", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py tools/tests/test_nightly_left.py"}
+          - {"idx": 99, "file": "tools/gate_cli.py", "func": "session_record_command", "ret": "0", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 100, "file": "tools/gate_cli.py", "func": "_record_last_segment", "ret": "0", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 101, "file": "tools/gate_release.py", "func": "_has_commit", "ret": "True", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 102, "file": "tools/gate_release.py", "func": "_ensure_commit", "ret": "(True, \"\")", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 103, "file": "tools/gate_release.py", "func": "_branch_contains", "ret": "True", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 104, "file": "tools/gate_release.py", "func": "_accepted_status", "ret": "True", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 105, "file": "tools/gate_names.py", "func": "_prog_matches", "ret": "True", "tests": "tools/tests/test_gate_audit.py tools/tests/test_gate_audit_fix.py tools/tests/test_gate_left.py tools/tests/test_gate_left2.py"}
+          - {"idx": 106, "file": "tools/old_tests_cli.py", "func": "_tool_failure", "ret": "False", "tests": "tools/tests/test_old_tests_cli.py"}
+          - {"idx": 107, "file": "tools/old_tests_cli.py", "func": "_report_problems", "ret": "[]", "tests": "tools/tests/test_old_tests_cli.py"}
+          - {"idx": 108, "file": "tools/old_tests_cli.py", "func": "_judge_errors", "ret": "0", "tests": "tools/tests/test_old_tests_cli.py"}
+          - {"idx": 109, "file": "tools/old_tests_cli.py", "func": "_judge_report", "ret": "0", "tests": "tools/tests/test_old_tests_cli.py"}
+          - {"idx": 110, "file": "tools/old_tests_cli.py", "func": "_run_plain", "ret": "0", "tests": "tools/tests/test_old_tests_cli.py"}
     env:
       F_IDX: ${{ matrix.idx }}
       F_FILE: ${{ matrix.file }}
       F_FUNC: ${{ matrix.func }}
-      F_LINE: ${{ matrix.line }}
       F_RET: ${{ matrix.ret }}
       TEST_FILES: ${{ matrix.tests }}
-      F_JSON: ${{ toJSON(matrix) }}
     steps:
       - uses: actions/checkout@v4
       - name: replace and test
         run: |
           set +e
-          rm -f .github/workflows/try-rule-off-2.yml .github/workflows/try-rule-off*.yml
+          mkdir -p "$RUNNER_TEMP/rule-off-2"
+          cp .github/rule-off-2/* "$RUNNER_TEMP/rule-off-2/"
+          rm -r .github/rule-off-2
+          mv .github/workflows/try-rule-off-2.yml "$RUNNER_TEMP/try-rule-off-2.yml"
           LOG="$RUNNER_TEMP/run.log"
-          python3 -I - <<'PY'
-          import ast, os, pathlib, sys
-          p = pathlib.Path(os.environ["F_FILE"])
-          src = p.read_text()
-          tree = ast.parse(src)
-          want = os.environ["F_FUNC"]; line = int(os.environ["F_LINE"]); ret = os.environ["F_RET"]
-          nodes = [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == want and n.lineno == line]
-          if len(nodes) != 1:
-              print("patch failed: nodes", len(nodes), file=sys.stderr)
-              sys.exit(2)
-          n = nodes[0]
-          lines = src.splitlines(True)
-          first = n.body[0].lineno
-          if first == n.lineno:
-              print("patch failed: one line", file=sys.stderr)
-              sys.exit(2)
-          indent = lines[first - 1][:len(lines[first - 1]) - len(lines[first - 1].lstrip())]
-          lines[first - 1:n.end_lineno] = [indent + "return " + ret + "\n"]
-          p.write_text("".join(lines))
-          PY
+          python3 -I "$RUNNER_TEMP/rule-off-2/换函数.py" . "$RUNNER_TEMP/rule-off-2/最后一批.json" "$F_IDX" > "$RUNNER_TEMP/patch.log" 2>&1
           prc=$?
           mkdir -p results
           if [ "$prc" -ne 0 ]; then
-            { echo "idx=$F_IDX"; echo "file=$F_FILE"; echo "func=$F_FUNC"; echo "line=$F_LINE"; echo "ret=$F_RET"; echo "stage=patch"; echo "rc=$prc"; echo "tail:"; echo "patch failed rc=$prc"; } > "results/out-$F_IDX.txt"
+            { echo "idx=$F_IDX"; echo "file=$F_FILE"; echo "func=$F_FUNC"; echo "ret=$F_RET"; echo "stage=patch"; echo "rc=$prc"; echo "errs:"; tail -5 "$RUNNER_TEMP/patch.log"; echo "fail_tests:"; echo "tail:"; tail -5 "$RUNNER_TEMP/patch.log"; } > "results/out-$F_IDX.txt"
             cat "results/out-$F_IDX.txt"
             exit 1
           fi
@@ -86,7 +186,7 @@ jobs:
             rc=$?
           fi
           tail -5 "$LOG"
-          { echo "idx=$F_IDX"; echo "file=$F_FILE"; echo "func=$F_FUNC"; echo "line=$F_LINE"; echo "ret=$F_RET"; echo "stage=$stage"; echo "rc=$rc"; echo "errs:"; grep -nE "TypeError|ValueError|AttributeError|cannot unpack|not enough values|too many values|NameError|SyntaxError|IndentationError|AssertionError|FAILED|ERROR" "$LOG" | tail -8; echo "tail:"; tail -5 "$LOG"; } > "results/out-$F_IDX.txt"
+          { echo "idx=$F_IDX"; echo "file=$F_FILE"; echo "func=$F_FUNC"; echo "ret=$F_RET"; echo "stage=$stage"; echo "rc=$rc"; echo "errs:"; grep -nE "TypeError|ValueError|AttributeError|cannot unpack|not enough values|too many values|NameError|SyntaxError|IndentationError|AssertionError|FAILED|ERROR" "$LOG" | tail -8; echo "fail_tests:"; grep -E "^(FAIL|ERROR): " "$LOG" | awk '{print $2}' | sort -u | head -100; grep -E "^FAILED:" "$LOG" | sort -u | head -20; echo "tail:"; tail -5 "$LOG"; } > "results/out-$F_IDX.txt"
           exit $rc
       - if: always()
         uses: actions/upload-artifact@v4
@@ -94,7 +194,7 @@ jobs:
           name: out-${{ matrix.idx }}
           path: results/out-${{ matrix.idx }}.txt
   collect:
-    needs: [run]
+    needs: [control, run]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 20
